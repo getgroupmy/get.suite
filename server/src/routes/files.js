@@ -1884,7 +1884,7 @@ export default function fileRoutes({ maxUploadBytes }) {
       ...(!c.earliest && states[c.index + 1] && { before: { version: states[c.index + 1].version, at: states[c.index + 1].at } }) }; };
     // earlier: the changes before that one, latest first: how the line read after each (text), and the same about it.
     res.json({ line, text: lines[line - 1].slice(0, 300), ...told(found), line_then: found.line,
-      earlier: changes.slice(1).map((c, k) => ({ text: changes[k].was.slice(0, 300), ...told(c) })) });
+      earlier: changes.slice(1).map((c, k) => ({ text: changes[k].was.slice(0, 300), ...(changes[k].was.length > 300 && { cut: true }), ...told(c) })) }); // cut: only its first 300 characters are given
   });
   // Edit an uploaded text, code or data file in place: { text, version } (the version it was opened at). What was there
   // becomes an earlier version (so Version history and Compare show the change); refused when someone saved meanwhile.

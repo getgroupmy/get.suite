@@ -196,6 +196,13 @@ test('who last changed a line: followed back through the versions to the save th
   assert.deepEqual(r.earlier.map((e) => [e.text, e.by, e.was, e.earliest, e.original]), [['b = 3', 'Ben Member', 'b = 2', false, false], ['b = 2', 'Ann Owner', undefined, true, true]]);
   assert.ok(r.earlier[0].version && r.earlier[1].version && r.earlier[0].at >= r.earlier[1].at);
   assert.deepEqual((await who(3)).body.earlier, [], 'a line never changed has no earlier wordings');
+  assert.equal(r.earlier[0].cut, undefined);
+  // A very long earlier wording is given cut short, and says so (it can't be put back from here).
+  const long = (await ann('POST', '/api/files/upload?name=long.txt', null, Buffer.from(`${'x'.repeat(400)}\n`))).body;
+  const lv = (await ann('GET', `/api/files/${long.id}/source-text`)).body.version;
+  assert.equal((await ann('PUT', `/api/files/${long.id}/source-text`, { text: 'short\n', version: lv })).status, 200);
+  const le = (await ann('GET', `/api/files/${long.id}/line-history?line=1`)).body.earlier;
+  assert.deepEqual([le[0].text.length, le[0].cut], [300, true]);
   for (const bad of ['0', '7', 'x', '1.5', '']) assert.equal((await who(bad)).status, 400, bad);
   const pic = (await ann('POST', '/api/files/upload?name=dot2.png', null, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'))).body;
   assert.equal((await ann('GET', `/api/files/${pic.id}/line-history?line=1`)).status, 400);

@@ -10,7 +10,8 @@
 // When the loaded file has `since` ({ at, by, lines, removed }: what colleagues changed since you last opened it), a
 // line says so and those lines' numbers are marked, until it's hidden or the file changes again; with onSeeChange,
 // “See what changed” hands it that `since` (to show the version seen then compared with now).
-// With whoChanged (async (line) => words, or { words, earlier: [a sentence per earlier wording], change: what
+// With whoChanged (async (line) => words, or { words, earlier: [a sentence per earlier wording, or { words, text }:
+// with onSave, “Put back” makes the line read `text` again], change: what
 // onSeeChange takes to show that save's changes }), one line picked out has “Who changed line N?”, answered under the buttons.
 // The lines picked out also have “Copy line N” / “Copy lines 7–12” (their text; with canCopy), and onTarget is told the
 // line picked out ({ line, text }, or null for none or a run), so a comment can be started on it.
@@ -24,7 +25,7 @@ import { checkText } from './textcheck.js';
 import { readDraft, keepDraft, dropDraft } from './textdrafts.js';
 import { lineAnchor, placeMarks } from './linemarks.js';
 import { rangeFrom, linesWords } from './linelink.js';
-import { sinceWords } from './linehistory.js';
+import { sinceWords, withLine } from './linehistory.js';
 import { caretPlace, lineSpan } from './caret.js';
 
 export const TEXT_MAX = 512 * 1024;
@@ -57,6 +58,7 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   const view = useRef(null);
   const [copied, setCopied] = useState('');
   const [since, setSince] = useState(null); // what colleagues changed since you last opened the file (told once, by the first load)
+  const [putting, setPutting] = useState(false); // an earlier wording being put back
   const [who, setWho] = useState(null); // “Who changed line N?”: { line, words } (words: null while asking)
   const [draft, setDraft] = useState(null); // the text being edited (onSave: those who may edit it)
   const [saving, setSaving] = useState(false);
@@ -159,6 +161,15 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
     setSaving(true); setSaveError('');
     try { await onSave(draft, base ?? d.version); dropDraft(draftId); setBase(null); setDraft(null); setReload((r) => r + 1); } catch (e) { setSaveError(e.message); }
     setSaving(false);
+  };
+  // An earlier wording of the line picked out, put back: only that line changes, saved as any edit is.
+  const putBack = async (line) => {
+    const next = withLine(d.text, picked, line);
+    if (next === null || next === d.text) return;
+    setPutting(true);
+    try { await onSave(next, d.version); setWho(null); setCopied(`Line ${picked.toLocaleString('en')} put back to how it read`); setReload((r) => r + 1); } catch (e) { setCopied(e.message || 'Couldn’t save'); }
+    setPutting(false);
+    setTimeout(() => setCopied(''), 4000);
   };
   if (draft !== null) return (
     <div className="code-contents stack-tight">
@@ -273,7 +284,7 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
       </div>
       {who?.words && who.line === picked && !pickedTo && <div className="small code-who" role="status">
         <p><span>{who.words}</span>{onSeeChange && who.change && <> <button type="button" className="link-btn" title="Everything that save changed in the file, line by line" onClick={() => onSeeChange(who.change)}>See that change</button></>}</p>
-        {who.earlier?.length > 0 && <><p className="muted">Earlier, it read:</p><ol className="code-who-earlier">{who.earlier.map((e, i) => <li key={i}>{e}</li>)}</ol></>}
+        {who.earlier?.length > 0 && <><p className="muted">Earlier, it read:</p><ol className="code-who-earlier">{who.earlier.map((e, i) => <li key={i}>{e.words ?? e}{onSave && typeof e.text === 'string' && <> <button type="button" className="link-btn" disabled={putting} title="Make this line read so again (what's there now is kept as an earlier version)" onClick={() => putBack(e.text)}>Put back</button></>}</li>)}</ol></>}
       </div>}
       <pre ref={view} className={`code-view ${wrap ? 'wrap' : ''}${picking ? ' picking' : ''}`} tabIndex={0} aria-label={`Text of ${name}`}>
         {lines.map((l, i) => {

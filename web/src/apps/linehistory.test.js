@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { whoChangedWords, earlierWords, sinceWords } from './linehistory.js';
+import { whoChangedWords, earlierWords, sinceWords, withLine } from './linehistory.js';
 
 const when = () => '8 Dec, 18:35';
 test('who changed a line, in words', () => {
@@ -28,4 +28,13 @@ test('what changed since you last opened the file, in words', () => {
   assert.equal(sinceWords({ at: 1, by: ['Kim Park', 'Ben Member'], lines: [2], removed: 0 }, when), 'Kim Park and Ben Member changed 1 line since you last opened this file (8 Dec, 18:35)');
   assert.equal(sinceWords({ at: 1, by: ['A', 'B', 'C'], lines: [], removed: 1 }, when), 'A and 2 others took out 1 line since you last opened this file (8 Dec, 18:35)');
   assert.equal(sinceWords({ at: 1, by: [], lines: [4], removed: 0 }, when), 'Someone changed 1 line since you last opened this file (8 Dec, 18:35)');
+});
+test('one line of the text put back to how it read', () => {
+  assert.equal(withLine('a = 1\nb = 3\nc\n', 2, 'b = 2'), 'a = 1\nb = 2\nc\n');
+  assert.equal(withLine('a = 1\nb = 3', 2, 'b = 2'), 'a = 1\nb = 2', 'no line end at the end: none added');
+  assert.equal(withLine('a = 1\r\nb = 3\r\n', 2, 'b = 2'), 'a = 1\r\nb = 2\r\n');
+  assert.equal(withLine('a = 1\r\nb = 3\r\n', 2, 'b = 2\r'), 'a = 1\r\nb = 2\r\n');
+  assert.equal(withLine('a\n', 2, 'x'), null, 'past the last line');
+  assert.equal(withLine('a\n', 0, 'x'), null);
+  assert.equal(withLine('', 1, 'x'), 'x');
 });

@@ -28,3 +28,12 @@ export function sinceWords(since, when = whenOf) {
   const what = n && gone ? `changed ${count(n)} and took out ${count(gone)}` : n ? `changed ${count(n)}` : `took out ${count(gone)}`;
   return `${who} ${what} since you last opened this file (${when(since.at)})`;
 }
+
+/** The file's text with line n (1-based) reading `line` instead; null when there's no such line. */
+export function withLine(text, n, line) {
+  const all = String(text).split('\n');
+  if (!Number.isInteger(n) || n < 1 || n > all.length || (n === all.length && all[n - 1] === '' && all.length > 1)) return null;
+  const cr = all[n - 1].endsWith('\r') && !String(line).endsWith('\r') ? '\r' : ''; // a Windows line end stays
+  all[n - 1] = `${line}${cr}`;
+  return all.join('\n');
+}

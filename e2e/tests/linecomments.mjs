@@ -550,6 +550,38 @@ await step('a CSV shown as a table says it too, and “Show the changed lines”
   if (await d.locator('.code-since').count() || await d.locator('tr.changed').count()) throw new Error('still shown after Hide');
   await page.keyboard.press('Escape');
 });
+await step('“Put back” beside an earlier wording makes just that line read so again, kept as a new version; a viewer has no “Put back”', async () => {
+  const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;
+  const f2 = await upload(page, 'limits.yaml', 'name: shop\ntimeout: 30\nretries: 2\n');
+  await api(page, 'PUT', `/files/${f2.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const v = (await api(page, 'GET', `/files/${f2.id}/source-text`)).body.version;
+  await api(page, 'PUT', `/files/${f2.id}/source-text`, { text: 'name: shop\ntimeout: 300\nretries: 5\n', version: v });
+  await page.goto(`${B}/drive?preview=${f2.id}`);
+  const d = page.getByRole('dialog', { name: 'limits.yaml' });
+  await d.getByLabel('Text of limits.yaml').waitFor({ timeout: 15000 });
+  await d.locator('.code-line').nth(1).locator('.code-num').click();
+  await d.getByRole('button', { name: 'Who changed line 2?', exact: true }).click();
+  const earlier = d.locator('.code-who-earlier li');
+  await earlier.first().waitFor();
+  if (!/^“timeout: 30”: as the file was added by Olivia Owner, .+ Put back$/.test(await earlier.first().textContent())) throw new Error(await earlier.first().textContent());
+  await earlier.first().getByRole('button', { name: 'Put back' }).click();
+  await d.getByText('Line 2 put back to how it read').waitFor();
+  await until(async () => (await d.locator('.code-line').nth(1).textContent()).includes('timeout: 30') && !(await d.locator('.code-line').nth(1).textContent()).includes('300'));
+  const now = (await api(page, 'GET', `/files/${f2.id}/source-text`)).body;
+  if (now.text !== 'name: shop\ntimeout: 30\nretries: 5\n') throw new Error(JSON.stringify(now.text));
+  if (now.version !== v + 2) throw new Error(`version ${now.version}`);
+  if (await d.locator('.code-who').count()) throw new Error('the old answer stays');
+  // Kim may only view: she gets the answer and the earlier wordings, without “Put back”.
+  const k = await mk('kim6');
+  await k.goto(B);
+  await k.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  await k.goto(`${B}/drive?preview=${f2.id}`);
+  const kd = k.getByRole('dialog', { name: 'limits.yaml' });
+  await kd.locator('.code-line').nth(1).locator('.code-num').click({ timeout: 15000 });
+  await kd.getByRole('button', { name: 'Who changed line 2?', exact: true }).click();
+  await kd.locator('.code-who-earlier li').first().waitFor();
+  if (await kd.getByRole('button', { name: 'Put back' }).count()) throw new Error('a viewer is offered “Put back”');
+}, page);
 console.log(errors.length ? `ERRORS\n${errors.join('\n')}` : 'no page errors');
 await browser.close();
 process.exit(failed ? 1 : 0);
