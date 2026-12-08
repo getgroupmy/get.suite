@@ -26,6 +26,7 @@ import EmlContents from '../EmlContents.jsx';
 import CardFileContents from '../CardFileContents.jsx';
 import CodeContents from '../CodeContents.jsx';
 import { lineLabel, runOf } from '../linemarks.js';
+import { whoChangedWords } from '../linehistory.js';
 import { lineLink, rangeFrom } from '../linelink.js';
 import { dropDraft } from '../textdrafts.js';
 import TableContents from '../TableContents.jsx';
@@ -1541,7 +1542,7 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
   else if (/\.(ics|vcf)$/i.test(file.name)) body = <CardFileContents fileId={file.id} canAdd={!viewOnly(file)} />;
   else if (previewKind(file.name) === 'table') body = <TableContents name={file.name} load={() => get(`/files/${file.id}/source-text`)} canCopy={!viewOnly(file)} />;
   else if (previewKind(file.name) === 'code' || /\.(txt|log)$/i.test(file.name)) body = <CodeContents name={file.name} load={() => get(`/files/${file.id}/source-text`)} canCopy={!viewOnly(file)} startEditing={edit} onDirty={(v) => { unsaved.current = v; }} draftId={file.id}
-    marks={lineMarks} activeMark={active} onMark={(id) => { setPanel(true); setActive(id); if (placed[id]?.to) setShowLine({ line: placed[id].line, to: placed[id].to, n: Date.now() }); }} onPlaced={setPlaced} showLine={showLine} onTarget={setPickedLine} linkTo={(n, to) => lineLink(location.origin, file.id, n, to)}
+    marks={lineMarks} activeMark={active} onMark={(id) => { setPanel(true); setActive(id); if (placed[id]?.to) setShowLine({ line: placed[id].line, to: placed[id].to, n: Date.now() }); }} onPlaced={setPlaced} showLine={showLine} onTarget={setPickedLine} linkTo={(n, to) => lineLink(location.origin, file.id, n, to)} whoChanged={async (n) => whoChangedWords(await get(`/files/${file.id}/line-history?line=${n}`))}
     picking={pinning} onPick={(a) => { setPinning(false); newComment(a, `line ${a.line.toLocaleString()}`); }}
     onSave={['owner', 'editor'].includes(file.role) && !file.locked_at ? (text, version) => put(`/files/${file.id}/source-text`, { text, version }) : null} />;
   // Only text the server shows in the browser (plain text, CSV); others (.tsv, …) download, and Markdown is shown formatted below.

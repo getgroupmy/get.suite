@@ -7,6 +7,7 @@
 // line (or Enter in Go to line) choose it for a new comment (onPick); `showLine` ({ line, n }) brings a line into view.
 // `linkTo(line)` gives the address of a line: with it, the line gone to (by Go to line, or a click on its number) has
 // “Copy link to line N”; Shift+click on another number (or 7-12 in Go to line) takes the lines between, “Copy link to lines 7–12”.
+// With whoChanged (async (line) => words), one line picked out has “Who changed line N?”, answered under the buttons.
 // The lines picked out also have “Copy line N” / “Copy lines 7–12” (their text; with canCopy), and onTarget is told the
 // line picked out ({ line, text }, or null for none or a run), so a comment can be started on it.
 // Edit with a line picked out opens the editor with the caret on that line; while editing, “Line 4, column 7” says
@@ -37,7 +38,7 @@ export function readable(name, text) {
   try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
 }
 
-export default function CodeContents({ name, load, canCopy = true, onSave = null, startEditing = false, onDirty = null, draftId = null, marks = null, activeMark = null, onMark = null, onPlaced = null, picking = false, onPick = null, showLine = null, linkTo = null, onTarget = null }) {
+export default function CodeContents({ name, load, canCopy = true, onSave = null, startEditing = false, onDirty = null, draftId = null, marks = null, activeMark = null, onMark = null, onPlaced = null, picking = false, onPick = null, showLine = null, linkTo = null, onTarget = null, whoChanged = null }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
   const [laid, setLaid] = useState(true);
@@ -50,6 +51,7 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   const [targetTo, setTargetTo] = useState(0); // a run of lines: its last one (0: just the one line)
   const view = useRef(null);
   const [copied, setCopied] = useState('');
+  const [who, setWho] = useState(null); // “Who changed line N?”: { line, words } (words: null while asking)
   const [draft, setDraft] = useState(null); // the text being edited (onSave: those who may edit it)
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
@@ -243,7 +245,15 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
           try { await navigator.clipboard.writeText(lines.slice(target - 1, lastLine || target).join('\n')); setCopied(`${linesWords(target, lastLine)} copied`); } catch { setCopied('Couldn’t copy: select the text and copy it instead'); }
           setTimeout(() => setCopied(''), 2500);
         }}>Copy {linesWords(target, lastLine).toLowerCase()}</button>}
+        {whoChanged && picked > 0 && !pickedTo && <button type="button" className="btn small" title="Who last changed this line, and when (from the file’s version history)" disabled={who?.line === picked && !who.words} onClick={async () => {
+          const n = picked;
+          setWho({ line: n, words: null });
+          let words;
+          try { words = await whoChanged(n); } catch (e) { words = e.message || 'Couldn’t find out'; }
+          setWho((w) => (w?.line === n ? { line: n, words } : w));
+        }}>Who changed line {picked.toLocaleString('en')}?</button>}
       </div>
+      {who?.words && who.line === picked && !pickedTo && <p className="small code-who" role="status">{who.words}</p>}
       <pre ref={view} className={`code-view ${wrap ? 'wrap' : ''}${picking ? ' picking' : ''}`} tabIndex={0} aria-label={`Text of ${name}`}>
         {lines.map((l, i) => {
           const hits = byLine.get(i), on = markedLines.get(i + 1);

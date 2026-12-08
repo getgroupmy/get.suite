@@ -423,6 +423,44 @@ await step('the bell says which lines: “assigned you a comment on lines 2–3 
   await k.getByText('Pin these two').first().click();
   await k.getByText('Comment on lines 2–3 of rollout.yaml').first().waitFor();
 }, page);
+await step('“Who changed line N?”: the colleague who rewrote the line, or that it is as the file was added; not offered for a run of lines', async () => {
+  const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;
+  const who = await upload(page, 'who.py', 'a = 1\nb = 2\nprint(a + b)\n');
+  await api(page, 'PUT', `/files/${who.id}/shares`, { shares: [{ user_id: kimId, role: 'editor' }] });
+  const k = await mk('kim3');
+  await k.goto(B);
+  await k.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  const v = (await api(k, 'GET', `/files/${who.id}/source-text`)).body.version;
+  const r = await api(k, 'PUT', `/files/${who.id}/source-text`, { text: '# sums\na = 1\nb = 3\nprint(a + b)\n', version: v });
+  if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+  // Olivia saves too (a last line), so Kim's change is an earlier version.
+  const v2 = (await api(page, 'GET', `/files/${who.id}/source-text`)).body.version;
+  await api(page, 'PUT', `/files/${who.id}/source-text`, { text: '# sums\n\na = 1\nb = 3\nprint(a + b)\nprint(a)\n', version: v2 });
+  await page.goto(`${B}/drive?preview=${who.id}`);
+  const d = page.getByRole('dialog', { name: 'who.py' });
+  await d.getByLabel('Text of who.py').waitFor({ timeout: 15000 });
+  if (await d.getByRole('button', { name: /^Who changed line/ }).count()) throw new Error('offered with no line picked out');
+  await d.locator('.code-line').nth(3).locator('.code-num').click();
+  await d.getByRole('button', { name: 'Who changed line 4?', exact: true }).click();
+  const said = d.locator('.code-who');
+  await said.waitFor();
+  if (!/^Line 4 was last changed by Kim Park, .+\. It was line 3 then\.$/.test(await said.textContent())) throw new Error(await said.textContent());
+  await page.screenshot({ path: `${SP}/shots/who-changed-line.png` });
+  await page.evaluate(AXE);
+  const viol = await page.evaluate(async () => (await window.axe.run(document.querySelector('[role=dialog]'), { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`));
+  if (viol.length) throw new Error(viol.join(' | '));
+  // Another line: the earlier answer goes; this one is as the file was added.
+  await d.locator('.code-line').nth(2).locator('.code-num').click();
+  if (await said.count()) throw new Error('the answer for line 4 stays under line 3');
+  await d.getByRole('button', { name: 'Who changed line 3?', exact: true }).click();
+  await until(async () => /^Line 3 is as it was when the file was added by Olivia Owner, .+\.$/.test(await said.textContent().catch(() => '')));
+  await d.locator('.code-line').nth(5).locator('.code-num').click();
+  await d.getByRole('button', { name: 'Who changed line 6?', exact: true }).click();
+  await until(async () => /^Line 6 was last changed by Olivia Owner, .+ \(the latest save\)\.$/.test(await said.textContent().catch(() => '')));
+  await d.locator('.code-line').nth(3).locator('.code-num').click({ modifiers: ['Shift'] });
+  if (await d.getByRole('button', { name: /^Who changed line/ }).count()) throw new Error('offered for a run of lines');
+  await page.keyboard.press('Escape');
+});
 console.log(errors.length ? `ERRORS\n${errors.join('\n')}` : 'no page errors');
 await browser.close();
 process.exit(failed ? 1 : 0);

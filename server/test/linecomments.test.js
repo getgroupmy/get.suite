@@ -162,6 +162,34 @@ test('notifications and the assigned task say which lines a comment is on', asyn
   assert.ok((await titles(ann)).includes('Ben Member commented on “whole.yaml”'), JSON.stringify(await titles(ann)));
 });
 
+test('who last changed a line: followed back through the versions to the save that wrote it', async () => {
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const ben = client(); assert.equal((await ben('POST', '/api/auth/login', { username: 'ben@acme.com', password: 'password123' })).status, 200);
+  const benId = ((await ben('GET', '/api/auth/me')).body.user ?? (await ben('GET', '/api/auth/me')).body).id;
+  const f = (await ann('POST', '/api/files/upload?name=sums.py', null, Buffer.from('a = 1\nb = 2\nprint(a + b)\n'))).body;
+  const who = async (line, as = ann) => as('GET', `/api/files/${f.id}/line-history?line=${line}`);
+  // Just added: every line is as it was first added, by Ann.
+  let r = (await who(2)).body;
+  assert.deepEqual([r.line, r.text, r.by, r.version, r.earliest, r.original], [2, 'b = 2', 'Ann Owner', null, true, true]);
+  assert.equal((await who(2, ben)).status, 404, 'not for someone who can’t open the file');
+  assert.equal((await ann('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: benId, role: 'editor' }] })).status, 200);
+  const save = async (as, text) => { const v = (await as('GET', `/api/files/${f.id}/source-text`)).body.version; assert.equal((await as('PUT', `/api/files/${f.id}/source-text`, { text, version: v })).status, 200); };
+  await save(ben, '# sums\na = 1\nb = 3\nprint(a + b)\n'); // Ben: a line on top, b rewritten
+  await save(ann, '# sums\n\na = 1\nb = 3\nprint(a + b)\nprint(a)\n'); // Ann: a blank line, a last line
+  r = (await who(4)).body; // b = 3
+  assert.deepEqual([r.text, r.by, r.line_then, r.earliest, r.original], ['b = 3', 'Ben Member', 3, false, false]);
+  const versions = (await ann('GET', `/api/files/${f.id}/versions`)).body;
+  const list = Array.isArray(versions) ? versions : versions.versions;
+  assert.ok(list.some((v) => v.id === r.version), 'the version Ben saved, to open or compare');
+  r = (await who(6, ben)).body; // print(a): Ann's latest save, which is the file as it is now
+  assert.deepEqual([r.by, r.version, r.earliest], ['Ann Owner', null, false]);
+  r = (await who(3)).body; // a = 1: there from the start
+  assert.deepEqual([r.by, r.line_then, r.earliest, r.original], ['Ann Owner', 1, true, true]);
+  for (const bad of ['0', '7', 'x', '1.5', '']) assert.equal((await who(bad)).status, 400, bad);
+  const pic = (await ann('POST', '/api/files/upload?name=dot2.png', null, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'))).body;
+  assert.equal((await ann('GET', `/api/files/${pic.id}/line-history?line=1`)).status, 400);
+});
+
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
   const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
   const first = 'server {\n  listen 80;\n}\nserver {\n  listen 443;\n}\n';

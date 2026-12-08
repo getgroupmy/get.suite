@@ -1,0 +1,13 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { whoChangedWords } from './linehistory.js';
+
+const when = () => '8 Dec, 18:35';
+test('who changed a line, in words', () => {
+  assert.equal(whoChangedWords({ line: 4, by: 'Ben Member', at: 1, version: 'v1', line_then: 3 }, when), 'Line 4 was last changed by Ben Member, 8 Dec, 18:35. It was line 3 then.');
+  assert.equal(whoChangedWords({ line: 4, by: 'Ben Member', at: 1, version: 'v1', line_then: 4 }, when), 'Line 4 was last changed by Ben Member, 8 Dec, 18:35.');
+  assert.equal(whoChangedWords({ line: 1200, by: 'Ann Owner', at: 1, version: null, line_then: 1200 }, when), 'Line 1,200 was last changed by Ann Owner, 8 Dec, 18:35 (the latest save).');
+  assert.equal(whoChangedWords({ line: 2, by: 'Ann Owner', at: 1, version: null, earliest: true, original: true }, when), 'Line 2 is as it was when the file was added by Ann Owner, 8 Dec, 18:35.');
+  assert.equal(whoChangedWords({ line: 2, by: null, at: 1, version: 'v0', earliest: true, original: false }, when), 'Line 2 hasn’t changed since the earliest version kept (8 Dec, 18:35, saved by someone no longer here).');
+  assert.match(whoChangedWords({ line: 2, by: 'A', at: 0, version: 'v' }), /^Line 2 was last changed by A, .+\.$/);
+});

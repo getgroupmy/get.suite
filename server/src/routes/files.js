@@ -1,6 +1,7 @@
 import { jsonFromDoc, jsonFromSheetDoc, jsonFromDeckDoc } from '../collabdoc.js';
 import { placeOfMatch, lineOfMatch } from '../matchplace.js';
 import { movedAnchors } from '../lineanchors.js';
+import { lastChange } from '../linehistory.js';
 import { headingsOfDoc } from '../office/anchors.js';
 import { mediaShowingIn, keepMediaShowing } from '../mediahome.js';
 import { prefsOf } from './docprefs.js';
@@ -1809,6 +1810,36 @@ export default function fileRoutes({ maxUploadBytes }) {
     const out = sourceTextOf(f);
     sawFile(f.id, req.user.id);
     res.json({ ...out, version: f.version });
+  });
+  // Who last changed a line of a text file (?line=N, as the preview numbers it): the line is followed back through the
+  // file's earlier versions to the save that wrote it as it reads now. { line, text, by, at, version (that version's id;
+  // null: the file as it is now), earliest (it reads so in the oldest version there is to go by), original (and that
+  // one is the file as it was first added) }.
+  r.get('/:id/line-history', (req, res) => {
+    const f = loadFile(req.params.id, req.user);
+    const src = sourceTextOf(f);
+    if (src.truncated) throw bad('This file is too long to follow its lines here');
+    const line = Number(req.query.line);
+    const lines = src.text.split('\n');
+    if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+    if (!Number.isInteger(line) || line < 1 || line > lines.length) throw bad(`Give line: a line number from 1 to ${Math.max(1, lines.length)}`);
+    const cur = q('SELECT version, updated_at, updated_by, owner_id FROM files WHERE id = ?').get(f.id);
+    const states = [{ version: null, number: cur.version, at: cur.updated_at, by: cur.updated_by || cur.owner_id }];
+    const texts = [src.text];
+    let read = src.text.length;
+    for (const v of q('SELECT id, version, saved_at, saved_by, storage, size, name FROM file_versions WHERE file_id = ? ORDER BY saved_at DESC, version DESC LIMIT 40').all(f.id)) {
+      // Only as far back as the file was text short enough to read whole (and a few MB in all).
+      if (!v.storage || v.size > TEXT_PREVIEW_MAX || read + v.size > 4 * 1024 * 1024) break;
+      let t;
+      try { t = sourceTextOf({ kind: 'file', name: f.name, storage: v.storage, size: v.size }).text; } catch { break; }
+      texts.push(t); read += v.size;
+      states.push({ version: v.id, number: v.version, at: v.saved_at, by: v.saved_by });
+    }
+    const found = lastChange(texts, line);
+    if (!found) throw bad('This line can’t be followed through the file’s versions (too much changed at once)');
+    const st = states[found.index];
+    res.json({ line, text: lines[line - 1].slice(0, 300), by: q('SELECT name FROM users WHERE id = ?').get(st.by)?.name || null, at: st.at, version: st.version,
+      line_then: found.line, earliest: found.earliest, original: found.earliest && st.number === 1 });
   });
   // Edit an uploaded text, code or data file in place: { text, version } (the version it was opened at). What was there
   // becomes an earlier version (so Version history and Compare show the change); refused when someone saved meanwhile.

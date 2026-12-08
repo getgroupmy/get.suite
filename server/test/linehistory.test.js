@@ -1,0 +1,30 @@
+// Who last changed a line: followed back through the versions.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { lastChange } from '../src/linehistory.js';
+
+const v1 = 'a = 1\nb = 2\nprint(a + b)\n';
+const v2 = '# sums\na = 1\nb = 2\nprint(a + b)\n';           // a line added at the top
+const v3 = '# sums\na = 1\nb = 3\nprint(a + b)\n';           // b rewritten
+const v4 = '# sums\n\na = 1\nb = 3\nprint(a + b)\nprint(a)\n'; // a blank line and a last line added
+test('a line is traced to the save that wrote it as it reads now', () => {
+  const texts = [v4, v3, v2, v1];
+  assert.deepEqual(lastChange(texts, 6), { index: 0, line: 6, earliest: false }, 'added in the latest save');
+  assert.deepEqual(lastChange(texts, 4), { index: 1, line: 3, earliest: false }, 'b = 3: rewritten in v3, where it was line 3');
+  assert.deepEqual(lastChange(texts, 1), { index: 2, line: 1, earliest: false }, '# sums: added in v2');
+  assert.deepEqual(lastChange(texts, 3), { index: 3, line: 1, earliest: true }, 'a = 1: there since the earliest version');
+  assert.deepEqual(lastChange(texts, 5), { index: 3, line: 3, earliest: true });
+});
+test('only the text now: every line is from the earliest version there is', () => {
+  assert.deepEqual(lastChange([v1], 2), { index: 0, line: 2, earliest: true });
+});
+test('no such line, or nothing to go by', () => {
+  assert.equal(lastChange([v4, v3], 7), null);
+  assert.equal(lastChange([v4, v3], 0), null);
+  assert.equal(lastChange([v1], 9), null);
+  assert.equal(lastChange([], 1), null);
+  assert.equal(lastChange([v1], 1.5), null);
+});
+test('a line taken out and written again later is from the later save', () => {
+  assert.deepEqual(lastChange(['x\ny\n', 'x\n', 'x\ny\n'], 2), { index: 0, line: 2, earliest: false });
+});
