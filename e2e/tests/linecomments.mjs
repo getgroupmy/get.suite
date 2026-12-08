@@ -398,6 +398,27 @@ await step('a comment on a run of lines: Shift+click to pick them out, “New co
   if (await d2.locator('.code-line.target').count() !== 4) throw new Error('the comment’s “Lines 3–6” does not show its lines');
   await page.keyboard.press('Escape');
 });
+await step('the bell says which lines: “assigned you a comment on lines 2–3 of …”; opening it shows those lines, and the task is named for them', async () => {
+  const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;
+  const yaml = await upload(page, 'rollout.yaml', 'name: shop\nreplicas: 3\nimage: shop\nport: 80\n');
+  await api(page, 'PUT', `/files/${yaml.id}/shares`, { shares: [{ user_id: kimId, role: 'editor' }] });
+  const c = await api(page, 'POST', `/comments/${yaml.id}`, { body: 'Pin these two', anchor: { line: 2, text: 'replicas: 3', lines: 2 }, assign: kimId });
+  if (c.status !== 201) throw new Error(JSON.stringify(c.body));
+  const k = await mk('kim2');
+  await k.goto(B);
+  await k.getByLabel('Email address').fill('kim@acme.com');
+  await k.getByLabel('Password').fill('password123');
+  await k.getByRole('button', { name: 'Sign in' }).click();
+  await k.getByRole('button', { name: /^Notifications/ }).click({ timeout: 15000 });
+  await k.getByText('Olivia Owner assigned you a comment on lines 2–3 of “rollout.yaml”').click();
+  const d = k.getByRole('dialog', { name: 'rollout.yaml' });
+  await d.getByRole('button', { name: 'Lines 2–3', exact: true }).waitFor({ timeout: 15000 });
+  await until(async () => (await d.locator('.code-line.target').count()) === 2);
+  await k.screenshot({ path: `${SP}/shots/line-comment-notified.png` });
+  await k.goto(`${B}/tasks`);
+  await k.getByText('Pin these two').first().click();
+  await k.getByText('Comment on lines 2–3 of rollout.yaml').first().waitFor();
+}, page);
 console.log(errors.length ? `ERRORS\n${errors.join('\n')}` : 'no page errors');
 await browser.close();
 process.exit(failed ? 1 : 0);

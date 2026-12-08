@@ -2,7 +2,7 @@
 // with the comment's id, so it moves with the text while people co-edit), to a cell (Sheets) or to a slide (Slides),
 // replies, resolving, and @mentions that notify by direct message. Anyone who can open the file
 // reads them; editors write them. Mounted at /api/comments.
-import { MARK_LINES } from '../linemarks.js';
+import { MARK_LINES, lineLabel } from '../linemarks.js';
 import { notify } from '../notifications.js';
 import { Router } from 'express';
 import { q, tx } from '../db.js';
@@ -139,16 +139,29 @@ const listOf = (fileId) => {
 };
 const changed = (fileId) => sendTo(audienceFor(fileId), { type: 'comments-changed', id: fileId });
 
+/**
+ * “line 12 of ” / “lines 7–12 of ” before the file's name, for a comment (or a reply in a thread) on lines of a text
+ * file, so a notification or task says where to look; nothing for comments placed any other way.
+ */
+function linesOf(file, commentId) {
+  if (file.kind !== 'file') return '';
+  const c = q('SELECT anchor, thread_id FROM file_comments WHERE id = ?').get(commentId);
+  const root = c?.thread_id ? q('SELECT anchor FROM file_comments WHERE id = ?').get(c.thread_id) : c;
+  let a = null;
+  try { a = root?.anchor ? JSON.parse(root.anchor) : null; } catch { a = null; }
+  return Number.isInteger(a?.line) ? `${lineLabel(a).replace(/^L/, 'l')} of ` : '';
+}
+
 /** A thread given to someone: a task on their first list, linked to the comment, and a notification. */
 function assign(user, file, commentId, body, who) {
   const list = myFirstList(who.id);
   const taskId = uid(), t = now();
   const top = (q('SELECT MIN(position) AS p FROM tasks WHERE list_id = ? AND done_at IS NULL').get(list.id).p ?? 1) - 1;
   q(`INSERT INTO tasks (id, list_id, title, notes, position, link_url, link_label, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(taskId, list.id, body.replace(/\s+/g, ' ').slice(0, 200), `Assigned by ${user.name} in a comment on “${file.name}”`, top, linkTo(file, commentId), `Comment on ${file.name}`.slice(0, 200), user.id, t, t);
+    .run(taskId, list.id, body.replace(/\s+/g, ' ').slice(0, 200), `Assigned by ${user.name} in a comment on ${linesOf(file, commentId)}“${file.name}”`, top, linkTo(file, commentId), `Comment on ${linesOf(file, commentId)}${file.name}`.slice(0, 200), user.id, t, t);
   q('UPDATE file_comments SET assignee_id = ?, task_id = ? WHERE id = ?').run(who.id, taskId, commentId);
   sendTo([who.id], { type: 'tasks-changed', list_id: list.id });
-  if (who.id !== user.id) notify([who.id], { kind: 'task', title: `${user.name} assigned you a comment on “${file.name}”`, body, link: linkTo(file, commentId), actor: user.name });
+  if (who.id !== user.id) notify([who.id], { kind: 'task', title: `${user.name} assigned you a comment on ${linesOf(file, commentId)}“${file.name}”`, body, link: linkTo(file, commentId), actor: user.name });
 }
 function taskDone(taskId, done) {
   const t = q('SELECT id, list_id FROM tasks WHERE id = ?').get(taskId);
@@ -172,7 +185,7 @@ function tellFollowers(user, file, body, threadId, isReply, skipNames) {
   if (!who.length) return;
   // Someone going through a file leaving many: one notification counting them, with the latest (mentions stay one each).
   const by = user.name || user.username;
-  notify(who, { kind: 'reply', title: isReply ? `${by} replied to a comment on “${file.name}”` : `${by} commented on “${file.name}”`,
+  notify(who, { kind: 'reply', title: isReply ? `${by} replied to a comment on ${linesOf(file, threadId)}“${file.name}”` : `${by} commented on ${linesOf(file, threadId)}“${file.name}”`,
     body, link: linkTo(file, threadId), actor: user.name,
     group: { key: `comments:${file.id}:${user.id}`, item: body.length > 80 ? `${body.slice(0, 79)}…` : body, many: (n) => ({ title: `${by} left ${n} comments on “${file.name}”`, body: `The latest: ${body}` }) } });
 }
@@ -185,9 +198,9 @@ function mention(user, file, body, commentId, already = new Set()) {
     const u = q('SELECT id, name, username FROM users WHERE username = ? AND disabled = 0').get(email.toLowerCase());
     if (!u || u.id === user.id || notified.includes(u.username) || noAccess.includes(email.toLowerCase())) continue;
     if (!canReach(user, u.id) || !roleFor(file.id, u.id)) { noAccess.push(u.username); continue; }
-    const ok = sendDirect(user, u.id, `Mentioned you in a comment on “${file.name}”:\n${body}\n\nOpen: ${linkTo(file, commentId)}`);
+    const ok = sendDirect(user, u.id, `Mentioned you in a comment on ${linesOf(file, commentId)}“${file.name}”:\n${body}\n\nOpen: ${linkTo(file, commentId)}`);
     if (ok) notified.push(u.username);
-    notify([u.id], { kind: 'comment', title: `${user.name || user.username} mentioned you in a comment on “${file.name}”`, body, link: linkTo(file, commentId), actor: user.name });
+    notify([u.id], { kind: 'comment', title: `${user.name || user.username} mentioned you in a comment on ${linesOf(file, commentId)}“${file.name}”`, body, link: linkTo(file, commentId), actor: user.name });
   }
   return { notified, noAccess };
 }

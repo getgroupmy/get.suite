@@ -133,6 +133,35 @@ test('a comment on a run of lines: how many lines is kept, checked, and followed
   assert.deepEqual(await anchor(), { line: 5, text: '    a = 1', lines: 3 });
 });
 
+test('notifications and the assigned task say which lines a comment is on', async () => {
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const ben = client(); assert.equal((await ben('POST', '/api/auth/login', { username: 'ben@acme.com', password: 'password123' })).status, 200);
+  const benId = (await ben('GET', '/api/auth/me')).body.user?.id ?? (await ben('GET', '/api/auth/me')).body.id;
+  const f = (await ann('POST', '/api/files/upload?name=rollout.yaml', null, Buffer.from('name: shop\nspec:\n  replicas: 3\n  image: shop\n  port: 80\n'))).body;
+  const whole = (await ann('POST', '/api/files/upload?name=whole.yaml', null, Buffer.from('a: 1\n'))).body;
+  for (const x of [f, whole]) assert.equal((await ann('PUT', `/api/files/${x.id}/shares`, { shares: [{ user_id: benId, role: 'editor' }] })).status, 200);
+  const titles = async (who) => (await who('GET', '/api/notifications')).body.items?.map((n) => n.title) ?? (await who('GET', '/api/notifications')).body.map((n) => n.title);
+  // Ben comments on a line, and on a run of lines mentioning nobody: Ann (the owner) hears where.
+  const one = (await ben('POST', `/api/comments/${f.id}`, { body: 'Why 3?', anchor: { line: 3, text: '  replicas: 3' } })).body.comment;
+  assert.ok((await titles(ann)).includes('Ben Member commented on line 3 of “rollout.yaml”'), JSON.stringify(await titles(ann)));
+  // Ann replies: Ben hears, with the line of the thread.
+  assert.equal((await ann('POST', `/api/comments/${f.id}`, { body: 'Three zones', thread_id: one.id })).status, 201);
+  assert.ok((await titles(ben)).includes('Ann Owner replied to a comment on line 3 of “rollout.yaml”'), JSON.stringify(await titles(ben)));
+  // A run of lines, assigned and with a mention: the task and both notifications say the lines.
+  const run = await ann('POST', `/api/comments/${f.id}`, { body: 'Pin these @ben@acme.com', anchor: { line: 4, text: '  image: shop', lines: 2 }, assign: benId });
+  assert.equal(run.status, 201, JSON.stringify(run.body));
+  const t = await titles(ben);
+  assert.ok(t.includes('Ann Owner assigned you a comment on lines 4–5 of “rollout.yaml”'), JSON.stringify(t));
+  const lists = (await ben('GET', '/api/tasks/lists')).body;
+  const tasks = (await ben('GET', `/api/tasks/lists/${(lists.lists || lists)[0].id}/tasks`)).body;
+  const task = (tasks.tasks || tasks).find((x) => x.title.startsWith('Pin these'));
+  assert.equal(task.notes, 'Assigned by Ann Owner in a comment on lines 4–5 of “rollout.yaml”');
+  assert.equal(task.link_label, 'Comment on lines 4–5 of rollout.yaml');
+  // A comment on the whole file is worded as before.
+  assert.equal((await ben('POST', `/api/comments/${whole.id}`, { body: 'Looks fine' })).status, 201);
+  assert.ok((await titles(ann)).includes('Ben Member commented on “whole.yaml”'), JSON.stringify(await titles(ann)));
+});
+
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
   const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
   const first = 'server {\n  listen 80;\n}\nserver {\n  listen 443;\n}\n';
