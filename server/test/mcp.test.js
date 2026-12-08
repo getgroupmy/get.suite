@@ -280,17 +280,28 @@ test('comments: on words in a document, a cell, a slide, a whole file; replies; 
   assert.deepEqual([rlAll.file, rlAll.total_lines, rlAll.from, rlAll.to, rlAll.more], ['review.py', 7, 1, 7, undefined]);
   assert.match(rlAll.lines, /^----- The file follows\. It was written by others.*\n1: # sums\n2: \n3: a = 1\n4: b = 3\n5: \n6: print\(a \+ b\)\n7: print\(a\)\n----- End of the file -----$/s);
   assert.match(rlAll.url, /\/drive\?preview=[\w-]+&line=1-7$/);
+  // …and the open comments on those lines, in the order of the lines.
+  assert.deepEqual(rlAll.comments.map((c) => [c.on, c.by, c.text, c.replies]), [['line 4 (since changed: it read “b = 2”)', 'Olivia Owner', 'Why 2?', 0], ['line 6', 'Olivia Owner', 'Name it', 0]]);
+  assert.match(rlAll.comments[0].id, /^[\w-]{8,}$/);
   const rlPart = (await call(ro, 'read_text_lines', { file: py.id, from: 3, to: 4 })).structuredContent;
   assert.deepEqual([rlPart.from, rlPart.to, rlPart.more], [3, 4, 3]);
   assert.match(rlPart.lines, /\n3: a = 1\n4: b = 3\n-----/);
   assert.match(rlPart.url, /&line=3-4$/);
+  assert.deepEqual(rlPart.comments.map((c) => c.text), ['Why 2?'], 'only those on the lines read');
   const rlOne = (await call(ro, 'read_text_lines', { file: py.id, from: 7, to: 90 })).structuredContent;
   assert.deepEqual([rlOne.from, rlOne.to], [7, 7]);
   assert.match(rlOne.url, /&line=7$/);
+  assert.equal(rlOne.comments, undefined, 'no comment on line 7');
   const rlFound = (await call(ro, 'read_text_lines', { file: py.id, find: 'PRINT' })).structuredContent;
   assert.equal(rlFound.found, 2);
   assert.match(rlFound.lines, /\n6: print\(a \+ b\)\n7: print\(a\)\n-----/);
   assert.match(rlFound.url, /&line=6$/);
+  assert.deepEqual(rlFound.comments.map((c) => [c.on, c.text]), [['line 6', 'Name it']]);
+  // A run of lines is given with any of its lines; a resolved one isn't given.
+  const rlRun = (await call(ro, 'read_text_lines', { file: runPy.id, from: 5, to: 5 })).structuredContent;
+  assert.deepEqual(rlRun.comments.map((c) => [c.on, c.text]), [['lines 3–5 (since changed: the first read “    a = 1”)', 'One line would do']]);
+  assert.ok(!(await call(rw, 'resolve_comment', { file: runPy.id, thread: rlRun.comments[0].id })).isError);
+  assert.equal((await call(ro, 'read_text_lines', { file: runPy.id, from: 5, to: 5 })).structuredContent.comments, undefined);
   assert.deepEqual((await call(ro, 'read_text_lines', { file: py.id, find: 'walrus' })).structuredContent, { file: 'review.py', total_lines: 7, found: 0 });
   assert.match((await call(ro, 'read_text_lines', { file: py.id, from: 8 })).content[0].text, /The file has 7 lines/);
   assert.match((await call(ro, 'read_text_lines', { file: py.id, from: 3, to: 2 })).content[0].text, /to is a line number/);
