@@ -215,6 +215,9 @@ test('opening a text file says what colleagues changed since you last opened it'
   const got = (await open(ann)).since;
   assert.deepEqual([got.by, got.lines, got.removed], [['Ben Member'], [1, 3, 5], 1], JSON.stringify(got));
   assert.ok(got.at > 0);
+  // The version she saw, to compare with now: the first one kept (the file as she added it).
+  const seen = (await ann('GET', `/api/files/${f.id}/versions/${got.version}/diff`)).body;
+  assert.deepEqual([seen.added, seen.removed], [3, 2]);
   assert.equal((await open(ann)).since, undefined, 'said once: now she has seen it');
   // Her own save in between doesn't hide Ben's later one, and only what changed since she last opened is given.
   await save(ann, '# sums\na = 1\nb = 20\nprint(a + b)\nprint(a)\n# end\n');

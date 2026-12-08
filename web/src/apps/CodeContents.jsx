@@ -8,7 +8,8 @@
 // `linkTo(line)` gives the address of a line: with it, the line gone to (by Go to line, or a click on its number) has
 // “Copy link to line N”; Shift+click on another number (or 7-12 in Go to line) takes the lines between, “Copy link to lines 7–12”.
 // When the loaded file has `since` ({ at, by, lines, removed }: what colleagues changed since you last opened it), a
-// line says so and those lines' numbers are marked, until it's hidden or the file changes again.
+// line says so and those lines' numbers are marked, until it's hidden or the file changes again; with onSeeChange,
+// “See what changed” hands it that `since` (to show the version seen then compared with now).
 // With whoChanged (async (line) => words, or { words, earlier: [a sentence per earlier wording] }), one line picked out has “Who changed line N?”, answered under the buttons.
 // The lines picked out also have “Copy line N” / “Copy lines 7–12” (their text; with canCopy), and onTarget is told the
 // line picked out ({ line, text }, or null for none or a run), so a comment can be started on it.
@@ -41,7 +42,7 @@ export function readable(name, text) {
   try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
 }
 
-export default function CodeContents({ name, load, canCopy = true, onSave = null, startEditing = false, onDirty = null, draftId = null, marks = null, activeMark = null, onMark = null, onPlaced = null, picking = false, onPick = null, showLine = null, linkTo = null, onTarget = null, whoChanged = null }) {
+export default function CodeContents({ name, load, canCopy = true, onSave = null, startEditing = false, onDirty = null, draftId = null, marks = null, activeMark = null, onMark = null, onPlaced = null, picking = false, onPick = null, showLine = null, linkTo = null, onTarget = null, whoChanged = null, onSeeChange = null }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
   const [laid, setLaid] = useState(true);
@@ -209,6 +210,7 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
         <div className="row wrap code-since" role="status">
           <span className="grow small">{sinceWords(since)}{since.lines.length > 0 && ': their numbers are marked'}.</span>
           {since.lines.length > 0 && <button type="button" className="btn small" onClick={() => { setLaid(false); setTarget(since.lines[0]); setTargetTo(0); setJump((j) => j + 1); }}>Go to the first</button>}
+          {onSeeChange && since.version && <button type="button" className="btn small" title="The file as you last saw it compared with now, line by line" onClick={() => onSeeChange(since)}>See what changed</button>}
           <button type="button" className="btn small" onClick={() => setSince(null)}>Hide</button>
         </div>
       )}

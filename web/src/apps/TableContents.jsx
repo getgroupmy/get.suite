@@ -9,7 +9,7 @@ import { sinceWords } from './linehistory.js';
 
 const MAX_ROWS = 1000;
 
-export default function TableContents({ name, load, canCopy = true }) {
+export default function TableContents({ name, load, canCopy = true, onSeeChange = null }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
   const [asText, setAsText] = useState(false);
@@ -44,6 +44,7 @@ export default function TableContents({ name, load, canCopy = true }) {
         <div className="row wrap code-since" role="status">
           <span className="grow small">{sinceWords(d.since)}{changed && d.since.lines.some((n) => n > 1) ? ': their row numbers are marked' : ''}.</span>
           {d.since.lines.length > 0 && <button type="button" className="btn small" title="The file as text, with the changed lines marked" onClick={() => setAsText(true)}>Show the changed lines</button>}
+          {onSeeChange && d.since.version && <button type="button" className="btn small" title="The file as you last saw it compared with now, line by line" onClick={() => onSeeChange(d.since)}>See what changed</button>}
           <button type="button" className="btn small" onClick={() => setSinceHidden(true)}>Hide</button>
         </div>
       )}

@@ -488,6 +488,16 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await page.evaluate(AXE);
   const viol = await page.evaluate(async () => (await window.axe.run(document.querySelector('[role=dialog]'), { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`));
   if (viol.length) throw new Error(viol.join(' | '));
+  // “See what changed”: the file as she last saw it compared with now.
+  await note.getByRole('button', { name: 'See what changed' }).click();
+  const diff = page.getByRole('dialog', { name: 'What changed: who.py' });
+  await diff.getByText('2 lines added').waitFor();
+  await diff.getByText('2 removed').waitFor();
+  const shown = (await diff.locator('.version-diff').textContent()).replace(/\s+/g, ' ');
+  for (const t of ['Removed: a = 1', 'Added: a = 10', 'Removed: print(a)', 'Added: # done']) if (!shown.includes(t)) throw new Error(`no “${t}” in: ${shown}`);
+  await page.screenshot({ path: `${SP}/shots/changed-since-diff.png` });
+  await diff.getByRole('button', { name: '← Back to the file' }).click();
+  if (await diff.count()) throw new Error('the comparison stays open');
   await note.getByRole('button', { name: 'Hide' }).click();
   if (await note.count() || await d.locator('.code-line.changed').count()) throw new Error('still shown after Hide');
   // Opened again: she has seen it now.

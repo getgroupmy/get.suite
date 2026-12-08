@@ -281,7 +281,8 @@ function textStates(f, textNow) {
 }
 /**
  * What others changed in a text file since `seenAt` (when this person last opened it): { at: seenAt, by: [names],
- * lines: [the lines now that were added or rewritten], removed: how many lines were taken out with nothing in their place }, or null when
+ * lines: [the lines now that were added or rewritten], removed: how many lines were taken out with nothing in their
+ * place, version: the id of the version they saw (to compare with now), version_at }, or null when
  * nothing changed, only they changed it, or the file as they saw it is no longer among the versions kept.
  */
 function changedSince(f, textNow, seenAt, userId) {
@@ -296,7 +297,7 @@ function changedSince(f, textNow, seenAt, userId) {
   let removed = 0, minus = 0, plus = 0;
   for (const l of [...d.lines, { op: '=' }]) { if (l.op === '=') { removed += Math.max(0, minus - plus); minus = 0; plus = 0; } else if (l.op === '-') minus++; else plus++; }
   if (!lines.length && !removed) return null;
-  return { at: seenAt, by: others.map((id) => q('SELECT name FROM users WHERE id = ?').get(id)?.name).filter(Boolean), lines: lines.slice(0, 5000), removed };
+  return { at: seenAt, by: others.map((id) => q('SELECT name FROM users WHERE id = ?').get(id)?.name).filter(Boolean), lines: lines.slice(0, 5000), removed, version: states[base].version, version_at: states[base].at };
 }
 /** What's in a calendar file or contact cards kept in Drive (see cardsOf). */
 export function cardsOfFile(f, tz = 'UTC') {

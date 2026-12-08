@@ -1515,6 +1515,7 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
   const isText = previewKind(file.name) === 'code' || /\.(txt|log)$/i.test(file.name);
   const lineMarks = isText ? threads.filter((t) => !t.resolved && t.anchor?.line).map((t) => ({ id: t.id, ...t.anchor })) : null;
   const [placed, setPlaced] = useState({});
+  const [seeChange, setSeeChange] = useState(null); // “See what changed” since you last opened the file: that note ({ version, version_at })
   const [pickedLine, setPickedLine] = useState(null); // the line picked out in a text file ({ line, text }): “Comment on line N”
   const [showLine, setShowLine] = useState(() => (line ? { ...line, n: 1 } : null)); // (line: { line, to })
   const linked = useRef(false); // a link to a comment on a line: that line brought into view, once the file is read
@@ -1540,9 +1541,9 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
   else if (/^video\/(mp4|webm)$/.test(m)) body = <video src={src} controls className="preview-media" />;
   else if (m.startsWith('audio/')) body = <audio src={src} controls />;
   else if (/\.(ics|vcf)$/i.test(file.name)) body = <CardFileContents fileId={file.id} canAdd={!viewOnly(file)} />;
-  else if (previewKind(file.name) === 'table') body = <TableContents name={file.name} load={() => get(`/files/${file.id}/source-text`)} canCopy={!viewOnly(file)} />;
+  else if (previewKind(file.name) === 'table') body = <TableContents name={file.name} load={() => get(`/files/${file.id}/source-text`)} canCopy={!viewOnly(file)} onSeeChange={setSeeChange} />;
   else if (previewKind(file.name) === 'code' || /\.(txt|log)$/i.test(file.name)) body = <CodeContents name={file.name} load={() => get(`/files/${file.id}/source-text`)} canCopy={!viewOnly(file)} startEditing={edit} onDirty={(v) => { unsaved.current = v; }} draftId={file.id}
-    marks={lineMarks} activeMark={active} onMark={(id) => { setPanel(true); setActive(id); if (placed[id]?.to) setShowLine({ line: placed[id].line, to: placed[id].to, n: Date.now() }); }} onPlaced={setPlaced} showLine={showLine} onTarget={setPickedLine} linkTo={(n, to) => lineLink(location.origin, file.id, n, to)} whoChanged={async (n) => { const r = await get(`/files/${file.id}/line-history?line=${n}`); return { words: whoChangedWords(r), earlier: earlierWords(r) }; }}
+    marks={lineMarks} activeMark={active} onMark={(id) => { setPanel(true); setActive(id); if (placed[id]?.to) setShowLine({ line: placed[id].line, to: placed[id].to, n: Date.now() }); }} onPlaced={setPlaced} showLine={showLine} onTarget={setPickedLine} linkTo={(n, to) => lineLink(location.origin, file.id, n, to)} onSeeChange={setSeeChange} whoChanged={async (n) => { const r = await get(`/files/${file.id}/line-history?line=${n}`); return { words: whoChangedWords(r), earlier: earlierWords(r) }; }}
     picking={pinning} onPick={(a) => { setPinning(false); newComment(a, `line ${a.line.toLocaleString()}`); }}
     onSave={['owner', 'editor'].includes(file.role) && !file.locked_at ? (text, version) => put(`/files/${file.id}/source-text`, { text, version }) : null} />;
   // Only text the server shows in the browser (plain text, CSV); others (.tsv, …) download, and Markdown is shown formatted below.
@@ -1579,6 +1580,12 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
         </div>
         <p className="muted small">{formatBytes(file.size)} · modified {formatDate(file.updated_at)}</p>
       </Modal>
+      {seeChange && (
+        <Modal wide title={`What changed: ${file.name}`} onClose={() => setSeeChange(null)} footer={<button className="btn" onClick={() => setSeeChange(null)}>Close</button>}>
+          <VersionDiff fileId={file.id} name={file.name} version={{ id: seeChange.version, saved_at: seeChange.version_at }} backLabel="← Back to the file" onBack={() => setSeeChange(null)}
+            when={(ms) => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} />
+        </Modal>
+      )}
       {askDiscard && <ConfirmModal title="Discard your changes?" confirm="Discard" cancel="Keep editing" onClose={() => setAskDiscard(false)}
         onConfirm={() => { unsaved.current = false; dropDraft(file.id); close(); }}
         message={`What you changed in ${file.name} hasn't been saved. Keep editing to save it, or discard it.`} />}
