@@ -374,7 +374,9 @@ q(`CREATE TABLE IF NOT EXISTS file_views (
   times INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (file_id, user_id)
 )`).run();
-if (!q('PRAGMA table_info(file_views)').all().some((c) => c.name === 'shown_at')) q('ALTER TABLE file_views ADD COLUMN shown_at INTEGER').run(); // text files: until when they were shown what changed (see source-text)
+if (!q('PRAGMA table_info(file_views)').all().some((c) => c.name === 'shown_at')) q('ALTER TABLE file_views ADD COLUMN shown_at INTEGER').run();
+if (!q('PRAGMA table_info(file_views)').all().some((c) => c.name === 'seen_at')) q('ALTER TABLE file_views ADD COLUMN seen_at INTEGER').run(); // “Mark as seen” in the list, without opening it
+// shown_at: text files: until when they were shown what changed (see source-text)
 // Off for a company (orgs.view_history = 0), or for a person who'd rather not be listed (users.hide_views).
 if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === 'view_history')) q('ALTER TABLE orgs ADD COLUMN view_history INTEGER NOT NULL DEFAULT 1').run();
 if (!q('PRAGMA table_info(users)').all().some((c) => c.name === 'hide_views')) q('ALTER TABLE users ADD COLUMN hide_views INTEGER NOT NULL DEFAULT 0').run();
@@ -894,7 +896,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     const fresh = view === 'trash' ? new Map() : newCommentCounts(me, rows.filter((f) => f.kind !== 'folder').map((f) => f.id));
     // Changed by someone else since you last opened it (files and documents you have opened before; not folders).
     const changedSince = view === 'trash' ? new Set() : new Set(q(`SELECT v.file_id FROM file_views v JOIN files f ON f.id = v.file_id
-      WHERE v.user_id = ? AND f.kind != 'folder' AND f.updated_at > v.last_at AND COALESCE(f.updated_by, f.owner_id) != ? AND v.file_id IN (SELECT value FROM json_each(?))`)
+      WHERE v.user_id = ? AND f.kind != 'folder' AND f.updated_at > MAX(CASE WHEN v.shown_at > 0 THEN v.shown_at ELSE v.last_at END, COALESCE(v.seen_at, 0)) AND COALESCE(f.updated_by, f.owner_id) != ? AND v.file_id IN (SELECT value FROM json_each(?))`)
       .all(me, me, JSON.stringify(rows.map((f) => f.id))).map((x) => x.file_id));
     const labels = new Map();
     for (const x of q('SELECT file_id, label FROM file_labels WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?)) ORDER BY label COLLATE NOCASE').all(me, JSON.stringify(rows.map((f) => f.id)))) labels.set(x.file_id, [...(labels.get(x.file_id) || []), x.label]);
@@ -1597,6 +1599,13 @@ export default function fileRoutes({ maxUploadBytes }) {
     res.json({ labels });
   });
   // Star a file or folder (for you only), or take the star away.
+  // “Mark as seen”: stop marking a file as changed since you last opened it, without opening it (it isn't counted
+  // as an opening, and its viewers list is left alone).
+  r.post('/:id/mark-seen', (req, res) => {
+    const f = loadFile(req.params.id, req.user);
+    q('UPDATE file_views SET seen_at = ? WHERE file_id = ? AND user_id = ?').run(now(), f.id, req.user.id);
+    res.json({ ok: true });
+  });
   r.put('/:id/star', (req, res) => {
     const f = loadFile(req.params.id, req.user);
     if (req.body?.starred) q('INSERT OR IGNORE INTO file_stars (user_id, file_id, created_at) VALUES (?, ?, ?)').run(req.user.id, f.id, now());
@@ -1856,8 +1865,8 @@ export default function fileRoutes({ maxUploadBytes }) {
     let since = null;
     // shown_at: until when they were shown the changes themselves; an assistant reading the file for them (an API
     // token) is told the same but doesn't use it up, so the person still hears of it when they open the file.
-    const view = q('SELECT last_at, shown_at FROM file_views WHERE file_id = ? AND user_id = ?').get(f.id, req.user.id);
-    const seenAt = view ? view.shown_at ?? view.last_at : null;
+    const view = q('SELECT last_at, shown_at, seen_at FROM file_views WHERE file_id = ? AND user_id = ?').get(f.id, req.user.id);
+    const seenAt = view ? Math.max(view.shown_at ?? view.last_at, view.seen_at ?? 0) : null; // seen_at: marked as seen in the list
     if (seenAt && !out.truncated && q('SELECT updated_at FROM files WHERE id = ?').get(f.id).updated_at > seenAt) { try { since = changedSince(f, out.text, seenAt, req.user.id); } catch { since = null; } }
     sawFile(f.id, req.user.id);
     q('UPDATE file_views SET shown_at = ? WHERE file_id = ? AND user_id = ?').run(req.apiToken ? seenAt ?? 0 : now(), f.id, req.user.id);

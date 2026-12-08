@@ -573,6 +573,7 @@ export default function Drive() {
       mail?.enabled && f.kind !== 'folder' && ['owner', 'editor'].includes(f.role) && { label: 'Email people with access', icon: 'mail', onClick: () => emailPeopleWithAccess(f, { navigate, toast }) },
       f.kind !== 'folder' && ['owner', 'editor'].includes(f.role) && { label: 'Schedule a meeting with people with access', icon: 'calendar', onClick: () => meetPeopleWithAccess(f, { navigate, toast }) },
       { label: 'Labels…', icon: 'edit', onClick: () => setDialog({ type: 'labels', file: f }) },
+      !!f.changed_since_seen && { label: 'Mark as seen', icon: 'check', onClick: act(() => post(`/files/${f.id}/mark-seen`, {}), 'No longer marked as changed') },
       { label: f.starred ? 'Remove star' : 'Add star', icon: f.starred ? 'star' : 'staroutline', onClick: act(() => put(`/files/${f.id}/star`, { starred: !f.starred }), f.starred ? 'Star removed' : 'Starred') },
       { label: 'Change notifications on/off', icon: 'bell', onClick: async () => {
         try { const now = (await get(`/files/${f.id}/watch`)).watching; await put(`/files/${f.id}/watch`, { on: !now }); toast(now ? `No more notifications about “${f.name}”` : `You’ll get a notification when someone else changes “${f.name}”`); } catch (e) { toast(e.message, 'error'); }

@@ -473,7 +473,7 @@ await step('“Who changed line N?”: the colleague who rewrote the line, or th
   if (await d.getByRole('button', { name: /^Who changed line/ }).count()) throw new Error('offered for a run of lines');
   await page.keyboard.press('Escape');
 });
-await step('opening a text file a colleague changed since you last opened it: a line says who and how much, the changed lines are marked, once; the file list marks it “Changed” until then', async () => {
+await step('opening a text file a colleague changed since you last opened it: a line says who and how much, the changed lines are marked, once; the file list marks it “Changed” until then, or until “Mark as seen”', async () => {
   const who = (await api(page, 'GET', '/files?view=search&q=who.py')).body.find((x) => x.name === 'who.py');
   const k = await mk('kim4');
   await k.goto(B);
@@ -540,6 +540,22 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await page.locator('tr', { hasText: 'who.py' }).first().waitFor({ timeout: 15000 });
   if (await page.locator('.changed-pill').count()) throw new Error('still marked in the list after opening it');
   if (await page.getByRole('button', { name: /Changed since you opened them/ }).count()) throw new Error('the button stays with nothing changed');
+  // Kim saves again: “Mark as seen” in the file's menu takes the marker off without opening it, and opening it then says nothing.
+  if (await page.getByRole('button', { name: 'Actions for who.py', exact: true }).click().then(() => page.getByRole('menuitem', { name: 'Mark as seen' }).count())) throw new Error('“Mark as seen” offered with nothing changed');
+  await page.keyboard.press('Escape');
+  const v2 = (await api(k, 'GET', `/files/${who.id}/source-text`)).body.version;
+  const r2 = await api(k, 'PUT', `/files/${who.id}/source-text`, { text: '# sums\n\na = 10\nb = 4\nprint(a + b)\n# done\n', version: v2 });
+  if (r2.status !== 200) throw new Error(JSON.stringify(r2.body));
+  await page.goto(`${B}/drive`);
+  await page.locator('tr', { hasText: 'who.py' }).locator('.changed-pill').waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Actions for who.py', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Mark as seen' }).click();
+  await page.getByText('No longer marked as changed').waitFor();
+  await until(async () => !(await page.locator('.changed-pill').count()));
+  await page.goto(`${B}/drive?preview=${who.id}`);
+  await page.getByRole('dialog', { name: 'who.py' }).getByLabel('Text of who.py').waitFor({ timeout: 15000 });
+  if (await page.locator('.code-since').count()) throw new Error('told on opening what was marked as seen');
+  await page.keyboard.press('Escape');
 });
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;

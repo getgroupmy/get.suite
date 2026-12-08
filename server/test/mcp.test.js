@@ -1525,8 +1525,12 @@ test('read_text_lines says what colleagues changed since the person last opened 
     assert.match(r.by[0], /^Ava/);
     assert.match(r.last_opened, /^\d{4}-\d\d-\d\dT/);
   }
+  // …her file list still marks it as changed (the assistant's reading isn't hers),
+  const inList = async () => (await owner('GET', `/api/files/${id}`)).body && (await owner('GET', '/api/files?view=recent')).body.find((x) => x.id === id);
+  assert.equal((await inList()).changed_since_seen, true);
   // …and she still hears of it when she opens the file, once.
   assert.deepEqual((await open(owner)).since.lines, [2, 4]);
+  assert.equal((await inList()).changed_since_seen, undefined);
   assert.equal((await open(owner)).since, undefined);
   assert.equal((await call(ro, 'read_text_lines', { file: f.id })).structuredContent.changed_since_last_opened, undefined);
   // A file her assistant read before she ever opened it: nothing to say when she first does.

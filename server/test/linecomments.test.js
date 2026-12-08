@@ -242,6 +242,30 @@ test('opening a text file says what colleagues changed since you last opened it'
   assert.equal((await open(ann)).since, undefined, 'only her own change');
   await save(ben, '# sums\na = 100\nb = 20\nprint(a + b)\nprint(a)\n# end\n');
   assert.deepEqual((await open(ann)).since.lines, [2]);
+  // “Mark as seen” in the list: no longer marked, and opening it then says nothing of that change; the next one is told again.
+  await save(ben, '# sums\na = 100\nb = 21\nprint(a + b)\nprint(a)\n# end\n');
+  assert.equal((await listed(ann)).changed_since_seen, true);
+  await wait();
+  assert.equal((await ann('POST', `/api/files/${f.id}/mark-seen`)).status, 200);
+  assert.equal((await listed(ann)).changed_since_seen, undefined);
+  assert.equal((await open(ann)).since, undefined, 'marked as seen: not told on opening either');
+  await save(ben, '# sums\na = 100\nb = 22\nprint(a + b)\nprint(a)\n# end\n');
+  assert.equal((await listed(ann)).changed_since_seen, true, 'a later change is marked again');
+  assert.deepEqual((await open(ann)).since.lines, [3]);
+  // It isn't counted as an opening: Ben, marking Ann's change as seen, is listed among the viewers as before.
+  await save(ann, '# sums\na = 100\nb = 23\nprint(a + b)\nprint(a)\n# end\n');
+  assert.equal((await listed(ben)).changed_since_seen, true);
+  const seenBy = async () => (await ann('GET', `/api/files/${f.id}/viewers`)).body.viewers.find((v) => v.id === benId);
+  const before = await seenBy();
+  assert.ok(before);
+  await wait();
+  assert.equal((await ben('POST', `/api/files/${f.id}/mark-seen`)).status, 200);
+  assert.equal((await listed(ben)).changed_since_seen, undefined);
+  assert.deepEqual(await seenBy(), before);
+  // Someone who can't open the file can't mark it.
+  const cat = client(); await cat('POST', '/api/auth/login', { username: 'cat@acme.com', password: 'password123' });
+  const st = (await cat('POST', `/api/files/${f.id}/mark-seen`)).status;
+  assert.ok(st === 401 || st === 403 || st === 404, `got ${st}`);
 });
 
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
