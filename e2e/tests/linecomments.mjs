@@ -374,7 +374,9 @@ await step('a comment on a run of lines: Shift+click to pick them out, “New co
   // Pick another line, then the marker: the whole run is picked out again.
   await d.locator('.code-line').nth(5).locator('.code-num').click();
   if (await d.locator('.code-line.target').count() !== 1) throw new Error('line 6 not the one picked out');
-  await d.getByRole('button', { name: 'Comment on line 2', exact: true }).click();
+  // Every line of the run carries the comment's bar, before it is opened; the marker names the run.
+  if (await d.locator('.code-line.commented').count() !== 3) throw new Error(`${await d.locator('.code-line.commented').count()} lines marked as commented`);
+  await d.getByRole('button', { name: 'Comment on lines 2–4', exact: true }).click();
   await until(async () => (await d.locator('.code-line.target').count()) === 3);
   if (!(await d.locator('.code-line.target').first().evaluate((el) => el.textContent.includes('a = 1')))) throw new Error('the run does not start at line 2');
   await page.screenshot({ path: `${SP}/shots/line-comment-run.png` });
@@ -390,6 +392,8 @@ await step('a comment on a run of lines: Shift+click to pick them out, “New co
   const d2 = page.getByRole('dialog', { name: 'run.py' });
   await d2.getByRole('button', { name: 'Lines 3–6', exact: true }).waitFor({ timeout: 15000 });
   await until(async () => (await d2.locator('.code-line.target').count()) === 4); // the link to the comment shows its lines
+  await d2.getByRole('button', { name: 'Comment on lines 3–6', exact: true }).waitFor();
+  if (await d2.locator('.code-line.commented').count() !== 4) throw new Error('not four lines marked as commented');
   await d2.getByRole('button', { name: 'Lines 3–6', exact: true }).click();
   if (await d2.locator('.code-line.target').count() !== 4) throw new Error('the comment’s “Lines 3–6” does not show its lines');
   await page.keyboard.press('Escape');

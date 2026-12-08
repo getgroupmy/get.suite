@@ -1,7 +1,7 @@
 import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
 const SP = process.argv[2];
-const B = 'http://localhost:8080';
+const B = process.env.BASE || 'http://localhost:8080';
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAHklEQVR42mP8z8Dwn4EIwDiqkL4KGUfDcFQhfRUCAKsBH/F8sJ0zAAAAAElFTkSuQmCC', 'base64');
 const browser = await chromium.launch();
 const errors = [];

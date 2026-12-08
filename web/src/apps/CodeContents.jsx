@@ -114,6 +114,9 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   const marksKey = JSON.stringify(marks || []);
   const { placed, byLine: markedLines } = useMemo(() => placeMarks(lines, d && text === d.text ? marks : null), [lines, marksKey, d, text]); // eslint-disable-line react-hooks/exhaustive-deps
   const placedKey = JSON.stringify(placed);
+  // The other lines of a comment on a run of lines: they carry the bar too (the marker is on the first).
+  const inRun = useMemo(() => { const r = new Set(); for (const p of Object.values(placed)) for (let n = p.line + 1; n <= (p.to || 0); n++) r.add(n); return r; }, [placedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const markName = (ids, n) => { const to = Math.max(0, ...ids.map((id) => placed[id]?.to || 0)); return `${ids.length === 1 ? 'Comment' : `${ids.length} comments`} on ${to > n ? `lines ${n}–${to}` : `line ${n}`}`; };
   useEffect(() => { onPlaced?.(placed); }, [placedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (picking) setLaid(false); }, [picking]);
   useEffect(() => { if (showLine) { setLaid(false); setTarget(showLine.line); setTargetTo(showLine.to || 0); setJump((j) => j + 1); } }, [showLine?.n]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -245,8 +248,8 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
         {lines.map((l, i) => {
           const hits = byLine.get(i), on = markedLines.get(i + 1);
           return (
-            <span key={i} className={`code-line${i + 1 === target || (i + 1 > target && i + 1 <= lastLine) ? ' target' : ''}${on ? ' commented' : ''}`} onClick={picking && onPick ? () => { setTarget(i + 1); setTargetTo(0); onPick(lineAnchor(i + 1, l)); } : undefined}>
-              {on && <button type="button" className={`code-mark${on.includes(activeMark) ? ' on' : ''}`} aria-label={`${on.length === 1 ? 'Comment' : `${on.length} comments`} on line ${i + 1}`} title={`${on.length === 1 ? 'A comment' : `${on.length} comments`} on this line`}
+            <span key={i} className={`code-line${i + 1 === target || (i + 1 > target && i + 1 <= lastLine) ? ' target' : ''}${on || inRun.has(i + 1) ? ' commented' : ''}`} onClick={picking && onPick ? () => { setTarget(i + 1); setTargetTo(0); onPick(lineAnchor(i + 1, l)); } : undefined}>
+              {on && <button type="button" className={`code-mark${on.includes(activeMark) ? ' on' : ''}`} aria-label={markName(on, i + 1)} title={`${on.length === 1 ? 'A comment' : `${on.length} comments`} on ${on.some((id) => placed[id]?.to) ? 'these lines' : 'this line'}`}
                 onClick={(e) => { e.stopPropagation(); onMark?.(on.includes(activeMark) ? on[(on.indexOf(activeMark) + 1) % on.length] : on[0]); }} />}<span className="code-num" aria-hidden="true" onClick={picking ? undefined : (e) => pickNumber(i + 1, e.shiftKey)}>{i + 1}</span>
               {hits ? piecesOf(l, hits.list, hits.first).map((p, k) => (p.hit < 0 ? p.text : <mark key={k} className={p.hit === current ? 'current' : undefined}>{p.text}</mark>))
                 : colours ? colours[i].map((p, k) => (p.k ? <span key={k} className={`tok-${p.k}`}>{p.text}</span> : p.text)) : l}{'\n'}</span>

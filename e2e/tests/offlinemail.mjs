@@ -2,7 +2,7 @@ import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
 const AXE = (await import('node:fs')).readFileSync(`${ROOT}/e2e/node_modules/axe-core/axe.min.js`, 'utf8');
 const SP = process.argv[2];
-const B = 'http://localhost:8080';
+const B = process.env.BASE || 'http://localhost:8080';
 const browser = await chromium.launch();
 const errors = [];
 let failed = 0;
