@@ -1,5 +1,6 @@
 import { jsonFromDoc, jsonFromSheetDoc, jsonFromDeckDoc } from '../collabdoc.js';
 import { placeOfMatch, lineOfMatch } from '../matchplace.js';
+import { movedAnchors } from '../lineanchors.js';
 import { headingsOfDoc } from '../office/anchors.js';
 import { mediaShowingIn, keepMediaShowing } from '../mediahome.js';
 import { prefsOf } from './docprefs.js';
@@ -1802,13 +1803,20 @@ export default function fileRoutes({ maxUploadBytes }) {
     const owner = q('SELECT id, org_id FROM users WHERE id = ?').get(f.owner_id);
     checkQuota(owner.org_id, bytes.length, owner.id);
     const storage = uid();
+    // Comments on lines keep to their lines: each one's number is moved to where its line is in the new text.
+    const onLines = q("SELECT id, anchor FROM file_comments WHERE file_id = ? AND thread_id IS NULL AND anchor LIKE '%\"line\"%'").all(f.id)
+      .map((c) => { try { return { id: c.id, ...JSON.parse(c.anchor) }; } catch { return null; } }).filter((c) => c && Number.isInteger(c.line));
+    let moved = [];
+    if (onLines.length) { try { moved = movedAnchors(onLines, sourceTextOf(f).text, req.body.text); } catch { moved = []; } }
     fs.writeFileSync(path.join(FILES_DIR, storage), bytes);
     tx(() => {
       snapshot(f.id);
       q('UPDATE files SET storage = ?, size = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE id = ?').run(storage, bytes.length, now(), req.user.id, f.id);
+      for (const m of moved) q('UPDATE file_comments SET anchor = ? WHERE id = ?').run(JSON.stringify({ line: m.line, text: m.text, ...(m.changed ? { changed: true } : {}) }), m.id);
     });
     recordActivity(f.id, req.user.id, 'edit');
     notify(f.id, { type: 'files-changed', parent_id: f.parent_id });
+    if (moved.length) notify(f.id, { type: 'comments-changed', id: f.id });
     const g = loadFile(f.id, req.user);
     res.json({ ...publicFile(g), version: g.version });
   });

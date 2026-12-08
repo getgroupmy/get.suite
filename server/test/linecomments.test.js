@@ -86,6 +86,33 @@ test('a link to a line, in words (for Chat cards): how the line reads now; only 
   assert.equal((await ann('GET', `/api/files/${f.id}/place?slide=x`)).status, 400);
 });
 
+test('saving the text moves each line comment to where its line now is, even among lines that read the same', async () => {
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const f = (await ann('POST', '/api/files/upload?name=steps.py', null, Buffer.from('def a():\n    pass\n\ndef b():\n    pass\n\ndef c():\n    pass\n'))).body;
+  const say = async (line, text) => (await ann('POST', `/api/comments/${f.id}`, { body: text, anchor: { line, text: '    pass' } })).body.comment;
+  const onB = await say(5, 'fill in b'), onC = await say(8, 'fill in c');
+  const whole = (await ann('POST', `/api/comments/${f.id}`, { body: 'about the file' })).body.comment;
+  assert.equal((await ann('POST', `/api/comments/${f.id}`, { body: 'will do', thread_id: onB.id })).status, 201);
+  const anchors = async () => Object.fromEntries((await ann('GET', `/api/comments/${f.id}`)).body.filter((c) => !c.thread_id).map((c) => [c.id, c.anchor]));
+  const save = async (text) => { const v = (await ann('GET', `/api/files/${f.id}/source-text`)).body.version; const r = await ann('PUT', `/api/files/${f.id}/source-text`, { text, version: v }); assert.equal(r.status, 200, JSON.stringify(r.body)); };
+  // Two lines added between a() and b(): nearest “pass” to line 5 would now be a's or b's by chance; each comment is on its own.
+  await save('def a():\n    pass\n\nX = 1\nY = 2\n\ndef b():\n    pass\n\ndef c():\n    pass\n');
+  let now = await anchors();
+  assert.deepEqual([now[onB.id], now[onC.id]], [{ line: 8, text: '    pass' }, { line: 11, text: '    pass' }]);
+  assert.deepEqual(now[whole.id] ?? {}, {}, 'a comment on the whole file is left alone');
+  // b's line is rewritten and a line above goes: the comment goes to where its line was, keeping how it read.
+  await save('def a():\n    pass\n\nX = 1\n\ndef b():\n    return X\n\ndef c():\n    pass\n');
+  now = await anchors();
+  assert.deepEqual([now[onB.id], now[onC.id]], [{ line: 7, text: '    pass', changed: true }, { line: 10, text: '    pass' }]);
+  // Its line no longer reads that way: later saves keep it at that place (not at c's line, which reads the same).
+  await save('# steps\ndef a():\n    pass\n\nX = 1\n\ndef b():\n    return X\n\ndef c():\n    pass\n');
+  now = await anchors();
+  assert.deepEqual([now[onB.id], now[onC.id]], [{ line: 8, text: '    pass', changed: true }, { line: 11, text: '    pass' }]);
+  // The end of the file goes: a comment on it goes to the last line.
+  await save('# steps\ndef a():\n    pass\n');
+  assert.equal((await anchors())[onC.id].line, 3);
+});
+
 test('searching for words inside a text file says which line they’re on, to open it there', async () => {
   const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
   const up = async (name, text) => (await ann('POST', `/api/files/upload?name=${name}`, null, Buffer.from(text))).body;

@@ -18,6 +18,10 @@ test('of two lines that read the same, the nearer one is taken', () => {
 test('a rewritten or removed line: the comment stays at its old number, marked as changed, within the file', () => {
   assert.deepEqual(placeMark(file, lineAnchor(2, 'b = 3')), { line: 2, moved: false, lost: true });
   assert.deepEqual(placeMark(file, lineAnchor(90, 'gone')), { line: 4, moved: false, lost: true });
+  // Noted by the server as rewritten: it stays at its place instead of going to a line that reads the same.
+  assert.deepEqual(placeMark(['}', 'end', 'x', '}'], { line: 2, text: '}', changed: true }), { line: 2, moved: false, lost: true });
+  assert.deepEqual(placeMark(['}', '}'], { line: 2, text: '}', changed: true }), { line: 2, moved: false, lost: false }, 'it reads so again');
+  assert.deepEqual(placeMark(['}'], { line: 5, text: 'x', changed: true }), { line: 1, moved: false, lost: true });
   assert.deepEqual(placeMark([], lineAnchor(3, 'gone')), { line: 1, moved: false, lost: true });
 });
 test('a blank line is not followed to some other blank line', () => {

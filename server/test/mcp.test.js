@@ -251,9 +251,9 @@ test('comments: on words in a document, a cell, a slide, a whole file; replies; 
   assert.match((await call(rw, 'comment_on_file', { file: py.id, line: 9, text: 'x' })).content[0].text, /from 1 to 5/);
   assert.match((await call(rw, 'comment_on_file', { file: py.id, line: 1, quote: 'b = 2', text: 'x' })).content[0].text, /Line 1 reads “a = 1”, without “b = 2”/);
   assert.deepEqual((await call(rw, 'list_comments', { file: py.id })).structuredContent.threads.map((t) => t.about).sort(), ['line 2: “b = 2”', 'line 4: “print(a + b)”']);
-  // Lines added above and one rewritten: the first is marked as changed, the second followed to its new number.
+  // Lines added above and one rewritten: the first is marked as changed where its line now is, the second followed to its new number.
   assert.ok(!(await call(rw, 'write_text_file', { file: py.id, text: '# sums\n\na = 1\nb = 3\n\nprint(a + b)\nprint(a)\n' })).isError);
-  assert.deepEqual((await call(rw, 'list_comments', { file: py.id })).structuredContent.threads.map((t) => t.about).sort(), ['line 2 (since changed: it read “b = 2”)', 'line 6: “print(a + b)”']);
+  assert.deepEqual((await call(rw, 'list_comments', { file: py.id })).structuredContent.threads.map((t) => t.about).sort(), ['line 4 (since changed: it read “b = 2”)', 'line 6: “print(a + b)”']);
   // Searching for words inside it: the result says the line, and its link opens the file there (an uploaded file's link opens its preview).
   const { indexPending } = await import('../src/search.js');
   while (await indexPending()) { /* until everything is indexed */ }

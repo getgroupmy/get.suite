@@ -93,7 +93,7 @@ await step('clicking a marker opens its comment; clicking the comment’s “Lin
   await until(() => d.locator('.code-line.target').evaluate((el) => el.textContent.includes('return a + b')).catch(() => false));
   await page.keyboard.press('Escape');
 });
-await step('lines added above: the comments follow their lines (5 and 8); a rewritten line keeps its number and says it changed', async () => {
+await step('lines added above: the comments follow their lines (5 and 8), and what is kept follows too; a line then rewritten stays where it is and says it changed', async () => {
   const v = (await api(page, 'GET', `/files/${f.id}/source-text`)).body.version;
   const r = await api(page, 'PUT', `/files/${f.id}/source-text`, { text: `#!/usr/bin/env python3\n# Written by Olivia\n${SRC}`, version: v });
   if (r.status !== 200) throw new Error(JSON.stringify(r.body));
@@ -107,17 +107,19 @@ await step('lines added above: the comments follow their lines (5 and 8); a rewr
   // The link was to the second comment: its marker is picked out and its line is the one gone to.
   await until(() => d.locator('.code-line.target').evaluate((el) => el.textContent.includes('return a + b')).catch(() => false));
   if (!(await d.getByRole('button', { name: 'Comment on line 8', exact: true }).evaluate((el) => el.classList.contains('on')))) throw new Error('linked comment not picked out');
-  // What was kept is still the place it was made at: only the viewer follows the line.
+  // What is kept follows the line too, so a later rewrite of that line leaves the comment where the line is.
   const kept = (await api(page, 'GET', `/comments/${f.id}`)).body.find((c) => c.id === first.id).anchor;
-  if (kept.line !== 3) throw new Error(JSON.stringify(kept));
+  if (kept.line !== 5 || kept.text !== 'b = 2') throw new Error(JSON.stringify(kept));
   await page.screenshot({ path: `${SP}/shots/line-comment-moved.png` });
   await page.keyboard.press('Escape');
   const v2 = (await api(page, 'GET', `/files/${f.id}/source-text`)).body.version;
   await api(page, 'PUT', `/files/${f.id}/source-text`, { text: `#!/usr/bin/env python3\n# Written by Olivia\n${SRC.replace('b = 2', 'b = 3')}`, version: v2 });
   await page.goto(`${B}/drive?preview=${f.id}&comment=${first.id}`);
-  await dlg().getByRole('button', { name: 'Line 3 (since changed)', exact: true }).waitFor({ timeout: 15000 });
-  await dlg().getByRole('button', { name: 'Comment on line 3', exact: true }).waitFor();
+  await dlg().getByRole('button', { name: 'Line 5 (since changed)', exact: true }).waitFor({ timeout: 15000 });
+  await dlg().getByRole('button', { name: 'Comment on line 5', exact: true }).waitFor();
   await dlg().getByRole('button', { name: 'Comment on line 8', exact: true }).waitFor();
+  await until(() => dlg().locator('.code-line.target').evaluate((el) => el.textContent.includes('b = 3')).catch(() => false));
+  await page.screenshot({ path: `${SP}/shots/line-comment-rewritten.png` });
 });
 await step('a resolved comment’s marker goes; the view passes an accessibility check', async () => {
   const d = dlg();

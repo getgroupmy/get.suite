@@ -12,6 +12,9 @@ export function placeMark(lines, anchor) {
   const want = key(anchor.text), i = anchor.line - 1;
   const same = (k) => k >= 0 && k < lines.length && key(lines[k]) === want;
   if (same(i)) return { line: anchor.line, moved: false, lost: false };
+  // Its line was rewritten or removed in a save (the server noted that and where the line was): it stays there,
+  // rather than going to another line that happens to read the same.
+  if (anchor.changed) return { line: Math.min(Math.max(1, anchor.line), Math.max(1, lines.length)), moved: false, lost: true };
   // The nearest line that reads the same (a blank line can't be told from any other, so it isn't followed).
   if (want.trim()) for (let d = 1; d <= Math.max(i, lines.length - i); d++) {
     if (same(i - d)) return { line: i - d + 1, moved: true, lost: false };
