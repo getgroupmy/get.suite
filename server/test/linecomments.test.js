@@ -226,6 +226,7 @@ test('opening a text file says what colleagues changed since you last opened it'
   await save(ben, '# sums\na = 1\nb = 20\nprint(a + b)\nprint(a)\n');
   // In the file list: marked for Ann, who opened it before Ben's saves; not for Ben, who made them.
   assert.equal((await listed(ann)).changed_since_seen, true);
+  assert.equal((await ann('GET', '/api/files?view=recent')).body.find((x) => x.id === f.id).changed_since_seen, true, 'in Recent too');
   assert.equal((await listed(ben)).changed_since_seen, undefined);
   assert.equal((await open(ben)).since, undefined, 'not about your own changes');
   const got = (await open(ann)).since;

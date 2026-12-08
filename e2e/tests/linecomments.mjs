@@ -489,7 +489,22 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await pill.waitFor({ timeout: 15000 });
   if (await pill.getAttribute('title') !== 'Kim Park changed this since you last opened it') throw new Error(await pill.getAttribute('title'));
   if (await page.locator('.changed-pill').count() !== 1) throw new Error(`marked: ${await page.locator('tr:has(.changed-pill)').allTextContents()}`);
+  // “Changed since you opened them · 1” above the list leaves only that file; pressed again, all are back. In tiles it is marked too.
+  const only = page.getByRole('button', { name: 'Changed since you opened them · 1' });
+  const names = () => page.locator('tbody tr .name-text').allTextContents();
+  const all = (await names()).length;
+  if (all < 2) throw new Error(`only ${all} files listed`);
+  await only.click();
+  await until(async () => (await names()).length === 1);
+  if (!(await names())[0].startsWith('who.py') || await only.getAttribute('aria-pressed') !== 'true') throw new Error(`left: ${await names()}`);
   await page.screenshot({ path: `${SP}/shots/changed-in-list.png` });
+  await only.click();
+  await until(async () => (await names()).length === all);
+  await page.getByRole('button', { name: 'Grid', exact: true }).click();
+  await page.locator('.file-grid .changed-pill').waitFor();
+  if (await page.locator('.file-grid .changed-pill').count() !== 1) throw new Error('tiles: not just the one marked');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await page.locator('tbody tr .name-text').first().waitFor();
   await page.goto(`${B}/drive?preview=${who.id}`);
   const d = page.getByRole('dialog', { name: 'who.py' });
   const note = d.locator('.code-since');
@@ -524,6 +539,7 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await page.goto(`${B}/drive`);
   await page.locator('tr', { hasText: 'who.py' }).first().waitFor({ timeout: 15000 });
   if (await page.locator('.changed-pill').count()) throw new Error('still marked in the list after opening it');
+  if (await page.getByRole('button', { name: /Changed since you opened them/ }).count()) throw new Error('the button stays with nothing changed');
 });
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;
