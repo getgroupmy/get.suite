@@ -56,7 +56,7 @@ test('the handshake: initialize, the initialized notification, ping, tools/list'
   assert.equal((await rpc(rw, 'notifications/initialized', undefined, null)).status, 202);
   assert.deepEqual((await rpc(rw, 'ping')).body.result, {});
   const tools = (await rpc(rw, 'tools/list')).body.result.tools;
-  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'share_file', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'find_files', 'compare_file_versions', 'read_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
+  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'share_file', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'find_files', 'compare_file_versions', 'read_text_lines', 'replace_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
   assert.equal(tools.find((t) => t.name === 'search').annotations.readOnlyHint, true);
   assert.equal(tools.find((t) => t.name === 'create_event').annotations.readOnlyHint, false);
   assert.equal((await rpc(rw, 'nonsense/method')).body.error.code, -32601);
@@ -283,6 +283,35 @@ test('comments: on words in a document, a cell, a slide, a whole file; replies; 
   assert.match((await call(ro, 'read_text_lines', { file: py.id, from: 3, to: 2 })).content[0].text, /to is a line number/);
   assert.match((await call(ro, 'read_text_lines', { file: py.id, from: 0 })).content[0].text, /from is a line number/);
   assert.match((await call(ro, 'read_text_lines', { file: doc.id })).content[0].text, /Only text and code files have lines/);
+  // Changing lines: replace, take out, put in; refused where `expect` isn't on the lines; the rest of the file untouched.
+  const textNow = async () => (await call(ro, 'fetch', { id: py.id })).structuredContent.text;
+  const ch1 = await call(rw, 'replace_text_lines', { file: py.id, from: 4, text: 'b = 4', expect: 'b = 3' });
+  assert.ok(!ch1.isError, ch1.content[0].text);
+  assert.deepEqual([ch1.structuredContent.replaced, ch1.structuredContent.now, ch1.structuredContent.total_lines, ch1.structuredContent.earlier_version_kept], ['line 4', 'line 4', 7, true]);
+  assert.match(ch1.structuredContent.url, /&line=4$/);
+  assert.match(await textNow(), /# sums\n\na = 1\nb = 4\n\nprint\(a \+ b\)\nprint\(a\)\n/);
+  assert.match((await call(rw, 'replace_text_lines', { file: py.id, from: 4, text: 'b = 5', expect: 'b = 3' })).content[0].text, /“b = 3” isn’t on line 4, which reads: b = 4/);
+  const ch2 = (await call(rw, 'replace_text_lines', { file: py.id, from: 6, to: 7, text: 'total = a + b\nprint(total)\nprint("done")\n' })).structuredContent;
+  assert.deepEqual([ch2.replaced, ch2.now, ch2.total_lines], ['lines 6–7', 'lines 6–8', 8]);
+  assert.match(ch2.url, /&line=6-8$/);
+  const ch3 = (await call(rw, 'replace_text_lines', { file: py.id, from: 1, to: 2, text: '' })).structuredContent;
+  assert.deepEqual([ch3.replaced, ch3.removed, ch3.total_lines], ['lines 1–2', true, 6]);
+  const ch4 = (await call(rw, 'replace_text_lines', { file: py.id, from: 1, insert: true, text: '#!/usr/bin/env python3' })).structuredContent;
+  assert.deepEqual([ch4.inserted_before, ch4.now, ch4.total_lines], [1, 'line 1', 7]);
+  const ch5 = (await call(rw, 'replace_text_lines', { file: py.id, from: 8, insert: true, text: '# end' })).structuredContent;
+  assert.equal(ch5.total_lines, 8, 'one past the last line: added at the end');
+  assert.match(await textNow(), /#!\/usr\/bin\/env python3\na = 1\nb = 4\n\ntotal = a \+ b\nprint\(total\)\nprint\("done"\)\n# end\n/);
+  assert.equal((await call(rw, 'replace_text_lines', { file: py.id, from: 2, text: 'a = 1' })).structuredContent.unchanged, true);
+  assert.match((await call(rw, 'replace_text_lines', { file: py.id, from: 9, text: 'x' })).content[0].text, /from 1 to 8/);
+  assert.match((await call(rw, 'replace_text_lines', { file: py.id, from: 3, to: 2, text: 'x' })).content[0].text, /Give to/);
+  assert.match((await call(rw, 'replace_text_lines', { file: py.id, from: 10, insert: true, text: 'x' })).content[0].text, /from 1 to 9 \(the end\)/);
+  assert.equal((await call(ro, 'replace_text_lines', { file: py.id, from: 1, text: 'x' })).isError, true, 'not with a read-only token');
+  assert.match((await call(rw, 'replace_text_lines', { file: doc.id, from: 1, text: 'x' })).content[0].text, /Only text and code files/);
+  // A .json that would stop parsing is refused, and the earlier versions are there to compare.
+  const cfg = (await call(rw, 'write_text_file', { name: 'cfg.json', text: '{\n  "replicas": 2\n}\n' })).structuredContent;
+  assert.match((await call(rw, 'replace_text_lines', { file: cfg.id, from: 2, text: '  "replicas": 3,' })).content[0].text, /isn't valid JSON \(line 3/);
+  assert.ok(!(await call(rw, 'replace_text_lines', { file: cfg.id, from: 2, text: '  "replicas": 3' })).isError);
+  assert.equal((await call(ro, 'compare_file_versions', { file: cfg.id })).structuredContent.versions.length, 1);
   // Folders: no comments. Read-only tokens can list but not comment.
   const folder = (await call(rw, 'create_folder', { name: 'Review folder' })).structuredContent;
   assert.match((await call(rw, 'comment_on_file', { file: folder.id, text: 'x' })).content[0].text, /Folders don’t have comments/);

@@ -87,6 +87,15 @@ import { appendRows } from './sheetrows.js';
 import { deckFromOutline } from './decktext.js';
 import { mailEnabled } from './mail/config.js';
 import { lineAnchor, placeMark } from './linemarks.js';
+/** A .json file whose text doesn't parse is refused (saying where), so a config isn't broken by mistake. */
+function refuseBadJson(name, text) {
+  if (!/\.json$/i.test(String(name || '')) || !text.trim()) return;
+  try { JSON.parse(text); } catch (e) {
+    const at = Number(/position (\d+)/.exec(e.message)?.[1] ?? text.length);
+    const before = text.slice(0, at).split('\n');
+    throw new ToolError(`This isn't valid JSON (line ${before.length}, column ${before.at(-1).length + 1}): ${String(e.message).replace(/\s*(in JSON )?at position \d+.*$/, '')}. Fix it, or pass even_if_invalid to write it anyway.`);
+  }
+}
 /** A text file's lines, as its preview numbers them. */
 const linesOf = (text) => { const l = String(text ?? '').split('\n'); if (l.length > 1 && l[l.length - 1] === '') l.pop(); return l; };
 const colLetter = (n) => { let s = ''; for (n += 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
@@ -1469,6 +1478,51 @@ export const TOOLS = [
     },
   },
   {
+    name: 'replace_text_lines', title: 'Change lines of a text file', readOnly: false,
+    description: 'Change part of an uploaded text, code or data file without rewriting all of it: replace lines `from`…`to` (numbers from read_text_lines) with `text`, take them out (empty `text`), or with `insert` put `text` in before line `from` (one past the last line adds at the end). Give `expect`, words that are on the lines being replaced, so a file that has changed since it was read isn\'t edited in the wrong place. What was there is kept as an earlier version. Needs edit access.',
+    inputSchema: { type: 'object', required: ['file', 'from', 'text'], properties: {
+      file: { type: 'string', description: 'The file (file:… from search, find_files or list_files)' },
+      from: { type: 'integer', minimum: 1, description: 'The first line to replace (or, with insert, the line to put the text before)' },
+      to: { type: 'integer', minimum: 1, description: 'The last line to replace (`from` when left out)' },
+      text: { type: 'string', description: 'The new lines (empty to take the lines out)' },
+      insert: { type: 'boolean', description: 'Put the text in before line `from`, replacing nothing' },
+      expect: { type: 'string', description: 'Words on the lines being replaced: refused when they aren\'t there' },
+      even_if_invalid: { type: 'boolean', description: 'Save a .json file even though its text no longer parses (refused otherwise)' },
+    } },
+    async run(api, a) {
+      const id = String(a.file || '').replace(/^file:/, '');
+      const f = await api('GET', `/files/${encodeURIComponent(id)}`);
+      let src;
+      try { src = await api('GET', `/files/${encodeURIComponent(id)}/source-text`); } catch { throw new ToolError('Only text and code files have lines to change'); }
+      if (src.truncated) throw new ToolError('This file is too large to change here');
+      const lines = linesOf(src.text), n = src.text === '' ? 0 : lines.length;
+      const from = Number(a.from), to = a.to === undefined ? from : Number(a.to);
+      const added = String(a.text ?? '') === '' ? [] : String(a.text).replace(/\r?\n$/, '').split('\n');
+      let kept;
+      if (a.insert) {
+        if (!Number.isInteger(from) || from < 1 || from > n + 1) throw new ToolError(`Give from: the line to put the text before, from 1 to ${n + 1} (the end)`);
+        if (!added.length) throw new ToolError('Give the text to put in');
+        kept = [lines.slice(0, n).slice(0, from - 1), lines.slice(0, n).slice(from - 1)];
+      } else {
+        if (!Number.isInteger(from) || from < 1 || from > n) throw new ToolError(`Give from: a line number from 1 to ${n}`);
+        if (!Number.isInteger(to) || to < from || to > n) throw new ToolError(`Give to: a line number from ${from} to ${n}`);
+        const old = lines.slice(from - 1, to);
+        const want = String(a.expect ?? '').trim();
+        if (want && !old.some((l) => l.includes(want))) throw new ToolError(`“${want.slice(0, 80)}” isn’t on line${to > from ? `s ${from}–${to}` : ` ${from}`}, which read${to > from ? '' : 's'}: ${words(old.join(' / '), 200)}. Read the lines again (read_text_lines) and use their numbers as they are now.`);
+        kept = [lines.slice(0, from - 1), lines.slice(to)];
+      }
+      const all = [...kept[0], ...added, ...kept[1]];
+      const text = all.length ? `${all.join('\n')}${src.text.endsWith('\n') || src.text === '' ? '\n' : ''}` : '';
+      if (!a.even_if_invalid) refuseBadJson(f.name, text);
+      if (text === src.text) return { id: `file:${id}`, unchanged: true };
+      const saved = await api('PUT', `/files/${encodeURIComponent(id)}/source-text`, { text, version: src.version });
+      const last = from + added.length - 1;
+      return { id: `file:${saved.id}`, name: saved.name, ...(a.insert ? { inserted_before: from } : { replaced: to > from ? `lines ${from}–${to}` : `line ${from}` }),
+        ...(added.length ? { now: last > from ? `lines ${from}–${last}` : `line ${from}` } : { removed: true }), total_lines: all.length, earlier_version_kept: true,
+        url: added.length ? `${fileUrl(saved)}&line=${from}${last > from ? `-${last}` : ''}` : fileUrl(saved) };
+    },
+  },
+  {
     name: 'write_text_file', title: 'Write a text file', readOnly: false,
     description: 'Make a new plain text, code or data file in Drive (name it with its ending: notes.txt, deploy.yaml, report.csv, a Dockerfile…; no ending gets .txt), or, with `file`, replace an existing one\'s text: what was there is kept as an earlier version (compare_file_versions shows the change). For formatted writing use create_document instead.',
     inputSchema: { type: 'object', required: ['text'], properties: {
@@ -1481,14 +1535,7 @@ export const TOOLS = [
     async run(api, a) {
       const text = String(a.text ?? '');
       // A .json file that doesn't parse is refused (with where), so a config isn't broken by mistake.
-      const checkJson = (name) => {
-        if (a.even_if_invalid || !/\.json$/i.test(String(name || '')) || !text.trim()) return;
-        try { JSON.parse(text); } catch (e) {
-          const at = Number(/position (\d+)/.exec(e.message)?.[1] ?? text.length);
-          const before = text.slice(0, at).split('\n');
-          throw new ToolError(`This isn't valid JSON (line ${before.length}, column ${before.at(-1).length + 1}): ${String(e.message).replace(/\s*(in JSON )?at position \d+.*$/, '')}. Fix it, or pass even_if_invalid to write it anyway.`);
-        }
-      };
+      const checkJson = (name) => { if (!a.even_if_invalid) refuseBadJson(name, text); };
       if (a.file) {
         const id = String(a.file).replace(/^file:/, '');
         const now = await api('GET', `/files/${encodeURIComponent(id)}/source-text`);
