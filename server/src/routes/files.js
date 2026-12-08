@@ -373,6 +373,7 @@ q(`CREATE TABLE IF NOT EXISTS file_views (
   times INTEGER NOT NULL DEFAULT 1,
   PRIMARY KEY (file_id, user_id)
 )`).run();
+if (!q('PRAGMA table_info(file_views)').all().some((c) => c.name === 'shown_at')) q('ALTER TABLE file_views ADD COLUMN shown_at INTEGER').run(); // text files: until when they were shown what changed (see source-text)
 // Off for a company (orgs.view_history = 0), or for a person who'd rather not be listed (users.hide_views).
 if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === 'view_history')) q('ALTER TABLE orgs ADD COLUMN view_history INTEGER NOT NULL DEFAULT 1').run();
 if (!q('PRAGMA table_info(users)').all().some((c) => c.name === 'hide_views')) q('ALTER TABLE users ADD COLUMN hide_views INTEGER NOT NULL DEFAULT 0').run();
@@ -1848,9 +1849,13 @@ export default function fileRoutes({ maxUploadBytes }) {
     const out = sourceTextOf(f);
     // since: what colleagues changed since this person last opened it (worked out before this opening is noted).
     let since = null;
-    const seenAt = q('SELECT last_at FROM file_views WHERE file_id = ? AND user_id = ?').get(f.id, req.user.id)?.last_at;
+    // shown_at: until when they were shown the changes themselves; an assistant reading the file for them (an API
+    // token) is told the same but doesn't use it up, so the person still hears of it when they open the file.
+    const view = q('SELECT last_at, shown_at FROM file_views WHERE file_id = ? AND user_id = ?').get(f.id, req.user.id);
+    const seenAt = view ? view.shown_at ?? view.last_at : null;
     if (seenAt && !out.truncated && q('SELECT updated_at FROM files WHERE id = ?').get(f.id).updated_at > seenAt) { try { since = changedSince(f, out.text, seenAt, req.user.id); } catch { since = null; } }
     sawFile(f.id, req.user.id);
+    q('UPDATE file_views SET shown_at = ? WHERE file_id = ? AND user_id = ?').run(req.apiToken ? seenAt ?? 0 : now(), f.id, req.user.id);
     res.json({ ...out, version: f.version, ...(since && { since }) });
   });
   // Who last changed a line of a text file (?line=N, as the preview numbers it): the line is followed back through the

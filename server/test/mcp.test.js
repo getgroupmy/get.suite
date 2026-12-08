@@ -1505,3 +1505,37 @@ test('remind_me: for the person (repeating if asked), a colleague, or a channel'
   assert.match((await call(rw, 'remind_me', { text: 'x', at, in: '#nope' })).content[0].text, /No channel #nope/);
   assert.equal((await call(ro, 'remind_me', { text: 'x', at })).isError, true);
 });
+
+test('read_text_lines says what colleagues changed since the person last opened the file, without using that up', async () => {
+  const f = (await call(rw, 'write_text_file', { name: 'since.py', text: 'a = 1\nb = 2\nprint(a + b)\n' })).structuredContent;
+  const id = f.id.replace(/^file:/, '');
+  const open = async (as) => (await as('GET', `/api/files/${id}/source-text`)).body;
+  const wait = () => new Promise((r) => setTimeout(r, 15));
+  assert.equal((await open(owner)).since, undefined); // Olivia opens it herself
+  const ava = client(); assert.equal((await ava('POST', '/api/auth/login', { username: 'ava@acme.com', password: 'password123' })).status, 200);
+  const avaId = (await owner('GET', '/api/users/directory')).body.find((u) => u.username === 'ava@acme.com').id;
+  assert.equal((await owner('PUT', `/api/files/${id}/shares`, { shares: [{ user_id: avaId, role: 'editor' }] })).status, 200);
+  await wait();
+  assert.equal((await ava('PUT', `/api/files/${id}/source-text`, { text: 'a = 1\nb = 20\nprint(a + b)\nprint(b)\n', version: (await open(ava)).version })).status, 200);
+  await wait();
+  // Her assistant reads it, twice: told both times.
+  for (let i = 0; i < 2; i++) {
+    const r = (await call(ro, 'read_text_lines', { file: f.id })).structuredContent.changed_since_last_opened;
+    assert.deepEqual([r.by, r.lines, r.lines_taken_out], [['Ava Lee'].map(() => r.by[0]), [2, 4], undefined], JSON.stringify(r));
+    assert.match(r.by[0], /^Ava/);
+    assert.match(r.last_opened, /^\d{4}-\d\d-\d\dT/);
+  }
+  // …and she still hears of it when she opens the file, once.
+  assert.deepEqual((await open(owner)).since.lines, [2, 4]);
+  assert.equal((await open(owner)).since, undefined);
+  assert.equal((await call(ro, 'read_text_lines', { file: f.id })).structuredContent.changed_since_last_opened, undefined);
+  // A file her assistant read before she ever opened it: nothing to say when she first does.
+  const g = (await call(rw, 'write_text_file', { name: 'since2.py', text: 'x = 1\n' })).structuredContent;
+  const gid = g.id.replace(/^file:/, '');
+  await call(ro, 'read_text_lines', { file: g.id });
+  assert.equal((await owner('PUT', `/api/files/${gid}/shares`, { shares: [{ user_id: avaId, role: 'editor' }] })).status, 200);
+  await wait();
+  assert.equal((await ava('PUT', `/api/files/${gid}/source-text`, { text: 'x = 2\n', version: (await ava('GET', `/api/files/${gid}/source-text`)).body.version })).status, 200);
+  await wait();
+  assert.equal((await owner('GET', `/api/files/${gid}/source-text`)).body.since, undefined);
+});
