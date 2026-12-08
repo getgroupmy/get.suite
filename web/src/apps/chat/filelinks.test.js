@@ -63,6 +63,7 @@ test('file links: a link to a line of a text file keeps the line', () => {
   assert.deepEqual(fileLinksIn('see https://ws.example/drive?preview=f1le123&line=12 please', 'ws.example'), [{ id: 'f1le123', kind: 'file', line: 12, place: 'Line 12' }]);
   assert.deepEqual(fileLinksIn('/drive?line=7&preview=f1le123', 'h'), [{ id: 'f1le123', kind: 'file', line: 7, place: 'Line 7' }]);
   assert.deepEqual(fileLinksIn('(/drive?preview=f1le123&line=3).', 'h'), [{ id: 'f1le123', kind: 'file', line: 3, place: 'Line 3' }]);
+  assert.deepEqual(fileLinksIn('see /drive?preview=f1le123&line=7-12 ok', 'h'), [{ id: 'f1le123', kind: 'file', line: 7, to: 12, place: 'Lines 7–12' }]);
   for (const bad of ['line=0', 'line=abc', 'line=-2', 'comment=c1']) assert.deepEqual(fileLinksIn(`/drive?preview=f1le123&${bad}`, 'h'), [{ id: 'f1le123', kind: 'file' }], bad);
 });
 test('file links: an uploaded file’s “/drive?preview=…” (as Copy link gives) is a file card too', () => {

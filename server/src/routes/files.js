@@ -2221,8 +2221,11 @@ export default function fileRoutes({ maxUploadBytes }) {
       const lines = sourceTextOf(f).text.split('\n');
       if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
       if (n > lines.length) return res.json({ words: 'A line no longer there' });
-      const text = lines[n - 1].trim();
-      return res.json({ words: `Line ${n}${text ? `: “${text.length > 120 ? `${text.slice(0, 120)}…` : text}”` : ''}` });
+      // &to=<m>: a run of lines, told by its first line with words (as much of the run as the file still has).
+      if (req.query.to !== undefined && !/^[1-9][0-9]{0,6}$/.test(String(req.query.to))) throw bad('Give a line number');
+      const to = Math.min(Number(req.query.to) || 0, lines.length);
+      const text = (to > n ? lines.slice(n - 1, to).find((l) => l.trim()) || '' : lines[n - 1]).trim();
+      return res.json({ words: `${to > n ? `Lines ${n}–${to}` : `Line ${n}`}${text ? `: “${text.length > 120 ? `${text.slice(0, 120)}…` : text}”` : ''}` });
     }
     saveNow(f.id);
     const json = JSON.parse(q('SELECT content FROM files WHERE id = ?').get(f.id).content || '{}');

@@ -225,6 +225,45 @@ await step('“Search everything”: an uploaded file found by its name opens it
   if (page.url().includes('/drive/search')) throw new Error(page.url());
   if (await dlg().locator('.code-line.target').count()) throw new Error('a line picked out for a name match');
 });
+await step('a run of lines: Shift+click a second number (or 2-4 in Go to line), “Copy link to lines 7–8”; the link and its Chat card open the file at those lines', async () => {
+  await page.goto(`${B}/drive?preview=${f.id}`);
+  const d = dlg();
+  await d.getByLabel('Text of report.py').waitFor({ timeout: 15000 });
+  await d.locator('.code-line').nth(6).locator('.code-num').click();
+  await d.locator('.code-line').nth(7).locator('.code-num').click({ modifiers: ['Shift'] });
+  if (await d.locator('.code-line.target').count() !== 2) throw new Error(`picked out: ${await d.locator('.code-line.target').count()}`);
+  await d.getByRole('button', { name: 'Copy link to lines 7–8' }).click();
+  await d.getByText('Link to lines 7–8 copied').waitFor();
+  const link = await page.evaluate(() => navigator.clipboard.readText());
+  if (link !== `${B}/drive?preview=${f.id}&line=7-8`) throw new Error(link);
+  // Shift+click above the run stretches it upwards; a plain click goes back to one line.
+  await d.locator('.code-line').nth(4).locator('.code-num').click({ modifiers: ['Shift'] });
+  await d.getByRole('button', { name: 'Copy link to lines 5–8' }).waitFor();
+  await d.locator('.code-line').nth(1).locator('.code-num').click();
+  await d.getByRole('button', { name: 'Copy link to line 2', exact: true }).waitFor();
+  await d.getByLabel('Go to line').fill('2-4');
+  await d.getByLabel('Go to line').press('Enter');
+  await d.getByRole('button', { name: 'Copy link to lines 2–4' }).waitFor();
+  if (await d.locator('.code-line.target').count() !== 3) throw new Error('2-4 is not three lines');
+  await page.screenshot({ path: `${SP}/shots/line-range.png` });
+  // The link.
+  await page.goto(link);
+  await dlg().getByRole('button', { name: 'Copy link to lines 7–8' }).waitFor({ timeout: 15000 });
+  const picked = await dlg().locator('.code-line.target').evaluateAll((els) => els.map((el) => el.textContent.replace(/^\s*\d+/, '').trim()));
+  if (JSON.stringify(picked) !== JSON.stringify(['def total():', 'return a + b'])) throw new Error(JSON.stringify(picked));
+  // A run past the end of the file stops at its last line.
+  await page.goto(`${B}/drive?preview=${f.id}&line=9-500`);
+  await dlg().getByRole('button', { name: 'Copy link to lines 9–10' }).waitFor({ timeout: 15000 });
+  // In Chat.
+  const kim = (await api(page, 'GET', '/users/directory')).body.find((u) => u.username === 'kim@acme.com');
+  const dm = (await api(page, 'POST', '/chat/dm', { user_id: kim.id })).body.id;
+  await api(page, 'POST', `/chat/channels/${dm}/messages`, { body: `These two: ${link}` });
+  await page.goto(`${B}/chat/${dm}`);
+  const card = page.locator('.file-card').filter({ hasText: 'Lines 7–8: “def total():”' });
+  await card.waitFor({ timeout: 15000 });
+  await card.click();
+  await dlg().getByRole('button', { name: 'Copy link to lines 7–8' }).waitFor({ timeout: 15000 });
+});
 console.log(errors.length ? `ERRORS\n${errors.join('\n')}` : 'no page errors');
 await browser.close();
 process.exit(failed ? 1 : 0);

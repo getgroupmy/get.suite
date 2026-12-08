@@ -71,6 +71,14 @@ test('a link to a line, in words (for Chat cards): how the line reads now; only 
   assert.deepEqual((await place(ann, 4)).body, { words: `Line 4: “${'x'.repeat(120)}…”` });
   assert.deepEqual((await place(ann, 5)).body, { words: 'A line no longer there' });
   for (const bad of ['0', 'abc', '-1', '1.5', '']) assert.equal((await place(ann, bad)).status, 400, `line=${bad}`);
+  // A run of lines: told by its first line with words; cut to the lines the file has.
+  const run = async (line, to) => (await ann('GET', `/api/files/${f.id}/place?line=${line}&to=${to}`));
+  assert.deepEqual((await run(1, 3)).body, { words: 'Lines 1–3: “replicas: 2”' });
+  assert.deepEqual((await run(2, 3)).body, { words: 'Lines 2–3: “image: "shop:1.4"”' }, 'the blank first line is passed over');
+  assert.deepEqual((await run(3, 99)).body, { words: 'Lines 3–4: “image: "shop:1.4"”' });
+  assert.deepEqual((await run(3, 3)).body, { words: 'Line 3: “image: "shop:1.4"”' });
+  assert.deepEqual((await run(3, 1)).body, { words: 'Line 3: “image: "shop:1.4"”' }, 'an end before the start: the one line');
+  assert.equal((await run(1, 'x')).status, 400);
   assert.equal((await place(ben, 1)).status, 404, 'not for someone it isn’t shared with');
   // A file that isn't text has no lines; the other places are refused for an uploaded file as before.
   const pic = (await ann('POST', '/api/files/upload?name=dot.png', null, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'))).body;

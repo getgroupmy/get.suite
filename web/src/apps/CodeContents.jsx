@@ -6,7 +6,7 @@
 // shown as a marker on its line (onMark opens it; onPlaced tells where each one is now); `picking` makes a click on a
 // line (or Enter in Go to line) choose it for a new comment (onPick); `showLine` ({ line, n }) brings a line into view.
 // `linkTo(line)` gives the address of a line: with it, the line gone to (by Go to line, or a click on its number) has
-// “Copy link to line N”.
+// “Copy link to line N”; Shift+click on another number (or 7-12 in Go to line) takes the lines between, “Copy link to lines 7–12”.
 // `load` gives { text, truncated } (the first 512 KB). Shown as text: nothing in it runs.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { findInLines, piecesOf, countIn, replaceAllIn } from './codefind.js';
@@ -14,6 +14,7 @@ import { languageOf, colourLines } from './codecolour.js';
 import { checkText } from './textcheck.js';
 import { readDraft, keepDraft, dropDraft } from './textdrafts.js';
 import { lineAnchor, placeMarks } from './linemarks.js';
+import { rangeFrom, linesWords } from './linelink.js';
 
 export const TEXT_MAX = 512 * 1024;
 /** Read a file's text from an address (an attachment, a chat file), the first 512 KB of it. */
@@ -41,6 +42,7 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   const [goTo, setGoTo] = useState(''); // Go to line: what's typed
   const [target, setTarget] = useState(0); // the line gone to (1-based), highlighted
   const [jump, setJump] = useState(0);
+  const [targetTo, setTargetTo] = useState(0); // a run of lines: its last one (0: just the one line)
   const view = useRef(null);
   const [copied, setCopied] = useState('');
   const [draft, setDraft] = useState(null); // the text being edited (onSave: those who may edit it)
@@ -107,7 +109,7 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   const placedKey = JSON.stringify(placed);
   useEffect(() => { onPlaced?.(placed); }, [placedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (picking) setLaid(false); }, [picking]);
-  useEffect(() => { if (showLine) { setLaid(false); setTarget(showLine.line); setJump((j) => j + 1); } }, [showLine?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (showLine) { setLaid(false); setTarget(showLine.line); setTargetTo(showLine.to || 0); setJump((j) => j + 1); } }, [showLine?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) return <p className="muted" role="alert">{error}</p>;
   if (!d) return <p className="muted">Reading the file…</p>;
   const save = async (anyway = false) => {
@@ -158,6 +160,12 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
         }} />
     </div>
   );
+  const lastLine = targetTo > target ? Math.min(targetTo, lines.length) : 0;
+  // A click on a line's number picks it out (again: lets go); Shift+click takes the lines from the one picked out to it.
+  const pickNumber = (n, shift) => {
+    if (shift && target && n !== target) { setTarget(Math.min(target, n)); setTargetTo(Math.max(lastLine || target, target, n)); return; }
+    setTargetTo(0); setTarget(target === n && !lastLine ? 0 : n);
+  };
   const step = (dir) => matches.length && setAt((current + dir + matches.length) % matches.length);
   const byLine = new Map();
   matches.forEach((m, k) => { if (!byLine.has(m.line)) byLine.set(m.line, { first: k, list: [] }); byLine.get(m.line).list.push(m); });
@@ -191,26 +199,28 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
           <button type="button" className="icon-btn" aria-label="Next match" onClick={() => step(1)}>↓</button>
         </>}
         <input type="text" inputMode="numeric" className="code-goto" placeholder="Go to line" aria-label="Go to line" value={goTo}
-          onChange={(e) => setGoTo(e.target.value.replace(/\D/g, '').slice(0, 7))}
+          onChange={(e) => setGoTo(e.target.value.replace(/[^\d-]/g, '').slice(0, 15))}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || !goTo) return;
             e.preventDefault();
-            const n = Math.min(Math.max(1, Number(goTo)), lines.length);
-            setTarget(n);
+            const r = rangeFrom(goTo);
+            if (!r) return;
+            const n = Math.min(r.line, lines.length), to = Math.min(r.to, lines.length);
+            setTarget(n); setTargetTo(to > n ? to : 0); setJump((j) => j + 1);
             if (picking && onPick && lines.length) onPick(lineAnchor(n, lines[n - 1]));
           }} />
-        {linkTo && target > 0 && target <= lines.length && <button type="button" className="btn small" title="A link that opens this file at this line: paste it in Chat or an email" onClick={async () => {
-          try { await navigator.clipboard.writeText(linkTo(target)); setCopied(`Link to line ${target.toLocaleString()} copied`); } catch { setCopied('Couldn’t copy the link'); }
+        {linkTo && target > 0 && target <= lines.length && <button type="button" className="btn small" title="A link that opens this file at this line (Shift+click another line’s number for the lines between): paste it in Chat or an email" onClick={async () => {
+          try { await navigator.clipboard.writeText(linkTo(target, lastLine)); setCopied(`Link to ${linesWords(target, lastLine).toLowerCase()} copied`); } catch { setCopied('Couldn’t copy the link'); }
           setTimeout(() => setCopied(''), 2500);
-        }}>Copy link to line {target.toLocaleString()}</button>}
+        }}>Copy link to {linesWords(target, lastLine).toLowerCase()}</button>}
       </div>
       <pre ref={view} className={`code-view ${wrap ? 'wrap' : ''}${picking ? ' picking' : ''}`} tabIndex={0} aria-label={`Text of ${name}`}>
         {lines.map((l, i) => {
           const hits = byLine.get(i), on = markedLines.get(i + 1);
           return (
-            <span key={i} className={`code-line${i + 1 === target ? ' target' : ''}${on ? ' commented' : ''}`} onClick={picking && onPick ? () => { setTarget(i + 1); onPick(lineAnchor(i + 1, l)); } : undefined}>
+            <span key={i} className={`code-line${i + 1 === target || (i + 1 > target && i + 1 <= lastLine) ? ' target' : ''}${on ? ' commented' : ''}`} onClick={picking && onPick ? () => { setTarget(i + 1); setTargetTo(0); onPick(lineAnchor(i + 1, l)); } : undefined}>
               {on && <button type="button" className={`code-mark${on.includes(activeMark) ? ' on' : ''}`} aria-label={`${on.length === 1 ? 'Comment' : `${on.length} comments`} on line ${i + 1}`} title={`${on.length === 1 ? 'A comment' : `${on.length} comments`} on this line`}
-                onClick={(e) => { e.stopPropagation(); onMark?.(on.includes(activeMark) ? on[(on.indexOf(activeMark) + 1) % on.length] : on[0]); }} />}<span className="code-num" aria-hidden="true" onClick={picking ? undefined : () => setTarget(target === i + 1 ? 0 : i + 1)}>{i + 1}</span>
+                onClick={(e) => { e.stopPropagation(); onMark?.(on.includes(activeMark) ? on[(on.indexOf(activeMark) + 1) % on.length] : on[0]); }} />}<span className="code-num" aria-hidden="true" onClick={picking ? undefined : (e) => pickNumber(i + 1, e.shiftKey)}>{i + 1}</span>
               {hits ? piecesOf(l, hits.list, hits.first).map((p, k) => (p.hit < 0 ? p.text : <mark key={k} className={p.hit === current ? 'current' : undefined}>{p.text}</mark>))
                 : colours ? colours[i].map((p, k) => (p.k ? <span key={k} className={`tok-${p.k}`}>{p.text}</span> : p.text)) : l}{'\n'}</span>
           );

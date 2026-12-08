@@ -26,7 +26,7 @@ import EmlContents from '../EmlContents.jsx';
 import CardFileContents from '../CardFileContents.jsx';
 import CodeContents from '../CodeContents.jsx';
 import { lineLabel } from '../linemarks.js';
-import { lineLink, lineFrom } from '../linelink.js';
+import { lineLink, rangeFrom } from '../linelink.js';
 import { dropDraft } from '../textdrafts.js';
 import TableContents from '../TableContents.jsx';
 import { previewKind } from '../../components/viewkind.js';
@@ -378,7 +378,7 @@ export default function Drive() {
   useEffect(() => {
     const id = searchParams.get('preview') || searchParams.get('file'); // (?file=: links given out before, by Email collaborators and the assistant)
     if (!id) return;
-    const comment = searchParams.get('comment'), line = lineFrom(searchParams.get('line')); // &line=12: a text file at that line
+    const comment = searchParams.get('comment'), line = rangeFrom(searchParams.get('line')); // &line=12: a text file at that line
     setSearchParams({}, { replace: true });
     get(`/files/${id}`).then((f) => setDialog({ type: 'preview', file: f, comment, line })).catch((e) => toast(e.message, 'error'));
   }, [searchParams, setSearchParams]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -517,7 +517,7 @@ export default function Drive() {
   function open(f) {
     const p = openPath(f);
     if (p) navigate(`${p}${f.place || ''}`); // a search match: at the slide or cell its words are on
-    else setDialog({ type: 'preview', file: f, line: f.place_line || null }); // (a text file: at the line its words are on)
+    else setDialog({ type: 'preview', file: f, line: f.place_line ? { line: f.place_line, to: 0 } : null }); // (a text file: at the line its words are on)
   }
 
   const act = (fn, msg) => async () => {
@@ -1514,7 +1514,7 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
   const isText = previewKind(file.name) === 'code' || /\.(txt|log)$/i.test(file.name);
   const lineMarks = isText ? threads.filter((t) => !t.resolved && t.anchor?.line).map((t) => ({ id: t.id, line: t.anchor.line, text: t.anchor.text })) : null;
   const [placed, setPlaced] = useState({});
-  const [showLine, setShowLine] = useState(() => (line ? { line, n: 1 } : null));
+  const [showLine, setShowLine] = useState(() => (line ? { ...line, n: 1 } : null)); // (line: { line, to })
   const linked = useRef(false); // a link to a comment on a line: that line brought into view, once the file is read
   useEffect(() => { if (comment && !linked.current && placed[comment]) { linked.current = true; setShowLine({ line: placed[comment].line, n: Date.now() }); } }, [placed, comment]);
   const newComment = (anchor, label) => { setPanel(true); setPending({ anchor, label, onCreated: () => setPending(null), onCancel: () => setPending(null) }); };
@@ -1538,7 +1538,7 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
   else if (/\.(ics|vcf)$/i.test(file.name)) body = <CardFileContents fileId={file.id} canAdd={!viewOnly(file)} />;
   else if (previewKind(file.name) === 'table') body = <TableContents name={file.name} load={() => get(`/files/${file.id}/source-text`)} canCopy={!viewOnly(file)} />;
   else if (previewKind(file.name) === 'code' || /\.(txt|log)$/i.test(file.name)) body = <CodeContents name={file.name} load={() => get(`/files/${file.id}/source-text`)} canCopy={!viewOnly(file)} startEditing={edit} onDirty={(v) => { unsaved.current = v; }} draftId={file.id}
-    marks={lineMarks} activeMark={active} onMark={(id) => { setPanel(true); setActive(id); }} onPlaced={setPlaced} showLine={showLine} linkTo={(n) => lineLink(location.origin, file.id, n)}
+    marks={lineMarks} activeMark={active} onMark={(id) => { setPanel(true); setActive(id); }} onPlaced={setPlaced} showLine={showLine} linkTo={(n, to) => lineLink(location.origin, file.id, n, to)}
     picking={pinning} onPick={(a) => { setPinning(false); newComment(a, `line ${a.line.toLocaleString()}`); }}
     onSave={['owner', 'editor'].includes(file.role) && !file.locked_at ? (text, version) => put(`/files/${file.id}/source-text`, { text, version }) : null} />;
   // Only text the server shows in the browser (plain text, CSV); others (.tsv, …) download, and Markdown is shown formatted below.
