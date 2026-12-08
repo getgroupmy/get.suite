@@ -1,9 +1,11 @@
 // A CSV or TSV file shown as a table: its first row as the headings (kept in view while scrolling), the first
 // 1,000 rows; a heading sorts by its column (again: the other way, a third time: as in the file), Filter rows keeps
-// those with a cell containing the words; Show as text gives the file as written. `load` gives { text, truncated } as for the code viewer.
+// those with a cell containing the words; Show as text gives the file as written. What colleagues changed since you
+// last opened the file (`since` from load) is said above the table, with a way to see those lines marked in the text. `load` gives { text, truncated } as for the code viewer.
 import { useEffect, useMemo, useState } from 'react';
 import { separatorFor, parseTable, sortRows, filterRows, toCsv } from './csvtable.js';
 import CodeContents from './CodeContents.jsx';
+import { sinceWords } from './linehistory.js';
 
 const MAX_ROWS = 1000;
 
@@ -13,6 +15,7 @@ export default function TableContents({ name, load, canCopy = true }) {
   const [asText, setAsText] = useState(false);
   const [sort, setSort] = useState(null); // { col, dir }
   const [filter, setFilter] = useState('');
+  const [sinceHidden, setSinceHidden] = useState(false); // “changed since you last opened this file”: hidden
   useEffect(() => {
     let live = true;
     setD(null); setError('');
@@ -34,6 +37,13 @@ export default function TableContents({ name, load, canCopy = true }) {
   const sortBy = (j) => setSort((s0) => (!s0 || s0.col !== j ? { col: j, dir: 1 } : s0.dir === 1 ? { col: j, dir: -1 } : null));
   return (
     <div className="table-contents stack-tight">
+      {d.since && !sinceHidden && (
+        <div className="row wrap code-since" role="status">
+          <span className="grow small">{sinceWords(d.since)}.</span>
+          {d.since.lines.length > 0 && <button type="button" className="btn small" title="The file as text, with the changed lines marked" onClick={() => setAsText(true)}>Show the changed lines</button>}
+          <button type="button" className="btn small" onClick={() => setSinceHidden(true)}>Hide</button>
+        </div>
+      )}
       <div className="row wrap">
         <span className="muted small grow">{shown.length.toLocaleString()} row{shown.length === 1 ? '' : 's'} · {cols} column{cols === 1 ? '' : 's'}{more ? ` · only the first ${shown.length.toLocaleString()} are shown: download it or open it as a spreadsheet for the rest` : ''}</span>
         {toggle}
