@@ -849,6 +849,9 @@ export default function Drive() {
         {changedCount > 0 && (
           <div className="row wrap changed-only" style={{ gap: 6, margin: '0 0 8px' }}>
             <button type="button" className={`btn small ${changedOnly ? 'primary' : ''}`} aria-pressed={changedOnly} onClick={() => setOnlyChanged(!changedOnly)}>Changed since you opened them · {changedCount}</button>
+            <button type="button" className="btn small" title="Stop marking them as changed, without opening them" onClick={async () => {
+              try { const r = await post('/files/mark-seen', { ids: sorted.filter((f) => f.changed_since_seen).slice(0, 500).map((f) => f.id) }); toast(`${r.marked} file${r.marked === 1 ? '' : 's'} no longer marked as changed`); setOnlyChanged(false); load(); } catch (e) { toast(e.message, 'error'); }
+            }}>Mark all as seen</button>
           </div>
         )}
         {owners.length > 1 && (

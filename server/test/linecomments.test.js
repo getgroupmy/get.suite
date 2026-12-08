@@ -262,6 +262,13 @@ test('opening a text file says what colleagues changed since you last opened it'
   assert.equal((await ben('POST', `/api/files/${f.id}/mark-seen`)).status, 200);
   assert.equal((await listed(ben)).changed_since_seen, undefined);
   assert.deepEqual(await seenBy(), before);
+  // Several at once: the ones you can open and have opened are marked; others are passed over.
+  await save(ben, '# sums\na = 100\nb = 24\nprint(a + b)\nprint(a)\n# end\n');
+  const mine = (await ben('POST', '/api/files/upload?name=bens-own.py', null, Buffer.from('x = 1\n'))).body;
+  assert.equal((await listed(ann)).changed_since_seen, true);
+  assert.deepEqual((await ann('POST', '/api/files/mark-seen', { ids: [f.id, mine.id, 'nope', f.id] })).body, { marked: 1 });
+  assert.equal((await listed(ann)).changed_since_seen, undefined);
+  for (const bad of [undefined, {}, { ids: [] }, { ids: 'x' }, { ids: [1] }, { ids: Array.from({ length: 501 }, (_, i) => `f${i}`) }]) assert.equal((await ann('POST', '/api/files/mark-seen', bad)).status, 400, JSON.stringify(bad)?.slice(0, 30));
   // Someone who can't open the file can't mark it.
   const cat = client(); await cat('POST', '/api/auth/login', { username: 'cat@acme.com', password: 'password123' });
   const st = (await cat('POST', `/api/files/${f.id}/mark-seen`)).status;

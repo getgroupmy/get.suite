@@ -556,6 +556,17 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await page.getByRole('dialog', { name: 'who.py' }).getByLabel('Text of who.py').waitFor({ timeout: 15000 });
   if (await page.locator('.code-since').count()) throw new Error('told on opening what was marked as seen');
   await page.keyboard.press('Escape');
+  // …and again: “Mark all as seen” beside the button above the list does it for every one listed.
+  const v3 = (await api(k, 'GET', `/files/${who.id}/source-text`)).body.version;
+  const r3 = await api(k, 'PUT', `/files/${who.id}/source-text`, { text: '# sums\n\na = 10\nb = 5\nprint(a + b)\n# done\n', version: v3 });
+  if (r3.status !== 200) throw new Error(JSON.stringify(r3.body));
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Mark all as seen' }).click();
+  await page.getByText('1 file no longer marked as changed').waitFor();
+  await until(async () => !(await page.locator('.changed-pill').count()) && !(await page.getByRole('button', { name: 'Mark all as seen' }).count()));
+  await page.reload();
+  await page.locator('tr', { hasText: 'who.py' }).first().waitFor({ timeout: 15000 });
+  if (await page.locator('.changed-pill').count()) throw new Error('marked again after reloading');
 });
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;

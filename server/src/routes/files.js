@@ -1601,6 +1601,17 @@ export default function fileRoutes({ maxUploadBytes }) {
   // Star a file or folder (for you only), or take the star away.
   // “Mark as seen”: stop marking a file as changed since you last opened it, without opening it (it isn't counted
   // as an opening, and its viewers list is left alone).
+  // Several at once ({ ids: [...] }, up to 500): those you can't open are passed over. → { marked }
+  r.post('/mark-seen', (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.filter((x) => typeof x === 'string'))] : null;
+    if (!ids?.length || ids.length > 500) return res.status(400).json({ error: 'ids: a list of 1 to 500 file ids' });
+    let marked = 0;
+    for (const id of ids) {
+      let f; try { f = loadFile(id, req.user); } catch { continue; }
+      marked += q('UPDATE file_views SET seen_at = ? WHERE file_id = ? AND user_id = ?').run(now(), f.id, req.user.id).changes;
+    }
+    res.json({ marked });
+  });
   r.post('/:id/mark-seen', (req, res) => {
     const f = loadFile(req.params.id, req.user);
     q('UPDATE file_views SET seen_at = ? WHERE file_id = ? AND user_id = ?').run(now(), f.id, req.user.id);
