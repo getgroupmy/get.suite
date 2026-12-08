@@ -9,6 +9,8 @@
 // “Copy link to line N”; Shift+click on another number (or 7-12 in Go to line) takes the lines between, “Copy link to lines 7–12”.
 // The lines picked out also have “Copy line N” / “Copy lines 7–12” (their text; with canCopy), and onTarget is told the
 // line picked out ({ line, text }, or null for none or a run), so a comment can be started on it.
+// Edit with a line picked out opens the editor with the caret on that line; while editing, “Line 4, column 7” says
+// where the caret is.
 // `load` gives { text, truncated } (the first 512 KB). Shown as text: nothing in it runs.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { findInLines, piecesOf, countIn, replaceAllIn } from './codefind.js';
@@ -17,6 +19,7 @@ import { checkText } from './textcheck.js';
 import { readDraft, keepDraft, dropDraft } from './textdrafts.js';
 import { lineAnchor, placeMarks } from './linemarks.js';
 import { rangeFrom, linesWords } from './linelink.js';
+import { caretPlace, lineSpan } from './caret.js';
 
 export const TEXT_MAX = 512 * 1024;
 /** Read a file's text from an address (an attachment, a chat file), the first 512 KB of it. */
@@ -52,6 +55,8 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   const [saveError, setSaveError] = useState('');
   const [problem, setProblem] = useState(null); // a .json that doesn't parse, found on Save
   const editBox = useRef(null);
+  const editAt = useRef(0); // Edit pressed with a line picked out: the caret goes there
+  const [caret, setCaret] = useState(null); // { line, column } while editing
   const [rFind, setRFind] = useState(''); // find and replace while editing
   const [rWith, setRWith] = useState('');
   const [rCase, setRCase] = useState(false);
@@ -114,6 +119,18 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   useEffect(() => { if (showLine) { setLaid(false); setTarget(showLine.line); setTargetTo(showLine.to || 0); setJump((j) => j + 1); } }, [showLine?.n]); // eslint-disable-line react-hooks/exhaustive-deps
   const oneLine = d && draft === null && text === d.text && target > 0 && target <= lines.length && !(targetTo > target) ? target : 0;
   useEffect(() => { onTarget?.(oneLine ? lineAnchor(oneLine, lines[oneLine - 1]) : null); }, [oneLine, lines]); // eslint-disable-line react-hooks/exhaustive-deps
+  const editing = draft !== null;
+  useEffect(() => {
+    const box = editBox.current;
+    if (!editing || !box) { setCaret(null); return; }
+    if (editAt.current) {
+      const [a, b] = lineSpan(box.value, editAt.current);
+      const n = editAt.current; editAt.current = 0;
+      box.focus(); box.setSelectionRange(a, b);
+      box.scrollTop = Math.max(0, (n - 1) * (parseFloat(getComputedStyle(box).lineHeight) || 20) - box.clientHeight / 3);
+    }
+    setCaret(caretPlace(box.value, box.selectionStart));
+  }, [editing]);
   if (error) return <p className="muted" role="alert">{error}</p>;
   if (!d) return <p className="muted">Reading the file…</p>;
   const save = async (anyway = false) => {
@@ -132,7 +149,7 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   if (draft !== null) return (
     <div className="code-contents stack-tight">
       <div className="row wrap">
-        <span className="muted small grow">Editing: saving keeps what was there as an earlier version</span>
+        <span className="muted small grow">Editing: saving keeps what was there as an earlier version{caret && <span className="code-caret" aria-live="off"> · Line {caret.line.toLocaleString()}, column {caret.column.toLocaleString()}</span>}</span>
         <button type="button" className="btn small" disabled={saving} onClick={() => { dropDraft(draftId); setDraft(null); setBase(null); setSaveError(''); setProblem(null); }}>Cancel</button>
         <button type="button" className="btn small primary" disabled={saving || draft === d.text} onClick={() => save()}>{saving ? 'Saving…' : 'Save'}</button>
       </div>
@@ -157,7 +174,8 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
         </div>
       )}
       <textarea ref={editBox} className="code-edit" aria-label={`Edit ${name}`} spellCheck={false} value={draft} autoFocus
-        onChange={(e) => { setDraft(e.target.value); setProblem(null); }}
+        onChange={(e) => { setDraft(e.target.value); setProblem(null); setCaret(caretPlace(e.target.value, e.target.selectionStart)); }}
+        onSelect={(e) => setCaret(caretPlace(e.target.value, e.target.selectionStart))}
         onKeyDown={(e) => {
           if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (draft !== d.text && !saving) save(); }
           if (e.key === 'Tab' && !e.shiftKey) { e.preventDefault(); const t = e.target, a = t.selectionStart; setDraft(draft.slice(0, a) + '\t' + draft.slice(t.selectionEnd)); requestAnimationFrame(() => { t.selectionStart = t.selectionEnd = a + 1; }); }
@@ -186,7 +204,7 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
         <span className="muted small grow">{lines.length.toLocaleString()} line{lines.length === 1 ? '' : 's'}{d.truncated ? ' · only the start is shown: download it for the rest' : ''}</span>
         {pretty !== d.text && <button type="button" className="btn small" aria-pressed={laid} onClick={() => setLaid(!laid)}>{laid ? 'Show as written' : 'Lay out'}</button>}
         <button type="button" className="btn small" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>Wrap lines</button>
-        {onSave && !d.truncated && <button type="button" className="btn small" onClick={() => setDraft(d.text)}>Edit</button>}
+        {onSave && !d.truncated && <button type="button" className="btn small" onClick={() => { editAt.current = text === d.text && target <= lines.length ? target : 0; setDraft(d.text); }}>Edit</button>}
         {canCopy && <button type="button" className="btn small" onClick={async () => {
           try { await navigator.clipboard.writeText(text); setCopied('Copied'); } catch { setCopied('Couldn’t copy: select the text and copy it instead'); }
           setTimeout(() => setCopied(''), 2500);

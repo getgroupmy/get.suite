@@ -296,6 +296,32 @@ await step('a view-only file (downloading off): no “Copy lines” for the view
   await d.getByRole('button', { name: 'Copy link to lines 7–8' }).waitFor({ timeout: 15000 });
   if (await d.getByRole('button', { name: /^Copy lines?/ }).count()) throw new Error('a view-only viewer is offered Copy lines');
 });
+await step('Edit with a line picked out puts the caret on that line; “Line 7, column 1” follows the caret', async () => {
+  await page.goto(`${B}/drive?preview=${f.id}&line=7`);
+  const d = dlg();
+  await d.getByRole('button', { name: 'Copy link to line 7' }).waitFor({ timeout: 15000 });
+  await d.getByRole('button', { name: 'Edit', exact: true }).click();
+  const box = d.getByLabel('Edit report.py');
+  await box.waitFor();
+  await d.getByText('Line 7, column 1').waitFor();
+  const sel = await box.evaluate((el) => el.value.slice(el.selectionStart, el.selectionEnd));
+  if (sel !== 'def total():') throw new Error(JSON.stringify(sel));
+  if (!(await box.evaluate((el) => document.activeElement === el))) throw new Error('the editor is not focused');
+  await page.keyboard.press('End');
+  await d.getByText('Line 7, column 13').waitFor();
+  await page.keyboard.press('ArrowDown');
+  await d.getByText('Line 8, column 13').waitFor();
+  await page.keyboard.type('  # sum');
+  await d.getByText('Line 8, column 20').waitFor();
+  await page.screenshot({ path: `${SP}/shots/line-edit.png` });
+  await d.getByRole('button', { name: 'Cancel' }).click();
+  // With no line picked out, the editor opens at the top.
+  await d.locator('.code-line').nth(6).locator('.code-num').click();
+  if (await d.locator('.code-line.target').count()) throw new Error('line 7 still picked out');
+  await d.getByRole('button', { name: 'Edit', exact: true }).click();
+  await d.getByText('Line 1, column 1').waitFor();
+  await d.getByRole('button', { name: 'Cancel' }).click();
+});
 console.log(errors.length ? `ERRORS\n${errors.join('\n')}` : 'no page errors');
 await browser.close();
 process.exit(failed ? 1 : 0);
