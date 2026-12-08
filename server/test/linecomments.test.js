@@ -218,10 +218,15 @@ test('opening a text file says what colleagues changed since you last opened it'
   const wait = () => new Promise((r) => setTimeout(r, 15));
   const save = async (as, text) => { await wait(); const r = await as('PUT', `/api/files/${f.id}/source-text`, { text, version: (await open(as)).version }); assert.equal(r.status, 200); await wait(); };
   assert.equal((await open(ann)).since, undefined, 'the first time: nothing to compare with');
+  const listed = async (as) => (await as('GET', '/api/files?view=search&q=since.py')).body.find((x) => x.id === f.id);
+  assert.equal((await listed(ann)).changed_since_seen, undefined, 'nothing changed yet');
   assert.equal((await open(ann)).since, undefined, 'nothing saved since');
   // Ben saves twice: a line on top, b rewritten, c taken out; then a last line.
   await save(ben, '# sums\na = 1\nb = 20\nprint(a + b)\n');
   await save(ben, '# sums\na = 1\nb = 20\nprint(a + b)\nprint(a)\n');
+  // In the file list: marked for Ann, who opened it before Ben's saves; not for Ben, who made them.
+  assert.equal((await listed(ann)).changed_since_seen, true);
+  assert.equal((await listed(ben)).changed_since_seen, undefined);
   assert.equal((await open(ben)).since, undefined, 'not about your own changes');
   const got = (await open(ann)).since;
   assert.deepEqual([got.by, got.lines, got.removed], [['Ben Member'], [1, 3, 5], 1], JSON.stringify(got));
@@ -230,6 +235,7 @@ test('opening a text file says what colleagues changed since you last opened it'
   const seen = (await ann('GET', `/api/files/${f.id}/versions/${got.version}/diff`)).body;
   assert.deepEqual([seen.added, seen.removed], [3, 2]);
   assert.equal((await open(ann)).since, undefined, 'said once: now she has seen it');
+  assert.equal((await listed(ann)).changed_since_seen, undefined, 'opened: no longer marked');
   // Her own save in between doesn't hide Ben's later one, and only what changed since she last opened is given.
   await save(ann, '# sums\na = 1\nb = 20\nprint(a + b)\nprint(a)\n# end\n');
   assert.equal((await open(ann)).since, undefined, 'only her own change');

@@ -892,6 +892,10 @@ export default function fileRoutes({ maxUploadBytes }) {
     const starred = new Set(q('SELECT file_id FROM file_stars WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?))').all(me, JSON.stringify(rows.map((f) => f.id))).map((x) => x.file_id));
     const sizes = folderSizes(rows.filter((f) => f.kind === 'folder').map((f) => f.id), view === 'trash');
     const fresh = view === 'trash' ? new Map() : newCommentCounts(me, rows.filter((f) => f.kind !== 'folder').map((f) => f.id));
+    // Changed by someone else since you last opened it (files and documents you have opened before; not folders).
+    const changedSince = view === 'trash' ? new Set() : new Set(q(`SELECT v.file_id FROM file_views v JOIN files f ON f.id = v.file_id
+      WHERE v.user_id = ? AND f.kind != 'folder' AND f.updated_at > v.last_at AND COALESCE(f.updated_by, f.owner_id) != ? AND v.file_id IN (SELECT value FROM json_each(?))`)
+      .all(me, me, JSON.stringify(rows.map((f) => f.id))).map((x) => x.file_id));
     const labels = new Map();
     for (const x of q('SELECT file_id, label FROM file_labels WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?)) ORDER BY label COLLATE NOCASE').all(me, JSON.stringify(rows.map((f) => f.id)))) labels.set(x.file_id, [...(labels.get(x.file_id) || []), x.label]);
     // Open tasks about what's listed (made with Add to Tasks, on lists you can see): how many, by the path they link back to.
@@ -905,7 +909,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     }
     const taskPath = (f) => ({ doc: `/docs/${f.id}`, sheet: `/sheets/${f.id}`, slides: `/slides/${f.id}`, folder: `/drive/folder/${f.id}` }[f.kind] || `/drive?preview=${f.id}`);
     res.json(rows.map((f) => ({ ...f, ...(starred.has(f.id) && { starred: true }), ...(labels.has(f.id) && { labels: labels.get(f.id) }), ...(sizes.has(f.id) && sizes.get(f.id)), ...(fresh.get(f.id) && { new_comments: fresh.get(f.id) }),
-      ...(todo.get(taskPath(f)) && { tasks_open: todo.get(taskPath(f)) }) })));
+      ...(changedSince.has(f.id) && { changed_since_seen: true }), ...(todo.get(taskPath(f)) && { tasks_open: todo.get(taskPath(f)) }) })));
   });
 
   // Your labels, with how many of your files (that you can still open, not in the trash) have each.

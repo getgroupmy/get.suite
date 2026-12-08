@@ -473,7 +473,7 @@ await step('“Who changed line N?”: the colleague who rewrote the line, or th
   if (await d.getByRole('button', { name: /^Who changed line/ }).count()) throw new Error('offered for a run of lines');
   await page.keyboard.press('Escape');
 });
-await step('opening a text file a colleague changed since you last opened it: a line says who and how much, the changed lines are marked, once', async () => {
+await step('opening a text file a colleague changed since you last opened it: a line says who and how much, the changed lines are marked, once; the file list marks it “Changed” until then', async () => {
   const who = (await api(page, 'GET', '/files?view=search&q=who.py')).body.find((x) => x.name === 'who.py');
   const k = await mk('kim4');
   await k.goto(B);
@@ -482,6 +482,14 @@ await step('opening a text file a colleague changed since you last opened it: a 
   // (Olivia last opened it in the step before: # sums / blank / a = 1 / b = 3 / print(a + b) / print(a).)
   const r = await api(k, 'PUT', `/files/${who.id}/source-text`, { text: '# sums\n\na = 10\nb = 3\nprint(a + b)\n# done\n', version: v });
   if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+  // In the file list first: “Changed” beside the name, and who by; not on a file nobody else touched.
+  if (who.parent_id) throw new Error('who.py is expected in My Drive itself');
+  await page.goto(`${B}/drive`);
+  const pill = page.locator('tr', { hasText: 'who.py' }).locator('.changed-pill');
+  await pill.waitFor({ timeout: 15000 });
+  if (await pill.getAttribute('title') !== 'Kim Park changed this since you last opened it') throw new Error(await pill.getAttribute('title'));
+  if (await page.locator('.changed-pill').count() !== 1) throw new Error(`marked: ${await page.locator('tr:has(.changed-pill)').allTextContents()}`);
+  await page.screenshot({ path: `${SP}/shots/changed-in-list.png` });
   await page.goto(`${B}/drive?preview=${who.id}`);
   const d = page.getByRole('dialog', { name: 'who.py' });
   const note = d.locator('.code-since');
@@ -513,6 +521,9 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await page.getByRole('dialog', { name: 'who.py' }).getByLabel('Text of who.py').waitFor({ timeout: 15000 });
   if (await page.locator('.code-since').count()) throw new Error('told a second time');
   await page.keyboard.press('Escape');
+  await page.goto(`${B}/drive`);
+  await page.locator('tr', { hasText: 'who.py' }).first().waitFor({ timeout: 15000 });
+  if (await page.locator('.changed-pill').count()) throw new Error('still marked in the list after opening it');
 });
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;
