@@ -38,6 +38,16 @@ test('a comment whose number was stale is brought up to date; one whose line was
   assert.deepEqual(movedAnchors([{ id: 'c', line: 1, text: 'b = 2' }], before, `# top\n${before}`), [{ id: 'c', line: 3, text: 'b = 2' }]);
   assert.deepEqual(movedAnchors([{ id: 'c', line: 2, text: 'no such line' }], before, `# top\n${before}`), []);
 });
+test('a run of lines: followed by its first line; lines added or removed inside it make it longer or shorter', () => {
+  const was = 'a\nb\nc\nd\ne\n', c = { id: 'c', line: 2, text: 'b', lines: 3 }; // b, c, d
+  assert.deepEqual(movedAnchors([c], was, `top\n${was}`), [{ ...c, line: 3 }]);
+  assert.deepEqual(movedAnchors([c], was, 'a\nb\nc\nnew\nd\ne\n'), [{ ...c, lines: 4 }]);
+  assert.deepEqual(movedAnchors([c], was, 'a\nb\nd\ne\n'), [{ ...c, lines: 2 }]);
+  assert.deepEqual(movedAnchors([c], was, 'a\nb\nc\ne\n'), [{ ...c, lines: 2 }], 'its last line removed');
+  assert.deepEqual(movedAnchors([c], was, 'a\nb\n'), [{ id: 'c', line: 2, text: 'b' }], 'only its first line is left');
+  assert.deepEqual(movedAnchors([c], was, 'a\nb\nc\nd\nnew\ne\n'), [], 'a line added just after it is not part of it');
+  assert.deepEqual(movedAnchors([c], was, 'a\nB\nc\nd\ne\n'), [{ ...c, changed: true }]);
+});
 test('several comments, Windows line ends, nothing to move', () => {
   const got = movedAnchors([{ id: 'p', line: 1, text: 'a = 1' }, { id: 'q', line: 4, text: 'print(a)' }], before, `x\n${before}`);
   assert.deepEqual(got, [{ id: 'p', line: 2, text: 'a = 1' }, { id: 'q', line: 5, text: 'print(a)' }]);

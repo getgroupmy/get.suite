@@ -117,8 +117,9 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   useEffect(() => { onPlaced?.(placed); }, [placedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (picking) setLaid(false); }, [picking]);
   useEffect(() => { if (showLine) { setLaid(false); setTarget(showLine.line); setTargetTo(showLine.to || 0); setJump((j) => j + 1); } }, [showLine?.n]); // eslint-disable-line react-hooks/exhaustive-deps
-  const oneLine = d && draft === null && text === d.text && target > 0 && target <= lines.length && !(targetTo > target) ? target : 0;
-  useEffect(() => { onTarget?.(oneLine ? lineAnchor(oneLine, lines[oneLine - 1]) : null); }, [oneLine, lines]); // eslint-disable-line react-hooks/exhaustive-deps
+  const picked = d && draft === null && text === d.text && target > 0 && target <= lines.length ? target : 0;
+  const pickedTo = picked && targetTo > target ? Math.min(targetTo, lines.length) : 0; // a run of lines picked out: its last one
+  useEffect(() => { onTarget?.(picked ? lineAnchor(picked, lines[picked - 1], pickedTo) : null); }, [picked, pickedTo, lines]); // eslint-disable-line react-hooks/exhaustive-deps
   const editing = draft !== null;
   useEffect(() => {
     const box = editBox.current;

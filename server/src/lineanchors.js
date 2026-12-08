@@ -3,12 +3,12 @@
 // even among lines that read the same; when its line was rewritten or removed it goes to where the line was, keeping
 // how it read (the viewer then says “since changed”).
 import { diffLines } from './textdiff.js';
-import { placeMark } from './linemarks.js';
+import { placeMark, runOf } from './linemarks.js';
 
 const linesOf = (text) => { const l = String(text ?? '').split('\n'); if (l.length > 1 && l[l.length - 1] === '') l.pop(); return l; };
 
 /**
- * anchors: [{ id, line, text }] as kept; before/after: the file's text. Gives [{ id, line, text }] for those whose
+ * anchors: [{ id, line, text, lines?, changed? }] as kept; before/after: the file's text. Gives the same for those whose
  * place changes; one whose line was rewritten or removed gets changed: true, and from then on follows the place where
  * its line was (see placeMark) instead of looking for a line that reads the same. A comment whose line wasn't in the
  * old text (and isn't noted as changed) is left as it is.
@@ -18,11 +18,15 @@ export function movedAnchors(anchors, before, after) {
   if (!anchors.length || !String(after ?? '')) return [];
   const d = diffLines(before, after);
   if (d.rough) return []; // too different to follow line by line
-  const same = new Map(), gone = new Map(); // old line -> new line; a removed old line -> where it was in the new text
-  let next = 1; // the new line number the next added or kept line gets
+  // old line -> new line, for lines kept; for a line rewritten or removed, where its piece of the change starts in the
+  // new text (gone) and where that piece ends (goneEnd: the last line written in its place, or the line before).
+  const same = new Map(), gone = new Map(), goneEnd = new Map();
+  let next = 1, start = 1, pending = []; // the new line number the next added or kept line gets; the change being read
+  const close = () => { for (const a of pending) { gone.set(a, start); goneEnd.set(a, next - 1); } pending = []; };
   for (const l of d.lines) {
-    if (l.op === '=') { same.set(l.a, l.b); next = l.b + 1; } else if (l.op === '+') next = l.b + 1; else gone.set(l.a, next);
+    if (l.op === '=') { close(); same.set(l.a, l.b); next = l.b + 1; start = next; } else if (l.op === '+') next = l.b + 1; else pending.push(l.a);
   }
+  close();
   const old = linesOf(before), total = Math.max(1, linesOf(String(after ?? '').replace(/\r\n?/g, '\n')).length);
   const out = [];
   for (const a of anchors) {
@@ -31,7 +35,14 @@ export function movedAnchors(anchors, before, after) {
     const kept = same.get(p.line);
     const to = kept ?? Math.min(gone.get(p.line) ?? p.line, total);
     const changed = p.lost || kept === undefined; // its line no longer reads as it did when the comment was made
-    if (to !== a.line || changed !== !!a.changed) out.push({ id: a.id, line: to, text: a.text, ...(changed ? { changed: true } : {}) });
+    // A run of lines: its last line is followed too, so lines added or removed inside the run make it longer or shorter.
+    let run = runOf(a);
+    if (run > 1) {
+      const end = p.line + run - 1;
+      const endTo = same.get(end) ?? (goneEnd.has(end) ? goneEnd.get(end) : end > old.length ? to + run - 1 : end);
+      run = Math.max(1, Math.min(endTo, total) - to + 1);
+    }
+    if (to !== a.line || changed !== !!a.changed || run !== runOf(a)) out.push({ id: a.id, line: to, text: a.text, ...(run > 1 ? { lines: run } : {}), ...(changed ? { changed: true } : {}) });
   }
   return out;
 }

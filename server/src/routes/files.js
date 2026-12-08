@@ -256,7 +256,7 @@ export function lineCommentsFollow(f, next) {
     if (was.truncated || now.truncated) return none;
     const moved = movedAnchors(onLines, was.text, now.text);
     if (!moved.length) return none;
-    return () => { for (const m of moved) q('UPDATE file_comments SET anchor = ? WHERE id = ?').run(JSON.stringify({ line: m.line, text: m.text, ...(m.changed ? { changed: true } : {}) }), m.id); return true; };
+    return () => { for (const m of moved) q('UPDATE file_comments SET anchor = ? WHERE id = ?').run(JSON.stringify({ line: m.line, text: m.text, ...(m.lines > 1 ? { lines: m.lines } : {}), ...(m.changed ? { changed: true } : {}) }), m.id); return true; };
   } catch { return none; }
 }
 /** What's in a calendar file or contact cards kept in Drive (see cardsOf). */

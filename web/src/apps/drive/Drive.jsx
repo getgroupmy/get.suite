@@ -25,7 +25,7 @@ import ZipContents from '../ZipContents.jsx';
 import EmlContents from '../EmlContents.jsx';
 import CardFileContents from '../CardFileContents.jsx';
 import CodeContents from '../CodeContents.jsx';
-import { lineLabel } from '../linemarks.js';
+import { lineLabel, runOf } from '../linemarks.js';
 import { lineLink, rangeFrom } from '../linelink.js';
 import { dropDraft } from '../textdrafts.js';
 import TableContents from '../TableContents.jsx';
@@ -1512,12 +1512,12 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
   const pins = threads.filter((t) => !t.resolved && t.anchor && t.anchor.x !== undefined);
   // Text files: comments on a line, each shown as a marker beside it (and following it as lines are added above).
   const isText = previewKind(file.name) === 'code' || /\.(txt|log)$/i.test(file.name);
-  const lineMarks = isText ? threads.filter((t) => !t.resolved && t.anchor?.line).map((t) => ({ id: t.id, line: t.anchor.line, text: t.anchor.text })) : null;
+  const lineMarks = isText ? threads.filter((t) => !t.resolved && t.anchor?.line).map((t) => ({ id: t.id, ...t.anchor })) : null;
   const [placed, setPlaced] = useState({});
   const [pickedLine, setPickedLine] = useState(null); // the line picked out in a text file ({ line, text }): “Comment on line N”
   const [showLine, setShowLine] = useState(() => (line ? { ...line, n: 1 } : null)); // (line: { line, to })
   const linked = useRef(false); // a link to a comment on a line: that line brought into view, once the file is read
-  useEffect(() => { if (comment && !linked.current && placed[comment]) { linked.current = true; setShowLine({ line: placed[comment].line, n: Date.now() }); } }, [placed, comment]);
+  useEffect(() => { if (comment && !linked.current && placed[comment]) { linked.current = true; setShowLine({ line: placed[comment].line, to: placed[comment].to || 0, n: Date.now() }); } }, [placed, comment]);
   const newComment = (anchor, label) => { setPanel(true); setPending({ anchor, label, onCreated: () => setPending(null), onCancel: () => setPending(null) }); };
   const pinAt = (e) => {
     if (!pinning) return;
@@ -1539,7 +1539,7 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
   else if (/\.(ics|vcf)$/i.test(file.name)) body = <CardFileContents fileId={file.id} canAdd={!viewOnly(file)} />;
   else if (previewKind(file.name) === 'table') body = <TableContents name={file.name} load={() => get(`/files/${file.id}/source-text`)} canCopy={!viewOnly(file)} />;
   else if (previewKind(file.name) === 'code' || /\.(txt|log)$/i.test(file.name)) body = <CodeContents name={file.name} load={() => get(`/files/${file.id}/source-text`)} canCopy={!viewOnly(file)} startEditing={edit} onDirty={(v) => { unsaved.current = v; }} draftId={file.id}
-    marks={lineMarks} activeMark={active} onMark={(id) => { setPanel(true); setActive(id); }} onPlaced={setPlaced} showLine={showLine} onTarget={setPickedLine} linkTo={(n, to) => lineLink(location.origin, file.id, n, to)}
+    marks={lineMarks} activeMark={active} onMark={(id) => { setPanel(true); setActive(id); if (placed[id]?.to) setShowLine({ line: placed[id].line, to: placed[id].to, n: Date.now() }); }} onPlaced={setPlaced} showLine={showLine} onTarget={setPickedLine} linkTo={(n, to) => lineLink(location.origin, file.id, n, to)}
     picking={pinning} onPick={(a) => { setPinning(false); newComment(a, `line ${a.line.toLocaleString()}`); }}
     onSave={['owner', 'editor'].includes(file.role) && !file.locked_at ? (text, version) => put(`/files/${file.id}/source-text`, { text, version }) : null} />;
   // Only text the server shows in the browser (plain text, CSV); others (.tsv, …) download, and Markdown is shown formatted below.
@@ -1566,11 +1566,11 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
                   <button type="button" className="btn small" onClick={() => newComment({}, 'the whole file')}>Comment on the file</button>
                   {isPicture && <button type="button" className={`btn small ${pinning ? 'primary' : ''}`} aria-pressed={pinning} onClick={() => setPinning(!pinning)}>{pinning ? 'Click a spot on the picture…' : 'Comment on a spot'}</button>}
                   {isText && <button type="button" className={`btn small ${pinning ? 'primary' : ''}`} aria-pressed={pinning} title="Click a line of the file, or type its number in Go to line and press Enter" onClick={() => setPinning(!pinning)}>{pinning ? 'Click a line…' : 'Comment on a line'}</button>}
-                  {isText && pickedLine && !pinning && <button type="button" className="btn small" title="A comment on the line picked out" onClick={() => newComment(pickedLine, `line ${pickedLine.line.toLocaleString()}`)}>New comment on line {pickedLine.line.toLocaleString()}</button>}
+                  {isText && pickedLine && !pinning && <button type="button" className="btn small" title={runOf(pickedLine) > 1 ? 'A comment on the lines picked out' : 'A comment on the line picked out (Shift+click another line to comment on a run of lines)'} onClick={() => newComment(pickedLine, lineLabel(pickedLine).replace(/^L/, 'l'))}>New comment on {lineLabel(pickedLine).replace(/^L/, 'l')}</button>}
                 </div>
               )}
               <CommentsPanel fileId={file.id} fileRole={file.role} seenAt={seenAt} onSeen={markSeen} threads={threads} canEdit={canComment} active={active} setActive={setActive} pending={pending}
-                onShow={(t) => { setActive(t.id); if (isText && t.anchor?.line) setShowLine({ line: placed[t.id]?.line ?? t.anchor.line, n: Date.now() }); }} labelOf={labelOf} onClose={() => { setPending(null); setPanel(false); }} />
+                onShow={(t) => { setActive(t.id); if (isText && t.anchor?.line) setShowLine({ line: placed[t.id]?.line ?? t.anchor.line, to: placed[t.id]?.to || 0, n: Date.now() }); }} labelOf={labelOf} onClose={() => { setPending(null); setPanel(false); }} />
             </div>
           )}
         </div>

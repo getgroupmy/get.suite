@@ -1,14 +1,26 @@
 // Comments on a line of a text file: the comment keeps the line's number and its text as it was, so when lines are
 // added or taken out above it the comment follows its line; if the line itself was rewritten it stays at its old
-// number and says so.
+// number and says so. A comment can be on a run of lines ({ lines: how many }): it follows the run's first line.
 export const MARK_TEXT = 300;
+/** The most lines one comment can be on. */
+export const MARK_LINES = 500;
 const key = (s) => String(s ?? '').slice(0, MARK_TEXT);
 
-/** What a comment on line n (1-based) keeps. */
-export const lineAnchor = (n, text) => ({ line: n, text: key(text) });
+/** What a comment on line n (1-based) keeps; `to` (after n) for a run of lines n…to, of which `text` is the first. */
+export const lineAnchor = (n, text, to = 0) => ({ line: n, text: key(text), ...(to > n && { lines: Math.min(to - n + 1, MARK_LINES) }) });
+/** How many lines a kept comment is on (1 for the usual comment on one line). */
+export const runOf = (anchor) => (Number.isInteger(anchor?.lines) && anchor.lines > 1 ? Math.min(anchor.lines, MARK_LINES) : 1);
 
-/** Where a commented line is now: { line, moved (it's at another number), lost (its text is no longer in the file) }. */
+/**
+ * Where a commented line is now: { line, moved (it's at another number), lost (its text is no longer in the file) },
+ * and for a run of lines `to`: its last line (never past the end of the file).
+ */
 export function placeMark(lines, anchor) {
+  const p = placeFirst(lines, anchor), n = runOf(anchor);
+  const to = Math.min(p.line + n - 1, Math.max(1, lines.length));
+  return n > 1 && to > p.line ? { ...p, to } : p;
+}
+function placeFirst(lines, anchor) {
   const want = key(anchor.text), i = anchor.line - 1;
   const same = (k) => k >= 0 && k < lines.length && key(lines[k]) === want;
   if (same(i)) return { line: anchor.line, moved: false, lost: false };
@@ -35,5 +47,8 @@ export function placeMarks(lines, marks) {
   return { placed, byLine };
 }
 
-/** “Line 12”, or “Line 12 (since changed)” when the line was rewritten or removed. */
-export const lineLabel = (anchor, place) => `Line ${(place?.line ?? anchor.line).toLocaleString()}${place?.lost ? ' (since changed)' : ''}`;
+/** “Line 12” (“Lines 12–20” for a run), with “ (since changed)” when the (first) line was rewritten or removed. */
+export const lineLabel = (anchor, place) => {
+  const n = place?.line ?? anchor.line, to = place ? place.to || 0 : n + runOf(anchor) - 1;
+  return `${to > n ? `Lines ${n.toLocaleString('en')}–${to.toLocaleString('en')}` : `Line ${n.toLocaleString('en')}`}${place?.lost ? ' (since changed)' : ''}`;
+};

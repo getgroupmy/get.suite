@@ -86,7 +86,7 @@ import { docFromText } from './doctext.js';
 import { appendRows } from './sheetrows.js';
 import { deckFromOutline } from './decktext.js';
 import { mailEnabled } from './mail/config.js';
-import { lineAnchor, placeMark } from './linemarks.js';
+import { lineAnchor, placeMark, MARK_LINES } from './linemarks.js';
 /** A .json file whose text doesn't parse is refused (saying where), so a config isn't broken by mistake. */
 function refuseBadJson(name, text) {
   if (!/\.json$/i.test(String(name || '')) || !text.trim()) return;
@@ -1085,7 +1085,8 @@ export const TOOLS = [
         const x = c.anchor || {};
         if (x.line) {
           const p = lines ? placeMark(lines, x) : { line: x.line };
-          return p.lost ? `line ${p.line} (since changed: it read “${x.text}”)` : `line ${p.line}${x.text.trim() ? `: “${x.text}”` : ''}`;
+          const where = p.to || (!lines && x.lines > 1) ? `lines ${p.line}–${p.to || x.line + x.lines - 1}` : `line ${p.line}`; // a run of lines: quoted by its first
+          return p.lost ? `${where} (since changed: ${p.to ? 'the first' : 'it'} read “${x.text}”)` : `${where}${x.text.trim() ? `: “${x.text}”` : ''}`;
         }
         if (x.x !== undefined) return 'a spot on the picture';
         if (x.quote) return `“${x.quote}”`;
@@ -1155,13 +1156,14 @@ export const TOOLS = [
   },
   {
     name: 'comment_on_file', title: 'Comment on a file', readOnly: false,
-    description: 'Leave a comment on a Drive file, as the person (e.g. review notes on a document). Pin it to text in a document (quote: the exact words), a spreadsheet cell (cell, and sheet by name), a slide (slide number), or a line of a text or code file (line: its number, or quote: words found on one line only); otherwise it’s about the whole file (pictures, PDFs and other files only). Or reply to a thread with reply_to (an id from list_comments). A new comment can be assigned to a colleague (assign_to: their address), as a task on their list. Writing @colleague@company.com in the text notifies them. Needs at least comment access.',
+    description: 'Leave a comment on a Drive file, as the person (e.g. review notes on a document). Pin it to text in a document (quote: the exact words), a spreadsheet cell (cell, and sheet by name), a slide (slide number), or a line of a text or code file (line: its number, or quote: words found on one line only; with to: a run of lines up to that one); otherwise it’s about the whole file (pictures, PDFs and other files only). Or reply to a thread with reply_to (an id from list_comments). A new comment can be assigned to a colleague (assign_to: their address), as a task on their list. Writing @colleague@company.com in the text notifies them. Needs at least comment access.',
     inputSchema: {
       type: 'object', required: ['file', 'text'],
       properties: {
         file: { type: 'string', description: 'file:… from search or list_files' }, text: { type: 'string' },
         quote: { type: 'string', description: 'Documents: the exact words the comment is about. Text and code files: words on the line it’s about' },
         line: { type: 'integer', minimum: 1, description: 'Text and code files (.py, .json, .txt…): the line’s number' },
+        to: { type: 'integer', minimum: 1, description: 'Text and code files: the last line, to comment on a run of lines from line (or from the quoted line) to this one; at most 500 lines' },
         cell: { type: 'string', description: 'Spreadsheets: a cell like B4' }, sheet: { type: 'string', description: 'Spreadsheets: the sheet’s name (the first when left out)' },
         slide: { type: 'integer', minimum: 1, description: 'Presentations: the slide number' },
         reply_to: { type: 'string', description: 'A thread’s id from list_comments, to reply in it' },
@@ -1200,7 +1202,8 @@ export const TOOLS = [
         if (!Number.isInteger(n) || n < 1 || n > slides.length) throw new ToolError(`Give slide: a slide number from 1 to ${slides.length}`);
         body.anchor = { slide: slides[n - 1].id };
       } else if (f.kind === 'folder') throw new ToolError('Folders don’t have comments: comment on a file in it');
-      else if (a.line !== undefined || a.quote) {
+      else if (a.line !== undefined || a.quote || a.to !== undefined) {
+        if (a.line === undefined && !a.quote) throw new ToolError('Give line (or quote) with to: where the run of lines starts');
         let lines;
         try { lines = linesOf((await api('GET', `/files/${encodeURIComponent(id)}/source-text`)).text); } catch { throw new ToolError('Only text and code files have lines to comment on: leave out line and quote to comment on the whole file'); }
         let n = Number(a.line);
@@ -1212,8 +1215,14 @@ export const TOOLS = [
           n = on[0];
         } else if (!Number.isInteger(n) || n < 1 || n > lines.length) throw new ToolError(`Give line: a line number from 1 to ${lines.length}`);
         else if (a.quote && !lines[n - 1].includes(String(a.quote).trim())) throw new ToolError(`Line ${n} reads “${lines[n - 1].slice(0, 120)}”, without “${String(a.quote).trim().slice(0, 80)}”: check the line number`);
-        body.anchor = lineAnchor(n, lines[n - 1]);
-        about = `line ${n}`;
+        let to = 0;
+        if (a.to !== undefined) {
+          to = Number(a.to);
+          if (!Number.isInteger(to) || to < n || to > lines.length) throw new ToolError(`Give to: the last line of the run, from ${n} to ${lines.length}`);
+          if (to - n + 1 > MARK_LINES) throw new ToolError(`A comment can be on at most ${MARK_LINES} lines: comment on the whole file instead (leave out line, quote and to)`);
+        }
+        body.anchor = lineAnchor(n, lines[n - 1], to);
+        about = to > n ? `lines ${n}–${to}` : `line ${n}`;
       } else body.anchor = {};
       const r = await api('POST', `/comments/${encodeURIComponent(id)}`, body);
       return { id: r.comment?.thread_id || r.comment?.id, comment: r.comment?.id, file: f.name, ...(about && { about }), ...(r.comment?.assignee_name && { assigned_to: r.comment.assignee_name }), ...(r.marked === false && { note: 'The words are in the document but span more than one paragraph, so they aren’t highlighted' }), ...(r.notified?.length && { notified: r.notified }), ...(r.noAccess?.length && { not_notified_cannot_open: r.noAccess }), url: fileUrl(f) };

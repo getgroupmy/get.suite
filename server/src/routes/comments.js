@@ -2,6 +2,7 @@
 // with the comment's id, so it moves with the text while people co-edit), to a cell (Sheets) or to a slide (Slides),
 // replies, resolving, and @mentions that notify by direct message. Anyone who can open the file
 // reads them; editors write them. Mounted at /api/comments.
+import { MARK_LINES } from '../linemarks.js';
 import { notify } from '../notifications.js';
 import { Router } from 'express';
 import { q, tx } from '../db.js';
@@ -20,7 +21,7 @@ q(`CREATE TABLE IF NOT EXISTS file_comments (
   thread_id TEXT,                     -- null for the first comment of a thread; else that comment's id
   author_id TEXT REFERENCES users(id) ON DELETE SET NULL,
   body TEXT NOT NULL,
-  anchor TEXT,                        -- JSON: { quote } (Docs), { sheet, cell } (Sheets), { slide }, or for files {} / { x, y } / { line, text }
+  anchor TEXT,                        -- JSON: { quote } (Docs), { sheet, cell } (Sheets), { slide }, or for files {} / { x, y } / { line, text, lines? }
   resolved INTEGER NOT NULL DEFAULT 0,
   resolved_by TEXT,
   created_at INTEGER NOT NULL,
@@ -97,7 +98,10 @@ function readAnchor(kind, a) {
     if (a.line !== undefined) { // { line, text }: the line's number and how it read, so the comment can follow it
       const line = Number(a.line);
       if (!Number.isInteger(line) || line < 1 || line > 9999999) throw bad('Comment on a line of the file');
-      return { line, text: String(a.text ?? '').slice(0, 300) };
+      // lines: how many lines it's on, for a comment on a run of lines (text is the first of them)
+      const lines = Number(a.lines);
+      if (a.lines !== undefined && a.lines !== 1 && (!Number.isInteger(lines) || lines < 1 || lines > MARK_LINES)) throw bad(`Comment on at most ${MARK_LINES} lines`);
+      return { line, text: String(a.text ?? '').slice(0, 300), ...(lines > 1 && { lines }) };
     }
     const x = Number(a.x), y = Number(a.y);
     if (a.x === undefined && a.y === undefined) return {};

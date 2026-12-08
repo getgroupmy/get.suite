@@ -113,6 +113,26 @@ test('saving the text moves each line comment to where its line now is, even amo
   assert.equal((await anchors())[onC.id].line, 3);
 });
 
+test('a comment on a run of lines: how many lines is kept, checked, and followed when the text is saved', async () => {
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const f = (await ann('POST', '/api/files/upload?name=run.py', null, Buffer.from('import os\n\ndef main():\n    a = 1\n    b = 2\n    return a + b\n\nmain()\n'))).body;
+  const say = (anchor) => ann('POST', `/api/comments/${f.id}`, { body: 'Could be one line', anchor });
+  const c = await say({ line: 4, text: '    a = 1', lines: 3, changed: true });
+  assert.equal(c.status, 201, JSON.stringify(c.body));
+  assert.deepEqual(c.body.comment.anchor, { line: 4, text: '    a = 1', lines: 3 }, 'only the line, its text and how many lines');
+  assert.deepEqual((await say({ line: 4, text: '    a = 1', lines: 1 })).body.comment.anchor, { line: 4, text: '    a = 1' }, 'one line: as any comment on a line');
+  for (const lines of [0, -2, 1.5, 'many', 501]) assert.equal((await say({ line: 4, text: 'x', lines })).status, 400, String(lines));
+  assert.equal((await say({ line: 4, text: 'x', lines: 500 })).status, 201);
+  const anchor = async () => (await ann('GET', `/api/comments/${f.id}`)).body.find((x) => x.id === c.body.comment.id).anchor;
+  const save = async (text) => { const v = (await ann('GET', `/api/files/${f.id}/source-text`)).body.version; assert.equal((await ann('PUT', `/api/files/${f.id}/source-text`, { text, version: v })).status, 200); };
+  // A line added above and one inside the run: two lines down, one line longer.
+  await save('#!/usr/bin/env python3\nimport os\n\ndef main():\n    a = 1\n    # the second\n    b = 2\n    return a + b\n\nmain()\n');
+  assert.deepEqual(await anchor(), { line: 5, text: '    a = 1', lines: 4 });
+  // Its last two lines made one: shorter.
+  await save('#!/usr/bin/env python3\nimport os\n\ndef main():\n    a = 1\n    # the second\n    return a + 2\n\nmain()\n');
+  assert.deepEqual(await anchor(), { line: 5, text: '    a = 1', lines: 3 });
+});
+
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
   const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
   const first = 'server {\n  listen 80;\n}\nserver {\n  listen 443;\n}\n';

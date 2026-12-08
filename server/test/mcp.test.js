@@ -251,6 +251,19 @@ test('comments: on words in a document, a cell, a slide, a whole file; replies; 
   assert.match((await call(rw, 'comment_on_file', { file: py.id, line: 9, text: 'x' })).content[0].text, /from 1 to 5/);
   assert.match((await call(rw, 'comment_on_file', { file: py.id, line: 1, quote: 'b = 2', text: 'x' })).content[0].text, /Line 1 reads “a = 1”, without “b = 2”/);
   assert.deepEqual((await call(rw, 'list_comments', { file: py.id })).structuredContent.threads.map((t) => t.about).sort(), ['line 2: “b = 2”', 'line 4: “print(a + b)”']);
+  // A run of lines (to): said back, listed by its first line, and refused when it isn't a run in the file.
+  const runPy = (await call(rw, 'write_text_file', { name: 'run.py', text: 'def main():\n    a = 1\n    b = 2\n    return a + b\n\nmain()\n' })).structuredContent;
+  const run = await call(rw, 'comment_on_file', { file: runPy.id, line: 2, to: 4, text: 'One line would do' });
+  assert.ok(!run.isError, run.content[0].text);
+  assert.equal(run.structuredContent.about, 'lines 2–4');
+  assert.equal((await call(rw, 'comment_on_file', { file: runPy.id, quote: 'main()', line: 6, to: 6, text: 'x' })).structuredContent.about, 'line 6', 'to the same line: one line');
+  assert.match((await call(rw, 'comment_on_file', { file: runPy.id, line: 4, to: 2, text: 'x' })).content[0].text, /Give to: the last line of the run, from 4 to 6/);
+  assert.match((await call(rw, 'comment_on_file', { file: runPy.id, line: 4, to: 9, text: 'x' })).content[0].text, /from 4 to 6/);
+  assert.match((await call(rw, 'comment_on_file', { file: runPy.id, to: 3, text: 'x' })).content[0].text, /Give line \(or quote\) with to/);
+  assert.deepEqual((await call(rw, 'list_comments', { file: runPy.id })).structuredContent.threads.map((t) => t.about).sort(), ['line 6: “main()”', 'lines 2–4: “    a = 1”']);
+  assert.ok(!(await call(rw, 'replace_text_lines', { file: runPy.id, from: 1, insert: true, text: '# sums' })).isError);
+  assert.ok(!(await call(rw, 'replace_text_lines', { file: runPy.id, from: 3, text: '    a = 10' })).isError);
+  assert.deepEqual((await call(rw, 'list_comments', { file: runPy.id })).structuredContent.threads.map((t) => t.about).sort(), ['line 7: “main()”', 'lines 3–5 (since changed: the first read “    a = 1”)']);
   // Lines added above and one rewritten: the first is marked as changed where its line now is, the second followed to its new number.
   assert.ok(!(await call(rw, 'write_text_file', { file: py.id, text: '# sums\n\na = 1\nb = 3\n\nprint(a + b)\nprint(a)\n' })).isError);
   assert.deepEqual((await call(rw, 'list_comments', { file: py.id })).structuredContent.threads.map((t) => t.about).sort(), ['line 4 (since changed: it read “b = 2”)', 'line 6: “print(a + b)”']);

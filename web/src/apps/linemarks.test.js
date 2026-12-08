@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lineAnchor, placeMark, placeMarks, lineLabel, MARK_TEXT } from './linemarks.js';
+import { lineAnchor, placeMark, placeMarks, lineLabel, MARK_TEXT, runOf } from './linemarks.js';
 
 const file = ['a = 1', 'b = 2', '', 'print(a + b)'];
 test('a comment stays on its line while the line reads the same', () => {
@@ -18,6 +18,15 @@ test('of two lines that read the same, the nearer one is taken', () => {
 test('a rewritten or removed line: the comment stays at its old number, marked as changed, within the file', () => {
   assert.deepEqual(placeMark(file, lineAnchor(2, 'b = 3')), { line: 2, moved: false, lost: true });
   assert.deepEqual(placeMark(file, lineAnchor(90, 'gone')), { line: 4, moved: false, lost: true });
+  // A run of lines follows its first line; its end is never past the end of the file.
+  assert.deepEqual(lineAnchor(2, 'b = 2', 4), { line: 2, text: 'b = 2', lines: 3 });
+  assert.deepEqual(lineAnchor(2, 'b = 2', 2), { line: 2, text: 'b = 2' });
+  assert.deepEqual(placeMark(['x', 'a = 1', 'b = 2', 'c', 'd'], { line: 2, text: 'b = 2', lines: 2 }), { line: 3, moved: true, lost: false, to: 4 });
+  assert.deepEqual(placeMark(['a = 1', 'b = 2'], { line: 2, text: 'b = 2', lines: 9 }), { line: 2, moved: false, lost: false });
+  assert.equal(lineLabel({ line: 2, text: 'x', lines: 3 }), 'Lines 2–4');
+  assert.equal(lineLabel({ line: 2, text: 'x', lines: 3 }, { line: 7, to: 9, lost: true }), 'Lines 7–9 (since changed)');
+  assert.equal(lineLabel({ line: 2, text: 'x', lines: 3 }, { line: 7 }), 'Line 7', 'cut short by the end of the file');
+  assert.equal(runOf({ lines: 'x' }), 1);
   // Noted by the server as rewritten: it stays at its place instead of going to a line that reads the same.
   assert.deepEqual(placeMark(['}', 'end', 'x', '}'], { line: 2, text: '}', changed: true }), { line: 2, moved: false, lost: true });
   assert.deepEqual(placeMark(['}', '}'], { line: 2, text: '}', changed: true }), { line: 2, moved: false, lost: false }, 'it reads so again');

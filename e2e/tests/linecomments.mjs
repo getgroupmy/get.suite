@@ -274,7 +274,7 @@ await step('the lines picked out: “Copy lines 7–8” copies their text; with
   const got = await page.evaluate(() => navigator.clipboard.readText());
   if (got !== 'def total():\n    return a + b') throw new Error(JSON.stringify(got));
   await d.getByRole('button', { name: 'Comments' }).click();
-  if (await d.getByRole('button', { name: /New comment on line/ }).count()) throw new Error('offered for a run of lines');
+  await d.getByRole('button', { name: 'New comment on lines 7–8', exact: true }).waitFor(); // (made in a step of its own below)
   await d.locator('.code-line').nth(9).locator('.code-num').click();
   await d.getByRole('button', { name: 'Copy line 10', exact: true }).click();
   if (await page.evaluate(() => navigator.clipboard.readText()) !== 'print(total())') throw new Error('line 10 not copied');
@@ -354,6 +354,44 @@ await step('“Upload new version” over the file and restoring the earlier one
   if (kept.line !== 6 || kept.changed) throw new Error(JSON.stringify(kept));
   await page.goto(`${B}/drive?preview=${conf.id}`);
   await page.getByRole('dialog', { name: 'site.conf' }).getByRole('button', { name: 'Comment on line 6', exact: true }).waitFor({ timeout: 15000 });
+  await page.keyboard.press('Escape');
+});
+await step('a comment on a run of lines: Shift+click to pick them out, “New comment on lines 2–4”; its marker shows the whole run, and it grows when a line is added inside', async () => {
+  const run = await upload(page, 'run.py', 'def main():\n    a = 1\n    b = 2\n    return a + b\n\nmain()\n');
+  await page.goto(`${B}/drive?preview=${run.id}`);
+  const d = page.getByRole('dialog', { name: 'run.py' });
+  await d.getByLabel('Text of run.py').waitFor({ timeout: 15000 });
+  await d.getByRole('button', { name: 'Comments' }).click();
+  await d.locator('.code-line').nth(1).locator('.code-num').click();
+  await d.getByRole('button', { name: 'New comment on line 2', exact: true }).waitFor();
+  await d.locator('.code-line').nth(3).locator('.code-num').click({ modifiers: ['Shift'] });
+  await d.getByRole('button', { name: 'New comment on lines 2–4', exact: true }).click();
+  await d.getByLabel('New comment').fill('One line would do');
+  await d.getByRole('button', { name: 'Comment', exact: true }).click();
+  await d.getByRole('button', { name: 'Lines 2–4', exact: true }).waitFor();
+  const made = (await api(page, 'GET', `/comments/${run.id}`)).body.find((c) => c.body === 'One line would do');
+  if (JSON.stringify(made.anchor) !== JSON.stringify({ line: 2, text: '    a = 1', lines: 3 })) throw new Error(JSON.stringify(made.anchor));
+  // Pick another line, then the marker: the whole run is picked out again.
+  await d.locator('.code-line').nth(5).locator('.code-num').click();
+  if (await d.locator('.code-line.target').count() !== 1) throw new Error('line 6 not the one picked out');
+  await d.getByRole('button', { name: 'Comment on line 2', exact: true }).click();
+  await until(async () => (await d.locator('.code-line.target').count()) === 3);
+  if (!(await d.locator('.code-line.target').first().evaluate((el) => el.textContent.includes('a = 1')))) throw new Error('the run does not start at line 2');
+  await page.screenshot({ path: `${SP}/shots/line-comment-run.png` });
+  await page.evaluate(AXE);
+  const v = await page.evaluate(async () => (await window.axe.run(document.querySelector('[role=dialog]'), { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`));
+  if (v.length) throw new Error(v.join(' | '));
+  await page.keyboard.press('Escape');
+  // A line added at the top and one inside the run (saved in the editor's way): lines 3–6.
+  const ver = (await api(page, 'GET', `/files/${run.id}/source-text`)).body.version;
+  const r = await api(page, 'PUT', `/files/${run.id}/source-text`, { text: '# sums\ndef main():\n    a = 1\n    # the second\n    b = 2\n    return a + b\n\nmain()\n', version: ver });
+  if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+  await page.goto(`${B}/drive?preview=${run.id}&comment=${made.id}`);
+  const d2 = page.getByRole('dialog', { name: 'run.py' });
+  await d2.getByRole('button', { name: 'Lines 3–6', exact: true }).waitFor({ timeout: 15000 });
+  await until(async () => (await d2.locator('.code-line.target').count()) === 4); // the link to the comment shows its lines
+  await d2.getByRole('button', { name: 'Lines 3–6', exact: true }).click();
+  if (await d2.locator('.code-line.target').count() !== 4) throw new Error('the comment’s “Lines 3–6” does not show its lines');
   await page.keyboard.press('Escape');
 });
 console.log(errors.length ? `ERRORS\n${errors.join('\n')}` : 'no page errors');
