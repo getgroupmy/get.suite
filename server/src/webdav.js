@@ -18,7 +18,7 @@ import { q, tx, FILES_DIR } from './db.js';
 import { uid, now, HttpError, mimeFor } from './util.js';
 import { roleFor, atLeast, audienceFor, subtreeIds, mayTakeAway } from './access.js';
 import { authenticate } from './dav.js';
-import { insertFile, receiveUpload, snapshot } from './routes/files.js';
+import { insertFile, receiveUpload, snapshot, lineCommentsFollow } from './routes/files.js';
 import { indexSoon } from './search.js';
 import { checkQuota, orgStorageUsed, orgSettings } from './tenancy.js';
 import { sendTo } from './hub.js';
@@ -306,7 +306,10 @@ export default function webdavRoutes({ maxUploadBytes }) {
           if (q('SELECT locked_at FROM files WHERE id = ?').get(node.row.id)?.locked_at) { req.resume(); return res.status(423).send('Locked'); }
           const owner = q('SELECT id, org_id FROM users WHERE id = ?').get(node.row.owner_id);
           const { storage, size } = await receiveUpload(req, owner.org_id, maxUploadBytes, owner.id);
+          const follow = lineCommentsFollow(node.row, { storage, size });
+          let moved = false;
           tx(() => {
+            moved = follow();
             // Apps often write an empty file first and then the content: don't keep the empty one as a version.
             if (node.row.size > 0) snapshot(node.row.id);
             q('UPDATE files SET storage = ?, size = ?, mime = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE id = ?')
@@ -315,6 +318,7 @@ export default function webdavRoutes({ maxUploadBytes }) {
           });
           if (node.row.size === 0 && node.row.storage) fs.rm(path.join(FILES_DIR, node.row.storage), { force: true }, () => {});
           changed([node.row.id]);
+          if (moved) sendTo(audienceFor(node.row.id), { type: 'comments-changed', id: node.row.id });
           const after = q('SELECT * FROM files WHERE id = ?').get(node.row.id);
           res.setHeader('ETag', etag(after));
           return res.status(204).end();

@@ -238,6 +238,27 @@ export function sourceTextOf(f) {
   if (truncated) text = text.replace(/\uFFFD$/, ''); // a character cut in half at the end
   return { text, truncated, size: f.size || 0 };
 }
+/**
+ * Comments on lines keep to their lines when a text file's content is replaced: give the file as it is (before the
+ * change) and what it becomes ({ text }, or { storage, size, name } of the new bytes). Returns a function to call
+ * inside the transaction that makes the change; it answers whether any comment moved (then tell the audience
+ * 'comments-changed'). Files that aren't text, or too long to show whole, are left to be followed by how the line reads.
+ */
+export function lineCommentsFollow(f, next) {
+  const none = () => false;
+  try {
+    if (f.kind !== 'file') return none;
+    const onLines = q("SELECT id, anchor FROM file_comments WHERE file_id = ? AND thread_id IS NULL AND anchor LIKE '%\"line\"%'").all(f.id)
+      .map((c) => { try { return { id: c.id, ...JSON.parse(c.anchor) }; } catch { return null; } }).filter((c) => c && Number.isInteger(c.line));
+    if (!onLines.length) return none;
+    const was = sourceTextOf(f);
+    const now = typeof next.text === 'string' ? { text: next.text } : sourceTextOf({ kind: 'file', name: next.name || f.name, storage: next.storage, size: next.size });
+    if (was.truncated || now.truncated) return none;
+    const moved = movedAnchors(onLines, was.text, now.text);
+    if (!moved.length) return none;
+    return () => { for (const m of moved) q('UPDATE file_comments SET anchor = ? WHERE id = ?').run(JSON.stringify({ line: m.line, text: m.text, ...(m.changed ? { changed: true } : {}) }), m.id); return true; };
+  } catch { return none; }
+}
 /** What's in a calendar file or contact cards kept in Drive (see cardsOf). */
 export function cardsOfFile(f, tz = 'UTC') {
   if (f.kind !== 'file' || !CARD_FILE.test(f.name)) throw bad('Not a calendar file or contact cards');
@@ -1803,20 +1824,17 @@ export default function fileRoutes({ maxUploadBytes }) {
     const owner = q('SELECT id, org_id FROM users WHERE id = ?').get(f.owner_id);
     checkQuota(owner.org_id, bytes.length, owner.id);
     const storage = uid();
-    // Comments on lines keep to their lines: each one's number is moved to where its line is in the new text.
-    const onLines = q("SELECT id, anchor FROM file_comments WHERE file_id = ? AND thread_id IS NULL AND anchor LIKE '%\"line\"%'").all(f.id)
-      .map((c) => { try { return { id: c.id, ...JSON.parse(c.anchor) }; } catch { return null; } }).filter((c) => c && Number.isInteger(c.line));
-    let moved = [];
-    if (onLines.length) { try { moved = movedAnchors(onLines, sourceTextOf(f).text, req.body.text); } catch { moved = []; } }
+    const follow = lineCommentsFollow(f, { text: req.body.text });
+    let moved = false;
     fs.writeFileSync(path.join(FILES_DIR, storage), bytes);
     tx(() => {
       snapshot(f.id);
       q('UPDATE files SET storage = ?, size = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE id = ?').run(storage, bytes.length, now(), req.user.id, f.id);
-      for (const m of moved) q('UPDATE file_comments SET anchor = ? WHERE id = ?').run(JSON.stringify({ line: m.line, text: m.text, ...(m.changed ? { changed: true } : {}) }), m.id);
+      moved = follow();
     });
     recordActivity(f.id, req.user.id, 'edit');
     notify(f.id, { type: 'files-changed', parent_id: f.parent_id });
-    if (moved.length) notify(f.id, { type: 'comments-changed', id: f.id });
+    if (moved) notify(f.id, { type: 'comments-changed', id: f.id });
     const g = loadFile(f.id, req.user);
     res.json({ ...publicFile(g), version: g.version });
   });
@@ -2935,13 +2953,17 @@ export default function fileRoutes({ maxUploadBytes }) {
     const owner = q('SELECT id, org_id FROM users WHERE id = ?').get(f.owner_id);
     const { storage, size } = await receiveUpload(req, owner.org_id, maxUploadBytes, owner.id);
     const name = req.query.name ? cleanName(String(req.query.name)) : f.name;
+    const follow = lineCommentsFollow(f, { storage, size, name });
+    let moved = false;
     tx(() => {
+      moved = follow();
       snapshot(f.id);
       q('UPDATE files SET storage = ?, size = ?, mime = ?, name = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE id = ?')
         .run(storage, size, mimeFor(name), name === f.name ? f.name : uniqueName(f.parent_id, f.owner_id, name), now(), req.user.id, f.id);
     });
     recordActivity(f.id, req.user.id, 'edit'); // a new version uploaded (followers hear of it)
     notify(f.id, { type: 'files-changed', parent_id: f.parent_id });
+    if (moved) notify(f.id, { type: 'comments-changed', id: f.id });
     res.json(publicFile(loadFile(f.id, req.user)));
   });
 
@@ -3011,13 +3033,17 @@ export default function fileRoutes({ maxUploadBytes }) {
       storage = uid();
       fs.copyFileSync(path.join(FILES_DIR, v.storage), path.join(FILES_DIR, storage));
     }
+    const follow = storage ? lineCommentsFollow(f, { storage, size: v.size }) : () => false;
+    let moved = false;
     tx(() => {
+      moved = follow();
       snapshot(f.id);
       q('UPDATE files SET storage = COALESCE(?, storage), content = COALESCE(?, content), size = ?, mime = COALESCE(?, mime), version = version + 1, updated_at = ?, updated_by = ? WHERE id = ?')
         .run(storage, v.content, v.size, v.mime, now(), req.user.id, f.id);
     });
     if (CO_EDITED.includes(f.kind)) resetRoom(f.id);
     recordActivity(f.id, req.user.id, 'version', { saved_at: v.saved_at, label: v.label || null });
+    if (moved) notify(f.id, { type: 'comments-changed', id: f.id });
     const after = loadFile(f.id, req.user);
     // Open editors (yours included) load the restored content.
     notify(f.id, { type: 'content-changed', id: f.id, version: after.version, by: null, by_name: req.user.name });

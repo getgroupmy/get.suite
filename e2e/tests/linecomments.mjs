@@ -324,6 +324,38 @@ await step('Edit with a line picked out puts the caret on that line; “Line 7, 
   await d.getByText('Line 1, column 1').waitFor();
   await d.getByRole('button', { name: 'Cancel' }).click();
 });
+await step('“Upload new version” over the file and restoring the earlier one: the comment stays on its own “}”, not the nearest', async () => {
+  const first = 'server {\n  listen 80;\n}\nserver {\n  listen 443;\n}\n';
+  const conf = await page.evaluate(async (t) => (await fetch('/api/files/upload?name=site.conf', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: t })).json(), first);
+  const c = await api(page, 'POST', `/comments/${conf.id}`, { body: 'Close this one too?', anchor: { line: 6, text: '}' } });
+  if (c.status !== 201) throw new Error(JSON.stringify(c.body));
+  await page.goto(B + '/drive');
+  await page.getByLabel('Actions for site.conf').click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('menuitem', { name: 'Upload new version' }).click()]);
+  // A block added in the middle: line 6 of the new text is that block's “}”.
+  await chooser.setFiles({ name: 'site.conf', mimeType: 'text/plain', buffer: Buffer.from('server {\n  listen 80;\n}\nupstream app {\n  server 10.0.0.2;\n}\n\n\nserver {\n  listen 443;\n}\n') });
+  await page.getByText('New version of site.conf uploaded').waitFor();
+  await page.goto(`${B}/drive?preview=${conf.id}&comment=${c.body.comment.id}`);
+  const d = page.getByRole('dialog', { name: 'site.conf' });
+  await d.getByRole('button', { name: 'Comment on line 11', exact: true }).waitFor({ timeout: 15000 });
+  await d.getByRole('button', { name: 'Line 11', exact: true }).waitFor();
+  if (await d.locator('.code-mark').count() !== 1) throw new Error('more than the one marker');
+  await page.screenshot({ path: `${SP}/shots/line-comment-new-version.png` });
+  await page.keyboard.press('Escape');
+  // Back to the first version from Version history: the comment is on line 6 again.
+  await page.goto(B + '/drive');
+  await page.getByLabel('Actions for site.conf').click();
+  await page.getByRole('menuitem', { name: 'Version history' }).click();
+  const vh = page.getByRole('dialog', { name: 'Version history: site.conf' });
+  await vh.getByRole('button', { name: /^Restore/ }).first().click();
+  await page.getByRole('button', { name: 'Restore', exact: true }).last().click();
+  await page.getByText(/^Restored the version from/).waitFor();
+  const kept = (await api(page, 'GET', `/comments/${conf.id}`)).body.find((x) => x.id === c.body.comment.id).anchor;
+  if (kept.line !== 6 || kept.changed) throw new Error(JSON.stringify(kept));
+  await page.goto(`${B}/drive?preview=${conf.id}`);
+  await page.getByRole('dialog', { name: 'site.conf' }).getByRole('button', { name: 'Comment on line 6', exact: true }).waitFor({ timeout: 15000 });
+  await page.keyboard.press('Escape');
+});
 console.log(errors.length ? `ERRORS\n${errors.join('\n')}` : 'no page errors');
 await browser.close();
 process.exit(failed ? 1 : 0);

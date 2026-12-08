@@ -113,6 +113,25 @@ test('saving the text moves each line comment to where its line now is, even amo
   assert.equal((await anchors())[onC.id].line, 3);
 });
 
+test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const first = 'server {\n  listen 80;\n}\nserver {\n  listen 443;\n}\n';
+  const f = (await ann('POST', '/api/files/upload?name=site.conf', null, Buffer.from(first))).body;
+  const c = (await ann('POST', `/api/comments/${f.id}`, { body: 'close this one too?', anchor: { line: 6, text: '}' } })).body.comment;
+  const anchor = async () => (await ann('GET', `/api/comments/${f.id}`)).body.find((x) => x.id === c.id).anchor;
+  // A block added in the middle: the nearest “}” to line 6 would be the new block's.
+  assert.equal((await ann('POST', `/api/files/${f.id}/versions`, null, Buffer.from('server {\n  listen 80;\n}\nupstream app {\n  server 10.0.0.2;\n}\n\n\nserver {\n  listen 443;\n}\n'))).status, 200);
+  assert.deepEqual(await anchor(), { line: 11, text: '}' });
+  // Restoring the first version brings it back to line 6.
+  const versions = (await ann('GET', `/api/files/${f.id}/versions`)).body;
+  const v = (Array.isArray(versions) ? versions : versions.versions).at(-1);
+  assert.equal((await ann('POST', `/api/files/${f.id}/versions/${v.id}/restore`)).status, 200);
+  assert.deepEqual(await anchor(), { line: 6, text: '}' });
+  // A version that isn't text (bytes with a zero in them) is left alone rather than guessed at.
+  assert.equal((await ann('POST', `/api/files/${f.id}/versions`, null, Buffer.from([1, 0, 2, 0, 10, 125, 10]))).status, 200);
+  assert.deepEqual(await anchor(), { line: 6, text: '}' });
+});
+
 test('searching for words inside a text file says which line they’re on, to open it there', async () => {
   const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
   const up = async (name, text) => (await ann('POST', `/api/files/upload?name=${name}`, null, Buffer.from(text))).body;

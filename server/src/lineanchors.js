@@ -10,10 +10,12 @@ const linesOf = (text) => { const l = String(text ?? '').split('\n'); if (l.leng
 /**
  * anchors: [{ id, line, text }] as kept; before/after: the file's text. Gives [{ id, line, text }] for those whose
  * place changes; one whose line was rewritten or removed gets changed: true, and from then on follows the place where
- * its line was (see placeMark) instead of looking for a line that reads the same.
+ * its line was (see placeMark) instead of looking for a line that reads the same. A comment whose line wasn't in the
+ * old text (and isn't noted as changed) is left as it is.
  */
 export function movedAnchors(anchors, before, after) {
-  if (!anchors.length) return [];
+  // Emptied (apps saving over WebDAV often write an empty file first, then the content): the comments wait for the text to be back.
+  if (!anchors.length || !String(after ?? '')) return [];
   const d = diffLines(before, after);
   if (d.rough) return []; // too different to follow line by line
   const same = new Map(), gone = new Map(); // old line -> new line; a removed old line -> where it was in the new text
@@ -25,6 +27,7 @@ export function movedAnchors(anchors, before, after) {
   const out = [];
   for (const a of anchors) {
     const p = placeMark(old, a); // where it was shown before this save
+    if (p.lost && !a.changed) continue; // its line wasn't in the text before this save either: left to be found by how it read
     const kept = same.get(p.line);
     const to = kept ?? Math.min(gone.get(p.line) ?? p.line, total);
     const changed = p.lost || kept === undefined; // its line no longer reads as it did when the comment was made

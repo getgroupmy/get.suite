@@ -131,6 +131,21 @@ test('shared drives: their own folder, members read and write, the drive itself 
   assert.equal((await dav('MOVE', '/dav/files/Shared%20drives/Finance/budget.csv', { headers: { destination: '/dav/files/Shared%20drives/Finance/budget-2026.csv' }, user: 'kim' })).status, 201, 'files inside move as usual');
 });
 
+test('saving a text file over the network drive keeps its line comments on their lines, also when the app empties it first', async () => {
+  assert.equal((await dav('PUT', '/dav/files/steps.py', { body: 'def a():\n    pass\n\ndef b():\n    pass\n' })).status, 201);
+  const f = (await api('GET', '/api/files?view=search&q=steps.py')).body.find((x) => x.name === 'steps.py');
+  const c = (await api('POST', `/api/comments/${f.id}`, { body: 'fill in b', anchor: { line: 5, text: '    pass' } })).body.comment;
+  const anchor = async () => (await api('GET', `/api/comments/${f.id}`)).body.find((x) => x.id === c.id).anchor;
+  // An editor that writes nothing first, then the text (two lines added between a and b).
+  assert.equal((await dav('PUT', '/dav/files/steps.py', { body: '' })).status, 204);
+  assert.deepEqual(await anchor(), { line: 5, text: '    pass' }, 'left as it was while the file is empty');
+  assert.equal((await dav('PUT', '/dav/files/steps.py', { body: 'def a():\n    pass\n\nX = 1\n\ndef b():\n    pass\n' })).status, 204);
+  assert.deepEqual(await anchor(), { line: 5, text: '    pass' }, 'after an emptying save there is no change to follow: found by how it reads, as before');
+  // Saved straight over (no emptying): followed exactly, onto b's line and not a's.
+  assert.equal((await dav('PUT', '/dav/files/steps.py', { body: '# steps\ndef a():\n    pass\n\nX = 1\nY = 2\nZ = 3\n\ndef b():\n    pass\n' })).status, 204);
+  assert.deepEqual(await anchor(), { line: 10, text: '    pass' });
+});
+
 test('deleting or overwriting a file through the network drive tells the Chat conversations it was sent in', { timeout: 20000 }, async () => {
   const { default: WS } = await import('ws');
   const kimCookie = (await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) })).headers.get('set-cookie').split(';')[0];

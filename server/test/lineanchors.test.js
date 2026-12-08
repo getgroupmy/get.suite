@@ -20,7 +20,8 @@ test('among lines that read the same, it stays on its own one', () => {
 test('its line rewritten or removed: it goes to where the line was, keeping how it read', () => {
   assert.deepEqual(movedAnchors([{ id: 'c', line: 2, text: 'b = 2' }], before, '# sums\na = 1\nb = 3\n}\nprint(a)\n}\n'), [{ id: 'c', line: 3, text: 'b = 2', changed: true }]);
   assert.deepEqual(movedAnchors([{ id: 'c', line: 5, text: '}' }], before, 'a = 1\n'), [{ id: 'c', line: 1, text: '}', changed: true }], 'never past the end of the file');
-  assert.deepEqual(movedAnchors([{ id: 'c', line: 2, text: 'b = 2' }], before, ''), [{ id: 'c', line: 1, text: 'b = 2', changed: true }]);
+  assert.deepEqual(movedAnchors([{ id: 'c', line: 2, text: 'b = 2' }], before, ''), [], 'emptied: left to be found when the text is back');
+  assert.deepEqual(movedAnchors([{ id: 'c', line: 2, text: 'b = 2' }], before, '\n'), [{ id: 'c', line: 1, text: 'b = 2', changed: true }]);
   // Rewritten in place: only the note that it changed is new.
   assert.deepEqual(movedAnchors([{ id: 'c', line: 2, text: 'b = 2' }], before, before.replace('b = 2', 'b = 3')), [{ id: 'c', line: 2, text: 'b = 2', changed: true }]);
 });
@@ -32,10 +33,10 @@ test('once its line was rewritten it follows the place, not a line that reads th
   assert.deepEqual(movedAnchors([c], was, 'b = 2\nend\n'), [{ ...c, line: 2 }]);
   assert.deepEqual(movedAnchors([c], before, `x\n${before}`), [{ id: 'c', line: 4, text: '}' }], 'the line reads “}” again: followed as any other');
 });
-test('a comment whose number was stale is brought up to date; one whose line was already gone follows the place', () => {
+test('a comment whose number was stale is brought up to date; one whose line was already gone is left alone', () => {
   // Kept as line 1, but "b = 2" is on line 2 of the old text (the file was replaced some other way meanwhile).
   assert.deepEqual(movedAnchors([{ id: 'c', line: 1, text: 'b = 2' }], before, `# top\n${before}`), [{ id: 'c', line: 3, text: 'b = 2' }]);
-  assert.deepEqual(movedAnchors([{ id: 'c', line: 2, text: 'no such line' }], before, `# top\n${before}`), [{ id: 'c', line: 3, text: 'no such line', changed: true }]);
+  assert.deepEqual(movedAnchors([{ id: 'c', line: 2, text: 'no such line' }], before, `# top\n${before}`), []);
 });
 test('several comments, Windows line ends, nothing to move', () => {
   const got = movedAnchors([{ id: 'p', line: 1, text: 'a = 1' }, { id: 'q', line: 4, text: 'print(a)' }], before, `x\n${before}`);
