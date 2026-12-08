@@ -442,18 +442,22 @@ await step('“Who changed line N?”: the colleague who rewrote the line, or th
   if (await d.getByRole('button', { name: /^Who changed line/ }).count()) throw new Error('offered with no line picked out');
   await d.locator('.code-line').nth(3).locator('.code-num').click();
   await d.getByRole('button', { name: 'Who changed line 4?', exact: true }).click();
-  const said = d.locator('.code-who');
+  const said = d.locator('.code-who > p').first();
   await said.waitFor();
   if (!/^Line 4 was last changed by Kim Park, .+\. It was line 3 then\. Before, it read “b = 2”\.$/.test(await said.textContent())) throw new Error(await said.textContent());
+  // …and its earlier wording, with who wrote that.
+  const earlier = d.locator('.code-who-earlier li');
+  if (await earlier.count() !== 1 || !/^“b = 2”: as the file was added by Olivia Owner, .+$/.test(await earlier.first().textContent())) throw new Error(`earlier: ${await earlier.allTextContents()}`);
   await page.screenshot({ path: `${SP}/shots/who-changed-line.png` });
   await page.evaluate(AXE);
   const viol = await page.evaluate(async () => (await window.axe.run(document.querySelector('[role=dialog]'), { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`));
   if (viol.length) throw new Error(viol.join(' | '));
   // Another line: the earlier answer goes; this one is as the file was added.
   await d.locator('.code-line').nth(2).locator('.code-num').click();
-  if (await said.count()) throw new Error('the answer for line 4 stays under line 3');
+  if (await d.locator('.code-who').count()) throw new Error('the answer for line 4 stays under line 3');
   await d.getByRole('button', { name: 'Who changed line 3?', exact: true }).click();
   await until(async () => /^Line 3 is as it was when the file was added by Olivia Owner, .+\.$/.test(await said.textContent().catch(() => '')));
+  if (await earlier.count()) throw new Error('earlier wordings for a line never changed');
   await d.locator('.code-line').nth(5).locator('.code-num').click();
   await d.getByRole('button', { name: 'Who changed line 6?', exact: true }).click();
   await until(async () => /^Line 6 was added by Olivia Owner, .+ \(the latest save\)\.$/.test(await said.textContent().catch(() => '')));

@@ -10,3 +10,13 @@ export function whoChangedWords(r, when = whenOf) {
   const was = typeof r.was === 'string' ? (r.was.trim() ? ` Before, it read “${r.was.trim()}”.` : ' Before, it was a blank line.') : '';
   return `Line ${n} was ${r.was === null ? 'added' : 'last changed'} by ${by}, ${at}${r.version ? '' : ' (the latest save)'}.${moved}${was}`;
 }
+
+/** The line's earlier wordings (r.earlier, latest first), a sentence each: what it read, who wrote that and when. */
+export function earlierWords(r, when = whenOf) {
+  return (r.earlier || []).map((e) => {
+    const by = e.by || 'someone no longer here', text = String(e.text || '').trim() ? `“${String(e.text).trim()}”` : 'A blank line';
+    if (e.original) return `${text}: as the file was added by ${by}, ${when(e.at)}`;
+    if (e.earliest) return `${text}: in the earliest version kept (${when(e.at)}, saved by ${by})`;
+    return `${text}: ${e.was === null ? 'added' : 'written'} by ${by}, ${when(e.at)}`;
+  });
+}

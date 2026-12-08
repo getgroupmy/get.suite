@@ -1503,7 +1503,7 @@ export const TOOLS = [
   },
   {
     name: 'who_changed_line', title: 'Who last changed a line of a text file', readOnly: true,
-    description: 'Who last changed a line of an uploaded text, code or data file, and when: the line (its number from read_text_lines) is followed back through the file’s version history to the save that wrote it as it reads now. Says what the line read before that change (`was`), or that it was added then, or that it is as it was when the file was first added. Goes back as far as the versions kept.',
+    description: 'Who last changed a line of an uploaded text, code or data file, and when: the line (its number from read_text_lines) is followed back through the file’s version history to the save that wrote it as it reads now. Says what the line read before that change (`was`), or that it was added then, or that it is as it was when the file was first added; `earlier` lists the line’s changes before that, latest first (what it read after each, who wrote that and when). Goes back as far as the versions kept.',
     inputSchema: { type: 'object', required: ['file', 'line'], properties: {
       file: { type: 'string', description: 'The file (file:… from search, find_files or list_files)' },
       line: { type: 'integer', minimum: 1, description: 'The line’s number, as read_text_lines gives it' },
@@ -1519,7 +1519,9 @@ export const TOOLS = [
         : r.earliest ? `Unchanged since the earliest version kept (saved by ${by}); it may be older`
           : `${r.was === null ? 'Added' : 'Last changed'} by ${by}${r.version ? '' : ' in the latest save'}`;
       return { file: f.name, line: r.line, text: r.text, summary, by: r.by || null, at: iso(r.at), ...(r.line_then !== r.line && { line_then: r.line_then }),
-        ...(typeof r.was === 'string' && { was: r.was }), ...(r.was === null && { added: true }), url: `${fileUrl(f)}&line=${r.line}` };
+        ...(typeof r.was === 'string' && { was: r.was }), ...(r.was === null && { added: true }),
+        ...(r.earlier?.length && { earlier: r.earlier.map((e) => ({ text: e.text, by: e.by || null, at: iso(e.at), ...(e.was === null && { added: true }), ...(e.original && { original: true }), ...(e.earliest && !e.original && { earliest_kept: true }) })) }),
+        url: `${fileUrl(f)}&line=${r.line}` };
     },
   },
   {

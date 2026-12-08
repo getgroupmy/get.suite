@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { whoChangedWords } from './linehistory.js';
+import { whoChangedWords, earlierWords } from './linehistory.js';
 
 const when = () => '8 Dec, 18:35';
 test('who changed a line, in words', () => {
@@ -13,4 +13,13 @@ test('who changed a line, in words', () => {
   assert.equal(whoChangedWords({ line: 4, by: 'Ben Member', at: 1, version: 'v1', line_then: 3, was: '  b = 2' }, when), 'Line 4 was last changed by Ben Member, 8 Dec, 18:35. It was line 3 then. Before, it read “b = 2”.');
   assert.equal(whoChangedWords({ line: 6, by: 'Ann Owner', at: 1, version: null, line_then: 6, was: null }, when), 'Line 6 was added by Ann Owner, 8 Dec, 18:35 (the latest save).');
   assert.equal(whoChangedWords({ line: 6, by: 'Ann Owner', at: 1, version: 'v', line_then: 6, was: ' ' }, when), 'Line 6 was last changed by Ann Owner, 8 Dec, 18:35. Before, it was a blank line.');
+});
+test('the earlier wordings of a line, a sentence each', () => {
+  assert.deepEqual(earlierWords({ earlier: [
+    { text: 'b = 3', by: 'Ben Member', at: 1, was: 'b = 2' },
+    { text: ' ', by: 'Kim Park', at: 1, was: null },
+    { text: 'b = 2', by: 'Ann Owner', at: 1, earliest: true, original: true },
+    { text: 'b = 1', by: null, at: 1, earliest: true, original: false },
+  ] }, when), ['“b = 3”: written by Ben Member, 8 Dec, 18:35', 'A blank line: added by Kim Park, 8 Dec, 18:35', '“b = 2”: as the file was added by Ann Owner, 8 Dec, 18:35', '“b = 1”: in the earliest version kept (8 Dec, 18:35, saved by someone no longer here)']);
+  assert.deepEqual(earlierWords({}), []);
 });

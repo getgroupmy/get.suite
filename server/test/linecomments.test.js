@@ -185,6 +185,13 @@ test('who last changed a line: followed back through the versions to the save th
   assert.deepEqual([r.by, r.version, r.earliest, r.was], ['Ann Owner', null, false, null]);
   r = (await who(3)).body; // a = 1: there from the start
   assert.deepEqual([r.by, r.line_then, r.earliest, r.original, 'was' in r], ['Ann Owner', 1, true, true, false]);
+  // The line's earlier changes: Ben then rewrites b again, so b = 3 becomes an earlier wording.
+  await save(ben, '# sums\n\na = 1\nb = 4\nprint(a + b)\nprint(a)\n');
+  r = (await who(4)).body;
+  assert.deepEqual([r.text, r.by, r.was, r.version], ['b = 4', 'Ben Member', 'b = 3', null]);
+  assert.deepEqual(r.earlier.map((e) => [e.text, e.by, e.was, e.earliest, e.original]), [['b = 3', 'Ben Member', 'b = 2', false, false], ['b = 2', 'Ann Owner', undefined, true, true]]);
+  assert.ok(r.earlier[0].version && r.earlier[1].version && r.earlier[0].at >= r.earlier[1].at);
+  assert.deepEqual((await who(3)).body.earlier, [], 'a line never changed has no earlier wordings');
   for (const bad of ['0', '7', 'x', '1.5', '']) assert.equal((await who(bad)).status, 400, bad);
   const pic = (await ann('POST', '/api/files/upload?name=dot2.png', null, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'))).body;
   assert.equal((await ann('GET', `/api/files/${pic.id}/line-history?line=1`)).status, 400);

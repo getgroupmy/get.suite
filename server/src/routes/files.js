@@ -1,7 +1,7 @@
 import { jsonFromDoc, jsonFromSheetDoc, jsonFromDeckDoc } from '../collabdoc.js';
 import { placeOfMatch, lineOfMatch } from '../matchplace.js';
 import { movedAnchors } from '../lineanchors.js';
-import { lastChange } from '../linehistory.js';
+import { lineChanges } from '../linehistory.js';
 import { headingsOfDoc } from '../office/anchors.js';
 import { mediaShowingIn, keepMediaShowing } from '../mediahome.js';
 import { prefsOf } from './docprefs.js';
@@ -1814,7 +1814,8 @@ export default function fileRoutes({ maxUploadBytes }) {
   // Who last changed a line of a text file (?line=N, as the preview numbers it): the line is followed back through the
   // file's earlier versions to the save that wrote it as it reads now. { line, text, by, at, version (that version's id;
   // null: the file as it is now), earliest (it reads so in the oldest version there is to go by), original (and that
-  // one is the file as it was first added), was (how the line it replaced read; null when it was added) }.
+  // one is the file as it was first added), was (how the line it replaced read; null when it was added),
+  // earlier (its changes before that, latest first) }.
   r.get('/:id/line-history', (req, res) => {
     const f = loadFile(req.params.id, req.user);
     const src = sourceTextOf(f);
@@ -1835,12 +1836,16 @@ export default function fileRoutes({ maxUploadBytes }) {
       texts.push(t); read += v.size;
       states.push({ version: v.id, number: v.version, at: v.saved_at, by: v.saved_by });
     }
-    const found = lastChange(texts, line);
+    const changes = lineChanges(texts, line, 9);
+    const found = changes[0];
     if (!found) throw bad('This line can’t be followed through the file’s versions (too much changed at once)');
-    const st = states[found.index];
-    res.json({ line, text: lines[line - 1].slice(0, 300), by: q('SELECT name FROM users WHERE id = ?').get(st.by)?.name || null, at: st.at, version: st.version,
-      line_then: found.line, earliest: found.earliest, original: found.earliest && st.number === 1,
-      ...(!found.earliest && { was: found.was === null ? null : found.was.slice(0, 300) }) }); // was: what it replaced (null: the line was added)
+    const names = new Map();
+    const nameOf = (id) => { if (!names.has(id)) names.set(id, q('SELECT name FROM users WHERE id = ?').get(id)?.name || null); return names.get(id); };
+    const told = (c) => { const st = states[c.index]; return { by: nameOf(st.by), at: st.at, version: st.version, earliest: c.earliest, original: c.earliest && st.number === 1,
+      ...(!c.earliest && { was: c.was === null ? null : c.was.slice(0, 300) }) }; }; // was: what it replaced (null: the line was added)
+    // earlier: the changes before that one, latest first: how the line read after each (text), and the same about it.
+    res.json({ line, text: lines[line - 1].slice(0, 300), ...told(found), line_then: found.line,
+      earlier: changes.slice(1).map((c, k) => ({ text: changes[k].was.slice(0, 300), ...told(c) })) });
   });
   // Edit an uploaded text, code or data file in place: { text, version } (the version it was opened at). What was there
   // becomes an earlier version (so Version history and Compare show the change); refused when someone saved meanwhile.

@@ -307,6 +307,7 @@ test('comments: on words in a document, a cell, a slide, a whole file; replies; 
   const wc = (await call(ro, 'who_changed_line', { file: py.id, line: 4 })).structuredContent;
   assert.deepEqual([wc.file, wc.line, wc.text, wc.by, wc.was, wc.added], ['review.py', 4, 'b = 3', 'Olivia Owner', 'b = 2', undefined]);
   assert.match(wc.summary, /^Last changed by Olivia Owner/);
+  assert.deepEqual(wc.earlier.map((e) => [e.text, e.by, e.original]), [['b = 2', 'Olivia Owner', true]]);
   assert.match(wc.at, /^\d{4}-\d\d-\d\dT/);
   assert.match(wc.url, /&line=4$/);
   const wcAdded = (await call(ro, 'who_changed_line', { file: py.id, line: 1 })).structuredContent;
