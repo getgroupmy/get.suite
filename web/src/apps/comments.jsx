@@ -82,9 +82,10 @@ const Body = ({ text }) => <p className="comment-body"><LinkedText text={text} /
 
 /**
  * The panel. `pending` is a new comment being started ({ anchor, label, onCreated(id), onCancel }).
- * `onShow(thread)` jumps to where a thread is anchored; `labelOf(thread)` says where that is.
+ * `onShow(thread)` jumps to where a thread is anchored; `labelOf(thread)` says where that is; `wasOf(thread)` (optional)
+ * gives { label, text } when what it was about has since changed: how it read then, shown under the place.
  */
-export function CommentsPanel({ fileId, fileRole, threads, seenAt, onSeen, canEdit, active, setActive, pending, onShow, labelOf, onDeleted, onClose }) {
+export function CommentsPanel({ fileId, fileRole, threads, seenAt, onSeen, canEdit, active, setActive, pending, onShow, labelOf, wasOf = null, onDeleted, onClose }) {
   const toast = useToast();
   const { user } = useAuth();
   const [editing, setEditing] = useState(null); // { id, text }: your own comment being changed
@@ -188,6 +189,7 @@ export function CommentsPanel({ fileId, fileRole, threads, seenAt, onSeen, canEd
               <button type="button" className="link-btn small comment-where grow" onClick={(e) => { e.stopPropagation(); setActive(t.id); onShow(t); }}>{labelOf(t)}</button>
               <button type="button" className="icon-btn" aria-label="Copy link to comment" title="Copy link to comment" onClick={(e) => { e.stopPropagation(); copyLink(t); }}><Icon name="link" size={16} /></button>
             </div>
+            {wasOf?.(t) && <p className="comment-was small"><span className="muted">{wasOf(t).label} </span><code>{wasOf(t).text}</code></p>}
             {[t, ...t.replies].map((c) => (
               <div key={c.id} className="comment">
                 <div className="row comment-meta"><Avatar name={c.author_name || '?'} size={24} /><strong className="grow">{c.author_name || 'Someone'}{c.author_org_id && user?.org_id && c.author_org_id !== user.org_id && <span className="pill ext small" title={`${c.author_org}, outside your company`}>External · {c.author_org}</span>}</strong><span className="muted small">{formatDate(c.created_at)}{c.edited_at ? ' · edited' : ''}</span>

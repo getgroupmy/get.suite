@@ -977,6 +977,8 @@ textarea.slide-text.editing { resize: none; border: 0; padding: 0; margin: 0; ba
 .comment-thread.new { border-left: 3px solid var(--accent); }
 .comment-top { gap: 4px; align-items: center; margin-bottom: 6px; }
 .comment-top .comment-where { margin-bottom: 0; min-width: 0; }
+.comment-was { margin: 2px 0 6px; overflow-wrap: anywhere; }
+.comment-was code { font-size: 12px; background: var(--hover, rgba(127,127,127,.14)); padding: 1px 4px; border-radius: 4px; white-space: pre-wrap; }
 .comment-top .icon-btn { opacity: .6; }
 .comment-top .icon-btn:hover, .comment-top .icon-btn:focus-visible { opacity: 1; }
 .comment-where { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; margin-bottom: 6px; text-decoration: none; }

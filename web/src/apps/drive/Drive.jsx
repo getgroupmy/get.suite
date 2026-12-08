@@ -1526,6 +1526,8 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
     newComment({ x: ((e.clientX - r.left) / r.width) * 100, y: ((e.clientY - r.top) / r.height) * 100 }, 'this spot');
   };
   const labelOf = (t) => (t.anchor?.line ? lineLabel(t.anchor, placed[t.id]) : t.anchor?.x !== undefined ? `Spot ${pins.findIndex((p) => p.id === t.id) + 1 || ''}`.trim() : 'The whole file');
+  // A comment whose line was rewritten or removed: how the line read when the comment was made.
+  const wasOf = (t) => (isText && t.anchor?.line && placed[t.id]?.lost && String(t.anchor.text || '').trim() ? { label: runOf(t.anchor) > 1 ? 'Its first line read:' : 'It read:', text: t.anchor.text.trim() } : null);
   let body;
   if (isPicture) body = (
     <div className={`preview-pic ${pinning ? 'pinning' : ''}`} onClick={pinAt}>
@@ -1570,7 +1572,7 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
                 </div>
               )}
               <CommentsPanel fileId={file.id} fileRole={file.role} seenAt={seenAt} onSeen={markSeen} threads={threads} canEdit={canComment} active={active} setActive={setActive} pending={pending}
-                onShow={(t) => { setActive(t.id); if (isText && t.anchor?.line) setShowLine({ line: placed[t.id]?.line ?? t.anchor.line, to: placed[t.id]?.to || 0, n: Date.now() }); }} labelOf={labelOf} onClose={() => { setPending(null); setPanel(false); }} />
+                onShow={(t) => { setActive(t.id); if (isText && t.anchor?.line) setShowLine({ line: placed[t.id]?.line ?? t.anchor.line, to: placed[t.id]?.to || 0, n: Date.now() }); }} labelOf={labelOf} wasOf={wasOf} onClose={() => { setPending(null); setPanel(false); }} />
             </div>
           )}
         </div>

@@ -118,6 +118,10 @@ await step('lines added above: the comments follow their lines (5 and 8), and wh
   await dlg().getByRole('button', { name: 'Line 5 (since changed)', exact: true }).waitFor({ timeout: 15000 });
   await dlg().getByRole('button', { name: 'Comment on line 5', exact: true }).waitFor();
   await dlg().getByRole('button', { name: 'Comment on line 8', exact: true }).waitFor();
+  // The comment says how its line read when it was made; the one whose line is unchanged says nothing more.
+  const was = dlg().locator('.comment-thread').filter({ hasText: 'Why 2?' }).locator('.comment-was');
+  if ((await was.textContent()) !== 'It read: b = 2') throw new Error(JSON.stringify(await was.textContent()));
+  if (await dlg().locator('.comment-was').count() !== 1) throw new Error('“It read” on a line that did not change');
   await until(() => dlg().locator('.code-line.target').evaluate((el) => el.textContent.includes('b = 3')).catch(() => false));
   await page.screenshot({ path: `${SP}/shots/line-comment-rewritten.png` });
 });
