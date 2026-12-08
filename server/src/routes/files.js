@@ -1879,7 +1879,9 @@ export default function fileRoutes({ maxUploadBytes }) {
     const names = new Map();
     const nameOf = (id) => { if (!names.has(id)) names.set(id, q('SELECT name FROM users WHERE id = ?').get(id)?.name || null); return names.get(id); };
     const told = (c) => { const st = states[c.index]; return { by: nameOf(st.by), at: st.at, version: st.version, earliest: c.earliest, original: c.earliest && st.number === 1,
-      ...(!c.earliest && { was: c.was === null ? null : c.was.slice(0, 300) }) }; }; // was: what it replaced (null: the line was added)
+      ...(!c.earliest && { was: c.was === null ? null : c.was.slice(0, 300) }), // was: what it replaced (null: the line was added)
+      // before: the version just before that save ({ version, at }), to compare with it and see the whole change
+      ...(!c.earliest && states[c.index + 1] && { before: { version: states[c.index + 1].version, at: states[c.index + 1].at } }) }; };
     // earlier: the changes before that one, latest first: how the line read after each (text), and the same about it.
     res.json({ line, text: lines[line - 1].slice(0, 300), ...told(found), line_then: found.line,
       earlier: changes.slice(1).map((c, k) => ({ text: changes[k].was.slice(0, 300), ...told(c) })) });

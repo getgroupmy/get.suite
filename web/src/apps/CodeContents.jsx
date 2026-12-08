@@ -10,7 +10,8 @@
 // When the loaded file has `since` ({ at, by, lines, removed }: what colleagues changed since you last opened it), a
 // line says so and those lines' numbers are marked, until it's hidden or the file changes again; with onSeeChange,
 // “See what changed” hands it that `since` (to show the version seen then compared with now).
-// With whoChanged (async (line) => words, or { words, earlier: [a sentence per earlier wording] }), one line picked out has “Who changed line N?”, answered under the buttons.
+// With whoChanged (async (line) => words, or { words, earlier: [a sentence per earlier wording], change: what
+// onSeeChange takes to show that save's changes }), one line picked out has “Who changed line N?”, answered under the buttons.
 // The lines picked out also have “Copy line N” / “Copy lines 7–12” (their text; with canCopy), and onTarget is told the
 // line picked out ({ line, text }, or null for none or a run), so a comment can be started on it.
 // Edit with a line picked out opens the editor with the caret on that line; while editing, “Line 4, column 7” says
@@ -265,12 +266,13 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
           setWho({ line: n, words: null });
           let words;
           let earlier = [];
-          try { const got = await whoChanged(n); words = typeof got === 'string' ? got : got.words; earlier = got.earlier || []; } catch (e) { words = e.message || 'Couldn’t find out'; }
-          setWho((w) => (w?.line === n ? { line: n, words, earlier } : w));
+          let change = null;
+          try { const got = await whoChanged(n); words = typeof got === 'string' ? got : got.words; earlier = got.earlier || []; change = got.change || null; } catch (e) { words = e.message || 'Couldn’t find out'; }
+          setWho((w) => (w?.line === n ? { line: n, words, earlier, change } : w));
         }}>Who changed line {picked.toLocaleString('en')}?</button>}
       </div>
       {who?.words && who.line === picked && !pickedTo && <div className="small code-who" role="status">
-        <p>{who.words}</p>
+        <p><span>{who.words}</span>{onSeeChange && who.change && <> <button type="button" className="link-btn" title="Everything that save changed in the file, line by line" onClick={() => onSeeChange(who.change)}>See that change</button></>}</p>
         {who.earlier?.length > 0 && <><p className="muted">Earlier, it read:</p><ol className="code-who-earlier">{who.earlier.map((e, i) => <li key={i}>{e}</li>)}</ol></>}
       </div>}
       <pre ref={view} className={`code-view ${wrap ? 'wrap' : ''}${picking ? ' picking' : ''}`} tabIndex={0} aria-label={`Text of ${name}`}>

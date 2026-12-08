@@ -181,6 +181,10 @@ test('who last changed a line: followed back through the versions to the save th
   const versions = (await ann('GET', `/api/files/${f.id}/versions`)).body;
   const list = Array.isArray(versions) ? versions : versions.versions;
   assert.ok(list.some((v) => v.id === r.version), 'the version Ben saved, to open or compare');
+  // The version before his save, compared with his: the whole change he made then.
+  const change = (await ann('GET', `/api/files/${f.id}/versions/${r.before.version}/diff?with=${r.version}`)).body;
+  assert.deepEqual([change.added, change.removed], [2, 1]);
+  assert.equal((await who(3)).body.before, undefined, 'none for a line as first added');
   r = (await who(6, ben)).body; // print(a): Ann's latest save, which is the file as it is now
   assert.deepEqual([r.by, r.version, r.earliest, r.was], ['Ann Owner', null, false, null]);
   r = (await who(3)).body; // a = 1: there from the start

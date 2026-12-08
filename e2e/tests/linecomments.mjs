@@ -442,13 +442,21 @@ await step('“Who changed line N?”: the colleague who rewrote the line, or th
   if (await d.getByRole('button', { name: /^Who changed line/ }).count()) throw new Error('offered with no line picked out');
   await d.locator('.code-line').nth(3).locator('.code-num').click();
   await d.getByRole('button', { name: 'Who changed line 4?', exact: true }).click();
-  const said = d.locator('.code-who > p').first();
+  const said = d.locator('.code-who > p > span').first();
   await said.waitFor();
   if (!/^Line 4 was last changed by Kim Park, .+\. It was line 3 then\. Before, it read “b = 2”\.$/.test(await said.textContent())) throw new Error(await said.textContent());
   // …and its earlier wording, with who wrote that.
   const earlier = d.locator('.code-who-earlier li');
   if (await earlier.count() !== 1 || !/^“b = 2”: as the file was added by Olivia Owner, .+$/.test(await earlier.first().textContent())) throw new Error(`earlier: ${await earlier.allTextContents()}`);
   await page.screenshot({ path: `${SP}/shots/who-changed-line.png` });
+  // “See that change”: everything Kim's save changed (a line added on top, b rewritten), not what came after.
+  await d.locator('.code-who').getByRole('button', { name: 'See that change' }).click();
+  const kimsChange = page.getByRole('dialog', { name: 'What changed: who.py' });
+  await kimsChange.getByText('2 lines added').waitFor();
+  const kimsText = (await kimsChange.locator('.version-diff').textContent()).replace(/\s+/g, ' ');
+  for (const t of ['Added: # sums', 'Removed: b = 2', 'Added: b = 3']) if (!kimsText.includes(t)) throw new Error(`no “${t}” in: ${kimsText}`);
+  if (kimsText.includes('print(a)')) throw new Error('shows the later save too');
+  await kimsChange.getByRole('button', { name: '← Back to the file' }).click();
   await page.evaluate(AXE);
   const viol = await page.evaluate(async () => (await window.axe.run(document.querySelector('[role=dialog]'), { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`));
   if (viol.length) throw new Error(viol.join(' | '));

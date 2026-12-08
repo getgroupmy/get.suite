@@ -6,10 +6,10 @@ import { get } from '../../api.js';
 import { foldLines } from './versionfold.js';
 import { unifiedDiff } from './unidiff.js';
 
-export default function VersionDiff({ fileId, name = 'file', version, versions = [], when, onBack, onRestore = null, backLabel = '← All versions' }) {
+export default function VersionDiff({ fileId, name = 'file', version, versions = [], when, onBack, onRestore = null, backLabel = '← All versions', compareWith = '' }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
-  const [withId, setWithId] = useState(''); // '' : the file now; or another earlier version
+  const [withId, setWithId] = useState(compareWith); // '' : the file now; or another earlier version
   useEffect(() => {
     let live = true;
     setD(null); setError('');
