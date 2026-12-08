@@ -216,6 +216,15 @@ await step('an older link to an uploaded file (/drive?file=…, as the assistant
   await dlg().getByLabel('Text of report.py').waitFor({ timeout: 15000 });
   await until(() => !page.url().includes('file='));
 });
+await step('“Search everything”: an uploaded file found by its name opens its preview (not a Drive search for the name)', async () => {
+  await page.goto(`${B}/drive`);
+  const box = page.getByRole('combobox', { name: 'Search everything' }).or(page.getByPlaceholder('Search everything')).first();
+  await box.fill('report.py');
+  await page.getByRole('option').filter({ hasText: 'report.py' }).first().click();
+  await dlg().getByLabel('Text of report.py').waitFor({ timeout: 15000 });
+  if (page.url().includes('/drive/search')) throw new Error(page.url());
+  if (await dlg().locator('.code-line.target').count()) throw new Error('a line picked out for a name match');
+});
 console.log(errors.length ? `ERRORS\n${errors.join('\n')}` : 'no page errors');
 await browser.close();
 process.exit(failed ? 1 : 0);

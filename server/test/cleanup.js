@@ -1,6 +1,10 @@
 // Loaded before every test file (npm test: --import): the temporary folders a test process makes with
 // fs.mkdtempSync / fs.promises.mkdtemp under the system temp folder are removed when that process ends, so runs
 // don't pile up data folders (a full run used to leave about 60 behind).
+// Tests never ask the outside breached-passwords service (a run with internet access used to: "password123" is in
+// breaches, so an account in a company with that rule on was told to change it and its test failed). A test of the
+// rule itself points this at its own local server.
+process.env.PWNED_PASSWORDS_URL ??= 'http://127.0.0.1:9/';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
