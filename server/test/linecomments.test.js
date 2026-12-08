@@ -177,14 +177,14 @@ test('who last changed a line: followed back through the versions to the save th
   await save(ben, '# sums\na = 1\nb = 3\nprint(a + b)\n'); // Ben: a line on top, b rewritten
   await save(ann, '# sums\n\na = 1\nb = 3\nprint(a + b)\nprint(a)\n'); // Ann: a blank line, a last line
   r = (await who(4)).body; // b = 3
-  assert.deepEqual([r.text, r.by, r.line_then, r.earliest, r.original], ['b = 3', 'Ben Member', 3, false, false]);
+  assert.deepEqual([r.text, r.by, r.line_then, r.earliest, r.original, r.was], ['b = 3', 'Ben Member', 3, false, false, 'b = 2']);
   const versions = (await ann('GET', `/api/files/${f.id}/versions`)).body;
   const list = Array.isArray(versions) ? versions : versions.versions;
   assert.ok(list.some((v) => v.id === r.version), 'the version Ben saved, to open or compare');
   r = (await who(6, ben)).body; // print(a): Ann's latest save, which is the file as it is now
-  assert.deepEqual([r.by, r.version, r.earliest], ['Ann Owner', null, false]);
+  assert.deepEqual([r.by, r.version, r.earliest, r.was], ['Ann Owner', null, false, null]);
   r = (await who(3)).body; // a = 1: there from the start
-  assert.deepEqual([r.by, r.line_then, r.earliest, r.original], ['Ann Owner', 1, true, true]);
+  assert.deepEqual([r.by, r.line_then, r.earliest, r.original, 'was' in r], ['Ann Owner', 1, true, true, false]);
   for (const bad of ['0', '7', 'x', '1.5', '']) assert.equal((await who(bad)).status, 400, bad);
   const pic = (await ann('POST', '/api/files/upload?name=dot2.png', null, Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'))).body;
   assert.equal((await ann('GET', `/api/files/${pic.id}/line-history?line=1`)).status, 400);

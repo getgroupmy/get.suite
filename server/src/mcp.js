@@ -1502,6 +1502,27 @@ export const TOOLS = [
     },
   },
   {
+    name: 'who_changed_line', title: 'Who last changed a line of a text file', readOnly: true,
+    description: 'Who last changed a line of an uploaded text, code or data file, and when: the line (its number from read_text_lines) is followed back through the file’s version history to the save that wrote it as it reads now. Says what the line read before that change (`was`), or that it was added then, or that it is as it was when the file was first added. Goes back as far as the versions kept.',
+    inputSchema: { type: 'object', required: ['file', 'line'], properties: {
+      file: { type: 'string', description: 'The file (file:… from search, find_files or list_files)' },
+      line: { type: 'integer', minimum: 1, description: 'The line’s number, as read_text_lines gives it' },
+    } },
+    async run(api, a) {
+      const id = String(a.file || '').replace(/^file:/, '');
+      const f = await api('GET', `/files/${encodeURIComponent(id)}`);
+      if (!Number.isInteger(Number(a.line)) || Number(a.line) < 1) throw new ToolError('Give line: the line’s number, from read_text_lines');
+      let r;
+      try { r = await api('GET', `/files/${encodeURIComponent(id)}/line-history?line=${Number(a.line)}`); } catch (e) { throw new ToolError(/Not a text file|isn’t text/.test(e.message) ? 'Only text and code files have lines' : e.message); }
+      const by = r.by || 'someone no longer here';
+      const summary = r.original ? `As it was when the file was added by ${by}`
+        : r.earliest ? `Unchanged since the earliest version kept (saved by ${by}); it may be older`
+          : `${r.was === null ? 'Added' : 'Last changed'} by ${by}${r.version ? '' : ' in the latest save'}`;
+      return { file: f.name, line: r.line, text: r.text, summary, by: r.by || null, at: iso(r.at), ...(r.line_then !== r.line && { line_then: r.line_then }),
+        ...(typeof r.was === 'string' && { was: r.was }), ...(r.was === null && { added: true }), url: `${fileUrl(f)}&line=${r.line}` };
+    },
+  },
+  {
     name: 'replace_text_lines', title: 'Change lines of a text file', readOnly: false,
     description: 'Change part of an uploaded text, code or data file without rewriting all of it: replace lines `from`…`to` (numbers from read_text_lines) with `text`, take them out (empty `text`), or with `insert` put `text` in before line `from` (one past the last line adds at the end). Give `expect`, words that are on the lines being replaced, so a file that has changed since it was read isn\'t edited in the wrong place. What was there is kept as an earlier version. Needs edit access.',
     inputSchema: { type: 'object', required: ['file', 'from', 'text'], properties: {

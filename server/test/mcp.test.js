@@ -56,7 +56,7 @@ test('the handshake: initialize, the initialized notification, ping, tools/list'
   assert.equal((await rpc(rw, 'notifications/initialized', undefined, null)).status, 202);
   assert.deepEqual((await rpc(rw, 'ping')).body.result, {});
   const tools = (await rpc(rw, 'tools/list')).body.result.tools;
-  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'share_file', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'find_files', 'compare_file_versions', 'read_text_lines', 'replace_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
+  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'share_file', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'find_files', 'compare_file_versions', 'read_text_lines', 'who_changed_line', 'replace_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
   assert.equal(tools.find((t) => t.name === 'search').annotations.readOnlyHint, true);
   assert.equal(tools.find((t) => t.name === 'create_event').annotations.readOnlyHint, false);
   assert.equal((await rpc(rw, 'nonsense/method')).body.error.code, -32601);
@@ -303,6 +303,18 @@ test('comments: on words in a document, a cell, a slide, a whole file; replies; 
   assert.ok(!(await call(rw, 'resolve_comment', { file: runPy.id, thread: rlRun.comments[0].id })).isError);
   assert.equal((await call(ro, 'read_text_lines', { file: runPy.id, from: 5, to: 5 })).structuredContent.comments, undefined);
   assert.deepEqual((await call(ro, 'read_text_lines', { file: py.id, find: 'walrus' })).structuredContent, { file: 'review.py', total_lines: 7, found: 0 });
+  // Who changed a line: b = 3 was written over b = 2; the comment line on top was added; a = 1 is as first written.
+  const wc = (await call(ro, 'who_changed_line', { file: py.id, line: 4 })).structuredContent;
+  assert.deepEqual([wc.file, wc.line, wc.text, wc.by, wc.was, wc.added], ['review.py', 4, 'b = 3', 'Olivia Owner', 'b = 2', undefined]);
+  assert.match(wc.summary, /^Last changed by Olivia Owner/);
+  assert.match(wc.at, /^\d{4}-\d\d-\d\dT/);
+  assert.match(wc.url, /&line=4$/);
+  const wcAdded = (await call(ro, 'who_changed_line', { file: py.id, line: 1 })).structuredContent;
+  assert.deepEqual([wcAdded.text, wcAdded.added, wcAdded.was], ['# sums', true, undefined]);
+  assert.match(wcAdded.summary, /^Added by Olivia Owner/);
+  assert.match((await call(ro, 'who_changed_line', { file: py.id, line: 3 })).structuredContent.summary, /^As it was when the file was added by Olivia Owner$/);
+  assert.match((await call(ro, 'who_changed_line', { file: py.id, line: 99 })).content[0].text, /a line number from 1 to 7/);
+  assert.match((await call(ro, 'who_changed_line', { file: py.id, line: 'x' })).content[0].text, /Give line/);
   assert.match((await call(ro, 'read_text_lines', { file: py.id, from: 8 })).content[0].text, /The file has 7 lines/);
   assert.match((await call(ro, 'read_text_lines', { file: py.id, from: 3, to: 2 })).content[0].text, /to is a line number/);
   assert.match((await call(ro, 'read_text_lines', { file: py.id, from: 0 })).content[0].text, /from is a line number/);

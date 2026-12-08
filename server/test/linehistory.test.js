@@ -9,9 +9,9 @@ const v3 = '# sums\na = 1\nb = 3\nprint(a + b)\n';           // b rewritten
 const v4 = '# sums\n\na = 1\nb = 3\nprint(a + b)\nprint(a)\n'; // a blank line and a last line added
 test('a line is traced to the save that wrote it as it reads now', () => {
   const texts = [v4, v3, v2, v1];
-  assert.deepEqual(lastChange(texts, 6), { index: 0, line: 6, earliest: false }, 'added in the latest save');
-  assert.deepEqual(lastChange(texts, 4), { index: 1, line: 3, earliest: false }, 'b = 3: rewritten in v3, where it was line 3');
-  assert.deepEqual(lastChange(texts, 1), { index: 2, line: 1, earliest: false }, '# sums: added in v2');
+  assert.deepEqual(lastChange(texts, 6), { index: 0, line: 6, earliest: false, was: null }, 'added in the latest save');
+  assert.deepEqual(lastChange(texts, 4), { index: 1, line: 3, earliest: false, was: 'b = 2' }, 'b = 3: rewritten in v3, where it was line 3');
+  assert.deepEqual(lastChange(texts, 1), { index: 2, line: 1, earliest: false, was: null }, '# sums: added in v2');
   assert.deepEqual(lastChange(texts, 3), { index: 3, line: 1, earliest: true }, 'a = 1: there since the earliest version');
   assert.deepEqual(lastChange(texts, 5), { index: 3, line: 3, earliest: true });
 });
@@ -26,5 +26,11 @@ test('no such line, or nothing to go by', () => {
   assert.equal(lastChange([v1], 1.5), null);
 });
 test('a line taken out and written again later is from the later save', () => {
-  assert.deepEqual(lastChange(['x\ny\n', 'x\n', 'x\ny\n'], 2), { index: 0, line: 2, earliest: false });
+  assert.deepEqual(lastChange(['x\ny\n', 'x\n', 'x\ny\n'], 2), { index: 0, line: 2, earliest: false, was: null });
+});
+test('several lines rewritten at once: each is paired with the one at its place', () => {
+  const texts = ['a\nB\nC\nD\ne\n', 'a\nb\nc\ne\n'];
+  assert.equal(lastChange(texts, 2).was, 'b');
+  assert.equal(lastChange(texts, 3).was, 'c');
+  assert.equal(lastChange(texts, 4).was, null, 'one more written than taken out');
 });

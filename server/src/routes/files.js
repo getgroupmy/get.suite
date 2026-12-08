@@ -1814,7 +1814,7 @@ export default function fileRoutes({ maxUploadBytes }) {
   // Who last changed a line of a text file (?line=N, as the preview numbers it): the line is followed back through the
   // file's earlier versions to the save that wrote it as it reads now. { line, text, by, at, version (that version's id;
   // null: the file as it is now), earliest (it reads so in the oldest version there is to go by), original (and that
-  // one is the file as it was first added) }.
+  // one is the file as it was first added), was (how the line it replaced read; null when it was added) }.
   r.get('/:id/line-history', (req, res) => {
     const f = loadFile(req.params.id, req.user);
     const src = sourceTextOf(f);
@@ -1839,7 +1839,8 @@ export default function fileRoutes({ maxUploadBytes }) {
     if (!found) throw bad('This line can’t be followed through the file’s versions (too much changed at once)');
     const st = states[found.index];
     res.json({ line, text: lines[line - 1].slice(0, 300), by: q('SELECT name FROM users WHERE id = ?').get(st.by)?.name || null, at: st.at, version: st.version,
-      line_then: found.line, earliest: found.earliest, original: found.earliest && st.number === 1 });
+      line_then: found.line, earliest: found.earliest, original: found.earliest && st.number === 1,
+      ...(!found.earliest && { was: found.was === null ? null : found.was.slice(0, 300) }) }); // was: what it replaced (null: the line was added)
   });
   // Edit an uploaded text, code or data file in place: { text, version } (the version it was opened at). What was there
   // becomes an earlier version (so Version history and Compare show the change); refused when someone saved meanwhile.
