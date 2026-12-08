@@ -515,8 +515,13 @@ await step('a CSV shown as a table says it too, and “Show the changed lines”
   await page.goto(`${B}/drive?preview=${csv.id}`);
   const note = d.locator('.code-since');
   await note.waitFor({ timeout: 15000 });
-  if (!/^Kim Park changed 1 line since you last opened this file \(.+\)\.$/.test(await note.locator('span').first().textContent())) throw new Error(await note.textContent());
+  if (!/^Kim Park changed 1 line since you last opened this file \(.+\): their row numbers are marked\.$/.test(await note.locator('span').first().textContent())) throw new Error(await note.textContent());
   await d.getByRole('cell', { name: '5', exact: true }).waitFor();
+  const rowsMarked = await d.locator('tr.changed').allTextContents();
+  if (rowsMarked.join('|') !== '3coffee5') throw new Error(`rows marked: ${rowsMarked.join('|')}`);
+  await page.evaluate(AXE);
+  const viol = await page.evaluate(async () => (await window.axe.run(document.querySelector('[role=dialog]'), { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`));
+  if (viol.length) throw new Error(viol.join(' | '));
   await page.screenshot({ path: `${SP}/shots/changed-since-table.png` });
   await note.getByRole('button', { name: 'Show the changed lines' }).click();
   await d.getByLabel('Text of prices.csv').waitFor();
@@ -524,7 +529,7 @@ await step('a CSV shown as a table says it too, and “Show the changed lines”
   if (marked.join() !== '3') throw new Error(`marked: ${marked}`);
   await d.getByRole('button', { name: 'Show as a table' }).click();
   await d.locator('.code-since').getByRole('button', { name: 'Hide' }).click();
-  if (await d.locator('.code-since').count()) throw new Error('still shown after Hide');
+  if (await d.locator('.code-since').count() || await d.locator('tr.changed').count()) throw new Error('still shown after Hide');
   await page.keyboard.press('Escape');
 });
 console.log(errors.length ? `ERRORS\n${errors.join('\n')}` : 'no page errors');

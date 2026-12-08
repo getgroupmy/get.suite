@@ -32,6 +32,9 @@ export default function TableContents({ name, load, canCopy = true }) {
   const cols = Math.max(head.length, ...shown.map((r) => r.length), 0);
   const more = table.more || body.length > MAX_ROWS || d.truncated;
   const numbered = shown.map((r, i) => { const a = [...r]; a.n = i + 2; return a; }); // each row keeps its number in the file
+  // Rows changed since you last opened the file: a row's number is its line when no cell runs over several lines.
+  const fileLines = d.text.split('\n').length - (d.text.endsWith('\n') ? 1 : 0);
+  const changed = d.since && !sinceHidden && !table.more && table.rows.length === fileLines ? new Set(d.since.lines) : null;
   const filtered = filterRows(numbered, filter);
   const rows = sort ? sortRows(filtered, sort.col, sort.dir) : filtered;
   const sortBy = (j) => setSort((s0) => (!s0 || s0.col !== j ? { col: j, dir: 1 } : s0.dir === 1 ? { col: j, dir: -1 } : null));
@@ -39,7 +42,7 @@ export default function TableContents({ name, load, canCopy = true }) {
     <div className="table-contents stack-tight">
       {d.since && !sinceHidden && (
         <div className="row wrap code-since" role="status">
-          <span className="grow small">{sinceWords(d.since)}.</span>
+          <span className="grow small">{sinceWords(d.since)}{changed && d.since.lines.some((n) => n > 1) ? ': their row numbers are marked' : ''}.</span>
           {d.since.lines.length > 0 && <button type="button" className="btn small" title="The file as text, with the changed lines marked" onClick={() => setAsText(true)}>Show the changed lines</button>}
           <button type="button" className="btn small" onClick={() => setSinceHidden(true)}>Hide</button>
         </div>
@@ -68,7 +71,7 @@ export default function TableContents({ name, load, canCopy = true }) {
             );
           })}</tr></thead>
           <tbody>
-            {rows.map((r) => <tr key={r.n}><th scope="row" className="table-num">{r.n}</th>{Array.from({ length: cols }, (_, j) => <td key={j}>{r[j] ?? ''}</td>)}</tr>)}
+            {rows.map((r) => <tr key={r.n} className={changed?.has(r.n) ? 'changed' : undefined}><th scope="row" className="table-num">{r.n}</th>{Array.from({ length: cols }, (_, j) => <td key={j}>{r[j] ?? ''}</td>)}</tr>)}
             {!rows.length && <tr><td colSpan={cols + 1} className="muted">No rows contain “{filter}”</td></tr>}
           </tbody>
         </table>
