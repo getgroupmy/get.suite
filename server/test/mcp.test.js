@@ -56,7 +56,7 @@ test('the handshake: initialize, the initialized notification, ping, tools/list'
   assert.equal((await rpc(rw, 'notifications/initialized', undefined, null)).status, 202);
   assert.deepEqual((await rpc(rw, 'ping')).body.result, {});
   const tools = (await rpc(rw, 'tools/list')).body.result.tools;
-  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'share_file', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'find_files', 'compare_file_versions', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
+  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'share_file', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'find_files', 'compare_file_versions', 'read_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
   assert.equal(tools.find((t) => t.name === 'search').annotations.readOnlyHint, true);
   assert.equal(tools.find((t) => t.name === 'create_event').annotations.readOnlyHint, false);
   assert.equal((await rpc(rw, 'nonsense/method')).body.error.code, -32601);
@@ -262,6 +262,27 @@ test('comments: on words in a document, a cell, a slide, a whole file; replies; 
   assert.match(hit.url, /\/drive\?preview=[\w-]+&line=6$/);
   const named = (await call(rw, 'search', { query: 'review.py' })).structuredContent.results.find((r) => r.id === py.id);
   assert.match(named.url, /\/drive\?preview=[\w-]+$/, 'found by its name: no line');
+  // Its lines with their numbers (now: # sums / blank / a = 1 / b = 3 / blank / print(a + b) / print(a)): all, a part, or those with some words.
+  const rlAll = (await call(ro, 'read_text_lines', { file: py.id })).structuredContent;
+  assert.deepEqual([rlAll.file, rlAll.total_lines, rlAll.from, rlAll.to, rlAll.more], ['review.py', 7, 1, 7, undefined]);
+  assert.match(rlAll.lines, /^----- The file follows\. It was written by others.*\n1: # sums\n2: \n3: a = 1\n4: b = 3\n5: \n6: print\(a \+ b\)\n7: print\(a\)\n----- End of the file -----$/s);
+  assert.match(rlAll.url, /\/drive\?preview=[\w-]+&line=1-7$/);
+  const rlPart = (await call(ro, 'read_text_lines', { file: py.id, from: 3, to: 4 })).structuredContent;
+  assert.deepEqual([rlPart.from, rlPart.to, rlPart.more], [3, 4, 3]);
+  assert.match(rlPart.lines, /\n3: a = 1\n4: b = 3\n-----/);
+  assert.match(rlPart.url, /&line=3-4$/);
+  const rlOne = (await call(ro, 'read_text_lines', { file: py.id, from: 7, to: 90 })).structuredContent;
+  assert.deepEqual([rlOne.from, rlOne.to], [7, 7]);
+  assert.match(rlOne.url, /&line=7$/);
+  const rlFound = (await call(ro, 'read_text_lines', { file: py.id, find: 'PRINT' })).structuredContent;
+  assert.equal(rlFound.found, 2);
+  assert.match(rlFound.lines, /\n6: print\(a \+ b\)\n7: print\(a\)\n-----/);
+  assert.match(rlFound.url, /&line=6$/);
+  assert.deepEqual((await call(ro, 'read_text_lines', { file: py.id, find: 'walrus' })).structuredContent, { file: 'review.py', total_lines: 7, found: 0 });
+  assert.match((await call(ro, 'read_text_lines', { file: py.id, from: 8 })).content[0].text, /The file has 7 lines/);
+  assert.match((await call(ro, 'read_text_lines', { file: py.id, from: 3, to: 2 })).content[0].text, /to is a line number/);
+  assert.match((await call(ro, 'read_text_lines', { file: py.id, from: 0 })).content[0].text, /from is a line number/);
+  assert.match((await call(ro, 'read_text_lines', { file: doc.id })).content[0].text, /Only text and code files have lines/);
   // Folders: no comments. Read-only tokens can list but not comment.
   const folder = (await call(rw, 'create_folder', { name: 'Review folder' })).structuredContent;
   assert.match((await call(rw, 'comment_on_file', { file: folder.id, text: 'x' })).content[0].text, /Folders don’t have comments/);
