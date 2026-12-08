@@ -979,6 +979,8 @@ textarea.slide-text.editing { resize: none; border: 0; padding: 0; margin: 0; ba
 .comment-top .comment-where { margin-bottom: 0; min-width: 0; }
 .comment-was { margin: 2px 0 6px; overflow-wrap: anywhere; }
 .code-who { margin: 0 0 8px; }
+.code-since { align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; background: rgba(24, 128, 56, .12); }
+.code-view .code-line.changed .code-num { background: rgba(24, 128, 56, .28); color: var(--text); }
 .code-who p { margin: 0 0 2px; }
 .code-who-earlier { margin: 0; padding-left: 22px; }
 .code-who-earlier li { overflow-wrap: anywhere; }

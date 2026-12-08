@@ -197,6 +197,32 @@ test('who last changed a line: followed back through the versions to the save th
   assert.equal((await ann('GET', `/api/files/${pic.id}/line-history?line=1`)).status, 400);
 });
 
+test('opening a text file says what colleagues changed since you last opened it', async () => {
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const ben = client(); assert.equal((await ben('POST', '/api/auth/login', { username: 'ben@acme.com', password: 'password123' })).status, 200);
+  const benId = ((await ben('GET', '/api/auth/me')).body.user ?? (await ben('GET', '/api/auth/me')).body).id;
+  const f = (await ann('POST', '/api/files/upload?name=since.py', null, Buffer.from('a = 1\nb = 2\nc = 3\nprint(a + b)\n'))).body;
+  assert.equal((await ann('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: benId, role: 'editor' }] })).status, 200);
+  const open = async (as) => (await as('GET', `/api/files/${f.id}/source-text`)).body;
+  const wait = () => new Promise((r) => setTimeout(r, 15));
+  const save = async (as, text) => { await wait(); const r = await as('PUT', `/api/files/${f.id}/source-text`, { text, version: (await open(as)).version }); assert.equal(r.status, 200); await wait(); };
+  assert.equal((await open(ann)).since, undefined, 'the first time: nothing to compare with');
+  assert.equal((await open(ann)).since, undefined, 'nothing saved since');
+  // Ben saves twice: a line on top, b rewritten, c taken out; then a last line.
+  await save(ben, '# sums\na = 1\nb = 20\nprint(a + b)\n');
+  await save(ben, '# sums\na = 1\nb = 20\nprint(a + b)\nprint(a)\n');
+  assert.equal((await open(ben)).since, undefined, 'not about your own changes');
+  const got = (await open(ann)).since;
+  assert.deepEqual([got.by, got.lines, got.removed], [['Ben Member'], [1, 3, 5], 1], JSON.stringify(got));
+  assert.ok(got.at > 0);
+  assert.equal((await open(ann)).since, undefined, 'said once: now she has seen it');
+  // Her own save in between doesn't hide Ben's later one, and only what changed since she last opened is given.
+  await save(ann, '# sums\na = 1\nb = 20\nprint(a + b)\nprint(a)\n# end\n');
+  assert.equal((await open(ann)).since, undefined, 'only her own change');
+  await save(ben, '# sums\na = 100\nb = 20\nprint(a + b)\nprint(a)\n# end\n');
+  assert.deepEqual((await open(ann)).since.lines, [2]);
+});
+
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
   const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
   const first = 'server {\n  listen 80;\n}\nserver {\n  listen 443;\n}\n';

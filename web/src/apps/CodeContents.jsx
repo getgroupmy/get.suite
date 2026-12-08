@@ -7,6 +7,8 @@
 // line (or Enter in Go to line) choose it for a new comment (onPick); `showLine` ({ line, n }) brings a line into view.
 // `linkTo(line)` gives the address of a line: with it, the line gone to (by Go to line, or a click on its number) has
 // “Copy link to line N”; Shift+click on another number (or 7-12 in Go to line) takes the lines between, “Copy link to lines 7–12”.
+// When the loaded file has `since` ({ at, by, lines, removed }: what colleagues changed since you last opened it), a
+// line says so and those lines' numbers are marked, until it's hidden or the file changes again.
 // With whoChanged (async (line) => words, or { words, earlier: [a sentence per earlier wording] }), one line picked out has “Who changed line N?”, answered under the buttons.
 // The lines picked out also have “Copy line N” / “Copy lines 7–12” (their text; with canCopy), and onTarget is told the
 // line picked out ({ line, text }, or null for none or a run), so a comment can be started on it.
@@ -20,6 +22,7 @@ import { checkText } from './textcheck.js';
 import { readDraft, keepDraft, dropDraft } from './textdrafts.js';
 import { lineAnchor, placeMarks } from './linemarks.js';
 import { rangeFrom, linesWords } from './linelink.js';
+import { sinceWords } from './linehistory.js';
 import { caretPlace, lineSpan } from './caret.js';
 
 export const TEXT_MAX = 512 * 1024;
@@ -51,6 +54,7 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   const [targetTo, setTargetTo] = useState(0); // a run of lines: its last one (0: just the one line)
   const view = useRef(null);
   const [copied, setCopied] = useState('');
+  const [since, setSince] = useState(null); // what colleagues changed since you last opened the file (told once, by the first load)
   const [who, setWho] = useState(null); // “Who changed line N?”: { line, words } (words: null while asking)
   const [draft, setDraft] = useState(null); // the text being edited (onSave: those who may edit it)
   const [saving, setSaving] = useState(false);
@@ -68,7 +72,7 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   useEffect(() => {
     let live = true;
     setD(null); setError('');
-    load().then((x) => live && setD(x)).catch((e) => live && setError(e.message));
+    load().then((x) => { if (!live) return; setD(x); if (x?.since) setSince({ ...x.since, text: x.text }); }).catch((e) => live && setError(e.message));
     return () => { live = false; };
   }, [name, reload]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (d && startEditing && onSave && !started.current) { started.current = true; setDraft(d.text); } }, [d, startEditing, onSave]);
@@ -116,6 +120,8 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   const marksKey = JSON.stringify(marks || []);
   const { placed, byLine: markedLines } = useMemo(() => placeMarks(lines, d && text === d.text ? marks : null), [lines, marksKey, d, text]); // eslint-disable-line react-hooks/exhaustive-deps
   const placedKey = JSON.stringify(placed);
+  // The lines changed since you last opened the file (numbers of the file as written, while it is what was loaded then).
+  const changedNow = useMemo(() => (since && d && text === d.text && d.text === since.text ? new Set(since.lines) : null), [since, d, text]);
   // The other lines of a comment on a run of lines: they carry the bar too (the marker is on the first).
   const inRun = useMemo(() => { const r = new Set(); for (const p of Object.values(placed)) for (let n = p.line + 1; n <= (p.to || 0); n++) r.add(n); return r; }, [placedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const markName = (ids, n) => { const to = Math.max(0, ...ids.map((id) => placed[id]?.to || 0)); return `${ids.length === 1 ? 'Comment' : `${ids.length} comments`} on ${to > n ? `lines ${n}–${to}` : `line ${n}`}`; };
@@ -199,6 +205,13 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   matches.forEach((m, k) => { if (!byLine.has(m.line)) byLine.set(m.line, { first: k, list: [] }); byLine.get(m.line).list.push(m); });
   return (
     <div className="code-contents stack-tight">
+      {since && d && draft === null && d.text === since.text && (
+        <div className="row wrap code-since" role="status">
+          <span className="grow small">{sinceWords(since)}{since.lines.length > 0 && ': their numbers are marked'}.</span>
+          {since.lines.length > 0 && <button type="button" className="btn small" onClick={() => { setLaid(false); setTarget(since.lines[0]); setTargetTo(0); setJump((j) => j + 1); }}>Go to the first</button>}
+          <button type="button" className="btn small" onClick={() => setSince(null)}>Hide</button>
+        </div>
+      )}
       {leftover && (
         <div className="row wrap notice-warn" role="status">
           <span className="grow small">You have changes from {new Date(leftover.at).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })} that weren’t saved{leftover.version !== d.version ? ' (the file has been saved since, so copy them in rather than saving over it)' : ''}.</span>
@@ -262,7 +275,7 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
         {lines.map((l, i) => {
           const hits = byLine.get(i), on = markedLines.get(i + 1);
           return (
-            <span key={i} className={`code-line${i + 1 === target || (i + 1 > target && i + 1 <= lastLine) ? ' target' : ''}${on || inRun.has(i + 1) ? ' commented' : ''}`} onClick={picking && onPick ? () => { setTarget(i + 1); setTargetTo(0); onPick(lineAnchor(i + 1, l)); } : undefined}>
+            <span key={i} className={`code-line${i + 1 === target || (i + 1 > target && i + 1 <= lastLine) ? ' target' : ''}${on || inRun.has(i + 1) ? ' commented' : ''}${changedNow?.has(i + 1) ? ' changed' : ''}`} onClick={picking && onPick ? () => { setTarget(i + 1); setTargetTo(0); onPick(lineAnchor(i + 1, l)); } : undefined}>
               {on && <button type="button" className={`code-mark${on.includes(activeMark) ? ' on' : ''}`} aria-label={markName(on, i + 1)} title={`${on.length === 1 ? 'A comment' : `${on.length} comments`} on ${on.some((id) => placed[id]?.to) ? 'these lines' : 'this line'}`}
                 onClick={(e) => { e.stopPropagation(); onMark?.(on.includes(activeMark) ? on[(on.indexOf(activeMark) + 1) % on.length] : on[0]); }} />}<span className="code-num" aria-hidden="true" onClick={picking ? undefined : (e) => pickNumber(i + 1, e.shiftKey)}>{i + 1}</span>
               {hits ? piecesOf(l, hits.list, hits.first).map((p, k) => (p.hit < 0 ? p.text : <mark key={k} className={p.hit === current ? 'current' : undefined}>{p.text}</mark>))

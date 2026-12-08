@@ -20,3 +20,11 @@ export function earlierWords(r, when = whenOf) {
     return `${text}: ${e.was === null ? 'added' : 'written'} by ${by}, ${when(e.at)}`;
   });
 }
+
+/** “Kim Park changed 3 lines since you last opened this file (8 Dec, 18:35)”: since is { at, by: [names], lines, removed }. */
+export function sinceWords(since, when = whenOf) {
+  const by = since.by || [], who = !by.length ? 'Someone' : by.length === 1 ? by[0] : by.length === 2 ? `${by[0]} and ${by[1]}` : `${by[0]} and ${by.length - 1} others`;
+  const n = (since.lines || []).length, gone = since.removed || 0, count = (k) => `${k.toLocaleString('en')} line${k === 1 ? '' : 's'}`;
+  const what = n && gone ? `changed ${count(n)} and took out ${count(gone)}` : n ? `changed ${count(n)}` : `took out ${count(gone)}`;
+  return `${who} ${what} since you last opened this file (${when(since.at)})`;
+}

@@ -465,6 +465,37 @@ await step('“Who changed line N?”: the colleague who rewrote the line, or th
   if (await d.getByRole('button', { name: /^Who changed line/ }).count()) throw new Error('offered for a run of lines');
   await page.keyboard.press('Escape');
 });
+await step('opening a text file a colleague changed since you last opened it: a line says who and how much, the changed lines are marked, once', async () => {
+  const who = (await api(page, 'GET', '/files?view=search&q=who.py')).body.find((x) => x.name === 'who.py');
+  const k = await mk('kim4');
+  await k.goto(B);
+  await k.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  const v = (await api(k, 'GET', `/files/${who.id}/source-text`)).body.version;
+  // (Olivia last opened it in the step before: # sums / blank / a = 1 / b = 3 / print(a + b) / print(a).)
+  const r = await api(k, 'PUT', `/files/${who.id}/source-text`, { text: '# sums\n\na = 10\nb = 3\nprint(a + b)\n# done\n', version: v });
+  if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+  await page.goto(`${B}/drive?preview=${who.id}`);
+  const d = page.getByRole('dialog', { name: 'who.py' });
+  const note = d.locator('.code-since');
+  await note.waitFor({ timeout: 15000 });
+  const said = await note.locator('span').first().textContent();
+  if (!/^Kim Park changed 2 lines since you last opened this file \(.+\): their numbers are marked\.$/.test(said)) throw new Error(said);
+  const marked = await d.locator('.code-line.changed .code-num').allTextContents();
+  if (marked.join() !== '3,6') throw new Error(`marked: ${marked}`);
+  await note.getByRole('button', { name: 'Go to the first' }).click();
+  await until(() => d.locator('.code-line.target').evaluate((el) => el.textContent.includes('a = 10')).catch(() => false));
+  await page.screenshot({ path: `${SP}/shots/changed-since.png` });
+  await page.evaluate(AXE);
+  const viol = await page.evaluate(async () => (await window.axe.run(document.querySelector('[role=dialog]'), { resultTypes: ['violations'], runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa'] } })).violations.map((x) => `${x.id}: ${x.nodes[0].html.slice(0, 120)}`));
+  if (viol.length) throw new Error(viol.join(' | '));
+  await note.getByRole('button', { name: 'Hide' }).click();
+  if (await note.count() || await d.locator('.code-line.changed').count()) throw new Error('still shown after Hide');
+  // Opened again: she has seen it now.
+  await page.goto(`${B}/drive?preview=${who.id}`);
+  await page.getByRole('dialog', { name: 'who.py' }).getByLabel('Text of who.py').waitFor({ timeout: 15000 });
+  if (await page.locator('.code-since').count()) throw new Error('told a second time');
+  await page.keyboard.press('Escape');
+});
 console.log(errors.length ? `ERRORS\n${errors.join('\n')}` : 'no page errors');
 await browser.close();
 process.exit(failed ? 1 : 0);

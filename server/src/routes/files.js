@@ -260,6 +260,44 @@ export function lineCommentsFollow(f, next) {
     return () => { for (const m of moved) q('UPDATE file_comments SET anchor = ? WHERE id = ?').run(JSON.stringify({ line: m.line, text: m.text, ...(m.lines > 1 ? { lines: m.lines } : {}), ...(m.changed ? { changed: true } : {}) }), m.id); return true; };
   } catch { return none; }
 }
+/**
+ * A text file as it is now and as it was in its earlier versions, newest first: states[i] ({ version: that version's
+ * id (null: now), number, at, by }) wrote texts[i]. Only as far back as the file was text short enough to read whole
+ * (and a few MB in all).
+ */
+function textStates(f, textNow) {
+  const cur = q('SELECT version, updated_at, updated_by, owner_id FROM files WHERE id = ?').get(f.id);
+  const states = [{ version: null, number: cur.version, at: cur.updated_at, by: cur.updated_by || cur.owner_id }];
+  const texts = [textNow];
+  let read = textNow.length;
+  for (const v of q('SELECT id, version, saved_at, saved_by, storage, size, name FROM file_versions WHERE file_id = ? ORDER BY saved_at DESC, version DESC LIMIT 40').all(f.id)) {
+    if (!v.storage || v.size > TEXT_PREVIEW_MAX || read + v.size > 4 * 1024 * 1024) break;
+    let t;
+    try { t = sourceTextOf({ kind: 'file', name: f.name, storage: v.storage, size: v.size }).text; } catch { break; }
+    texts.push(t); read += v.size;
+    states.push({ version: v.id, number: v.version, at: v.saved_at, by: v.saved_by });
+  }
+  return { states, texts };
+}
+/**
+ * What others changed in a text file since `seenAt` (when this person last opened it): { at: seenAt, by: [names],
+ * lines: [the lines now that were added or rewritten], removed: how many lines were taken out with nothing in their place }, or null when
+ * nothing changed, only they changed it, or the file as they saw it is no longer among the versions kept.
+ */
+function changedSince(f, textNow, seenAt, userId) {
+  const { states, texts } = textStates(f, textNow);
+  const base = states.findIndex((st) => st.at <= seenAt);
+  if (base < 1) return null; // 0: nothing saved since; -1: what they saw isn't kept
+  const others = [...new Set(states.slice(0, base).map((st) => st.by).filter((id) => id && id !== userId))];
+  if (!others.length) return null;
+  const d = diffLines(texts[base], textNow);
+  const lines = d.lines.filter((l) => l.op === '+').map((l) => l.b);
+  // Taken out: in each piece of the change, the lines removed beyond those written in their place.
+  let removed = 0, minus = 0, plus = 0;
+  for (const l of [...d.lines, { op: '=' }]) { if (l.op === '=') { removed += Math.max(0, minus - plus); minus = 0; plus = 0; } else if (l.op === '-') minus++; else plus++; }
+  if (!lines.length && !removed) return null;
+  return { at: seenAt, by: others.map((id) => q('SELECT name FROM users WHERE id = ?').get(id)?.name).filter(Boolean), lines: lines.slice(0, 5000), removed };
+}
 /** What's in a calendar file or contact cards kept in Drive (see cardsOf). */
 export function cardsOfFile(f, tz = 'UTC') {
   if (f.kind !== 'file' || !CARD_FILE.test(f.name)) throw bad('Not a calendar file or contact cards');
@@ -1808,8 +1846,12 @@ export default function fileRoutes({ maxUploadBytes }) {
   r.get('/:id/source-text', (req, res) => {
     const f = loadFile(req.params.id, req.user);
     const out = sourceTextOf(f);
+    // since: what colleagues changed since this person last opened it (worked out before this opening is noted).
+    let since = null;
+    const seenAt = q('SELECT last_at FROM file_views WHERE file_id = ? AND user_id = ?').get(f.id, req.user.id)?.last_at;
+    if (seenAt && !out.truncated && q('SELECT updated_at FROM files WHERE id = ?').get(f.id).updated_at > seenAt) { try { since = changedSince(f, out.text, seenAt, req.user.id); } catch { since = null; } }
     sawFile(f.id, req.user.id);
-    res.json({ ...out, version: f.version });
+    res.json({ ...out, version: f.version, ...(since && { since }) });
   });
   // Who last changed a line of a text file (?line=N, as the preview numbers it): the line is followed back through the
   // file's earlier versions to the save that wrote it as it reads now. { line, text, by, at, version (that version's id;
@@ -1824,18 +1866,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     const lines = src.text.split('\n');
     if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
     if (!Number.isInteger(line) || line < 1 || line > lines.length) throw bad(`Give line: a line number from 1 to ${Math.max(1, lines.length)}`);
-    const cur = q('SELECT version, updated_at, updated_by, owner_id FROM files WHERE id = ?').get(f.id);
-    const states = [{ version: null, number: cur.version, at: cur.updated_at, by: cur.updated_by || cur.owner_id }];
-    const texts = [src.text];
-    let read = src.text.length;
-    for (const v of q('SELECT id, version, saved_at, saved_by, storage, size, name FROM file_versions WHERE file_id = ? ORDER BY saved_at DESC, version DESC LIMIT 40').all(f.id)) {
-      // Only as far back as the file was text short enough to read whole (and a few MB in all).
-      if (!v.storage || v.size > TEXT_PREVIEW_MAX || read + v.size > 4 * 1024 * 1024) break;
-      let t;
-      try { t = sourceTextOf({ kind: 'file', name: f.name, storage: v.storage, size: v.size }).text; } catch { break; }
-      texts.push(t); read += v.size;
-      states.push({ version: v.id, number: v.version, at: v.saved_at, by: v.saved_by });
-    }
+    const { states, texts } = textStates(f, src.text);
     const changes = lineChanges(texts, line, 9);
     const found = changes[0];
     if (!found) throw bad('This line can’t be followed through the file’s versions (too much changed at once)');
