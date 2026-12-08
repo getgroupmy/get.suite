@@ -7,6 +7,8 @@
 // line (or Enter in Go to line) choose it for a new comment (onPick); `showLine` ({ line, n }) brings a line into view.
 // `linkTo(line)` gives the address of a line: with it, the line gone to (by Go to line, or a click on its number) has
 // “Copy link to line N”; Shift+click on another number (or 7-12 in Go to line) takes the lines between, “Copy link to lines 7–12”.
+// The lines picked out also have “Copy line N” / “Copy lines 7–12” (their text; with canCopy), and onTarget is told the
+// line picked out ({ line, text }, or null for none or a run), so a comment can be started on it.
 // `load` gives { text, truncated } (the first 512 KB). Shown as text: nothing in it runs.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { findInLines, piecesOf, countIn, replaceAllIn } from './codefind.js';
@@ -32,7 +34,7 @@ export function readable(name, text) {
   try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
 }
 
-export default function CodeContents({ name, load, canCopy = true, onSave = null, startEditing = false, onDirty = null, draftId = null, marks = null, activeMark = null, onMark = null, onPlaced = null, picking = false, onPick = null, showLine = null, linkTo = null }) {
+export default function CodeContents({ name, load, canCopy = true, onSave = null, startEditing = false, onDirty = null, draftId = null, marks = null, activeMark = null, onMark = null, onPlaced = null, picking = false, onPick = null, showLine = null, linkTo = null, onTarget = null }) {
   const [d, setD] = useState(null);
   const [error, setError] = useState('');
   const [laid, setLaid] = useState(true);
@@ -110,6 +112,8 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
   useEffect(() => { onPlaced?.(placed); }, [placedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (picking) setLaid(false); }, [picking]);
   useEffect(() => { if (showLine) { setLaid(false); setTarget(showLine.line); setTargetTo(showLine.to || 0); setJump((j) => j + 1); } }, [showLine?.n]); // eslint-disable-line react-hooks/exhaustive-deps
+  const oneLine = d && draft === null && text === d.text && target > 0 && target <= lines.length && !(targetTo > target) ? target : 0;
+  useEffect(() => { onTarget?.(oneLine ? lineAnchor(oneLine, lines[oneLine - 1]) : null); }, [oneLine, lines]); // eslint-disable-line react-hooks/exhaustive-deps
   if (error) return <p className="muted" role="alert">{error}</p>;
   if (!d) return <p className="muted">Reading the file…</p>;
   const save = async (anyway = false) => {
@@ -213,6 +217,10 @@ export default function CodeContents({ name, load, canCopy = true, onSave = null
           try { await navigator.clipboard.writeText(linkTo(target, lastLine)); setCopied(`Link to ${linesWords(target, lastLine).toLowerCase()} copied`); } catch { setCopied('Couldn’t copy the link'); }
           setTimeout(() => setCopied(''), 2500);
         }}>Copy link to {linesWords(target, lastLine).toLowerCase()}</button>}
+        {canCopy && target > 0 && target <= lines.length && <button type="button" className="btn small" onClick={async () => {
+          try { await navigator.clipboard.writeText(lines.slice(target - 1, lastLine || target).join('\n')); setCopied(`${linesWords(target, lastLine)} copied`); } catch { setCopied('Couldn’t copy: select the text and copy it instead'); }
+          setTimeout(() => setCopied(''), 2500);
+        }}>Copy {linesWords(target, lastLine).toLowerCase()}</button>}
       </div>
       <pre ref={view} className={`code-view ${wrap ? 'wrap' : ''}${picking ? ' picking' : ''}`} tabIndex={0} aria-label={`Text of ${name}`}>
         {lines.map((l, i) => {

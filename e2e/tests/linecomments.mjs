@@ -264,6 +264,38 @@ await step('a run of lines: Shift+click a second number (or 2-4 in Go to line), 
   await card.click();
   await dlg().getByRole('button', { name: 'Copy link to lines 7–8' }).waitFor({ timeout: 15000 });
 });
+await step('the lines picked out: “Copy lines 7–8” copies their text; with one line picked out, “New comment on line 9” starts a comment on it', async () => {
+  await page.goto(`${B}/drive?preview=${f.id}&line=7-8`);
+  const d = dlg();
+  await d.getByRole('button', { name: 'Copy lines 7–8', exact: true }).click({ timeout: 15000 });
+  await d.getByText('Lines 7–8 copied').waitFor();
+  const got = await page.evaluate(() => navigator.clipboard.readText());
+  if (got !== 'def total():\n    return a + b') throw new Error(JSON.stringify(got));
+  await d.getByRole('button', { name: 'Comments' }).click();
+  if (await d.getByRole('button', { name: /New comment on line/ }).count()) throw new Error('offered for a run of lines');
+  await d.locator('.code-line').nth(9).locator('.code-num').click();
+  await d.getByRole('button', { name: 'Copy line 10', exact: true }).click();
+  if (await page.evaluate(() => navigator.clipboard.readText()) !== 'print(total())') throw new Error('line 10 not copied');
+  await d.getByRole('button', { name: 'New comment on line 10' }).click();
+  await d.getByLabel('New comment').fill('Log this instead');
+  await d.getByRole('button', { name: 'Comment', exact: true }).click();
+  await d.getByRole('button', { name: 'Comment on line 10', exact: true }).waitFor();
+  const made = (await api(page, 'GET', `/comments/${f.id}`)).body.find((c) => c.body === 'Log this instead');
+  if (JSON.stringify(made.anchor) !== JSON.stringify({ line: 10, text: 'print(total())' })) throw new Error(JSON.stringify(made.anchor));
+});
+await step('a view-only file (downloading off): no “Copy lines” for the viewer, as there is no “Copy all”', async () => {
+  await api(page, 'PATCH', `/files/${f.id}`, { no_download: true });
+  const k = await mk('kim2');
+  await k.goto(B);
+  await k.getByLabel('Email address').fill('kim@acme.com');
+  await k.getByLabel('Password').fill('password123');
+  await k.getByRole('button', { name: 'Sign in' }).click();
+  await k.getByRole('link', { name: 'Drive' }).first().waitFor();
+  await k.goto(`${B}/drive?preview=${f.id}&line=7-8`);
+  const d = k.getByRole('dialog', { name: 'report.py' });
+  await d.getByRole('button', { name: 'Copy link to lines 7–8' }).waitFor({ timeout: 15000 });
+  if (await d.getByRole('button', { name: /^Copy lines?/ }).count()) throw new Error('a view-only viewer is offered Copy lines');
+});
 console.log(errors.length ? `ERRORS\n${errors.join('\n')}` : 'no page errors');
 await browser.close();
 process.exit(failed ? 1 : 0);
