@@ -373,6 +373,34 @@ test('a changed file names everyone who changed it since you opened it, latest f
   assert.deepEqual((await cat('GET', `/api/files/${f.id}`)).body.changed_by_names, [benMe.name, (await me(ann)).name]);
 });
 
+test('a folder says how many files inside it changed since you opened them', async () => {
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const ben = client(); assert.equal((await ben('POST', '/api/auth/login', { username: 'ben@acme.com', password: 'password123' })).status, 200);
+  const benId = ((await ben('GET', '/api/auth/me')).body.user ?? (await ben('GET', '/api/auth/me')).body).id;
+  const wait = () => new Promise((r) => setTimeout(r, 15));
+  const top = (await ann('POST', '/api/files/folder', { name: 'Changed inside' })).body;
+  const sub = (await ann('POST', '/api/files/folder', { name: 'Deeper', parent_id: top.id })).body;
+  const other = (await ann('POST', '/api/files/folder', { name: 'Untouched inside' })).body;
+  const a = (await ann('POST', `/api/files/upload?name=a.txt&parent=${top.id}`, null, Buffer.from('a\n'))).body;
+  const b = (await ann('POST', `/api/files/upload?name=b.txt&parent=${sub.id}`, null, Buffer.from('b\n'))).body;
+  assert.deepEqual([a.parent_id, b.parent_id], [top.id, sub.id]);
+  assert.equal((await ann('PUT', `/api/files/${top.id}/shares`, { shares: [{ user_id: benId, role: 'editor' }] })).status, 200);
+  for (const f of [a, b]) await ann('GET', `/api/files/${f.id}/source-text`); // Ann opens both
+  const save = async (f, text) => { await wait(); const v = (await ben('GET', `/api/files/${f.id}/source-text`)).body.version; assert.equal((await ben('PUT', `/api/files/${f.id}/source-text`, { text, version: v })).status, 200); await wait(); };
+  const folders = async (as, qs = '') => Object.fromEntries((await as('GET', `/api/files${qs}`)).body.filter((x) => x.kind === 'folder').map((x) => [x.name, x.changed_inside]));
+  assert.equal((await folders(ann))['Changed inside'], undefined);
+  await save(a, 'a2\n');
+  await save(b, 'b2\n');
+  const mine = await folders(ann);
+  assert.deepEqual([mine['Changed inside'], mine['Untouched inside']], [2, undefined], 'sub-folders count too');
+  assert.equal((await folders(ann, `?parent=${top.id}`)).Deeper, 1);
+  assert.equal((await ben('GET', '/api/files?view=shared')).body.find((x) => x.id === top.id).changed_inside, undefined, 'not for who changed them');
+  await ann('GET', `/api/files/${b.id}/source-text`); // she opens one
+  assert.equal((await folders(ann))['Changed inside'], 1);
+  assert.equal((await folders(ann, `?parent=${top.id}`)).Deeper, undefined);
+  assert.equal(other.kind, 'folder');
+});
+
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
   const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
   const first = 'server {\n  listen 80;\n}\nserver {\n  listen 443;\n}\n';

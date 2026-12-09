@@ -716,6 +716,36 @@ await step('a spreadsheet and a presentation say it in their editors too, with �
     if (await note.count()) throw new Error(`${kind}: still shown after Hide`);
   }
 });
+await step('a folder says how many files inside it changed since you opened them', async () => {
+  const folder = (await api(page, 'POST', '/files/folder', { name: 'Team notes' })).body;
+  const inner = await page.evaluate(async (pid) => (await fetch(`/api/files/upload?name=minutes.txt&parent=${pid}`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'Monday: plan\n' })).json(), folder.id);
+  if (inner.parent_id !== folder.id) throw new Error(JSON.stringify(inner));
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  await api(page, 'PUT', `/files/${folder.id}/shares`, { shares: [{ user_id: kimId, role: 'editor' }] });
+  await api(page, 'GET', `/files/${inner.id}/source-text`); // Olivia opens it
+  await page.goto(`${B}/drive`);
+  const row = page.locator('tr', { hasText: 'Team notes' });
+  await row.first().waitFor({ timeout: 15000 });
+  if (await row.locator('.changed-pill').count()) throw new Error('marked before anything changed');
+  const k = await mk('kim8');
+  await k.goto(B);
+  await k.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  await new Promise((r) => setTimeout(r, 50));
+  const v = (await api(k, 'GET', `/files/${inner.id}/source-text`)).body.version;
+  const put = await api(k, 'PUT', `/files/${inner.id}/source-text`, { text: 'Monday: plan\nTuesday: build\n', version: v });
+  if (put.status !== 200) throw new Error(JSON.stringify(put.body));
+  await page.goto(`${B}/drive`);
+  const pill = row.locator('.changed-pill');
+  await pill.waitFor({ timeout: 15000 });
+  if ((await pill.textContent()).replace(/\s+/g, ' ') !== '1 changed inside since you last opened it' || await pill.getAttribute('title') !== '1 file in here changed since you last opened it') throw new Error(`${await pill.textContent()} / ${await pill.getAttribute('title')}`);
+  await page.screenshot({ path: `${SP}/shots/changed-inside-folder.png` });
+  await page.goto(`${B}/drive/folder/${folder.id}`);
+  await page.locator('tr', { hasText: 'minutes.txt' }).locator('.changed-pill').waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Mark all as seen' }).click();
+  await page.goto(`${B}/drive`);
+  await row.first().waitFor({ timeout: 15000 });
+  if (await row.locator('.changed-pill').count()) throw new Error('folder still marked after marking its file as seen');
+});
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;
   const csv = await upload(page, 'prices.csv', 'item,price\ntea,3\ncoffee,4\n');
