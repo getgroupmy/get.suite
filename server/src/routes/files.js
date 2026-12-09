@@ -391,11 +391,11 @@ export function sawFile(fileId, userId, t = now()) {
 /** The kept version of an uploaded file that was current when this person last opened it (to open it as they saw
  *  it), for those who may take the file away; null when it isn't kept. */
 function seenVersion(f, role, userId) {
-  if (f.kind !== 'file' || !mayTakeAway(f, role)) return null;
+  if (f.kind === 'folder' || (f.kind === 'file' && !mayTakeAway(f, role))) return null; // (documents: shown in Version history)
   const v = q('SELECT last_at, shown_at, seen_at FROM file_views WHERE file_id = ? AND user_id = ?').get(f.id, userId);
   if (!v) return null;
   const seenAt = Math.max(v.shown_at > 0 ? v.shown_at : v.last_at, v.seen_at ?? 0);
-  return q('SELECT id FROM file_versions WHERE file_id = ? AND storage IS NOT NULL AND saved_at <= ? ORDER BY saved_at DESC, version DESC LIMIT 1').get(f.id, seenAt)?.id ?? null;
+  return q(`SELECT id FROM file_versions WHERE file_id = ? AND ${f.kind === 'file' ? 'storage' : 'content'} IS NOT NULL AND saved_at <= ? ORDER BY saved_at DESC, version DESC LIMIT 1`).get(f.id, seenAt)?.id ?? null;
 }
 
 function publicFile(f, role) {

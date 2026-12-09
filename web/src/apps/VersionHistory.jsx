@@ -1,15 +1,15 @@
 // Version history inside an editor: earlier versions newest first (named ones marked), a preview
 // of the one picked, restoring it (what's there now is kept as a version too), and naming
 // versions so they're kept for good. Each editor gives its own preview of a version's content.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { get, post, patch, onLive } from '../api.js';
 import { Modal, useToast } from '../components/ui.jsx';
 import Icon from '../components/Icon.jsx';
 
 const when = (ms) => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
-export function VersionHistory({ file, canEdit, renderPreview, renderChanges, onClose }) {
-  const [changes, setChanges] = useState(false);
+export function VersionHistory({ file, canEdit, renderPreview, renderChanges, onClose, start = null }) {
+  const [changes, setChanges] = useState(!!start); // start: a version id to open with, showing what changed since it
   const toast = useToast();
   const [list, setList] = useState(null);
   const [picked, setPicked] = useState(null); // { v, content }
@@ -17,6 +17,8 @@ export function VersionHistory({ file, canEdit, renderPreview, renderChanges, on
   const [label, setLabel] = useState('');
   const load = useCallback(() => get(`/files/${file.id}/versions`).then(setList).catch((e) => toast(e.message, 'error')), [file.id, toast]);
   useEffect(() => { load(); }, [load]);
+  const started = useRef(false);
+  useEffect(() => { const v = start && !started.current && list?.find((x) => x.id === start); if (v) { started.current = true; pick(v); } }, [list, start]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => onLive((m) => { if (m.type === 'versions-changed' && m.id === file.id) load(); }), [file.id, load]);
 
   const pick = async (v) => {

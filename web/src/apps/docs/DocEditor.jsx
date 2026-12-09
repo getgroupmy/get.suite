@@ -190,6 +190,7 @@ function SharedDoc({ file, setFile }) {
   const toast = useToast();
   const [sharing, setSharing] = useState(false);
   const [history, setHistory] = useState(false);
+  const [sinceHidden, setSinceHidden] = useState(false); // the line saying someone changed it since you last opened it
   // Focus mode: only the page (no header, toolbar or panels), full screen where the browser allows; Esc, or leaving
   // full screen, brings everything back.
   const [focusMode, setFocusMode] = useState(false);
@@ -906,6 +907,13 @@ function SharedDoc({ file, setFile }) {
       <style>{highlight}</style>
       <style>{printCss(file.page_setup)}</style>
       {rebuilt ? <RebuiltNote rebuilt={rebuilt} path="docs" /> : (status === 'offline' || (fromDevice && status === 'connecting')) && <div className="banner warn">You're offline{fromDevice ? ' (opened from this device)' : ''}. Keep typing: your changes are kept on this device and sync when the connection is back.</div>}
+      {file.changed_since_seen && !sinceHidden && (
+        <div className="banner doc-since" role="status">
+          <span className="grow">{file.updated_by_name || 'Someone'} changed this document since you last opened it ({new Date(file.updated_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}).</span>
+          {file.seen_version && <button type="button" className="link-btn" onClick={() => setHistory(file.seen_version)}>See what changed</button>}
+          <button type="button" className="link-btn" onClick={() => setSinceHidden(true)}>Hide</button>
+        </div>
+      )}
       {readOnly && <ReadOnlyBanner file={file} commenter="You can comment and suggest edits: what you type shows as your suggestions." />}
       {voiceTyping && !readOnly && <VoiceTypingBar editor={editor} onClose={() => { setVoiceTyping(false); editor.view.focus(); }} />}
       {reading && <ReadAloudBar key={reading.key} sentences={reading.list} onClose={() => { setReading(null); editor.view.focus(); }}
@@ -1014,7 +1022,7 @@ function SharedDoc({ file, setFile }) {
       {bookmarking && <BookmarksDialog editor={editor} canEdit={!readOnly} onClose={() => { setBookmarking(false); refocus(); }} />}
       {comparing?.content && <CompareDialog name={file.name} other={comparing} current={editor.getJSON()} onClose={() => { setComparing(null); refocus(); }} />}
       {sendingItems && <ActionItemsDialog fileId={file.id} doc={editor.getJSON()} onClose={() => setSendingItems(false)} />}
-      {history && <VersionHistory file={file} canEdit={!readOnly} onClose={() => setHistory(false)} renderPreview={(content) => <DocPreview content={content} fileId={file.id} look={file.page_setup} />} renderChanges={(content) => <DocChanges before={content} after={editor.getJSON()} />} />}
+      {history && <VersionHistory file={file} canEdit={!readOnly} start={typeof history === 'string' ? history : null} onClose={() => setHistory(false)} renderPreview={(content) => <DocPreview content={content} fileId={file.id} look={file.page_setup} />} renderChanges={(content) => <DocChanges before={content} after={editor.getJSON()} />} />}
       {citeEdit && <CiteDialog source={citeEdit.pos != null ? editor.state.doc.nodeAt(citeEdit.pos)?.attrs : null} known={sourcesOf(editor.getJSON())}
         onClose={() => { setCiteEdit(null); refocus(); }}
         onRemove={citeEdit.pos != null ? () => { const at = citeEdit.pos; setCiteEdit(null); editor.chain().deleteRange({ from: at, to: at + 1 }).run(); refocus(); } : null}

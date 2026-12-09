@@ -324,6 +324,25 @@ test('a file changed since you opened it comes with the version you saw, unless 
   assert.deepEqual([off.changed_since_seen, off.seen_version], [true, undefined]);
 });
 
+test('a document a colleague edited since you opened it says so when opened, with the version you saw', async () => {
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const ben = client(); assert.equal((await ben('POST', '/api/auth/login', { username: 'ben@acme.com', password: 'password123' })).status, 200);
+  const benId = ((await ben('GET', '/api/auth/me')).body.user ?? (await ben('GET', '/api/auth/me')).body).id;
+  const wait = () => new Promise((r) => setTimeout(r, 15));
+  const para = (t) => ({ type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: t }] }] });
+  const doc = (await ann('POST', '/api/files/new', { kind: 'doc', name: 'Seen plan' })).body;
+  const save = async (as, t) => { await wait(); const c = (await as('GET', `/api/files/${doc.id}/content`)).body; const r = await as('PUT', `/api/files/${doc.id}/content`, { version: c.file.version, content: para(t) }); assert.equal(r.status, 200, JSON.stringify(r.body)); await wait(); };
+  await save(ann, 'First draft');
+  assert.equal((await ann('PUT', `/api/files/${doc.id}/shares`, { shares: [{ user_id: benId, role: 'editor' }] })).status, 200);
+  assert.equal((await ann('GET', `/api/files/${doc.id}?open`)).body.changed_since_seen, undefined);
+  await save(ben, 'Second draft');
+  const opened = (await ann('GET', `/api/files/${doc.id}?open`)).body;
+  assert.equal(opened.changed_since_seen, true);
+  const seen = (await ann('GET', `/api/files/${doc.id}/versions/${opened.seen_version}/content`)).body;
+  assert.equal(JSON.stringify(seen.content).includes('First draft'), true, 'the document as she last saw it');
+  assert.equal((await ann('GET', `/api/files/${doc.id}?open`)).body.changed_since_seen, undefined, 'once');
+});
+
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
   const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
   const first = 'server {\n  listen 80;\n}\nserver {\n  listen 443;\n}\n';
