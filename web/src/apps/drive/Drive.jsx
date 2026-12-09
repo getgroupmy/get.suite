@@ -1839,9 +1839,10 @@ function Viewers({ fileId }) {
   const [notYet, setNotYet] = useState([]);
   const [canRemind, setCanRemind] = useState(false);
   const [inGroups, setInGroups] = useState([]); // who has it only through a group and hasn't opened it
+  const [everyone, setEveryone] = useState(null); // shared with the whole company: { opened, counted }
   const [tell, setTell] = useState(false);
   const toast = useToast();
-  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setInGroups(r.off ? [] : r.not_yet_groups || []); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); }).catch(() => setList(null)), [fileId]);
+  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setInGroups(r.off ? [] : r.not_yet_groups || []); setEveryone(r.off ? null : r.everyone || null); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); }).catch(() => setList(null)), [fileId]);
   useEffect(() => { load(); }, [load]);
   const today = (v) => v.reminded_at > Date.now() - 864e5;
   const [asking, setAsking] = useState(false); // the note box is open
@@ -1866,6 +1867,7 @@ function Viewers({ fileId }) {
             <span className="muted small">{formatDate(v.last_at)}{v.times > 1 ? ` · ${v.times} times` : ''}</span></li>)}
         </ul>
       ) : <p className="muted small" style={{ margin: 0 }}>Nobody has opened it yet.</p>}
+      {everyone?.counted > 0 && <p className="muted small everyone-opened" style={{ margin: 0 }}>Shared with the whole company: {everyone.opened} of {everyone.counted} {everyone.counted === 1 ? 'person has' : 'people have'} opened it.</p>}
       {canRemind && (
         <label className="row small tell-opened" style={{ gap: 6 }}>
           <input type="checkbox" checked={tell} onChange={async (e) => {

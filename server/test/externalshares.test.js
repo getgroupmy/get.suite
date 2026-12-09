@@ -524,4 +524,14 @@ test('Who has seen it: people who have the file only through a group and havenâ€
   assert.deepEqual(await inGroup(), [['Readers', 2, 1, 2]]);
   // Reminders stay for the people named.
   assert.deepEqual((await kim('POST', `/api/files/${f.id}/remind-unopened`, {})).body.reminded, ['Ana Admin']);
+  // Shared with the whole company: how many of its people have opened it (not the owner; not who hides their openings).
+  assert.equal((await waiting()).everyone, undefined, 'not while it isnâ€™t');
+  assert.equal((await kim('PUT', `/api/files/${f.id}/company`, { role: 'viewer' })).status, 200);
+  const people = q('SELECT COUNT(*) AS n FROM users WHERE org_id = (SELECT org_id FROM users WHERE username = ?) AND disabled = 0 AND hide_views = 0 AND username != ?').get('kim@acme.com', 'kim@acme.com').n;
+  assert.deepEqual((await waiting()).everyone, { counted: people, opened: 1 }, 'Zed has');
+  assert.equal((await ana('GET', `/api/files/${f.id}?open`)).status, 200);
+  assert.deepEqual((await waiting()).everyone, { counted: people, opened: 2 });
+  q('UPDATE users SET hide_views = 1 WHERE username = ?').run('zed@acme.com');
+  assert.deepEqual((await waiting()).everyone, { counted: people - 1, opened: 1 });
+  q('UPDATE users SET hide_views = 0 WHERE username = ?').run('zed@acme.com');
 });

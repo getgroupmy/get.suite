@@ -1453,6 +1453,7 @@ export const TOOLS = [
         ...(r.tell_opened && { telling_when_opened: true }),
         opened_by: (r.viewers || []).map((v) => ({ name: v.name, last_opened: iso(v.last_at), times: v.times })),
         not_opened_by: (r.not_yet || []).map((v) => ({ name: v.name, ...(v.shared_at && { shared_at: iso(v.shared_at) }), ...(v.reminded_at > Date.now() - 864e5 && { reminded_today: true }) })),
+        ...(r.everyone && { shared_with_whole_company: { opened: r.everyone.opened, of: r.everyone.counted } }),
         ...(r.not_yet_groups?.length && { not_opened_in_groups: r.not_yet_groups.map((v) => ({ name: v.name, group: v.via })) }),
       };
     },

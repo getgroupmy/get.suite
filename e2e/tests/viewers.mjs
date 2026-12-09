@@ -170,6 +170,17 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   await grow.locator('.share-opened', { hasText: /· opened$/ }).waitFor({ timeout: 15000 });
   await api(page, 'PUT', `/files/${doc.id}/groups`, { groups: [] }); // (off it again, for the steps below)
   await page.keyboard.press('Escape');
+  // Shared with the whole company, Details counts how many of its people have opened it.
+  await api(page, 'PUT', `/files/${doc.id}/company`, { role: 'viewer' });
+  const all = (await api(page, 'GET', '/users/directory')).body.length - 1; // (not Olivia)
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const line = page.getByRole('region', { name: 'Who has seen it' }).locator('.everyone-opened');
+  await line.waitFor({ timeout: 15000 });
+  if ((await line.textContent()) !== `Shared with the whole company: 4 of ${all} people have opened it.`) throw new Error(await line.textContent()); // Kim, Max, Nia, Oli
+  await page.screenshot({ path: `${SP}/shots/everyone-opened.png` });
+  await api(page, 'PUT', `/files/${doc.id}/company`, { role: null });
+  await page.keyboard.press('Escape');
 });
 await step('Kim, a viewer, does not see the list', async () => {
   await kim.goto(`${B}/drive/shared`);

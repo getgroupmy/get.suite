@@ -1805,6 +1805,11 @@ export default function fileRoutes({ maxUploadBytes }) {
       // not_yet: the people it's shared with by name who haven't opened it (as far as they let that be shown), longest waiting first.
       can_remind: f.role === 'owner' || (!!f.is_drive && !f.parent_id),
       tell_opened: q('SELECT tell_opened FROM files WHERE id = ?').get(f.id).tell_opened === req.user.id,
+      // everyone: for a file shared with the whole company, how many of its people have opened it ({ opened, counted }: the
+      // company's active people other than the owner who let their openings be shown).
+      ...(f.kind !== 'folder' && q('SELECT org_role FROM files WHERE id = ?').get(f.id).org_role && { everyone: q(`SELECT COUNT(*) AS counted,
+          COALESCE(SUM(EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = ? AND v.user_id = u.id)), 0) AS opened
+          FROM users u WHERE u.org_id = (SELECT org_id FROM users WHERE id = ?) AND u.disabled = 0 AND u.hide_views = 0 AND u.id != ?`).get(f.id, f.owner_id, f.owner_id) }),
       not_yet: f.kind === 'folder' ? [] : q(`SELECT s.user_id AS id, u.name, u.username, s.shared_at, s.reminded_at FROM shares s JOIN users u ON u.id = s.user_id
                 WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
                   AND (s.expires_at IS NULL OR s.expires_at > ?)
