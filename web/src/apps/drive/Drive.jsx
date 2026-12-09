@@ -1838,9 +1838,10 @@ function Viewers({ fileId }) {
   const [list, setList] = useState(null);
   const [notYet, setNotYet] = useState([]);
   const [canRemind, setCanRemind] = useState(false);
+  const [inGroups, setInGroups] = useState([]); // who has it only through a group and hasn't opened it
   const [tell, setTell] = useState(false);
   const toast = useToast();
-  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); }).catch(() => setList(null)), [fileId]);
+  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setInGroups(r.off ? [] : r.not_yet_groups || []); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); }).catch(() => setList(null)), [fileId]);
   useEffect(() => { load(); }, [load]);
   const today = (v) => v.reminded_at > Date.now() - 864e5;
   const [asking, setAsking] = useState(false); // the note box is open
@@ -1890,6 +1891,16 @@ function Viewers({ fileId }) {
           <ul className="viewers-list">
             {notYet.map((v) => <li key={v.id} className="row"><Avatar name={v.name} size={22} userId={v.id} /><span className="grow">{v.name}</span>
               <span className="muted small">{[v.shared_at && `shared ${formatDate(v.shared_at)}`, today(v) && 'reminded today'].filter(Boolean).join(' · ')}</span></li>)}
+          </ul>
+        </div>
+      )}
+      {inGroups.length > 0 && (others.length > 0 || notYet.length > 0) && (
+        <div className="stack-tight not-opened-groups" role="group" aria-label="Not opened yet, through a group">
+          <span className="muted small">Not opened yet, through a group · {inGroups.length}</span>
+          <ul className="viewers-list">
+            {inGroups.slice(0, 8).map((v) => <li key={v.id} className="row"><Avatar name={v.name} size={22} userId={v.id} /><span className="grow">{v.name}</span>
+              <span className="muted small">{v.via}</span></li>)}
+            {inGroups.length > 8 && <li className="muted small">and {inGroups.length - 8} more</li>}
           </ul>
         </div>
       )}

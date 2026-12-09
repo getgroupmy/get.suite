@@ -132,6 +132,31 @@ await step('Details shows who has seen it (not you)', async () => {
   await page.getByRole('menuitem', { name: 'Details' }).click();
   if (!(await page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Tell me when someone opens it').isChecked())) throw new Error('not kept');
 });
+await step('Details lists apart who has it only through a group and hasn’t opened it', async () => {
+  const oli = (await api(page, 'POST', '/users', { local: 'oli', domain: 'acme.com', name: 'Oli Other', password: 'password123' })).body.id;
+  const g = (await api(page, 'POST', '/groups', { name: 'Readers' })).body;
+  await api(page, 'PUT', `/groups/${g.id}/members`, { user_ids: [oli] });
+  await api(page, 'PUT', `/files/${doc.id}/groups`, { groups: [{ group_id: g.id, role: 'viewer' }] });
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const via = page.getByRole('region', { name: 'Who has seen it' }).getByRole('group', { name: 'Not opened yet, through a group' });
+  await via.getByText('Not opened yet, through a group · 1').waitFor({ timeout: 15000 });
+  await via.locator('li', { hasText: 'Oli Other' }).getByText('Readers').waitFor();
+  await page.screenshot({ path: `${SP}/shots/not-opened-groups.png` });
+  // Once Oli opens it, the group list is gone.
+  const op = await mk('oli'); await signIn(op, 'oli@acme.com');
+  await op.goto(`${B}/docs/${doc.id}`);
+  await op.locator('.ProseMirror').waitFor();
+  await op.context().close();
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  await page.getByRole('region', { name: 'Who has seen it' }).getByText('Oli Other').waitFor({ timeout: 15000 });
+  if (await via.count()) throw new Error('still listed as not opened');
+  await api(page, 'PUT', `/files/${doc.id}/groups`, { groups: [] }); // (off it again, for the steps below)
+  await page.keyboard.press('Escape');
+});
 await step('Kim, a viewer, does not see the list', async () => {
   await kim.goto(`${B}/drive/shared`);
   await kim.getByRole('button', { name: 'Actions for Price list' }).click();

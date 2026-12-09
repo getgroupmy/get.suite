@@ -501,3 +501,23 @@ test('Tell me when someone opens it: the asker is told of each person’s first 
   const folder = (await kim('POST', '/api/files/folder', { name: 'Tell folder' })).body;
   assert.equal((await kim('PUT', `/api/files/${folder.id}/tell-opened`, { on: true })).status, 400, 'files only');
 });
+
+test('Who has seen it: people who have the file only through a group and haven’t opened it are listed apart', async () => {
+  const f = (await kim('POST', '/api/files/upload?name=grouped.txt', 'g', true)).body;
+  const g = (await ana('POST', '/api/groups', { name: 'Readers' })).body;
+  assert.equal((await ana('POST', '/api/users', { local: 'zed', domain: 'acme.com', name: 'Zed Reader', password: 'password123' })).status, 201);
+  const zed = client();
+  await zed('POST', '/api/auth/login', { username: 'zed@acme.com', password: 'password123' });
+  assert.equal((await ana('PUT', `/api/groups/${g.id}/members`, { user_ids: [id('ana@acme.com'), id('zed@acme.com')] })).status, 200);
+  assert.equal((await kim('PUT', `/api/files/${f.id}/groups`, { groups: [{ group_id: g.id, role: 'viewer' }] })).status, 200);
+  const waiting = async () => (await kim('GET', `/api/files/${f.id}/viewers`)).body;
+  assert.deepEqual((await waiting()).not_yet_groups.map((x) => [x.name, x.via]).sort(), [['Ana Admin', 'Readers'], ['Zed Reader', 'Readers']].sort());
+  assert.deepEqual((await waiting()).not_yet, [], 'nobody by name');
+  // Named as well, Ana moves to the named list; once she opens it she is on neither.
+  assert.equal((await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200);
+  assert.deepEqual([(await waiting()).not_yet.map((x) => x.name), (await waiting()).not_yet_groups.length], [['Ana Admin'], 1]);
+  assert.equal((await zed('GET', `/api/files/${f.id}?open`)).status, 200);
+  assert.deepEqual((await waiting()).not_yet_groups, []);
+  // Reminders stay for the people named.
+  assert.deepEqual((await kim('POST', `/api/files/${f.id}/remind-unopened`, {})).body.reminded, ['Ana Admin']);
+});
