@@ -401,6 +401,11 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
   await page.goto(`${B}/settings`);
   await until(async () => page.getByLabel('Remind people automatically about files I share, after').isChecked().catch(() => false), 15000);
   if (await page.getByLabel('Days before files I share remind people').inputValue() !== '5') throw new Error('Settings does not show the five days');
+  // Changed in Settings by the person: the assistant reads the new number without touching it.
+  await page.getByLabel('Days before files I share remind people').selectOption('14');
+  await page.getByText('Files you share from now on remind people who haven’t opened them after 14 days', { exact: true }).waitFor({ timeout: 15000 });
+  const read = (await rpc('tools/call', { name: 'list_files', arguments: { shared_by_me: true } })).result.structuredContent;
+  if (JSON.stringify(read.reminding_about_everything_shared) !== JSON.stringify({ after_days: 14 })) throw new Error(JSON.stringify(read.reminding_about_everything_shared));
   const none = (await rpc('tools/call', { name: 'remind_automatically', arguments: { everything_i_share: true, on: false } })).result.structuredContent;
   if (none.reminding_about_everything_shared !== false) throw new Error(JSON.stringify(none));
   await page.goto(`${B}/drive`);

@@ -1570,8 +1570,16 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true })).structuredContent, { reminding_about_everything_shared: true, after_days: 3 });
   assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, after_days: 7 })).structuredContent, { reminding_about_everything_shared: true, after_days: 7 });
   assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true })).structuredContent, { reminding_about_everything_shared: true, after_days: 7 }, 'the days stay');
+  // Readable without changing it: the list of what she shared says so, and a file not shared yet says it will remind.
+  const shared = async () => (await call(ro, 'list_files', { shared_by_me: true })).structuredContent;
+  assert.deepEqual((await shared()).reminding_about_everything_shared, { after_days: 7 });
+  const unshared = (await call(rw, 'create_document', { name: 'Not shared yet', text: 'x' })).structuredContent;
+  const early = (await call(ro, 'who_has_seen', { file: unshared.id })).structuredContent;
+  assert.deepEqual([early.will_remind_automatically_once_shared, early.after_days, early.reminding_automatically], [true, 7, undefined]);
   assert.equal((await call(rw, 'remind_automatically', { everything_i_share: true, after_days: 4 })).isError, true);
   assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, on: false })).structuredContent, { reminding_about_everything_shared: false });
+  assert.equal((await shared()).reminding_about_everything_shared, undefined);
+  assert.equal((await call(ro, 'who_has_seen', { file: unshared.id })).structuredContent.will_remind_automatically_once_shared, undefined);
   // Tell me when it's opened: on and off, and who_has_seen says which.
   assert.equal((await call(ro, 'tell_when_opened', { file: `file:${out.id}` })).isError, true, 'not with a read-only token');
   assert.deepEqual((await call(rw, 'tell_when_opened', { file: `file:${out.id}` })).structuredContent, { telling_when_opened: true });
