@@ -65,7 +65,7 @@ setInterval(() => { if (mailEnabled()) autoPracticeTick().catch((e) => console.e
 setInterval(() => weeklyCheckupNotice().catch((e) => console.error('[checkup]', e.message)), 6 * 3600e3).unref(); // admins told weekly of what the security checkup finds
 setInterval(() => emptyOldTrash(), 3600e3).unref(); // Drive: trash older than each company keeps it
 setTimeout(() => emptyOldTrash(), 60e3).unref();
-setInterval(() => { try { sendAutoReminders(); } catch (e) { console.error('[drive] reminders:', e.message); } }, 3600e3).unref(); // Drive: "remind them after three days"
+setInterval(() => { try { sendAutoReminders(); } catch (e) { console.error('[drive] reminders:', e.message); } }, Number(process.env.DRIVE_REMINDERS_EVERY_MS) || 3600e3).unref(); // Drive: "remind them after three days"
 setInterval(() => { try { purgeOldChat(); } catch (e) { console.error('[chat] keeping:', e.message); } }, 3600e3).unref(); // Chat: messages older than each company keeps them
 setTimeout(() => { try { purgeOldChat(); } catch {} }, 90e3).unref();
 setInterval(() => sendChatEmails().catch((e) => console.error('[chat] email:', e.message)), 5 * 60e3).unref(); // unread mentions and direct messages

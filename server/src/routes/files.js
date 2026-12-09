@@ -882,7 +882,12 @@ export function sendAutoReminders(at = Date.now()) {
   for (const f of q("SELECT id, name, kind, owner_id, auto_remind, auto_remind_days FROM files WHERE auto_remind IS NOT NULL AND trashed = 0 AND kind != 'folder'").all()) {
     const u = q('SELECT id, name, username, disabled FROM users WHERE id = ?').get(f.auto_remind);
     if (!u || u.disabled || !historyOn(f.id)) continue;
-    sent += remindUnopened(f, u, '', null, false, { at, days: f.auto_remind_days || AUTO_REMIND_DAYS }).ids.length;
+    const days = f.auto_remind_days || AUTO_REMIND_DAYS;
+    const to = remindUnopened(f, u, '', null, false, { at, days }).reminded;
+    sent += to.length;
+    // Whoever asked for it hears that it went out in their name, and to whom.
+    if (to.length) bell([u.id], { kind: 'share', title: `A reminder went out about “${f.name}”`, link: openLink(f),
+      body: `To ${to.length > 2 ? `${to.slice(0, 2).join(', ')} and ${to.length - 2} more` : to.join(' and ')}, who ${to.length > 1 ? 'haven’t' : 'hasn’t'} opened it ${days === 1 ? 'a day' : `${days} days`} after you shared it.` });
   }
   return sent;
 }

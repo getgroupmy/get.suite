@@ -587,8 +587,11 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   // Three days on: Zed opened it meanwhile, so only Ana is reminded; a later run sends nothing more.
   assert.equal((await zed('GET', `/api/files/${f.id}?open`)).status, 200);
   const later = Date.now() + 3 * 864e5 + 60000;
+  const heard = async () => (await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'A reminder went out about “auto.txt”').map((n) => n.body);
+  assert.deepEqual(await heard(), []);
   assert.equal(sendAutoReminders(later), 1);
   assert.deepEqual([await told(ana), await told(zed)], [1, 0]);
+  assert.deepEqual(await heard(), ['To Ana Admin, who hasn’t opened it 3 days after you shared it.'], 'Kim hears it went out in her name');
   assert.equal(sendAutoReminders(later + 864e5 * 5), 0, 'only once');
   assert.equal(before, 0);
   const acts = (await kim('GET', `/api/files/${f.id}/activity`)).body.filter((x) => x.action === 'remind');

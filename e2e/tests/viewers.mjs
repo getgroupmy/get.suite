@@ -1,3 +1,4 @@
+// e2e-env: DRIVE_REMINDERS_EVERY_MS=2000
 import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
 const SP = process.argv[2];
@@ -235,6 +236,33 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   await page.getByRole('dialog', { name: /Share “Price list”/ }).locator('li', { hasText: 'Everyone at Acme Trading' }).locator('.share-opened', { hasText: `4 of ${all} opened` }).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/share-company-opened.png` });
   await api(page, 'PUT', `/files/${doc.id}/company`, { role: null });
+  await page.keyboard.press('Escape');
+});
+await step('The automatic reminder goes out by itself, and Olivia hears it did and to whom', async () => {
+  const people = (await api(page, 'GET', '/users/directory')).body;
+  const plan = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Rollout plan' })).body;
+  await api(page, 'PUT', `/files/${plan.id}/shares`, { shares: ['Lee Later', 'Nia Next'].map((n) => ({ user_id: people.find((u) => u.name === n).id, role: 'viewer' })) });
+  const on = await api(page, 'PUT', `/files/${plan.id}/auto-remind`, { on: true, days: 2 });
+  if (on.status !== 200) throw new Error(JSON.stringify(on));
+  // Two days pass (the sharing is dated back): the server's own timer sends it.
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  db.prepare('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(2 * 864e5 + 60000, plan.id);
+  db.close();
+  const mine = async () => (await api(page, 'GET', '/notifications')).body.items.filter((n) => n.title === 'A reminder went out about “Rollout plan”');
+  await until(async () => (await mine()).length, 15000);
+  await page.waitForTimeout(4500); // the timer runs again: nothing more
+  const got = await mine();
+  if (got.length !== 1 || got[0].body !== 'To Lee Later and Nia Next, who haven’t opened it 2 days after you shared it.') throw new Error(JSON.stringify(got));
+  const lp = await mk('lee-reminded'); await signIn(lp, 'lee@acme.com');
+  const lees = (await api(lp, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at “Rollout plan”');
+  if (lees.length !== 1) throw new Error(JSON.stringify(lees));
+  await lp.context().close();
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: /Notifications/ }).first().click();
+  await page.getByText('A reminder went out about “Rollout plan”').first().waitFor({ timeout: 15000 });
+  await page.getByText('To Lee Later and Nia Next, who haven’t opened it 2 days after you shared it.').first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/auto-reminder-sent.png` });
   await page.keyboard.press('Escape');
 });
 await step('Kim, a viewer, does not see the list', async () => {
