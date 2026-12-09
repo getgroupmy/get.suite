@@ -1537,6 +1537,14 @@ test('list_files says what a colleague added to a folder since the person last l
     assert.deepEqual([got.new_since_last_look, got.opened, got.shared_by], [true, false, 'Ava Assignee'], JSON.stringify(got));
   }
   assert.equal((await owner('GET', '/api/files/shared-new-count')).body.count, 1, 'the assistant’s listing was not a look');
+  // And what the person shared themselves: with whom, and who hasn't opened it yet.
+  const out = (await owner('POST', '/api/files/upload?name=for-ava.txt', null, Buffer.from('a\n'))).body;
+  assert.equal((await owner('PUT', `/api/files/${out.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }] })).status, 200);
+  const mine = async () => (await call(ro, 'list_files', { shared_by_me: true })).structuredContent.files.find((x) => x.name === 'for-ava.txt');
+  assert.deepEqual([(await mine()).shared_with, (await mine()).not_opened_by], [['Ava Assignee'], ['Ava Assignee']]);
+  assert.equal((await ava('GET', `/api/files/${out.id}?open`)).status, 200);
+  assert.deepEqual([(await mine()).shared_with, (await mine()).not_opened_by], [['Ava Assignee'], undefined]);
+  assert.ok((await call(ro, 'list_files', { shared_by_me: true, shared_with_me: true })).isError);
 });
 
 test('read_text_lines says what colleagues changed since the person last opened the file, without using that up', async () => {

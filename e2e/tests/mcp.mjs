@@ -335,6 +335,18 @@ await step('an assistant lists what a colleague added to a folder since you last
   await pill.waitFor({ timeout: 15000 });
   if (await pill.getAttribute('title') !== 'Kim Park added this since you were last here') throw new Error(await pill.getAttribute('title'));
 });
+await step('an assistant lists what you shared and who hasn’t opened it yet, as Shared by me shows', async () => {
+  const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  const f = await page.evaluate(async () => (await fetch('/api/files/upload?name=alarm-codes.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: '1234\n' })).json());
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const got = (await rpc('tools/call', { name: 'list_files', arguments: { shared_by_me: true } })).result.structuredContent.files.find((x) => x.name === 'alarm-codes.txt');
+  if (JSON.stringify([got?.shared_with, got?.not_opened_by]) !== JSON.stringify([['Kim Park'], ['Kim Park']])) throw new Error(JSON.stringify(got));
+  await page.goto(`${B}/drive/sharedbyme`);
+  const says = page.locator('tr', { hasText: 'alarm-codes.txt' }).locator('.not-opened-by');
+  await says.waitFor({ timeout: 15000 });
+  if ((await says.textContent()).trim() !== '· Kim Park hasn’t opened it yet') throw new Error(await says.textContent());
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();
