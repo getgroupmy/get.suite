@@ -226,6 +226,23 @@ await step('Remind all…: one go for every file someone hasn’t opened, with a
   const got = (await api(kim, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at 2 files' && n.body === '“both this week, please”');
   if (got.length !== 1 || (got[0].items || []).map((i) => i.label).sort().join('|') !== 'Roadmap.txt|Rota.txt') throw new Error(JSON.stringify(got));
 });
+await step('Shared by me → ⋮ → Tell me when someone opens it: the row says so; off and on again from the same menu', async () => {
+  await page.goto(`${B}/drive/sharedbyme`);
+  const row = page.locator('.files tbody tr', { hasText: 'Rota.txt' });
+  await row.waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
+  await page.getByRole('menuitem', { name: 'Tell me when someone opens it' }).click();
+  await page.getByText('You’ll be told the first time each person opens it', { exact: true }).waitFor({ timeout: 15000 });
+  await row.locator('.telling-note').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/telling.png` });
+  // Off again from the same menu.
+  await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
+  await page.getByRole('menuitem', { name: 'Stop telling me when it’s opened' }).click();
+  await until(async () => (await row.locator('.telling-note').count()) === 0);
+  await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
+  await page.getByRole('menuitem', { name: 'Tell me when someone opens it' }).click();
+  await row.locator('.telling-note').waitFor({ timeout: 15000 });
+});
 await step('Home → Waiting to be opened: Remind all reminds about each file still due, in one go', async () => {
   const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.username === 'kim@acme.com').id;
   for (const n of ['Menu.txt', 'Prices.txt']) {

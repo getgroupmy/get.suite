@@ -975,7 +975,7 @@ export default function fileRoutes({ maxUploadBytes }) {
           const groups = q('SELECT gr.name FROM group_shares g JOIN groups gr ON gr.id = g.group_id WHERE g.file_id = ? ORDER BY gr.name COLLATE NOCASE').all(f.id);
           const orgName = f.org_role ? q('SELECT name FROM orgs WHERE id = ?').get(org)?.name : null;
           const shared_with = [...(orgName ? [`Everyone at ${orgName}`] : []), ...groups.map((g) => `${g.name} (group)`), ...people.map((p) => `${p.name || p.username}${p.org_id !== org ? ' (outside)' : ''}`)];
-          return { ...publicFile(f, 'owner'), shared_with, ...(waiting.length && { not_opened_by: waiting }) };
+          return { ...publicFile(f, 'owner'), shared_with, ...(waiting.length && { not_opened_by: waiting }), ...(f.kind !== 'folder' && q('SELECT tell_opened FROM files WHERE id = ?').get(f.id).tell_opened === me && { telling: true }) }; // telling: you asked to be told when it's opened
         });
     } else if (view === 'drives') {
       // The shared drives you're a member of (or own), by name, with how many people are in each.

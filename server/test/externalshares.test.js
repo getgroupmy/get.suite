@@ -453,6 +453,11 @@ test('Tell me when someone opens it: the asker is told of each person’s first 
   assert.equal((await ana('PUT', `/api/files/${f.id}/tell-opened`, { on: true })).status, 403, 'an editor can’t ask');
   assert.deepEqual((await kim('PUT', `/api/files/${f.id}/tell-opened`, { on: true })).body, { tell_opened: true });
   assert.deepEqual([await tell(), await tell(ana)], [true, false], 'hers, not the editor’s');
+  const listed = async () => (await kim('GET', '/api/files?view=sharedbyme')).body.find((x) => x.id === f.id).telling;
+  assert.equal(await listed(), true, 'Shared by me says so');
+  assert.equal((await kim('PUT', `/api/files/${f.id}/tell-opened`, { on: false })).status, 200);
+  assert.equal(await listed(), undefined);
+  assert.equal((await kim('PUT', `/api/files/${f.id}/tell-opened`, { on: true })).status, 200);
   const bells = async () => (await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Ana Admin opened “tell.txt”').map((n) => [n.body, n.link]);
   assert.equal((await kim('GET', `/api/files/${f.id}?open`)).status, 200);
   assert.deepEqual(await bells(), [], 'not about herself');
