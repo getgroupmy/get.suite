@@ -903,15 +903,14 @@ export default function fileRoutes({ maxUploadBytes }) {
                 LEFT JOIN users sb ON sb.id = s.shared_by
                 WHERE s.user_id = ? AND f.trashed = 0 AND f.is_drive = 0 AND ${REACHABLE}
                 ORDER BY s.shared_at IS NULL, s.shared_at DESC, (f.kind = 'folder') DESC, f.name COLLATE NOCASE`).all(me, org, org);
-      // New: what someone shared with you since you last looked at this list, until you open it (not noted for an assistant's listing).
+      // unopened: shared with you by someone and not opened (a folder: not looked into) since. New: those shared since you last
+      // looked at this list (not noted for an assistant's listing).
       const since = req.apiToken ? q("SELECT prev_at FROM list_visits WHERE user_id = ? AND list = 'shared'").get(me)?.prev_at ?? null : visitList(me, 'shared');
-      if (since) {
-        const fresh = rows.filter((f) => f.direct && f.shared_at > since && f.shared_by_name);
-        const idsJson = JSON.stringify(fresh.map((f) => f.id));
-        const opened = new Map([...q('SELECT file_id AS id, last_at AS at FROM file_views WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?))').all(me, idsJson),
-          ...q('SELECT folder_id AS id, at FROM folder_visits WHERE user_id = ? AND folder_id IN (SELECT value FROM json_each(?))').all(me, idsJson)].map((x) => [x.id, x.at]));
-        for (const f of fresh) if (!(opened.get(f.id) >= f.shared_at)) f.new_shared = true;
-      }
+      const sent = rows.filter((f) => f.direct && f.shared_at && f.shared_by_name);
+      const idsJson = JSON.stringify(sent.map((f) => f.id));
+      const opened = new Map([...q('SELECT file_id AS id, last_at AS at FROM file_views WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?))').all(me, idsJson),
+        ...q('SELECT folder_id AS id, at FROM folder_visits WHERE user_id = ? AND folder_id IN (SELECT value FROM json_each(?))').all(me, idsJson)].map((x) => [x.id, x.at]));
+      for (const f of sent) if (!(opened.get(f.id) >= f.shared_at)) { f.unopened = true; if (since && f.shared_at > since) f.new_shared = true; }
       const ids = new Set(rows.map((f) => f.id));
       const company = q(`SELECT ${COLS}, f.org_role AS role ${FROM} WHERE f.org_role IS NOT NULL AND u.org_id = ? AND f.owner_id != ? AND f.trashed = 0 AND f.is_drive = 0 ${ORDER}`).all(org, me)
         .filter((f) => !ids.has(f.id)).map((f) => ({ ...f, role: roleFor(f.id, me) || f.role }));

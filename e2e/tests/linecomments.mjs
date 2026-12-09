@@ -817,6 +817,17 @@ await step('Shared with me marks what was shared since you last looked, with who
   await page.goto(`${B}/drive/shared`);
   await page.locator('tr', { hasText: 'handover.txt' }).first().waitFor({ timeout: 15000 });
   if (await page.locator('.new-pill').count()) throw new Error('still new after opening it');
+  // A second share she leaves unopened: “Not opened yet · 1” narrows the list to it.
+  const f2 = await k.evaluate(async () => (await fetch('/api/files/upload?name=rota.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'rota\n' })).json());
+  await api(k, 'PUT', `/files/${f2.id}/shares`, { shares: [{ user_id: meId, role: 'viewer' }] });
+  await page.goto(`${B}/drive/shared`);
+  const not = page.getByRole('button', { name: 'Not opened yet · 1' });
+  await not.click();
+  await until(async () => (await page.locator('tbody tr').count()) === 1);
+  if (!(await page.locator('tbody tr').first().textContent()).includes('rota.txt')) throw new Error('not narrowed to the unopened one');
+  await page.screenshot({ path: `${SP}/shots/shared-not-opened.png` });
+  await not.click();
+  await until(async () => (await page.locator('tbody tr').count()) === 2);
 });
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;

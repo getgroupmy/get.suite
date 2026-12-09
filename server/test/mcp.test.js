@@ -1534,7 +1534,7 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.equal((await ava('PUT', `/api/files/${gift.id}/shares`, { shares: [{ user_id: ownerId, role: 'viewer' }] })).status, 200);
   for (let i = 0; i < 2; i++) {
     const got = (await call(ro, 'list_files', { shared_with_me: true })).structuredContent.files.find((x) => x.name === 'for-olivia.txt');
-    assert.deepEqual([got.new_since_last_look, got.shared_by], [true, 'Ava Assignee'], JSON.stringify(got));
+    assert.deepEqual([got.new_since_last_look, got.opened, got.shared_by], [true, false, 'Ava Assignee'], JSON.stringify(got));
   }
   assert.equal((await owner('GET', '/api/files/shared-new-count')).body.count, 1, 'the assistant’s listing was not a look');
 });

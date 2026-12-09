@@ -496,6 +496,10 @@ test('Shared with me marks what was shared since you last looked there, until yo
   assert.equal((await news())['shared-d.txt'], true, 'through the visit');
   hourAgo();
   assert.equal((await news())['shared-d.txt'], undefined, 'and old news the visit after');
+  // Old news or not, what he never opened still says so (the “Not opened yet” filter).
+  const unopened = Object.fromEntries((await ben('GET', '/api/files?view=shared')).body.filter((x) => mine.has(x.id)).map((x) => [x.name, x.unopened]));
+  assert.deepEqual(unopened, { 'shared-before.txt': true, 'shared-b.txt': undefined, 'Shared dir': undefined, 'shared-c.txt': true, 'shared-d.txt': true });
+  assert.ok((await ann('GET', '/api/files?view=shared')).body.every((x) => !mine.has(x.id)));
 });
 
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
