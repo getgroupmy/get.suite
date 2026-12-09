@@ -148,6 +148,29 @@ await step('Details shows who has seen it (not you)', async () => {
   if (!(await page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Tell me when someone opens it').isChecked())) throw new Error('not kept');
   if (!(await page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Remind people who haven’t opened it automatically').isChecked())) throw new Error('the automatic reminder is not kept');
   if (await page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Days before the automatic reminder').inputValue() !== '7') throw new Error('the days are not kept');
+  // Beside each person still waiting: when the reminder goes to them. Not for Lee, reminded by hand already; with that
+  // forgotten (straight in the database), a week after it was shared, and a later day with a fortnight chosen.
+  const seenNow = page.getByRole('region', { name: 'Who has seen it' });
+  const due = page.getByRole('group', { name: 'Not opened yet', exact: true }).locator('li', { hasText: 'Lee Later' }).locator('.auto-due');
+  await page.getByRole('group', { name: 'Not opened yet', exact: true }).locator('li', { hasText: 'Lee Later' }).waitFor({ timeout: 15000 });
+  if (await due.count()) throw new Error('someone already reminded is not reminded again');
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  const was = db.prepare('SELECT reminded_at FROM shares WHERE file_id = ? AND user_id = ?').get(doc.id, lee).reminded_at;
+  db.prepare('UPDATE shares SET reminded_at = NULL WHERE file_id = ? AND user_id = ?').run(doc.id, lee);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Details' }).waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const dueWords = await due.textContent({ timeout: 15000 });
+  if (!/^ · reminder (?!within)\S/.test(dueWords)) throw new Error(dueWords);
+  await page.screenshot({ path: `${SP}/shots/auto-due.png` });
+  await seenNow.getByLabel('Days before the automatic reminder').selectOption('14');
+  await until(async () => (await due.textContent()) !== dueWords);
+  await seenNow.getByLabel('Days before the automatic reminder').selectOption('7');
+  await until(async () => (await due.textContent()) === dueWords);
+  db.prepare('UPDATE shares SET reminded_at = ? WHERE file_id = ? AND user_id = ?').run(was, doc.id, lee);
+  db.close();
 });
 await step('Details lists apart who has it only through a group and hasn’t opened it', async () => {
   const oli = (await api(page, 'POST', '/users', { local: 'oli', domain: 'acme.com', name: 'Oli Other', password: 'password123' })).body.id;

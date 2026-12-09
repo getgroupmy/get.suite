@@ -1897,6 +1897,12 @@ function Viewers({ fileId }) {
   const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setInGroups(r.off ? [] : r.not_yet_groups || []); setEveryone(r.off ? null : r.everyone || null); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); setAutoRemind(!!r.auto_remind || !!r.auto_remind_pending); setAutoDays(r.auto_remind_days || 3); }).catch(() => setList(null)), [fileId]);
   useEffect(() => { load(); }, [load]);
   const today = (v) => v.reminded_at > Date.now() - 864e5;
+  // With the automatic reminder on: when it goes to someone never reminded (the server looks every hour).
+  const autoDue = (v) => {
+    if (!autoRemind || v.reminded_at || !v.shared_at) return '';
+    const at = v.shared_at + autoDays * 864e5;
+    return at <= Date.now() ? 'reminder within the hour' : `reminder ${formatDate(at)}`;
+  };
   const [asking, setAsking] = useState(false); // the note box is open: 'named' (the people named) or 'groups' (those who have it through a group)
   const [note, setNote] = useState('');
   const remind = async (e) => {
@@ -1946,7 +1952,7 @@ function Viewers({ fileId }) {
           {asking === 'named' && noteBox}
           <ul className="viewers-list">
             {notYet.map((v) => <li key={v.id} className="row"><Avatar name={v.name} size={22} userId={v.id} /><span className="grow">{v.name}</span>
-              <span className="muted small">{[v.shared_at && `shared ${formatDate(v.shared_at)}`, today(v) && 'reminded today'].filter(Boolean).join(' · ')}</span></li>)}
+              <span className="muted small">{[v.shared_at && `shared ${formatDate(v.shared_at)}`, today(v) && 'reminded today'].filter(Boolean).join(' · ')}{autoDue(v) && <span className="auto-due">{v.shared_at ? ' · ' : ''}{autoDue(v)}</span>}</span></li>)}
           </ul>
         </div>
       )}

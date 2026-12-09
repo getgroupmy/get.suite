@@ -1554,6 +1554,13 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}` })).structuredContent, { reminding_automatically: true, after_days: 3 });
   assert.equal((await seenBy()).reminding_automatically, true);
   assert.equal((await seenBy()).after_days, 3);
+  // When each person still waiting gets it: three days after it was shared; not for someone already reminded.
+  assert.equal((await seenBy()).not_opened_by[0].automatic_reminder_at, undefined, 'Ava was reminded by hand');
+  const { q } = await import('../src/db.js');
+  const kept = q('SELECT user_id, reminded_at, shared_at FROM shares WHERE file_id = ? AND reminded_at IS NOT NULL').get(out.id);
+  q('UPDATE shares SET reminded_at = NULL WHERE file_id = ? AND user_id = ?').run(out.id, kept.user_id);
+  assert.equal((await seenBy()).not_opened_by[0].automatic_reminder_at, new Date(kept.shared_at + 3 * 864e5).toISOString());
+  q('UPDATE shares SET reminded_at = ? WHERE file_id = ? AND user_id = ?').run(kept.reminded_at, out.id, kept.user_id);
   // After a week instead; a number that isn't on the list is refused, and what was set stays.
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, after_days: 7 })).structuredContent, { reminding_automatically: true, after_days: 7 });
   assert.equal((await call(rw, 'remind_automatically', { file: `file:${out.id}`, after_days: 4 })).isError, true);
