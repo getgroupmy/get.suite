@@ -373,6 +373,10 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
   const on = (await rpc('tools/call', { name: 'tell_when_opened', arguments: { file: got.id } })).result.structuredContent;
   if (JSON.stringify(on) !== JSON.stringify({ telling_when_opened: true })) throw new Error(JSON.stringify(on));
   if ((await rpc('tools/call', { name: 'who_has_seen', arguments: { file: got.id } })).result.structuredContent.telling_when_opened !== true) throw new Error('who_has_seen does not say so');
+  if ((await rpc('tools/call', { name: 'list_files', arguments: { shared_by_me: true } })).result.structuredContent.files.find((x) => x.name === 'alarm-codes.txt').telling_when_opened !== true) throw new Error('list_files does not say so');
+  // Shared by me says the same on the row.
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.locator('tr', { hasText: 'alarm-codes.txt' }).locator('.telling-note').waitFor({ timeout: 15000 });
   await page.goto(`${B}/drive`);
   await page.getByRole('button', { name: 'Actions for alarm-codes.txt' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();

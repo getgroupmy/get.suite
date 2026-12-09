@@ -1340,7 +1340,7 @@ export const TOOLS = [
   },
   {
     name: 'tell_when_opened', title: 'Tell the person when a file is opened', readOnly: false,
-    description: 'Turn on (or, with on: false, off) a notification to the person the first time each colleague opens a file of theirs: the same as “Tell me when someone opens it” in the file’s Details. who_has_seen says whether it is on (telling_when_opened).',
+    description: 'Turn on (or, with on: false, off) a notification to the person the first time each colleague opens a file of theirs: the same as “Tell me when someone opens it” in the file’s Details. who_has_seen says whether it is on (telling_when_opened), as does list_files with shared_by_me.',
     inputSchema: {
       type: 'object', required: ['file'],
       properties: { file: { type: 'string', description: 'file:… from list_files or search' }, on: { type: 'boolean', description: 'false turns it off (default true)' } },
@@ -1437,7 +1437,7 @@ export const TOOLS = [
       return { files: (Array.isArray(rows) ? rows : rows.files || []).filter((f) => !a.changed_only || f.changed_since_seen).slice(0, 200).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), ...(f.role && { your_access: ACCESS[f.role] || f.role }),
         ...(f.changed_since_seen && { changed_since_last_opened: true, changed_by: f.changed_by_names?.[0] || f.updated_by_name || null, ...(f.changed_by_names?.length > 1 && { also_changed_by: f.changed_by_names.slice(1) }) }), ...(a.changed_only && f.parent_name && { folder: f.parent_name }),
         ...(f.new_since_visit && { new_since_last_visit: true, added_by: f.new_by_name || f.owner_name || null, ...(f.new_moved && { moved_here: true }) }), ...(f.changed_inside && { changed_inside: f.changed_inside }), ...(f.new_inside && { new_inside: f.new_inside }),
-        ...(a.shared_by_me && { shared_with: f.shared_with || [], ...(f.not_opened_by && { not_opened_by: f.not_opened_by }) }),
+        ...(a.shared_by_me && { shared_with: f.shared_with || [], ...(f.not_opened_by && { not_opened_by: f.not_opened_by }), ...(f.telling && { telling_when_opened: true }) }),
         ...(a.shared_with_me && { ...(f.new_shared && { new_since_last_look: true }), ...(f.unopened && { opened: false }), ...(f.asked_by && { asked_to_look_by: f.asked_by, ...(f.asked_note && { asked_with_note: f.asked_note }) }), shared_by: f.shared_by_name || f.owner_name || null, shared_at: f.shared_at ? iso(f.shared_at) : null, ...(f.shared_note && { shared_with_message: f.shared_note }) }), url: fileUrl(f) })) };
     },
   },

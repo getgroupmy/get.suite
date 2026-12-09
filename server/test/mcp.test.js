@@ -1553,8 +1553,10 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.equal((await call(ro, 'tell_when_opened', { file: `file:${out.id}` })).isError, true, 'not with a read-only token');
   assert.deepEqual((await call(rw, 'tell_when_opened', { file: `file:${out.id}` })).structuredContent, { telling_when_opened: true });
   assert.equal((await seenBy()).telling_when_opened, true);
+  assert.equal((await mine()).telling_when_opened, true, 'the list of what she shared says so too');
   assert.deepEqual((await call(rw, 'tell_when_opened', { file: `file:${out.id}`, on: false })).structuredContent, { telling_when_opened: false });
   assert.equal((await seenBy()).telling_when_opened, undefined);
+  assert.equal((await mine()).telling_when_opened, undefined);
   // all: true does it for every file of hers still waiting; with neither a file nor all, it says what to give.
   for (const n of ['wait-1.txt', 'wait-2.txt']) { const w = (await owner('POST', `/api/files/upload?name=${n}`, null, Buffer.from('w\n'))).body; assert.equal((await owner('PUT', `/api/files/${w.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }] })).status, 200); }
   assert.equal((await call(rw, 'remind_unopened', {})).isError, true);
