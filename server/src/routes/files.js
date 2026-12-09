@@ -389,11 +389,16 @@ export function sawFile(fileId, userId, t = now()) {
      ON CONFLICT(file_id, user_id) DO UPDATE SET times = times + (CASE WHEN ? - last_at > 600000 THEN 1 ELSE 0 END), last_at = ?`).run(fileId, userId, t, t, t);
   // Their first opening after being reminded: whoever reminded them is told, once.
   const by = first && q('SELECT reminded_by FROM shares WHERE file_id = ? AND user_id = ? AND reminded_by IS NOT NULL').get(fileId, userId)?.reminded_by;
-  if (by && by !== userId) {
-    q('UPDATE shares SET reminded_by = NULL WHERE file_id = ? AND user_id = ?').run(fileId, userId);
+  // …and whoever asked to be told when the file is opened (Details → "Tell me when someone opens it"), of each person's first.
+  const tell = first && q('SELECT tell_opened FROM files WHERE id = ?').get(fileId)?.tell_opened;
+  const told = by && by !== userId;
+  if (told || (tell && tell !== userId)) {
+    if (told) q('UPDATE shares SET reminded_by = NULL WHERE file_id = ? AND user_id = ?').run(fileId, userId);
     const f = q('SELECT id, name, kind FROM files WHERE id = ?').get(fileId);
     const u = q('SELECT name, username FROM users WHERE id = ?').get(userId);
-    bell([by], { kind: 'share', title: `${u.name || u.username} opened “${f.name}”`, body: 'After your reminder.', link: f.kind === 'file' ? `/drive?preview=${f.id}` : openLink(f), actor: u.name });
+    const n = { kind: 'share', title: `${u.name || u.username} opened “${f.name}”`, link: f.kind === 'file' ? `/drive?preview=${f.id}` : openLink(f), actor: u.name };
+    if (told) bell([by], { ...n, body: 'After your reminder.' });
+    if (tell && tell !== userId && !(told && tell === by)) bell([tell], { ...n, body: 'For the first time.' });
   }
 }
 
@@ -457,6 +462,7 @@ q(`CREATE TABLE IF NOT EXISTS folder_visits (
 if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_at')) q('ALTER TABLE shares ADD COLUMN reminded_at INTEGER').run();
 if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_by')) q('ALTER TABLE shares ADD COLUMN reminded_by TEXT').run();
 if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_note')) q('ALTER TABLE shares ADD COLUMN reminded_note TEXT').run();
+if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'tell_opened')) q('ALTER TABLE files ADD COLUMN tell_opened TEXT').run(); // the user to tell of each person's first opening
 /** Note a look into a folder; → since when things count as new to this person (null: their first look). */
 function visitFolder(userId, folderId, t = now()) {
   const v = q('SELECT at, prev_at FROM folder_visits WHERE user_id = ? AND folder_id = ?').get(userId, folderId);
@@ -1792,11 +1798,24 @@ export default function fileRoutes({ maxUploadBytes }) {
                 WHERE v.file_id = ? AND u.disabled = 0 AND u.hide_views = 0 ORDER BY v.last_at DESC LIMIT 200`).all(f.id).filter((v) => roleFor(f.id, v.id)) ,
       // not_yet: the people it's shared with by name who haven't opened it (as far as they let that be shown), longest waiting first.
       can_remind: f.role === 'owner' || (!!f.is_drive && !f.parent_id),
+      tell_opened: q('SELECT tell_opened FROM files WHERE id = ?').get(f.id).tell_opened === req.user.id,
       not_yet: f.kind === 'folder' ? [] : q(`SELECT s.user_id AS id, u.name, u.username, s.shared_at, s.reminded_at FROM shares s JOIN users u ON u.id = s.user_id
                 WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
                   AND (s.expires_at IS NULL OR s.expires_at > ?)
                   AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
                 ORDER BY s.shared_at IS NULL, s.shared_at, u.name LIMIT 200`).all(f.id, req.user.id, Date.now()) });
+  });
+
+  // Tell me when someone opens it: { on } — a notification the first time each person does (one asker per file, whoever
+  // manages its sharing; turning it on takes it over).
+  r.put('/:id/tell-opened', (req, res) => {
+    const f = loadManaged(req.params.id, req.user);
+    if (f.kind === 'folder') throw bad('This is for files');
+    if (!historyOn(f.id)) throw bad('Your company has turned off who has seen files');
+    const on = req.body?.on === true;
+    if (on) q('UPDATE files SET tell_opened = ? WHERE id = ?').run(req.user.id, f.id);
+    else q('UPDATE files SET tell_opened = NULL WHERE id = ? AND tell_opened = ?').run(f.id, req.user.id);
+    res.json({ tell_opened: on });
   });
 
   // Remind the people a file is shared with by name who haven't opened it (a notification each; the same person at most once a

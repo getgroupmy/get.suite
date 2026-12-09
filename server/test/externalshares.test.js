@@ -444,3 +444,36 @@ test('Remind about everything waiting at once (all: true): each file still due, 
   assert.equal(told.length, 1, 'one notification for the lot');
   assert.ok((told[0].items || []).map((i) => i.label).includes('four.txt'));
 });
+
+test('Tell me when someone opens it: the asker is told of each person’s first opening; only who manages the file can ask', async () => {
+  const f = (await kim('POST', '/api/files/upload?name=tell.txt', 'tell', true)).body;
+  assert.equal((await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'editor' }] })).status, 200);
+  const tell = async (c = kim) => (await c('GET', `/api/files/${f.id}/viewers`)).body.tell_opened;
+  assert.equal(await tell(), false);
+  assert.equal((await ana('PUT', `/api/files/${f.id}/tell-opened`, { on: true })).status, 403, 'an editor can’t ask');
+  assert.deepEqual((await kim('PUT', `/api/files/${f.id}/tell-opened`, { on: true })).body, { tell_opened: true });
+  assert.deepEqual([await tell(), await tell(ana)], [true, false], 'hers, not the editor’s');
+  const bells = async () => (await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Ana Admin opened “tell.txt”').map((n) => [n.body, n.link]);
+  assert.equal((await kim('GET', `/api/files/${f.id}?open`)).status, 200);
+  assert.deepEqual(await bells(), [], 'not about herself');
+  assert.equal((await ana('GET', `/api/files/${f.id}?open`)).status, 200);
+  assert.deepEqual(await bells(), [['For the first time.', `/drive?preview=${f.id}`]]);
+  const { sawFile } = await import('../src/routes/files.js');
+  sawFile(f.id, id('ana@acme.com'), Date.now() + 3600000);
+  assert.equal((await bells()).length, 1, 'only the first');
+  // Off again: nothing for the next person. A reminder she sent herself gives one notification, not two.
+  const g = (await kim('POST', '/api/files/upload?name=tell2.txt', 'tell2', true)).body;
+  assert.equal((await kim('PUT', `/api/files/${g.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200);
+  assert.equal((await kim('PUT', `/api/files/${g.id}/tell-opened`, { on: true })).status, 200);
+  assert.equal((await kim('POST', `/api/files/${g.id}/remind-unopened`, {})).body.reminded.length, 1);
+  assert.equal((await ana('GET', `/api/files/${g.id}?open`)).status, 200);
+  assert.deepEqual((await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Ana Admin opened “tell2.txt”').map((n) => n.body), ['After your reminder.']);
+  const h = (await kim('POST', '/api/files/upload?name=tell3.txt', 'tell3', true)).body;
+  assert.equal((await kim('PUT', `/api/files/${h.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200);
+  assert.equal((await kim('PUT', `/api/files/${h.id}/tell-opened`, { on: true })).status, 200);
+  assert.deepEqual((await kim('PUT', `/api/files/${h.id}/tell-opened`, { on: false })).body, { tell_opened: false });
+  assert.equal((await ana('GET', `/api/files/${h.id}?open`)).status, 200);
+  assert.equal((await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Ana Admin opened “tell3.txt”').length, 0);
+  const folder = (await kim('POST', '/api/files/folder', { name: 'Tell folder' })).body;
+  assert.equal((await kim('PUT', `/api/files/${folder.id}/tell-opened`, { on: true })).status, 400, 'files only');
+});

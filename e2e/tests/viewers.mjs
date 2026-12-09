@@ -92,6 +92,23 @@ await step('Details shows who has seen it (not you)', async () => {
   const told = (await api(lp, 'GET', '/notifications')).body.items.filter((n) => /asks you to look at “Price list/.test(n.title));
   if (told.length !== 1 || told[0].body !== '“Prices change Friday”') throw new Error(`lee: ${JSON.stringify(told)}`);
   await lp.context().close();
+  // “Tell me when someone opens it”: ticked, it stays ticked, and Olivia is told the first time a new person opens the file.
+  const box = page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Tell me when someone opens it');
+  await box.check();
+  await page.getByText('You’ll be told the first time each person opens it', { exact: true }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/tell-opened.png` });
+  const max = (await api(page, 'POST', '/users', { local: 'max', domain: 'acme.com', name: 'Max New', password: 'password123' })).body.id;
+  await api(page, 'PUT', `/files/${doc.id}/shares`, { shares: [{ user_id: (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id, role: 'viewer' }, { user_id: lee, role: 'viewer' }, { user_id: max, role: 'viewer' }] });
+  const mp = await mk('max'); await signIn(mp, 'max@acme.com');
+  await mp.goto(`${B}/docs/${doc.id}`);
+  await mp.locator('.ProseMirror').waitFor();
+  await until(async () => (await api(page, 'GET', '/notifications')).body.items.some((n) => n.title === 'Max New opened “Price list”' && n.body === 'For the first time.'), 15000);
+  await mp.context().close();
+  await api(page, 'PUT', `/files/${doc.id}/shares`, { shares: [{ user_id: (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id, role: 'viewer' }, { user_id: lee, role: 'viewer' }] }); // (Max is off it again)
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  if (!(await page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Tell me when someone opens it').isChecked())) throw new Error('not kept');
 });
 await step('Kim, a viewer, does not see the list', async () => {
   await kim.goto(`${B}/drive/shared`);

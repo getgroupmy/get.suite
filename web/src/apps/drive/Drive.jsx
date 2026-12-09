@@ -1816,8 +1816,9 @@ function Viewers({ fileId }) {
   const [list, setList] = useState(null);
   const [notYet, setNotYet] = useState([]);
   const [canRemind, setCanRemind] = useState(false);
+  const [tell, setTell] = useState(false);
   const toast = useToast();
-  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setCanRemind(!!r.can_remind); }).catch(() => setList(null)), [fileId]);
+  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); }).catch(() => setList(null)), [fileId]);
   useEffect(() => { load(); }, [load]);
   const today = (v) => v.reminded_at > Date.now() - 864e5;
   const [asking, setAsking] = useState(false); // the note box is open
@@ -1842,6 +1843,16 @@ function Viewers({ fileId }) {
             <span className="muted small">{formatDate(v.last_at)}{v.times > 1 ? ` · ${v.times} times` : ''}</span></li>)}
         </ul>
       ) : <p className="muted small" style={{ margin: 0 }}>Nobody has opened it yet.</p>}
+      {canRemind && (
+        <label className="row small tell-opened" style={{ gap: 6 }}>
+          <input type="checkbox" checked={tell} onChange={async (e) => {
+            const on = e.target.checked;
+            setTell(on);
+            try { await put(`/files/${fileId}/tell-opened`, { on }); toast(on ? 'You’ll be told the first time each person opens it' : 'You won’t be told when it’s opened'); }
+            catch (err) { setTell(!on); toast(err.message, 'error'); }
+          }} /> Tell me when someone opens it
+        </label>
+      )}
       {notYet.length > 0 && others.length > 0 && (
         <div className="stack-tight not-opened" role="group" aria-label="Not opened yet">
           <span className="row" style={{ gap: 8 }}><span className="muted small grow">Not opened yet</span>
