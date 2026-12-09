@@ -729,6 +729,14 @@ export default function fileRoutes({ maxUploadBytes }) {
   // [{ file: { id, name, kind }, count, from: [names], at, link }].
   r.get('/suggestions/for-me', (req, res) => res.json(suggestionsWaitingFor(req.user.id)));
 
+  // How many files someone else changed since you last opened them (the number beside Recent in Drive). → { count }
+  r.get('/changed-count', (req, res) => {
+    const me = req.user.id;
+    const ids = q(`SELECT f.id, f.owner_id FROM file_views v JOIN files f ON f.id = v.file_id
+      WHERE v.user_id = ? AND f.trashed = 0 AND f.kind != 'folder' AND COALESCE(f.updated_by, f.owner_id) != ?
+        AND f.updated_at > MAX(CASE WHEN v.shown_at > 0 THEN v.shown_at ELSE v.last_at END, COALESCE(v.seen_at, 0)) LIMIT 500`).all(me, me);
+    res.json({ count: ids.filter((f) => f.owner_id === me || roleFor(f.id, me)).length }); // not what you can no longer open
+  });
   r.get('/shared-recently', (req, res) => {
     const me = req.user.id;
     const rows = q(`SELECT f.id, f.name, f.kind, f.mime, s.role, s.shared_at, u.name AS by_name FROM shares s JOIN files f ON f.id = s.file_id

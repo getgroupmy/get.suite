@@ -350,6 +350,9 @@ export default function Drive() {
     count();
     return onLive((m) => { if (m.type === 'approvals-changed' || m.type === 'live-connected') count(); });
   }, []);
+  // Files someone else changed since you last opened them, counted beside Recent (again whenever the list is loaded).
+  const [changedTotal, setChangedTotal] = useState(0);
+  useEffect(() => { get('/files/changed-count').then((r) => setChangedTotal(r.count || 0)).catch(() => {}); }, [files]);
   // Documents waiting for your signature, counted beside Signatures.
   const [signCount, setSignCount] = useState(0);
   useEffect(() => {
@@ -721,7 +724,7 @@ export default function Drive() {
         <NavLink to="/drive/drives" className={() => `subnav-item ${route.view === 'drives' || (route.view === 'mine' && crumbs[0]?.is_drive) ? 'active' : ''}`}><Icon name="people" />Shared drives</NavLink>
         <NavLink to="/drive/shared" className="subnav-item"><Icon name="share" />Shared with me</NavLink>
         <NavLink to="/drive/sharedbyme" className="subnav-item"><Icon name="people" />Shared by me</NavLink>
-        <NavLink to="/drive/recent" className="subnav-item"><Icon name="clock" />Recent</NavLink>
+        <NavLink to="/drive/recent" className="subnav-item"><Icon name="clock" /><span className="grow">Recent</span>{changedTotal > 0 && <span className="count" aria-label={`${changedTotal} changed since you opened ${changedTotal === 1 ? 'it' : 'them'}`} title="Changed by someone else since you opened them">{changedTotal}</span>}</NavLink>
         <NavLink to="/drive/starred" className="subnav-item"><Icon name="staroutline" />Starred</NavLink>
         <NavLink to="/drive/approvals" className="subnav-item"><Icon name="check" /><span className="grow">Approvals</span>{waitingCount > 0 && <span className="count" aria-label={`${waitingCount} waiting for you`}>{waitingCount}</span>}</NavLink>
         <NavLink to="/drive/signatures" className="subnav-item"><span aria-hidden="true" style={{ width: 24, textAlign: 'center' }}>✍️</span><span className="grow">Signatures</span>{signCount > 0 && <span className="count" aria-label={`${signCount} waiting for your signature`}>{signCount}</span>}</NavLink>

@@ -227,6 +227,10 @@ test('opening a text file says what colleagues changed since you last opened it'
   // In the file list: marked for Ann, who opened it before Ben's saves; not for Ben, who made them.
   assert.equal((await listed(ann)).changed_since_seen, true);
   assert.equal((await ann('GET', '/api/files?view=recent')).body.find((x) => x.id === f.id).changed_since_seen, true, 'in Recent too');
+  // …and counted (beside Recent in Drive).
+  const count = async (as) => (await as('GET', '/api/files/changed-count')).body.count;
+  const [annBefore, benBefore] = [await count(ann), await count(ben)];
+  assert.ok(annBefore >= 1);
   // Search can ask for just those (changed=1), with or without words.
   const found = async (as, qs) => (await as('GET', `/api/files?view=search&${qs}`)).body.map((x) => x.name);
   assert.ok((await found(ann, 'q=&changed=1')).includes('since.py'));
@@ -244,6 +248,7 @@ test('opening a text file says what colleagues changed since you last opened it'
   assert.equal((await open(ann)).since, undefined, 'said once: now she has seen it');
   assert.equal((await listed(ann)).changed_since_seen, undefined, 'opened: no longer marked');
   assert.deepEqual(await found(ann, 'q=since.py&changed=1'), []);
+  assert.deepEqual([await count(ann), await count(ben)], [annBefore - 1, benBefore]);
   // Her own save in between doesn't hide Ben's later one, and only what changed since she last opened is given.
   await save(ann, '# sums\na = 1\nb = 20\nprint(a + b)\nprint(a)\n# end\n');
   assert.equal((await open(ann)).since, undefined, 'only her own change');
@@ -276,6 +281,12 @@ test('opening a text file says what colleagues changed since you last opened it'
   assert.deepEqual((await ann('POST', '/api/files/mark-seen', { ids: [f.id, mine.id, 'nope', f.id] })).body, { marked: 1 });
   assert.equal((await listed(ann)).changed_since_seen, undefined);
   for (const bad of [undefined, {}, { ids: [] }, { ids: 'x' }, { ids: [1] }, { ids: Array.from({ length: 501 }, (_, i) => `f${i}`) }]) assert.equal((await ann('POST', '/api/files/mark-seen', bad)).status, 400, JSON.stringify(bad)?.slice(0, 30));
+  // A file you can no longer open isn't counted.
+  await save(ann, '# sums\na = 100\nb = 25\nprint(a + b)\nprint(a)\n# end\n');
+  const benHad = await count(ben);
+  assert.equal((await listed(ben)).changed_since_seen, true);
+  assert.equal((await ann('PUT', `/api/files/${f.id}/shares`, { shares: [] })).status, 200);
+  assert.equal(await count(ben), benHad - 1);
   // Someone who can't open the file can't mark it.
   const cat = client(); await cat('POST', '/api/auth/login', { username: 'cat@acme.com', password: 'password123' });
   const st = (await cat('POST', `/api/files/${f.id}/mark-seen`)).status;

@@ -503,6 +503,10 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await pill.waitFor({ timeout: 15000 });
   if (await pill.getAttribute('title') !== 'Kim Park changed this since you last opened it') throw new Error(await pill.getAttribute('title'));
   if (await page.locator('.changed-pill').count() !== 1) throw new Error(`marked: ${await page.locator('tr:has(.changed-pill)').allTextContents()}`);
+  // Beside Recent in the sidebar: how many there are.
+  const beside = page.locator('a.subnav-item', { hasText: 'Recent' }).locator('.count');
+  await until(async () => (await beside.count()) && (await beside.textContent()) === '1');
+  if (await beside.getAttribute('aria-label') !== '1 changed since you opened it') throw new Error(await beside.getAttribute('aria-label'));
   // “Changed since you opened them · 1” above the list leaves only that file; pressed again, all are back. In tiles it is marked too.
   const only = page.getByRole('button', { name: 'Changed since you opened them · 1' });
   const names = () => page.locator('tbody tr .name-text').allTextContents();
@@ -553,6 +557,7 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await page.goto(`${B}/drive`);
   await page.locator('tr', { hasText: 'who.py' }).first().waitFor({ timeout: 15000 });
   if (await page.locator('.changed-pill').count()) throw new Error('still marked in the list after opening it');
+  if (await page.locator('a.subnav-item', { hasText: 'Recent' }).locator('.count').count()) throw new Error('still counted beside Recent');
   if (await page.getByRole('button', { name: /Changed since you opened them/ }).count()) throw new Error('the button stays with nothing changed');
   // Kim saves again: “Mark as seen” in the file's menu takes the marker off without opening it, and opening it then says nothing.
   if (await page.getByRole('button', { name: 'Actions for who.py', exact: true }).click().then(() => page.getByRole('menuitem', { name: 'Mark as seen' }).count())) throw new Error('“Mark as seen” offered with nothing changed');
