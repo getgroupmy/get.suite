@@ -68,7 +68,7 @@ export function activityOf(fileId, limit = 100, before = null) {
  */
 /** The kinds Drive → Activity can be narrowed to, and the actions in each. */
 export const ACTIVITY_KINDS = {
-  new: ['create', 'upload', 'copy', 'request'], edit: ['edit', 'version'], share: ['share', 'transfer'],
+  new: ['create', 'upload', 'copy', 'request'], edit: ['edit', 'version'], share: ['share', 'transfer', 'remind'],
   move: ['move', 'rename', 'trash', 'restore'], other: ['lock', 'unlock', 'approval'],
 };
 

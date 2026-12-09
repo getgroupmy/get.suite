@@ -98,6 +98,12 @@ await step('Olivia reminds Kim about the budget with a note: Kim’s list marks 
   await ask.getByLabel('Add a note (optional)').fill('before Thursday, please');
   await ask.getByRole('button', { name: 'Remind' }).click();
   await page.getByText('Reminded Kim Park', { exact: true }).waitFor({ timeout: 15000 });
+  // The file's Details keeps it under Activity.
+  await page.getByRole('button', { name: 'Actions for Budget.csv' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  await page.getByRole('dialog', { name: 'Details' }).getByText('Olivia Owner reminded Kim Park to look at it: “before Thursday, please”').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/remind-activity.png` });
+  await page.keyboard.press('Escape');
   const kim = await mk('kim-asked');
   await signIn(kim, 'kim@acme.com');
   const bell = (await api(kim, 'GET', '/notifications')).body.items.find((n) => n.title === 'Olivia Owner asks you to look at “Budget.csv”');

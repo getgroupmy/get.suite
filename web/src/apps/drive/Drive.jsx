@@ -2099,6 +2099,7 @@ function activityText(a, it = a.file ? `“${a.file.name}”` : 'it') { // in a 
     case 'transfer': return `${who} made ${d.to} the owner`;
     case 'version': return `${who} brought back ${d.label ? `the version “${d.label}”` : `the version from ${new Date(d.saved_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`}`;
     case 'share': return [d.added?.length && `${who} shared ${it} with ${d.added.join(', ')}`, d.removed?.length && `${d.added?.length ? 'and' : who} stopped sharing ${it} with ${d.removed.join(', ')}`].filter(Boolean).join(' ') || `${who} changed who has ${it}`;
+    case 'remind': return `${who} reminded ${(d.to || []).join(', ') || 'someone'} to look at ${it}${d.note ? `: “${d.note}”` : ''}`;
     case 'lock': return `${who} locked ${it}`;
     case 'unlock': return `${who} unlocked ${it}`;
     case 'approval': return d.asked ? `${who} asked ${d.asked.join(', ')} to approve ${it}` : `${who} ${d.decision === 'approved' ? 'approved' : 'rejected'} ${it}${d.comment ? `: “${d.comment}”` : ''}`;

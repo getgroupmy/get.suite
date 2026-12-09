@@ -1818,6 +1818,7 @@ export default function fileRoutes({ maxUploadBytes }) {
       q('UPDATE shares SET reminded_at = ?, reminded_by = ?, reminded_note = ? WHERE file_id = ? AND user_id = ?').run(t, req.user.id, note || null, f.id, x.id);
       bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: note ? `“${note}”` : 'You haven’t opened it yet.', link: openLink(f), actor: req.user.name });
     }
+    if (due.length) recordActivity(f.id, req.user.id, 'remind', { to: due.map((x) => x.name || x.username), ...(note && { note }) });
     res.json({ reminded: due.map((x) => x.name || x.username), waiting: rows.length - due.length });
   });
 

@@ -130,6 +130,9 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
   q('UPDATE shares SET reminded_at = reminded_at - 90000000 WHERE file_id = ?').run(memoId);
   assert.deepEqual((await kim('POST', `/api/files/${memoId}/remind-unopened`, { note: '  before   Thursday, please ' })).body.reminded, ['Ana Admin'], 'a day later, again; this time with a note');
   assert.equal((await bells())[0].body, '“before Thursday, please”');
+  // The file's activity keeps both reminders (not the one that sent nothing).
+  const acts = (await kim('GET', `/api/files/${memoId}/activity`)).body.filter((x) => x.action === 'remind');
+  assert.deepEqual(acts.map((x) => [x.user_name, x.details]), [['Kim Park', { to: ['Ana Admin'], note: 'before Thursday, please' }], ['Kim Park', { to: ['Ana Admin'] }]]);
   assert.equal((await ana('GET', '/api/files?view=shared')).body.find((f) => f.id === memoId).asked_note, 'before Thursday, please');
   assert.equal((await ana('GET', `/api/files/${memoId}?open`)).status, 200);
   assert.deepEqual(await waiting(), { 'deck.txt': ['Gil'], 'memo.txt': undefined });
