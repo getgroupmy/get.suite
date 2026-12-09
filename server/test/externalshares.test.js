@@ -106,6 +106,13 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
   assert.equal((await kim('PUT', `/api/files/${deck.id}/company`, { role: 'viewer' })).status, 200);
   assert.equal((await kim('PUT', `/api/files/${deck.id}/shares`, { shares: [{ user_id: id('gil@globex.com'), role: 'viewer' }] })).status, 200);
   assert.deepEqual(await mine(), [['deck.txt', ['Everyone at Acme', 'Design (group)', 'Gil (outside)']], ['memo.txt', ['Ana Admin']]]);
+  // Who among the people named hasn't opened it yet, until they do.
+  const waiting = async () => Object.fromEntries((await kim('GET', '/api/files?view=sharedbyme')).body.map((f) => [f.name, f.not_opened_by]));
+  const memoId = (await kim('GET', '/api/files?view=sharedbyme')).body.find((f) => f.name === 'memo.txt').id;
+  q('DELETE FROM file_views WHERE file_id = ?').run(memoId);
+  assert.deepEqual(await waiting(), { 'deck.txt': ['Gil'], 'memo.txt': ['Ana Admin'] });
+  assert.equal((await ana('GET', `/api/files/${memoId}?open`)).status, 200);
+  assert.deepEqual(await waiting(), { 'deck.txt': ['Gil'], 'memo.txt': undefined });
   // A share that has ended doesn't count; nor does what isn't yours.
   q('UPDATE shares SET expires_at = ? WHERE file_id = ?').run(Date.now() - 1000, (await kim('GET', '/api/files?view=sharedbyme')).body.find((f) => f.name === 'memo.txt').id);
   assert.deepEqual((await mine()).map((x) => x[0]), ['deck.txt']);

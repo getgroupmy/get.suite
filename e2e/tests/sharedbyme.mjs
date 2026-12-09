@@ -61,8 +61,18 @@ await step('Drive → Shared by me: your files others can open, with whom', asyn
   await rows.filter({ hasText: 'Brief.txt' }).getByText('· with Kim Park').waitFor();
   await rows.filter({ hasText: 'Handbook.txt' }).getByText('· with Everyone at Acme Trading').waitFor();
   if (await rows.filter({ hasText: 'Private notes.txt' }).count()) throw new Error('an unshared file is listed');
+  // Kim hasn't opened the brief yet: the row says so, until she does. (Nothing of the kind for a company-wide share.)
+  const waits = rows.filter({ hasText: 'Brief.txt' }).locator('.not-opened-by');
+  if ((await waits.textContent()).trim() !== '· Kim Park hasn’t opened it yet') throw new Error(await waits.textContent());
+  if (await rows.filter({ hasText: 'Handbook.txt' }).locator('.not-opened-by').count()) throw new Error('company share marked');
   await page.screenshot({ path: `${SP}/shots/shared-by-me.png` });
   await axe(page, 'shared by me');
+  const kp = await mk('kim'); await signIn(kp, 'kim@acme.com');
+  await kp.goto(`${B}/drive?preview=${brief.id}`);
+  await kp.getByRole('dialog', { name: 'Brief.txt' }).waitFor({ timeout: 15000 });
+  await page.reload();
+  await rows.filter({ hasText: 'Brief.txt' }).getByText('· with Kim Park').waitFor();
+  if (await page.locator('.not-opened-by').count()) throw new Error('still said to be unopened');
   // Stop sharing it: it leaves the list.
   await api(page, 'PUT', `/files/${brief.id}/shares`, { shares: [] });
   await until(async () => (await rows.filter({ hasText: 'Brief.txt' }).count()) === 0);

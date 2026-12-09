@@ -923,12 +923,16 @@ export default function fileRoutes({ maxUploadBytes }) {
                   OR EXISTS (SELECT 1 FROM shares s WHERE s.file_id = f.id AND s.direct_role IS NOT NULL AND (s.expires_at IS NULL OR s.expires_at > ?))
                   OR EXISTS (SELECT 1 FROM group_shares g WHERE g.file_id = f.id)) ${ORDER}`).all(me, Date.now())
         .map((f) => {
-          const people = q(`SELECT u.name, u.username, u.org_id FROM shares s JOIN users u ON u.id = s.user_id
+          const people = q(`SELECT u.name, u.username, u.org_id, u.disabled, u.hide_views,
+                              EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id) AS opened
+                            FROM shares s JOIN users u ON u.id = s.user_id
                             WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND (s.expires_at IS NULL OR s.expires_at > ?) ORDER BY u.name COLLATE NOCASE`).all(f.id, Date.now());
+          // not_opened_by: the people among them with no opening on record (files only; nobody who hides their openings; not when the company turned that off).
+          const waiting = f.kind !== 'folder' && historyOn(f.id) ? people.filter((p) => !p.opened && !p.disabled && !p.hide_views).map((p) => p.name || p.username) : [];
           const groups = q('SELECT gr.name FROM group_shares g JOIN groups gr ON gr.id = g.group_id WHERE g.file_id = ? ORDER BY gr.name COLLATE NOCASE').all(f.id);
           const orgName = f.org_role ? q('SELECT name FROM orgs WHERE id = ?').get(org)?.name : null;
           const shared_with = [...(orgName ? [`Everyone at ${orgName}`] : []), ...groups.map((g) => `${g.name} (group)`), ...people.map((p) => `${p.name || p.username}${p.org_id !== org ? ' (outside)' : ''}`)];
-          return { ...publicFile(f, 'owner'), shared_with };
+          return { ...publicFile(f, 'owner'), shared_with, ...(waiting.length && { not_opened_by: waiting }) };
         });
     } else if (view === 'drives') {
       // The shared drives you're a member of (or own), by name, with how many people are in each.
