@@ -307,10 +307,20 @@ await step('Shared by me as a grid: each tile says who it’s with, who hasn’t
   const words = await tile.locator('.tile-shared').textContent();
   if (words !== 'with Kim Park · Kim Park hasn’t opened it yet · you’ll be told when it’s opened · reminds by itself after 5 days') throw new Error(words);
   await page.screenshot({ path: `${SP}/shots/grid.png` });
+  // “Reminding by itself · 1” narrows the list to it, and widens it again.
+  const before = await page.locator('.file-grid li').count();
+  const chip = page.getByRole('button', { name: 'Reminding by itself · 1' });
+  await chip.click();
+  await until(async () => (await page.locator('.file-grid li').count()) === 1);
+  if (!(await page.locator('.file-grid li').first().textContent()).includes('Tile plan')) throw new Error('not the one that reminds');
+  await chip.click();
+  await until(async () => (await page.locator('.file-grid li').count()) === before);
+  if (before < 2) throw new Error('nothing to narrow');
   // The tile's menu switches the automatic reminder off; the tile stops saying so.
   await page.getByRole('button', { name: 'Actions for Tile plan' }).click();
   await page.getByRole('menuitem', { name: 'Stop the automatic reminder' }).click();
   await until(async () => (await tile.locator('.tile-shared').textContent()) === 'with Kim Park · Kim Park hasn’t opened it yet · you’ll be told when it’s opened');
+  if (await page.getByRole('button', { name: /Reminding by itself/ }).count()) throw new Error('the chip stays though nothing reminds');
   await page.getByRole('button', { name: 'List', exact: true }).click();
   await page.locator('.files tbody tr', { hasText: 'Tile plan' }).waitFor({ timeout: 15000 });
 });

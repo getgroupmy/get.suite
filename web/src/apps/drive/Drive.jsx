@@ -171,10 +171,11 @@ export default function Drive() {
   const [folderClash, setFolderClash] = useState(null); // folders being uploaded whose names are already here: { items, folders }
   const [fromOwner, setFromOwner] = useState(null); // Shared with me: only what this person shared
   const [onlyChanged, setOnlyChanged] = useState(false); // only what others changed since you last opened it
+  const [onlyAuto, setOnlyAuto] = useState(false); // Shared by me: only what reminds by itself
   const [onlyUnopened, setOnlyUnopened] = useState(false); // Shared with me: only what you never opened
   const [onlyAsked, setOnlyAsked] = useState(false); // Shared with me: only what its sharer reminded you about
   const [onlyNew, setOnlyNew] = useState(false); // only what arrived (in this folder, or in Shared with me) since you last looked
-  useEffect(() => { setOnlyNew(false); setOnlyUnopened(false); setOnlyChanged(false); setOnlyAsked(false); }, [route.view, route.folderId]); // a narrowing belongs to the list it was set on
+  useEffect(() => { setOnlyNew(false); setOnlyUnopened(false); setOnlyChanged(false); setOnlyAsked(false); setOnlyAuto(false); }, [route.view, route.folderId]); // a narrowing belongs to the list it was set on
   const [crumbs, setCrumbs] = useState([]);
   // Sort and list/grid, kept for you on the server (the same on every computer).
   const [look, setLook] = useState(() => user.drive_view || { sort: 'name', desc: false, layout: 'list' });
@@ -649,7 +650,9 @@ export default function Drive() {
   const unopenedOnly = onlyUnopened && unopenedCount > 0;
   const askedCount = sorted.filter((f) => f.asked_by).length;
   const askedOnly = onlyAsked && askedCount > 0;
-  const shown = (from ? sorted.filter((f) => f.owner_id === from) : sorted).filter((f) => !changedOnly || f.changed_since_seen).filter((f) => !newOnly || isNew(f)).filter((f) => !unopenedOnly || isUnopened(f)).filter((f) => !askedOnly || f.asked_by);
+  const autoCount = route.view === 'sharedbyme' ? sorted.filter((f) => f.auto_days).length : 0;
+  const autoOnly = onlyAuto && autoCount > 0;
+  const shown = (from ? sorted.filter((f) => f.owner_id === from) : sorted).filter((f) => !changedOnly || f.changed_since_seen).filter((f) => !newOnly || isNew(f)).filter((f) => !unopenedOnly || isUnopened(f)).filter((f) => !askedOnly || f.asked_by).filter((f) => !autoOnly || f.auto_days);
   // A big folder is put on the page a batch at a time (10,000 rows at once took seconds): more as the end of
   // the list scrolls into view, all of them for End, Select all and the like. The data is all here already.
   const [limit, setLimit] = useState(ROWS_STEP);
@@ -876,12 +879,13 @@ export default function Drive() {
         )}
         {folder && folder.owner_id !== user.id && <p className="muted small">Owned by {folder.owner_name}<OwnerOrg f={folder} user={user} /> · you can {folder.role === 'viewer' ? 'view' : folder.role === 'commenter' ? 'view and comment' : 'edit'}</p>}
 
-        {((newCount > 0 && sorted.length > newCount) || (unopenedCount > 0 && sorted.length > unopenedCount) || (askedCount > 0 && sorted.length > askedCount) || (route.view === 'sharedbyme' && unopenedCount > 1)) && (
+        {((newCount > 0 && sorted.length > newCount) || (unopenedCount > 0 && sorted.length > unopenedCount) || (askedCount > 0 && sorted.length > askedCount) || (autoCount > 0 && sorted.length > autoCount) || (route.view === 'sharedbyme' && unopenedCount > 1)) && (
           <div className="row wrap new-only" style={{ gap: 6, margin: '0 0 8px' }}>
             {newCount > 0 && sorted.length > newCount && <button type="button" className={`btn small ${newOnly ? 'primary' : ''}`} aria-pressed={newOnly} onClick={() => setOnlyNew(!newOnly)}>New since you last looked · {newCount}</button>}
             {unopenedCount > 0 && sorted.length > unopenedCount && <button type="button" className={`btn small ${unopenedOnly ? 'primary' : ''}`} aria-pressed={unopenedOnly} title={route.view === 'sharedbyme' ? 'Your files that someone you shared them with hasn’t opened' : 'What was shared with you that you haven’t opened'} onClick={() => setOnlyUnopened(!unopenedOnly)}>{route.view === 'sharedbyme' ? 'Waiting to be opened' : 'Not opened yet'} · {unopenedCount}</button>}
             {route.view === 'sharedbyme' && unopenedCount > 1 && <button type="button" className="btn small" title="Send a reminder about each of them" onClick={() => setDialog({ type: 'remind-all', files: sorted.filter(isUnopened) })}>Remind all…</button>}
             {askedCount > 0 && sorted.length > askedCount && <button type="button" className={`btn small ${askedOnly ? 'primary' : ''}`} aria-pressed={askedOnly} title="What its sharer reminded you to look at" onClick={() => setOnlyAsked(!askedOnly)}>Asked of you · {askedCount}</button>}
+            {autoCount > 0 && sorted.length > autoCount && <button type="button" className={`btn small ${autoOnly ? 'primary' : ''}`} aria-pressed={autoOnly} title="Your files that remind people who haven’t opened them, by themselves" onClick={() => setOnlyAuto(!autoOnly)}>Reminding by itself · {autoCount}</button>}
           </div>
         )}
         {changedCount > 0 && (
