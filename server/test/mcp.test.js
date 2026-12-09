@@ -1551,10 +1551,16 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.deepEqual((await call(rw, 'remind_unopened', { file: `file:${out.id}` })).structuredContent, { reminded: [], already_reminded_today: 1 });
   // The automatic reminder: on and off, and who_has_seen says which.
   assert.equal((await call(ro, 'remind_automatically', { file: `file:${out.id}` })).isError, true, 'not with a read-only token');
-  assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}` })).structuredContent, { reminding_automatically: true });
+  assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}` })).structuredContent, { reminding_automatically: true, after_days: 3 });
   assert.equal((await seenBy()).reminding_automatically, true);
+  assert.equal((await seenBy()).after_days, 3);
+  // After a week instead; a number that isn't on the list is refused, and what was set stays.
+  assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, after_days: 7 })).structuredContent, { reminding_automatically: true, after_days: 7 });
+  assert.equal((await call(rw, 'remind_automatically', { file: `file:${out.id}`, after_days: 4 })).isError, true);
+  assert.equal((await seenBy()).after_days, 7);
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, on: false })).structuredContent, { reminding_automatically: false });
   assert.equal((await seenBy()).reminding_automatically, undefined);
+  assert.equal((await seenBy()).after_days, undefined);
   // Tell me when it's opened: on and off, and who_has_seen says which.
   assert.equal((await call(ro, 'tell_when_opened', { file: `file:${out.id}` })).isError, true, 'not with a read-only token');
   assert.deepEqual((await call(rw, 'tell_when_opened', { file: `file:${out.id}` })).structuredContent, { telling_when_opened: true });

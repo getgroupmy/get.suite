@@ -384,14 +384,15 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
   await box.waitFor({ timeout: 15000 });
   await until(async () => box.isChecked());
   // The automatic reminder the same way: on through the assistant, ticked in Details.
-  const auto = (await rpc('tools/call', { name: 'remind_automatically', arguments: { file: got.id } })).result.structuredContent;
-  if (JSON.stringify(auto) !== JSON.stringify({ reminding_automatically: true })) throw new Error(JSON.stringify(auto));
+  const auto = (await rpc('tools/call', { name: 'remind_automatically', arguments: { file: got.id, after_days: 5 } })).result.structuredContent;
+  if (JSON.stringify(auto) !== JSON.stringify({ reminding_automatically: true, after_days: 5 })) throw new Error(JSON.stringify(auto));
   await page.goto(`${B}/drive`);
   await page.getByRole('button', { name: 'Actions for alarm-codes.txt' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
   const abox = page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Remind people who haven’t opened it automatically');
   await abox.waitFor({ timeout: 15000 });
   await until(async () => abox.isChecked());
+  if (await page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Days before the automatic reminder').inputValue() !== '5') throw new Error('Details does not show the five days the assistant set');
   const off = (await rpc('tools/call', { name: 'tell_when_opened', arguments: { file: got.id, on: false } })).result.structuredContent;
   if (off.telling_when_opened !== false) throw new Error(JSON.stringify(off));
   await page.keyboard.press('Escape');
