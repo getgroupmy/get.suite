@@ -1558,7 +1558,9 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, after_days: 7 })).structuredContent, { reminding_automatically: true, after_days: 7 });
   assert.equal((await call(rw, 'remind_automatically', { file: `file:${out.id}`, after_days: 4 })).isError, true);
   assert.equal((await seenBy()).after_days, 7);
+  assert.deepEqual([(await mine()).reminding_automatically, (await mine()).after_days], [true, 7], 'the list of what she shared says so too');
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, on: false })).structuredContent, { reminding_automatically: false });
+  assert.deepEqual([(await mine()).reminding_automatically, (await mine()).after_days], [undefined, undefined]);
   assert.equal((await seenBy()).reminding_automatically, undefined);
   assert.equal((await seenBy()).after_days, undefined);
   // Tell me when it's opened: on and off, and who_has_seen says which.

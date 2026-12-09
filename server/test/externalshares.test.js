@@ -576,7 +576,10 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   const on = async (c = kim) => (await c('GET', `/api/files/${f.id}/viewers`)).body.auto_remind;
   assert.equal(await on(), false);
   assert.equal((await ana('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).status, 403, 'an editor can’t');
+  const row = async () => (await kim('GET', '/api/files?view=sharedbyme')).body.find((x) => x.id === f.id).auto_days;
+  assert.equal(await row(), undefined);
   assert.deepEqual((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).body, { auto_remind: true, days: 3 });
+  assert.equal(await row(), 3, 'Shared by me says so');
   assert.deepEqual([await on(), await on(ana)], [true, false]);
   const told = async (c) => (await c('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Kim Park asks you to look at “auto.txt”').length;
   const before = sendAutoReminders();

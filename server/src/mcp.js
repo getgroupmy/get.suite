@@ -1350,7 +1350,7 @@ export const TOOLS = [
   },
   {
     name: 'remind_automatically', title: 'Remind who hasn’t opened a file after a few days', readOnly: false,
-    description: 'Turn on (or, with on: false, off) the automatic reminder for a file of the person’s: each colleague named on it who has had it three days (or after_days: 1, 2, 3, 5, 7 or 14) without opening it, and was never reminded, gets one reminder in the person’s name. The same as “Remind people who haven’t opened it after 3 days” in the file’s Details. who_has_seen says whether it is on (reminding_automatically) and after how many days (after_days). Ask the person first.',
+    description: 'Turn on (or, with on: false, off) the automatic reminder for a file of the person’s: each colleague named on it who has had it three days (or after_days: 1, 2, 3, 5, 7 or 14) without opening it, and was never reminded, gets one reminder in the person’s name. The same as “Remind people who haven’t opened it after 3 days” in the file’s Details. who_has_seen says whether it is on (reminding_automatically) and after how many days (after_days), as does list_files with shared_by_me. Ask the person first.',
     inputSchema: {
       type: 'object', required: ['file'],
       properties: { file: { type: 'string', description: 'file:… from list_files or search' }, on: { type: 'boolean', description: 'false turns it off (default true)' }, after_days: { type: 'integer', enum: [1, 2, 3, 5, 7, 14], description: 'how many days after sharing (left out: what the file had, three to begin with)' } },
@@ -1460,7 +1460,7 @@ export const TOOLS = [
       return { files: (Array.isArray(rows) ? rows : rows.files || []).filter((f) => !a.changed_only || f.changed_since_seen).slice(0, 200).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), ...(f.role && { your_access: ACCESS[f.role] || f.role }),
         ...(f.changed_since_seen && { changed_since_last_opened: true, changed_by: f.changed_by_names?.[0] || f.updated_by_name || null, ...(f.changed_by_names?.length > 1 && { also_changed_by: f.changed_by_names.slice(1) }) }), ...(a.changed_only && f.parent_name && { folder: f.parent_name }),
         ...(f.new_since_visit && { new_since_last_visit: true, added_by: f.new_by_name || f.owner_name || null, ...(f.new_moved && { moved_here: true }) }), ...(f.changed_inside && { changed_inside: f.changed_inside }), ...(f.new_inside && { new_inside: f.new_inside }),
-        ...(a.shared_by_me && { shared_with: f.shared_with || [], ...(f.not_opened_by && { not_opened_by: f.not_opened_by }), ...(f.telling && { telling_when_opened: true }) }),
+        ...(a.shared_by_me && { shared_with: f.shared_with || [], ...(f.not_opened_by && { not_opened_by: f.not_opened_by }), ...(f.telling && { telling_when_opened: true }), ...(f.auto_days && { reminding_automatically: true, after_days: f.auto_days }) }),
         ...(a.shared_with_me && { ...(f.new_shared && { new_since_last_look: true }), ...(f.unopened && { opened: false }), ...(f.asked_by && { asked_to_look_by: f.asked_by, ...(f.asked_note && { asked_with_note: f.asked_note }) }), shared_by: f.shared_by_name || f.owner_name || null, shared_at: f.shared_at ? iso(f.shared_at) : null, ...(f.shared_note && { shared_with_message: f.shared_note }) }), url: fileUrl(f) })) };
     },
   },

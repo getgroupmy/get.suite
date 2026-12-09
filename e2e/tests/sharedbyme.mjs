@@ -234,7 +234,15 @@ await step('Shared by me → ⋮ → Tell me when someone opens it: the row says
   await page.getByRole('menuitem', { name: 'Tell me when someone opens it' }).click();
   await page.getByText('You’ll be told the first time each person opens it', { exact: true }).waitFor({ timeout: 15000 });
   await row.locator('.telling-note').waitFor({ timeout: 15000 });
+  // The automatic reminder from the same menu: the row says after how many days; off again.
+  await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
+  await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it after 3 days' }).click();
+  await page.getByText('People who haven’t opened it 3 days after you shared it will be reminded once', { exact: true }).waitFor({ timeout: 15000 });
+  await until(async () => ((await row.locator('.auto-note').textContent().catch(() => '')) || '').includes('reminds by itself after 3 days'));
   await page.screenshot({ path: `${SP}/shots/telling.png` });
+  await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
+  await page.getByRole('menuitem', { name: 'Stop the automatic reminder' }).click();
+  await until(async () => (await row.locator('.auto-note').count()) === 0);
   // Off again from the same menu.
   await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
   await page.getByRole('menuitem', { name: 'Stop telling me when it’s opened' }).click();
