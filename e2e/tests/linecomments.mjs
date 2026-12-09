@@ -748,6 +748,12 @@ await step('a folder says how many files inside it changed since you opened them
   // Kim adds a file to the folder: “New” beside it when Olivia looks in again, until she opens it; not on what was there.
   const added = await k.evaluate(async (pid) => (await fetch(`/api/files/upload?name=agenda.txt&parent=${pid}`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'Agenda\n' })).json(), folder.id);
   if (!added.id) throw new Error(JSON.stringify(added));
+  // In My Drive the folder says so first: “1 new”.
+  await page.goto(`${B}/drive`);
+  const newIn = row.locator('.new-pill');
+  await newIn.waitFor({ timeout: 15000 });
+  if ((await newIn.textContent()).replace(/\s+/g, ' ') !== '1 new inside since you last looked' || await newIn.getAttribute('title') !== '1 added in here since you last looked') throw new Error(`${await newIn.textContent()} / ${await newIn.getAttribute('title')}`);
+  await page.screenshot({ path: `${SP}/shots/new-inside-folder.png` });
   await page.goto(`${B}/drive/folder/${folder.id}`);
   const fresh = page.locator('tr', { hasText: 'agenda.txt' }).locator('.new-pill');
   await fresh.waitFor({ timeout: 15000 });
@@ -759,6 +765,9 @@ await step('a folder says how many files inside it changed since you opened them
   await page.goto(`${B}/drive/folder/${folder.id}`);
   await page.locator('tr', { hasText: 'agenda.txt' }).first().waitFor({ timeout: 15000 });
   if (await page.locator('.new-pill').count()) throw new Error('still new after opening it');
+  await page.goto(`${B}/drive`);
+  await row.first().waitFor({ timeout: 15000 });
+  if (await row.locator('.new-pill').count()) throw new Error('folder still says new after looking in');
 });
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;

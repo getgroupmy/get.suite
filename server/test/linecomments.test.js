@@ -415,7 +415,12 @@ test('a folder marks what colleagues added since your last visit as new, until y
   assert.deepEqual(await news(ann), { 'before.txt': undefined }, 'her first look: nothing is new');
   const later = await up(ben, 'later.txt');
   await up(ann, 'mine.txt');
+  // In the list above, the folder says how many were added since her last look (before she looks in again); not her own.
+  const above = async (as, qs) => (await as('GET', `/api/files${qs}`)).body.find((x) => x.id === folder.id).new_inside;
+  assert.equal(await above(ann, ''), 1);
+  assert.equal(await above(ben, '?view=shared'), undefined, 'Ben never looked in: nothing counts as new to him');
   assert.deepEqual(await news(ann), { 'before.txt': undefined, 'later.txt': true, 'mine.txt': undefined });
+  assert.equal(await above(ann, ''), undefined, 'she has looked now');
   assert.deepEqual(await news(ann), { 'before.txt': undefined, 'later.txt': true, 'mine.txt': undefined }, 'still, looking again within the same visit');
   assert.equal((await news(ben))['later.txt'], undefined, 'not to who added it');
   // Opened: no longer new.

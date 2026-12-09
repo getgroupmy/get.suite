@@ -454,6 +454,17 @@ function visitFolder(userId, folderId, t = now()) {
   return prev;
 }
 
+/** For folders this person has looked into: how many things directly inside someone else added since their last
+ *  look, that they haven't opened. Map(folder id → count), only folders with some. */
+function newInside(me, folderIds) {
+  const counts = new Map();
+  if (!folderIds.length) return counts;
+  for (const r of q(`SELECT f.parent_id AS id, COUNT(*) AS n FROM files f JOIN folder_visits fv ON fv.folder_id = f.parent_id AND fv.user_id = ?
+      WHERE f.parent_id IN (SELECT value FROM json_each(?)) AND f.trashed = 0 AND f.owner_id != ? AND f.created_at > fv.at
+        AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = f.id AND v.user_id = ?) GROUP BY f.parent_id`).all(me, JSON.stringify(folderIds), me, me)) counts.set(r.id, r.n);
+  return counts;
+}
+
 function publicFile(f, role) {
   const { storage, page_setup: setup, ...rest } = f;
   return { ...rest, ...(f.kind === 'doc' && { page_setup: setupOf({ page_setup: setup }) }), role: role ?? f.role };
@@ -977,6 +988,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     const fresh = view === 'trash' ? new Map() : newCommentCounts(me, rows.filter((f) => f.kind !== 'folder').map((f) => f.id));
     // Folders: how many files inside (sub-folders too) someone else changed since you last opened them.
     const changedIn = view === 'trash' ? new Map() : changedInside(me, rows.filter((f) => f.kind === 'folder').map((f) => f.id));
+    const newIn = view === 'trash' ? new Map() : newInside(me, rows.filter((f) => f.kind === 'folder').map((f) => f.id));
     // Changed by someone else since you last opened it (files and documents you have opened before; not folders).
     const changedSince = view === 'trash' ? new Set() : new Set(q(`SELECT v.file_id FROM file_views v JOIN files f ON f.id = v.file_id
       WHERE v.user_id = ? AND f.kind != 'folder' AND f.updated_at > MAX(CASE WHEN v.shown_at > 0 THEN v.shown_at ELSE v.last_at END, COALESCE(v.seen_at, 0)) AND COALESCE(f.updated_by, f.owner_id) != ? AND v.file_id IN (SELECT value FROM json_each(?))`)
@@ -993,7 +1005,7 @@ export default function fileRoutes({ maxUploadBytes }) {
                            AND (l.owner_id = ? OR l.id IN (SELECT list_id FROM task_list_members WHERE user_id = ?)) GROUP BY 1`).all(me, me)) todo.set(x.url, x.n);
     }
     const taskPath = (f) => ({ doc: `/docs/${f.id}`, sheet: `/sheets/${f.id}`, slides: `/slides/${f.id}`, folder: `/drive/folder/${f.id}` }[f.kind] || `/drive?preview=${f.id}`);
-    res.json(rows.map((f) => ({ ...f, ...(starred.has(f.id) && { starred: true }), ...(labels.has(f.id) && { labels: labels.get(f.id) }), ...(sizes.has(f.id) && sizes.get(f.id)), ...(fresh.get(f.id) && { new_comments: fresh.get(f.id) }), ...(changedIn.get(f.id) && { changed_inside: changedIn.get(f.id) }),
+    res.json(rows.map((f) => ({ ...f, ...(starred.has(f.id) && { starred: true }), ...(labels.has(f.id) && { labels: labels.get(f.id) }), ...(sizes.has(f.id) && sizes.get(f.id)), ...(fresh.get(f.id) && { new_comments: fresh.get(f.id) }), ...(changedIn.get(f.id) && { changed_inside: changedIn.get(f.id) }), ...(newIn.get(f.id) && { new_inside: newIn.get(f.id) }),
       ...(changedSince.has(f.id) && { changed_since_seen: true, changed_by_names: changersSince(f, me), ...(seenVersion(f, f.role, me) && { seen_version: seenVersion(f, f.role, me) }) }), ...(todo.get(taskPath(f)) && { tasks_open: todo.get(taskPath(f)) }) })));
   });
 
