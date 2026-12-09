@@ -398,7 +398,8 @@ export function sawFile(fileId, userId, t = now()) {
     const u = q('SELECT name, username FROM users WHERE id = ?').get(userId);
     const n = { kind: 'share', title: `${u.name || u.username} opened “${f.name}”`, link: f.kind === 'file' ? `/drive?preview=${f.id}` : openLink(f), actor: u.name };
     if (told) bell([by], { ...n, body: 'After your reminder.' });
-    if (tell && tell !== userId && !(told && tell === by)) bell([tell], { ...n, body: 'For the first time.' });
+    // (several people's first openings close together come as one: "3 people opened …", naming them when opened up)
+    if (tell && tell !== userId && !(told && tell === by)) bell([tell], { ...n, body: 'For the first time.', group: { key: `opened:${f.id}`, item: u.name || u.username, many: (k) => ({ title: `${k} people opened “${f.name}”`, body: 'For the first time.' }) } });
   }
 }
 

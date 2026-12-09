@@ -104,13 +104,28 @@ await step('Details shows who has seen it (not you)', async () => {
   await box.check();
   await page.getByText('You’ll be told the first time each person opens it', { exact: true }).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/tell-opened.png` });
+  const nia = (await api(page, 'POST', '/users', { local: 'nia', domain: 'acme.com', name: 'Nia Next', password: 'password123' })).body.id;
   const max = (await api(page, 'POST', '/users', { local: 'max', domain: 'acme.com', name: 'Max New', password: 'password123' })).body.id;
-  await api(page, 'PUT', `/files/${doc.id}/shares`, { shares: [{ user_id: (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id, role: 'viewer' }, { user_id: lee, role: 'viewer' }, { user_id: max, role: 'viewer' }] });
+  await api(page, 'PUT', `/files/${doc.id}/shares`, { shares: [{ user_id: (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id, role: 'viewer' }, { user_id: lee, role: 'viewer' }, { user_id: max, role: 'viewer' }, { user_id: nia, role: 'viewer' }] });
   const mp = await mk('max'); await signIn(mp, 'max@acme.com');
   await mp.goto(`${B}/docs/${doc.id}`);
   await mp.locator('.ProseMirror').waitFor();
   await until(async () => (await api(page, 'GET', '/notifications')).body.items.some((n) => n.title === 'Max New opened “Price list”' && n.body === 'For the first time.'), 15000);
   await mp.context().close();
+  // A second person's first opening soon after joins it: one notification for the two, naming them.
+  const np = await mk('nia'); await signIn(np, 'nia@acme.com');
+  await np.goto(`${B}/docs/${doc.id}`);
+  await np.locator('.ProseMirror').waitFor();
+  const both = await until(async () => (await api(page, 'GET', '/notifications')).body.items.find((n) => n.title === '2 people opened “Price list”'), 15000);
+  if ((both.items || []).map((i) => i.label).sort().join('|') !== 'Max New|Nia Next') throw new Error(JSON.stringify(both));
+  if ((await api(page, 'GET', '/notifications')).body.items.some((n) => n.title === 'Max New opened “Price list”')) throw new Error('the single one stayed');
+  await np.context().close();
+  await page.keyboard.press('Escape'); // (Details is in the way of the bell)
+  await page.getByRole('dialog', { name: 'Details' }).waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: /Notifications/ }).first().click();
+  await page.getByText('2 people opened “Price list”').first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/opened-by-two.png` });
+  await page.keyboard.press('Escape');
   await api(page, 'PUT', `/files/${doc.id}/shares`, { shares: [{ user_id: (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id, role: 'viewer' }, { user_id: lee, role: 'viewer' }] }); // (Max is off it again)
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
