@@ -1506,6 +1506,23 @@ test('remind_me: for the person (repeating if asked), a colleague, or a channel'
   assert.equal((await call(ro, 'remind_me', { text: 'x', at })).isError, true);
 });
 
+test('list_files says what a colleague added to a folder since the person last looked in, without that counting as a look', async () => {
+  const folder = (await owner('POST', '/api/files/folder', { name: 'Assistant arrivals' })).body;
+  const ava = client(); assert.equal((await ava('POST', '/api/auth/login', { username: 'ava@acme.com', password: 'password123' })).status, 200);
+  const avaId = (await owner('GET', '/api/users/directory')).body.find((u) => u.username === 'ava@acme.com').id;
+  assert.equal((await owner('PUT', `/api/files/${folder.id}/shares`, { shares: [{ user_id: avaId, role: 'editor' }] })).status, 200);
+  await owner('GET', `/api/files?parent=${folder.id}`); // Olivia looks in
+  await new Promise((r) => setTimeout(r, 15));
+  assert.ok((await ava('POST', `/api/files/upload?name=arrived.txt&parent=${folder.id}`, null, Buffer.from('hello\n'))).status < 300);
+  for (let i = 0; i < 2; i++) {
+    const top = (await call(ro, 'list_files', {})).structuredContent.files.find((x) => x.id === `file:${folder.id}`);
+    assert.equal(top.new_inside, 1, JSON.stringify(top));
+    const inside = (await call(ro, 'list_files', { folder: `file:${folder.id}` })).structuredContent.files;
+    assert.deepEqual(inside.map((x) => [x.name, x.new_since_last_visit, x.added_by]), [['arrived.txt', true, 'Ava Assignee']]);
+  }
+  assert.equal((await owner('GET', `/api/files?parent=${folder.id}`)).body[0].new_since_visit, true, 'still new to her');
+});
+
 test('read_text_lines says what colleagues changed since the person last opened the file, without using that up', async () => {
   const f = (await call(rw, 'write_text_file', { name: 'since.py', text: 'a = 1\nb = 2\nprint(a + b)\n' })).structuredContent;
   const id = f.id.replace(/^file:/, '');

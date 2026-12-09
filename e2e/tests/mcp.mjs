@@ -315,6 +315,26 @@ await step('an assistant lists what colleagues changed since you last opened it;
   await pill.waitFor({ timeout: 15000 });
   if (await pill.getAttribute('title') !== 'Kim Park changed this since you last opened it') throw new Error(await pill.getAttribute('title'));
 });
+await step('an assistant lists what a colleague added to a folder since you last looked in; Drive still marks it “New”', async () => {
+  const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
+  const folder = (await api(page, 'POST', '/files/folder', { name: 'Handover pack' })).body;
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  await api(page, 'PUT', `/files/${folder.id}/shares`, { shares: [{ user_id: kimId, role: 'editor' }] });
+  await api(page, 'GET', `/files?parent=${folder.id}`); // Olivia looks in
+  const kim = await mk('kim-adds');
+  await signIn(kim, 'kim@acme.com');
+  await new Promise((r) => setTimeout(r, 30));
+  const added = await kim.evaluate(async (pid) => (await fetch(`/api/files/upload?name=door-codes.txt&parent=${pid}`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'front: ask Kim\n' })).json(), folder.id);
+  if (!added.id) throw new Error(JSON.stringify(added));
+  const top = (await rpc('tools/call', { name: 'list_files', arguments: {} })).result.structuredContent.files.find((x) => x.name === 'Handover pack');
+  if (top?.new_inside !== 1) throw new Error(JSON.stringify(top));
+  const inside = (await rpc('tools/call', { name: 'list_files', arguments: { folder: top.id } })).result.structuredContent.files;
+  if (inside.length !== 1 || inside[0].new_since_last_visit !== true || inside[0].added_by !== 'Kim Park') throw new Error(JSON.stringify(inside));
+  await page.goto(`${B}/drive/folder/${folder.id}`);
+  const pill = page.locator('tr', { hasText: 'door-codes.txt' }).locator('.new-pill');
+  await pill.waitFor({ timeout: 15000 });
+  if (await pill.getAttribute('title') !== 'Kim Park added this since you were last here') throw new Error(await pill.getAttribute('title'));
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();
