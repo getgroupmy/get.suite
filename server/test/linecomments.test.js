@@ -456,6 +456,41 @@ test('a folder marks what colleagues added since your last visit as new, until y
   assert.ok(third.id && fourth.id && before.id);
 });
 
+test('Shared with me marks what was shared since you last looked there, until you open it', async () => {
+  const { q: dbq } = await import('../src/db.js');
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const ben = client(); assert.equal((await ben('POST', '/api/auth/login', { username: 'ben@acme.com', password: 'password123' })).status, 200);
+  const benId = ((await ben('GET', '/api/auth/me')).body.user ?? (await ben('GET', '/api/auth/me')).body).id;
+  const wait = () => new Promise((r) => setTimeout(r, 15));
+  const share = async (name, folder) => {
+    await wait();
+    const f = folder ? (await ann('POST', '/api/files/folder', { name })).body : (await ann('POST', `/api/files/upload?name=${name}`, null, Buffer.from('x\n'))).body;
+    assert.equal((await ann('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: benId, role: 'viewer' }] })).status, 200);
+    await wait(); return f;
+  };
+  const mine = new Set();
+  dbq('DELETE FROM list_visits WHERE user_id = ?').run(benId); // (earlier tests looked at his list)
+  const news = async () => Object.fromEntries((await ben('GET', '/api/files?view=shared')).body.filter((x) => mine.has(x.id)).map((x) => [x.name, x.new_shared]));
+  const track = async (...a) => { const f = await share(...a); mine.add(f.id); return f; };
+  await track('shared-before.txt');
+  assert.deepEqual(await news(), { 'shared-before.txt': undefined }, 'his first look: nothing is new');
+  const b = await track('shared-b.txt'); const dir = await track('Shared dir', true); await track('shared-c.txt');
+  assert.deepEqual(await news(), { 'shared-before.txt': undefined, 'shared-b.txt': true, 'Shared dir': true, 'shared-c.txt': true });
+  assert.equal((await ben('GET', `/api/files/${b.id}?open=1`)).status, 200); // opening a file,
+  assert.equal((await ben('GET', `/api/files?parent=${dir.id}`)).status, 200); // or looking into a folder, clears it
+  assert.deepEqual(await news(), { 'shared-before.txt': undefined, 'shared-b.txt': undefined, 'Shared dir': undefined, 'shared-c.txt': true }, 'through the visit, unless opened');
+  // Ann sees nothing of the kind on what she shared; a later visit, and it's old news.
+  assert.ok((await ann('GET', '/api/files?view=shared')).body.every((x) => !x.new_shared));
+  const hourAgo = () => { dbq("UPDATE list_visits SET at = at - 3600000, prev_at = prev_at - 3600000 WHERE user_id = ?").run(benId); dbq('UPDATE shares SET shared_at = shared_at - 3600000 WHERE user_id = ?').run(benId); };
+  await track('shared-d.txt'); // (he doesn't look again this visit)
+  hourAgo();
+  const next = await news();
+  assert.deepEqual([next['shared-c.txt'], next['shared-d.txt']], [undefined, true], 'the next visit: only what came after his last look');
+  assert.equal((await news())['shared-d.txt'], true, 'through the visit');
+  hourAgo();
+  assert.equal((await news())['shared-d.txt'], undefined, 'and old news the visit after');
+});
+
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
   const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
   const first = 'server {\n  listen 80;\n}\nserver {\n  listen 443;\n}\n';

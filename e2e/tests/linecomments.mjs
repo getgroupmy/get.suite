@@ -777,6 +777,29 @@ await step('a folder says how many files inside it changed since you opened them
   await movedIn.waitFor({ timeout: 15000 });
   if (await movedIn.getAttribute('title') !== 'Kim Park moved this here since you were last here') throw new Error(await movedIn.getAttribute('title'));
 });
+await step('Shared with me marks what was shared since you last looked, with who shared it, until you open it', async () => {
+  const k = await mk('kim8');
+  await k.goto(B);
+  await k.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  const me = (await api(page, 'GET', '/auth/me')).body; const meId = (me.user ?? me).id;
+  await page.goto(`${B}/drive/shared`);
+  await page.getByRole('heading', { name: 'Shared with me' }).first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(500);
+  const f = await k.evaluate(async () => (await fetch('/api/files/upload?name=handover.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'keys\n' })).json());
+  const sh = await api(k, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: meId, role: 'viewer' }] });
+  if (sh.status !== 200) throw new Error(JSON.stringify(sh.body));
+  await page.goto(`${B}/drive/shared`);
+  const pill = page.locator('tr', { hasText: 'handover.txt' }).locator('.new-pill');
+  await pill.waitFor({ timeout: 15000 });
+  if (await pill.getAttribute('title') !== 'Kim Park shared this since you last looked here') throw new Error(await pill.getAttribute('title'));
+  if (await page.locator('.new-pill').count() !== 1) throw new Error('more than the newly shared file marked');
+  await page.screenshot({ path: `${SP}/shots/new-shared.png` });
+  await page.goto(`${B}/drive?preview=${f.id}`);
+  await page.getByRole('dialog', { name: 'handover.txt' }).getByLabel('Text of handover.txt').waitFor({ timeout: 15000 });
+  await page.goto(`${B}/drive/shared`);
+  await page.locator('tr', { hasText: 'handover.txt' }).first().waitFor({ timeout: 15000 });
+  if (await page.locator('.new-pill').count()) throw new Error('still new after opening it');
+});
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;
   const csv = await upload(page, 'prices.csv', 'item,price\ntea,3\ncoffee,4\n');

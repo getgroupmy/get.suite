@@ -454,6 +454,22 @@ function visitFolder(userId, folderId, t = now()) {
   return prev;
 }
 
+q(`CREATE TABLE IF NOT EXISTS list_visits (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  list TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  prev_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, list)
+)`).run();
+/** The same for a list that isn't a folder ('shared': Shared with me). */
+function visitList(userId, list, t = now()) {
+  const v = q('SELECT at, prev_at FROM list_visits WHERE user_id = ? AND list = ?').get(userId, list);
+  if (!v) { q('INSERT INTO list_visits (user_id, list, at, prev_at) VALUES (?, ?, ?, ?)').run(userId, list, t, t); return null; }
+  const prev = t - v.at > 600000 ? v.at : v.prev_at;
+  q('UPDATE list_visits SET at = ?, prev_at = ? WHERE user_id = ? AND list = ?').run(t, prev, userId, list);
+  return prev;
+}
+
 /** How each of these files came to be where it is: its latest making, upload, copy or move → Map(file id → { by, name, at, moved }). */
 function arrivals(ids) {
   const out = new Map();
@@ -870,6 +886,15 @@ export default function fileRoutes({ maxUploadBytes }) {
                 LEFT JOIN users sb ON sb.id = s.shared_by
                 WHERE s.user_id = ? AND f.trashed = 0 AND f.is_drive = 0 AND ${REACHABLE}
                 ORDER BY s.shared_at IS NULL, s.shared_at DESC, (f.kind = 'folder') DESC, f.name COLLATE NOCASE`).all(me, org, org);
+      // New: what someone shared with you since you last looked at this list, until you open it (not noted for an assistant's listing).
+      const since = req.apiToken ? q("SELECT prev_at FROM list_visits WHERE user_id = ? AND list = 'shared'").get(me)?.prev_at ?? null : visitList(me, 'shared');
+      if (since) {
+        const fresh = rows.filter((f) => f.direct && f.shared_at > since && f.shared_by_name);
+        const idsJson = JSON.stringify(fresh.map((f) => f.id));
+        const opened = new Map([...q('SELECT file_id AS id, last_at AS at FROM file_views WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?))').all(me, idsJson),
+          ...q('SELECT folder_id AS id, at FROM folder_visits WHERE user_id = ? AND folder_id IN (SELECT value FROM json_each(?))').all(me, idsJson)].map((x) => [x.id, x.at]));
+        for (const f of fresh) if (!(opened.get(f.id) >= f.shared_at)) f.new_shared = true;
+      }
       const ids = new Set(rows.map((f) => f.id));
       const company = q(`SELECT ${COLS}, f.org_role AS role ${FROM} WHERE f.org_role IS NOT NULL AND u.org_id = ? AND f.owner_id != ? AND f.trashed = 0 AND f.is_drive = 0 ${ORDER}`).all(org, me)
         .filter((f) => !ids.has(f.id)).map((f) => ({ ...f, role: roleFor(f.id, me) || f.role }));
