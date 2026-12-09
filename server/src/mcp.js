@@ -1459,6 +1459,15 @@ export const TOOLS = [
     },
   },
   {
+    name: 'asked_of_me', title: 'What colleagues asked the person to look at', readOnly: true,
+    description: 'The files colleagues have reminded the person to look at and they haven’t opened yet (Home’s “Asked of you”), latest ask first: who asked, their note if any, and when. Reading a file with fetch does not count as the person opening it.',
+    inputSchema: { type: 'object', properties: {} },
+    async run(api) {
+      const r = await api('GET', '/files/asked-of-me');
+      return { files: r.map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, asked_by: f.asked_by, ...(f.asked_note && { note: f.asked_note }), asked_at: iso(f.asked_at) })) };
+    },
+  },
+  {
     name: 'find_files', title: 'Find Drive files', readOnly: true,
     description: 'Find files in Drive by kind, owner and when they changed, with or without words to look for (in names and inside): e.g. the PDFs changed this week, spreadsheets someone else owns that mention "budget", code and data files, emails kept as files, calendars and contacts. Each comes with where its words matched. changed_since_last_opened leaves only the files someone else changed since the person last opened them. Pass an id to fetch to read one.',
     inputSchema: { type: 'object', properties: {

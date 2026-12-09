@@ -387,6 +387,27 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
   if (off.telling_when_opened !== false) throw new Error(JSON.stringify(off));
   await page.keyboard.press('Escape');
 });
+await step('an assistant lists what colleagues asked you to look at, as Home’s “Asked of you” shows', async () => {
+  const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
+  const me = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Olivia Owner').id;
+  const kim = await mk('kim-asks');
+  await signIn(kim, 'kim@acme.com');
+  const f = await kim.evaluate(async () => (await fetch('/api/files/upload?name=stocktake.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: '12\n' })).json());
+  await api(kim, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: me, role: 'viewer' }] });
+  await api(kim, 'POST', `/files/${f.id}/remind-unopened`, { note: 'count again, please' });
+  await kim.context().close();
+  const got = (await rpc('tools/call', { name: 'asked_of_me', arguments: {} })).result.structuredContent.files;
+  if (got.length !== 1 || got[0].name !== 'stocktake.txt' || got[0].asked_by !== 'Kim Park' || got[0].note !== 'count again, please' || got[0].id !== `file:${f.id}`) throw new Error(JSON.stringify(got));
+  await page.goto(`${B}/home`);
+  await page.getByRole('region', { name: 'Asked of you' }).getByText('· Kim Park asks you to look at it: “count again, please”').waitFor({ timeout: 15000 });
+  // The assistant reading it isn't you opening it: still asked. Opening it yourself clears it for both.
+  await rpc('tools/call', { name: 'fetch', arguments: { id: `file:${f.id}` } });
+  if ((await rpc('tools/call', { name: 'asked_of_me', arguments: {} })).result.structuredContent.files.length !== 1) throw new Error('the assistant reading it counted as opening it');
+  await page.goto(`${B}/drive?preview=${f.id}`);
+  await page.getByRole('dialog', { name: 'stocktake.txt' }).waitFor({ timeout: 15000 });
+  await until(async () => (await rpc('tools/call', { name: 'asked_of_me', arguments: {} })).result.structuredContent.files.length === 0);
+  await page.keyboard.press('Escape');
+});
 await step('asked to chase everything, an assistant reminds about every file still waiting, and each person is told once', async () => {
   const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
   const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
