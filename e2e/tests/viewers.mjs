@@ -144,6 +144,16 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   await via.getByText('Not opened yet, through a group · 1').waitFor({ timeout: 15000 });
   await via.locator('li', { hasText: 'Oli Other' }).getByText('Readers').waitFor();
   await page.screenshot({ path: `${SP}/shots/not-opened-groups.png` });
+  // The Share dialog says it on the group's row.
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: /^Share/ }).first().click();
+  const grow = page.getByRole('dialog', { name: /Share “Price list”/ }).locator('li.share-group', { hasText: 'Readers' });
+  await grow.locator('.share-opened', { hasText: 'not opened yet' }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/share-group-opened.png` });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
   // Once Oli opens it, the group list is gone.
   const op = await mk('oli'); await signIn(op, 'oli@acme.com');
   await op.goto(`${B}/docs/${doc.id}`);
@@ -154,6 +164,10 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   await page.getByRole('menuitem', { name: 'Details' }).click();
   await page.getByRole('region', { name: 'Who has seen it' }).getByText('Oli Other').waitFor({ timeout: 15000 });
   if (await via.count()) throw new Error('still listed as not opened');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: /^Share/ }).first().click();
+  await grow.locator('.share-opened', { hasText: /· opened$/ }).waitFor({ timeout: 15000 });
   await api(page, 'PUT', `/files/${doc.id}/groups`, { groups: [] }); // (off it again, for the steps below)
   await page.keyboard.press('Escape');
 });

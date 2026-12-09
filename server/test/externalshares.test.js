@@ -513,11 +513,15 @@ test('Who has seen it: people who have the file only through a group and havenâ€
   const waiting = async () => (await kim('GET', `/api/files/${f.id}/viewers`)).body;
   assert.deepEqual((await waiting()).not_yet_groups.map((x) => [x.name, x.via]).sort(), [['Ana Admin', 'Readers'], ['Zed Reader', 'Readers']].sort());
   assert.deepEqual((await waiting()).not_yet, [], 'nobody by name');
+  const inGroup = async (c = kim) => (await c('GET', `/api/files/${f.id}/groups`)).body.map((x) => [x.name, x.members, x.opened, x.counted]);
+  assert.deepEqual(await inGroup(), [['Readers', 2, 0, 2]], 'the Share dialogâ€™s group row: none of the two yet');
+  assert.deepEqual(await inGroup(zed), [['Readers', 2, undefined, undefined]], 'not for a viewer');
   // Named as well, Ana moves to the named list; once she opens it she is on neither.
   assert.equal((await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200);
   assert.deepEqual([(await waiting()).not_yet.map((x) => x.name), (await waiting()).not_yet_groups.length], [['Ana Admin'], 1]);
   assert.equal((await zed('GET', `/api/files/${f.id}?open`)).status, 200);
   assert.deepEqual((await waiting()).not_yet_groups, []);
+  assert.deepEqual(await inGroup(), [['Readers', 2, 1, 2]]);
   // Reminders stay for the people named.
   assert.deepEqual((await kim('POST', `/api/files/${f.id}/remind-unopened`, {})).body.reminded, ['Ana Admin']);
 });

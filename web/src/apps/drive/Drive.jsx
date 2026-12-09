@@ -1334,7 +1334,7 @@ export function ShareDialog({ file, onClose }) {
         {fileGroups?.map((g) => (
           <li key={g.group_id} className="share-group">
             <span className="avatar company-avatar" aria-hidden="true"><Icon name="people" size={16} /></span>
-            <span className="grow ellipsis">{g.name} <span className="muted small">group · {g.members === 1 ? '1 person' : `${g.members} people`}</span></span>
+            <span className="grow ellipsis">{g.name} <span className="muted small">group · {g.members === 1 ? '1 person' : `${g.members} people`}</span>{g.counted > 0 && !g.added && <span className="muted small share-opened"> · {g.opened === g.counted ? (g.counted === 1 ? 'opened' : 'all opened') : g.opened ? `${g.opened} of ${g.counted} opened` : 'not opened yet'}</span>}</span>
             <select value={g.role} disabled={!manages} aria-label={`Access for the group ${g.name}`} onChange={(e) => setFileGroups(fileGroups.map((x) => (x.group_id === g.group_id ? { ...x, role: e.target.value } : x)))}>
               <option value="viewer">Viewer</option><option value="commenter">Commenter</option><option value="editor">Editor</option>
             </select>

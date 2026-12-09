@@ -3573,7 +3573,14 @@ export default function fileRoutes({ maxUploadBytes }) {
   });
 
   // Groups it's shared with: [{ group_id, role, name, members }]; the owner sets them ({ groups: [{ group_id, role }] }).
-  r.get('/:id/groups', (req, res) => { const f = loadFile(req.params.id, req.user); res.json(groupsOf(f.id)); });
+  // For a file's owner and editors each group also says how many of its people have opened the file: opened of counted
+  // (counted: its active members other than the owner who let their openings be shown); not for folders or with that turned off.
+  r.get('/:id/groups', (req, res) => {
+    const f = loadFile(req.params.id, req.user);
+    const shown = f.kind !== 'folder' && atLeast(f.role, 'editor') && historyOn(f.id);
+    res.json(groupsOf(f.id).map((g) => (!shown ? g : { ...g, ...q(`SELECT COUNT(*) AS counted, COALESCE(SUM(EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = ? AND v.user_id = m.user_id)), 0) AS opened
+        FROM group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? AND u.disabled = 0 AND u.hide_views = 0 AND m.user_id != ?`).get(f.id, g.group_id, f.owner_id) })));
+  });
   r.put('/:id/groups', (req, res) => {
     const f = loadManaged(req.params.id, req.user);
     const ownerOrg = q('SELECT org_id FROM users WHERE id = ?').get(f.owner_id).org_id;
