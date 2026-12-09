@@ -331,7 +331,10 @@ export default function Home() {
               <ul className="home-list">
                 {changed.slice(0, 6).map((f) => (
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
-                    <Link className="grow home-item ellipsis" to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · {changedByWords(f)}</span></Link><span className="muted small nowrap">{formatDate(f.updated_at)}</span></li>
+                    <Link className="grow home-item ellipsis" to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · {changedByWords(f)}</span></Link><span className="muted small nowrap">{formatDate(f.updated_at)}</span>
+                    <button type="button" className="icon-btn" aria-label={`Mark ${f.name} as seen`} title="Mark as seen, without opening it" onClick={async () => {
+                      try { await post(`/files/${f.id}/mark-seen`, {}); setChanged((l) => l.filter((x) => x.id !== f.id)); load(); } catch (e) { toast(e.message, 'error'); }
+                    }}><Icon name="check" size={16} /></button></li>
                 ))}
                 {changed.length > 6 && <li className="muted small">and {changed.length - 6} more</li>}
               </ul>

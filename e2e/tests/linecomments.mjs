@@ -597,6 +597,18 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await page.getByRole('region', { name: 'Recent files' }).waitFor({ timeout: 15000 });
   await new Promise((r) => setTimeout(r, 800));
   if (await page.getByRole('region', { name: 'Changed since you opened them' }).count()) throw new Error('Home still has the card with nothing changed');
+  // On Home's card: the tick beside a file marks just that one as seen; “Mark all as seen” does the rest. (Home is open while Kim saves: the card turns up by itself.)
+  const homeCard = page.getByRole('region', { name: 'Changed since you opened them' });
+  for (const [n, press] of [[6, () => homeCard.getByRole('button', { name: 'Mark who.py as seen' })], [7, () => homeCard.getByRole('button', { name: 'Mark all as seen' })]]) {
+    const vn = (await api(k, 'GET', `/files/${who.id}/source-text`)).body.version;
+    const rn = await api(k, 'PUT', `/files/${who.id}/source-text`, { text: `# sums\n\na = 10\nb = ${n}\nprint(a + b)\n# done\n`, version: vn });
+    if (rn.status !== 200) throw new Error(JSON.stringify(rn.body));
+    await homeCard.locator('li', { hasText: 'who.py' }).waitFor({ timeout: 15000 });
+    await press().click();
+    await until(async () => !(await homeCard.count()));
+    await until(async () => !(await page.getByRole('region', { name: 'Recent files' }).locator('.changed-pill').count()));
+    if ((await api(page, 'GET', '/files/changed-count')).body.count !== 0) throw new Error('still counted after marking on Home');
+  }
 });
 await step('a picture two colleagues replaced since you last opened it: its preview names both, once, and offers the one you saw', async () => {
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
