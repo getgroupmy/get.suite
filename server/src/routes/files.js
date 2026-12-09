@@ -3643,11 +3643,15 @@ export default function fileRoutes({ maxUploadBytes }) {
     // opened_at: for a file's owner and editors, when each person last opened it (null: not yet); left out for
     // someone who hides their openings, for folders, and with "who has seen files" turned off.
     const shown = f.kind !== 'folder' && atLeast(f.role, 'editor') && historyOn(f.id);
-    res.json(q(`SELECT s.user_id, s.direct_role, s.expires_at, u.name, u.username, o.name AS org_name, (u.org_id != ?) AS external, u.hide_views,
+    // remind_at: with your automatic reminder on, when it goes to someone who hasn't opened it and was never reminded.
+    const mineAuto = shown ? q('SELECT auto_remind, auto_remind_days FROM files WHERE id = ?').get(f.id) : null;
+    const autoDays = mineAuto?.auto_remind === req.user.id ? mineAuto.auto_remind_days || AUTO_REMIND_DAYS : 0;
+    res.json(q(`SELECT s.user_id, s.direct_role, s.expires_at, u.name, u.username, o.name AS org_name, (u.org_id != ?) AS external, u.hide_views, u.disabled, s.shared_at AS since, s.reminded_at AS nudged,
                   (SELECT v.last_at FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id) AS opened_at
                 FROM shares s JOIN users u ON u.id = s.user_id JOIN orgs o ON o.id = u.org_id
                 WHERE s.file_id = ? AND s.direct_role IS NOT NULL ORDER BY u.name`).all(req.user.org_id, f.id)
-      .map(({ direct_role: role, hide_views: hidden, opened_at: at, ...s }) => ({ ...s, role, external: !!s.external, ...(shown && !hidden && { opened_at: at ?? null }) })));
+      .map(({ direct_role: role, hide_views: hidden, opened_at: at, disabled, since, nudged, ...s }) => ({ ...s, role, external: !!s.external, ...(shown && !hidden && { opened_at: at ?? null }),
+        ...(autoDays && !hidden && !disabled && !at && !nudged && since && { remind_at: since + autoDays * 864e5 }) })));
   });
 
   // Groups it's shared with: [{ group_id, role, name, members }]; the owner sets them ({ groups: [{ group_id, role }] }).

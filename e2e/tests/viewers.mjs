@@ -330,6 +330,15 @@ await step('Settings → Remind people automatically about files I share: the ne
     await page.getByText('Sharing updated').waitFor({ timeout: 15000 });
     const v = (await api(page, 'GET', `/files/${id}/viewers`)).body;
     if (v.auto_remind !== keep || (keep && v.auto_remind_days !== 7)) throw new Error(`${name}: ${JSON.stringify([v.auto_remind, v.auto_remind_days])}`);
+    // Opened again, the dialog says beside Lee when the reminder goes out (or nothing of it, unticked).
+    await page.getByRole('button', { name: `Actions for ${name}` }).click();
+    await page.getByRole('menuitem', { name: 'Share' }).click();
+    const lrow = d.locator('li', { hasText: 'Lee Later' });
+    await lrow.locator('.share-opened', { hasText: 'not opened yet' }).waitFor({ timeout: 15000 });
+    const at = await lrow.locator('.share-remind-at').count() ? await lrow.locator('.share-remind-at').textContent() : '';
+    if (keep ? !/^ · reminder (?!within)\S/.test(at) : at) throw new Error(`${name}: “${at}”`);
+    if (keep) await page.screenshot({ path: `${SP}/shots/share-remind-at.png` });
+    await page.keyboard.press('Escape');
   }
   const lee = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Lee Later').id;
   const notes = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Launch notes' })).body;

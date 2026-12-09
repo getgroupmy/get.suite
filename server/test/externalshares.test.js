@@ -580,6 +580,10 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   assert.equal(await row(), undefined);
   assert.deepEqual((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).body, { auto_remind: true, days: 3 });
   assert.equal(await row(), 3, 'Shared by me says so');
+  // The Share dialog's list says when each person's goes out: three days after it was shared; not to the editor looking.
+  const due = async (c = kim) => (await c('GET', `/api/files/${f.id}/shares`)).body.map((s) => [s.name, s.remind_at ? Math.round((s.remind_at - Date.now()) / 864e5) : null]);
+  assert.deepEqual(await due(), [['Ana Admin', 3], ['Zed Reader', 3]]);
+  assert.deepEqual(await due(ana), [['Ana Admin', null], ['Zed Reader', null]]);
   assert.deepEqual([await on(), await on(ana)], [true, false]);
   const told = async (c) => (await c('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Kim Park asks you to look at “auto.txt”').length;
   const before = sendAutoReminders();
@@ -593,6 +597,7 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   assert.deepEqual([await told(ana), await told(zed)], [1, 0]);
   assert.deepEqual(await heard(), ['To Ana Admin, who hasn’t opened it 3 days after you shared it.'], 'Kim hears it went out in her name');
   assert.equal(sendAutoReminders(later + 864e5 * 5), 0, 'only once');
+  assert.deepEqual((await kim('GET', `/api/files/${f.id}/shares`)).body.map((s) => s.remind_at), [undefined, undefined], 'reminded, or opened: nothing more is due');
   assert.equal(before, 0);
   const acts = (await kim('GET', `/api/files/${f.id}/activity`)).body.filter((x) => x.action === 'remind');
   assert.deepEqual(acts.map((x) => [x.user_name, x.details]), [['Kim Park', { to: ['Ana Admin'], auto: true, days: 3 }]]);
