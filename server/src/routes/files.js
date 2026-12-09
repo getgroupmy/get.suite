@@ -929,8 +929,8 @@ export default function fileRoutes({ maxUploadBytes }) {
     } else if (view === 'shared') {
       // Shared with you, and shared with everyone in your company (by someone else).
       // Newest shared first (when that's known), then by name; with who shared it, and when.
-      rows = q(`SELECT ${COLS}, s.role, s.shared_at, sb.name AS shared_by_name, s.shared_note, s.direct_role IS NOT NULL AS direct, s.expires_at AS share_ends ${FROM} JOIN shares s ON s.file_id = f.id
-                LEFT JOIN users sb ON sb.id = s.shared_by
+      rows = q(`SELECT ${COLS}, s.role, s.shared_at, sb.name AS shared_by_name, s.shared_note, s.direct_role IS NOT NULL AS direct, s.expires_at AS share_ends, rb.name AS asked_by ${FROM} JOIN shares s ON s.file_id = f.id
+                LEFT JOIN users sb ON sb.id = s.shared_by LEFT JOIN users rb ON rb.id = s.reminded_by
                 WHERE s.user_id = ? AND f.trashed = 0 AND f.is_drive = 0 AND ${REACHABLE}
                 ORDER BY s.shared_at IS NULL, s.shared_at DESC, (f.kind = 'folder') DESC, f.name COLLATE NOCASE`).all(me, org, org);
       // unopened: shared with you by someone and not opened (a folder: not looked into) since. New: those shared since you last
@@ -941,6 +941,8 @@ export default function fileRoutes({ maxUploadBytes }) {
       const opened = new Map([...q('SELECT file_id AS id, last_at AS at FROM file_views WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?))').all(me, idsJson),
         ...q('SELECT folder_id AS id, at FROM folder_visits WHERE user_id = ? AND folder_id IN (SELECT value FROM json_each(?))').all(me, idsJson)].map((x) => [x.id, x.at]));
       for (const f of sent) if (!(opened.get(f.id) >= f.shared_at)) { f.unopened = true; if (since && f.shared_at > since) f.new_shared = true; }
+      // asked_by: who reminded you to look at it (until you open it).
+      for (const f of rows) if (!f.asked_by || !f.unopened) delete f.asked_by;
       const ids = new Set(rows.map((f) => f.id));
       const company = q(`SELECT ${COLS}, f.org_role AS role ${FROM} WHERE f.org_role IS NOT NULL AND u.org_id = ? AND f.owner_id != ? AND f.trashed = 0 AND f.is_drive = 0 ${ORDER}`).all(org, me)
         .filter((f) => !ids.has(f.id)).map((f) => ({ ...f, role: roleFor(f.id, me) || f.role }));

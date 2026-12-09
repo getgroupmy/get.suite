@@ -120,6 +120,9 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
   assert.deepEqual((await kim('POST', `/api/files/${memoId}/remind-unopened`, {})).body, { reminded: ['Ana Admin'], waiting: 0 });
   assert.deepEqual((await kim('POST', `/api/files/${memoId}/remind-unopened`, {})).body, { reminded: [], waiting: 1 });
   assert.equal((await bells()).length, 1);
+  // Ana's Shared with me says who asked, until she opens it.
+  const asked = async () => (await ana('GET', '/api/files?view=shared')).body.find((f) => f.id === memoId).asked_by;
+  assert.equal(await asked(), 'Kim Park');
   assert.deepEqual((await home()).find((x) => x[0] === 'memo.txt'), ['memo.txt', ['Ana Admin'], true], 'Home then says she was reminded today');
   assert.equal((await bells())[0].body, 'You haven’t opened it yet.');
   assert.equal((await ana('POST', `/api/files/${memoId}/remind-unopened`, {})).status, 403);
@@ -128,6 +131,7 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
   assert.equal((await ana('GET', `/api/files/${memoId}?open`)).status, 200);
   assert.deepEqual(await waiting(), { 'deck.txt': ['Gil'], 'memo.txt': undefined });
   assert.deepEqual((await kim('POST', `/api/files/${memoId}/remind-unopened`, {})).body, { reminded: [], waiting: 0 }, 'nobody left to remind');
+  assert.equal(await asked(), undefined, 'not once she has opened it');
   assert.deepEqual((await home()).map((x) => x[0]), ['deck.txt'], 'and the memo is off Home’s list once she opened it');
   // Ana opened it after the reminder: Kim is told, once (not when Ana opens it again).
   const opened = async () => (await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Ana Admin opened “memo.txt”');

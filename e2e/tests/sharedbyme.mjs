@@ -99,6 +99,12 @@ await step('Drive → Shared by me: your files others can open, with whom', asyn
   const kp = await mk('kim'); await signIn(kp, 'kim@acme.com');
   const told = (await api(kp, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at “Brief.txt”');
   if (told.length !== 1) throw new Error(`${told.length} reminders`);
+  // Her Shared with me marks it “Asked”, saying who.
+  await kp.goto(`${B}/drive/shared`);
+  const askedPill = kp.locator('tr', { hasText: 'Brief.txt' }).locator('.asked-pill');
+  await askedPill.waitFor({ timeout: 15000 });
+  if (await askedPill.getAttribute('title') !== 'Olivia Owner asks you to look at this') throw new Error(await askedPill.getAttribute('title'));
+  await kp.screenshot({ path: `${SP}/shots/asked-to-look.png` });
   await kp.goto(`${B}/drive?preview=${brief.id}`);
   await kp.getByRole('dialog', { name: 'Brief.txt' }).waitFor({ timeout: 15000 });
   await page.goto(`${B}/home`);
