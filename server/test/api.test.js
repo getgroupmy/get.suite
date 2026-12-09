@@ -7855,6 +7855,9 @@ test('who has seen a file: owner and editors see the viewers, last time and how 
   await v('GET', `/api/files/${doc.id}`); // just the details (Drive lists, menus): not an opening
   const list = (await owner('GET', `/api/files/${doc.id}/viewers`)).body.viewers;
   assert.deepEqual(list.map((x) => [x.name, x.times]), [['Vi Viewer', 1]]);
+  // And who it's shared with that hasn't opened it yet (not you).
+  assert.deepEqual((await owner('GET', `/api/files/${doc.id}/viewers`)).body.not_yet.map((x) => x.name), ['Ed Editor']);
+  assert.deepEqual((await e('GET', `/api/files/${doc.id}/viewers`)).body.not_yet, [], 'not the one asking');
   assert.equal((await e('GET', `/api/files/${doc.id}/viewers`)).status, 200, 'editors see it');
   assert.equal((await v('GET', `/api/files/${doc.id}/viewers`)).status, 403, 'viewers do not');
   // Someone who lost access drops off the list.
@@ -7865,6 +7868,11 @@ test('who has seen a file: owner and editors see the viewers, last time and how 
   sawFile(doc.id, eid, Date.now()); sawFile(doc.id, eid, Date.now() + 11 * 60e3);
   assert.equal((await owner('GET', `/api/files/${doc.id}/viewers`)).body.viewers[0].times, 2);
   // Someone who'd rather not be listed: gone from the list, and not counted.
+  await owner('PUT', `/api/files/${doc.id}/shares`, { shares: [{ user_id: eid, role: 'editor' }, { user_id: vid, role: 'viewer' }] });
+  assert.equal((await v('PUT', '/api/users/me/view-history', { show: false })).body.show, false);
+  assert.deepEqual((await owner('GET', `/api/files/${doc.id}/viewers`)).body.not_yet, [], 'someone who hides their openings is not said to be unread either');
+  await v('PUT', '/api/users/me/view-history', { show: true });
+  await owner('PUT', `/api/files/${doc.id}/shares`, { shares: [{ user_id: eid, role: 'editor' }] });
   assert.equal((await e('PUT', '/api/users/me/view-history', { show: false })).body.show, false);
   assert.deepEqual((await owner('GET', `/api/files/${doc.id}/viewers`)).body.viewers, []);
   await e('GET', `/api/files/${doc.id}?open`);

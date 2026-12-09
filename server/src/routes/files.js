@@ -1746,9 +1746,15 @@ export default function fileRoutes({ maxUploadBytes }) {
   // Who has opened it (people with access, their last time and how many times): for its owner and editors.
   r.get('/:id/viewers', (req, res) => {
     const f = loadFile(req.params.id, req.user, 'editor');
-    if (!historyOn(f.id)) return res.json({ off: true, viewers: [] });
+    if (!historyOn(f.id)) return res.json({ off: true, viewers: [], not_yet: [] });
     res.json({ off: false, viewers: q(`SELECT v.user_id AS id, u.name, u.username, v.last_at, v.times FROM file_views v JOIN users u ON u.id = v.user_id
-                WHERE v.file_id = ? AND u.disabled = 0 AND u.hide_views = 0 ORDER BY v.last_at DESC LIMIT 200`).all(f.id).filter((v) => roleFor(f.id, v.id)) });
+                WHERE v.file_id = ? AND u.disabled = 0 AND u.hide_views = 0 ORDER BY v.last_at DESC LIMIT 200`).all(f.id).filter((v) => roleFor(f.id, v.id)) ,
+      // not_yet: the people it's shared with by name who haven't opened it (as far as they let that be shown), longest waiting first.
+      not_yet: f.kind === 'folder' ? [] : q(`SELECT s.user_id AS id, u.name, u.username, s.shared_at FROM shares s JOIN users u ON u.id = s.user_id
+                WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
+                  AND (s.expires_at IS NULL OR s.expires_at > ?)
+                  AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
+                ORDER BY s.shared_at IS NULL, s.shared_at, u.name LIMIT 200`).all(f.id, req.user.id, Date.now()) });
   });
 
   // Your labels on a file or folder: { labels: [...] } replaces them (an empty list takes them all off).

@@ -1785,7 +1785,8 @@ function InChat({ fileId, onOpen }) {
 function Viewers({ fileId }) {
   const { user } = useAuth();
   const [list, setList] = useState(null);
-  useEffect(() => { get(`/files/${fileId}/viewers`).then((r) => setList(r.off ? null : r.viewers)).catch(() => setList(null)); }, [fileId]);
+  const [notYet, setNotYet] = useState([]);
+  useEffect(() => { get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); }).catch(() => setList(null)); }, [fileId]);
   if (!list) return null; // loading, or turned off for the company
   const others = list.filter((v) => v.id !== user.id); // not you
   return (
@@ -1797,6 +1798,15 @@ function Viewers({ fileId }) {
             <span className="muted small">{formatDate(v.last_at)}{v.times > 1 ? ` · ${v.times} times` : ''}</span></li>)}
         </ul>
       ) : <p className="muted small" style={{ margin: 0 }}>Nobody has opened it yet.</p>}
+      {notYet.length > 0 && others.length > 0 && (
+        <div className="stack-tight not-opened" role="group" aria-label="Not opened yet">
+          <span className="muted small">Not opened yet</span>
+          <ul className="viewers-list">
+            {notYet.map((v) => <li key={v.id} className="row"><Avatar name={v.name} size={22} userId={v.id} /><span className="grow">{v.name}</span>
+              {v.shared_at && <span className="muted small">shared {formatDate(v.shared_at)}</span>}</li>)}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

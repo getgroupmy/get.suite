@@ -52,6 +52,18 @@ await step('Details shows who has seen it (not you)', async () => {
   const seen = page.getByRole('region', { name: 'Who has seen it' });
   await seen.getByText('Kim Park').waitFor();
   if (await seen.getByText('Olivia Owner').count()) throw new Error('you are not listed');
+  // Someone else it's shared with who hasn't opened it is listed under “Not opened yet”.
+  if (await seen.getByRole('group', { name: 'Not opened yet' }).count()) throw new Error('nobody is waiting yet');
+  const lee = (await api(page, 'POST', '/users', { local: 'lee', domain: 'acme.com', name: 'Lee Later', password: 'password123' })).body.id;
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  await api(page, 'PUT', `/files/${doc.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }, { user_id: lee, role: 'viewer' }] });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const waiting = page.getByRole('region', { name: 'Who has seen it' }).getByRole('group', { name: 'Not opened yet' });
+  await waiting.getByText('Lee Later').waitFor();
+  if (await waiting.getByText('Kim Park').count()) throw new Error('Kim opened it');
+  await page.screenshot({ path: `${SP}/shots/not-opened-yet.png` });
 });
 await step('Kim, a viewer, does not see the list', async () => {
   await kim.goto(`${B}/drive/shared`);
