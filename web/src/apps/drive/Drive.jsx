@@ -1890,7 +1890,7 @@ function Viewers({ fileId }) {
   const [autoRemind, setAutoRemind] = useState(false);
   const [autoDays, setAutoDays] = useState(3);
   const toast = useToast();
-  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setInGroups(r.off ? [] : r.not_yet_groups || []); setEveryone(r.off ? null : r.everyone || null); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); setAutoRemind(!!r.auto_remind); setAutoDays(r.auto_remind_days || 3); }).catch(() => setList(null)), [fileId]);
+  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setInGroups(r.off ? [] : r.not_yet_groups || []); setEveryone(r.off ? null : r.everyone || null); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); setAutoRemind(!!r.auto_remind || !!r.auto_remind_pending); setAutoDays(r.auto_remind_days || 3); }).catch(() => setList(null)), [fileId]);
   useEffect(() => { load(); }, [load]);
   const today = (v) => v.reminded_at > Date.now() - 864e5;
   const [asking, setAsking] = useState(false); // the note box is open: 'named' (the people named) or 'groups' (those who have it through a group)

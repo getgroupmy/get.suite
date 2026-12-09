@@ -275,6 +275,14 @@ await step('Settings → Remind people automatically about files I share: the ne
   // The Share dialog of a file not shared yet shows it ticked already; shared from there it is on, unless unticked first.
   const fresh = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Fresh plan' })).body;
   const unwanted = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Quiet plan' })).body;
+  // Details says the same before it's shared.
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Actions for Fresh plan' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const early = page.getByRole('region', { name: 'Who has seen it' });
+  await until(async () => early.getByLabel('Remind people who haven’t opened it automatically').isChecked().catch(() => false), 15000);
+  if (await early.getByLabel('Days before the automatic reminder').inputValue() !== '7') throw new Error('Details: not the seven days from Settings');
+  await page.keyboard.press('Escape');
   for (const [name, id, keep] of [['Fresh plan', fresh.id, true], ['Quiet plan', unwanted.id, false]]) {
     await page.goto(`${B}/drive`);
     await page.getByRole('button', { name: `Actions for ${name}` }).click();
