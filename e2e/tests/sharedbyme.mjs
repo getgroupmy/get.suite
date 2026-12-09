@@ -226,6 +226,26 @@ await step('Remind all…: one go for every file someone hasn’t opened, with a
   const got = (await api(kim, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at 2 files' && n.body === '“both this week, please”');
   if (got.length !== 1 || (got[0].items || []).map((i) => i.label).sort().join('|') !== 'Roadmap.txt|Rota.txt') throw new Error(JSON.stringify(got));
 });
+await step('Home → Waiting to be opened: Remind all reminds about each file still due, in one go', async () => {
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.username === 'kim@acme.com').id;
+  for (const n of ['Menu.txt', 'Prices.txt']) {
+    const f = await page.evaluate(async (name) => (await fetch(`/api/files/upload?name=${name}`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'x' })).json(), n);
+    await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  }
+  await page.goto(`${B}/home`);
+  const card = page.getByRole('region', { name: 'Waiting to be opened' });
+  await card.locator('li', { hasText: 'Menu.txt' }).getByRole('button', { name: /Remind who/ }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/home-remind-all.png` });
+  await card.getByRole('button', { name: 'Remind all' }).click();
+  await page.getByText('Reminded 1 person about 2 files', { exact: true }).waitFor({ timeout: 15000 }); // the two from before were reminded today already
+  for (const n of ['Menu.txt', 'Prices.txt']) await card.locator('li', { hasText: n }).getByText('reminded today').waitFor({ timeout: 15000 });
+  if (await card.getByRole('button', { name: 'Remind all' }).count()) throw new Error('still offered with nothing due');
+  const kim = await mk('kim-home-all');
+  await signIn(kim, 'kim@acme.com');
+  const got = (await api(kim, 'GET', '/notifications')).body.items.filter((n) => /asks you to look at/.test(n.title) && (n.items || []).some((i) => i.label === 'Menu.txt'));
+  if (got.length !== 1 || !(got[0].items || []).some((i) => i.label === 'Prices.txt')) throw new Error(JSON.stringify(got));
+  await kim.context().close();
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

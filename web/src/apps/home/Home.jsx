@@ -331,7 +331,16 @@ export default function Home() {
           </section>
           {waitingOpen.length > 0 && (
             <section className="card home-card" aria-label="Waiting to be opened" {...cardProps('waitingopen')}>
-              <h2><Link to="/drive/sharedbyme"><Icon name="people" size={18} /> Waiting to be opened</Link></h2>
+              <h2><Link className="grow" to="/drive/sharedbyme"><Icon name="people" size={18} /> Waiting to be opened</Link>
+                {waitingOpen.filter((f) => !f.reminded_today).length > 1 && (
+                  <button type="button" className="link-btn small" title="Send a reminder about each of them" onClick={async () => {
+                    try {
+                      const r = await post('/files/remind-unopened', { all: true });
+                      toast(r.people ? `Reminded ${r.people === 1 ? '1 person' : `${r.people} people`} about ${r.files === 1 ? '1 file' : `${r.files} files`}` : 'Already reminded today');
+                      loadWaiting();
+                    } catch (e) { toast(e.message, 'error'); }
+                  }}>Remind all</button>
+                )}</h2>
               <ul className="home-list">
                 {waitingOpen.slice(0, 6).map((f) => (
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
