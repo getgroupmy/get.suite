@@ -1820,9 +1820,13 @@ function Viewers({ fileId }) {
   const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setCanRemind(!!r.can_remind); }).catch(() => setList(null)), [fileId]);
   useEffect(() => { load(); }, [load]);
   const today = (v) => v.reminded_at > Date.now() - 864e5;
-  const remind = async () => {
+  const [asking, setAsking] = useState(false); // the note box is open
+  const [note, setNote] = useState('');
+  const remind = async (e) => {
+    e.preventDefault();
     try {
-      const r = await post(`/files/${fileId}/remind-unopened`, {});
+      const r = await post(`/files/${fileId}/remind-unopened`, { note });
+      setAsking(false); setNote('');
       toast(r.reminded.length ? `Reminded ${r.reminded.length === 1 ? r.reminded[0] : `${r.reminded.length} people`}` : 'Already reminded today');
       load();
     } catch (e) { toast(e.message, 'error'); }
@@ -1841,7 +1845,15 @@ function Viewers({ fileId }) {
       {notYet.length > 0 && others.length > 0 && (
         <div className="stack-tight not-opened" role="group" aria-label="Not opened yet">
           <span className="row" style={{ gap: 8 }}><span className="muted small grow">Not opened yet</span>
-            {canRemind && notYet.some((v) => !today(v)) && <button type="button" className="link-btn small" onClick={remind}>Remind them</button>}</span>
+            {canRemind && notYet.some((v) => !today(v)) && !asking && <button type="button" className="link-btn small" onClick={() => setAsking(true)}>Remind them…</button>}</span>
+          {asking && (
+            <form className="row remind-note" style={{ gap: 6 }} onSubmit={remind}>
+              <input className="grow" autoFocus aria-label="Add a note (optional)" placeholder="Add a note (optional)" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setAsking(false); } }} />
+              <button type="submit" className="btn small primary">Remind</button>
+              <button type="button" className="btn small" onClick={() => setAsking(false)}>Cancel</button>
+            </form>
+          )}
           <ul className="viewers-list">
             {notYet.map((v) => <li key={v.id} className="row"><Avatar name={v.name} size={22} userId={v.id} /><span className="grow">{v.name}</span>
               <span className="muted small">{[v.shared_at && `shared ${formatDate(v.shared_at)}`, today(v) && 'reminded today'].filter(Boolean).join(' · ')}</span></li>)}

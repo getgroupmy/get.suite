@@ -76,10 +76,22 @@ await step('Details shows who has seen it (not you)', async () => {
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
   // “Remind them” sends Lee a notification; the list says so and the link goes.
-  await waiting.getByRole('button', { name: 'Remind them' }).click();
+  // It opens a box for a note first; Cancel sends nothing.
+  await waiting.getByRole('button', { name: 'Remind them…' }).click();
+  await waiting.getByRole('button', { name: 'Cancel' }).click();
+  if (await waiting.getByText('reminded today').count()) throw new Error('cancel sent it');
+  await waiting.getByRole('button', { name: 'Remind them…' }).click();
+  await waiting.getByLabel('Add a note (optional)').fill('Prices change Friday');
+  await page.screenshot({ path: `${SP}/shots/remind-note.png` });
+  await waiting.getByRole('button', { name: 'Remind', exact: true }).click();
   await page.getByText('Reminded Lee Later', { exact: true }).waitFor({ timeout: 15000 });
   await waiting.getByText('reminded today').waitFor({ timeout: 15000 });
-  if (await waiting.getByRole('button', { name: 'Remind them' }).count()) throw new Error('still offered');
+  if (await waiting.getByRole('button', { name: 'Remind them…' }).count()) throw new Error('still offered');
+  // Lee's notification carries the note.
+  const lp = await mk('lee'); await signIn(lp, 'lee@acme.com');
+  const told = (await api(lp, 'GET', '/notifications')).body.items.filter((n) => /asks you to look at “Price list/.test(n.title));
+  if (told.length !== 1 || told[0].body !== '“Prices change Friday”') throw new Error(`lee: ${JSON.stringify(told)}`);
+  await lp.context().close();
 });
 await step('Kim, a viewer, does not see the list', async () => {
   await kim.goto(`${B}/drive/shared`);
