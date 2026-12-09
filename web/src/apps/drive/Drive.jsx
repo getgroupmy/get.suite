@@ -1534,6 +1534,8 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
   const pins = threads.filter((t) => !t.resolved && t.anchor && t.anchor.x !== undefined);
   // Text files: comments on a line, each shown as a marker beside it (and following it as lines are added above).
   const isText = previewKind(file.name) === 'code' || /\.(txt|log)$/i.test(file.name);
+  // Not a text file (those say which lines changed themselves): a line saying someone changed it since you last opened it.
+  const [changedNote, setChangedNote] = useState(() => !!file.changed_since_seen && !isText && previewKind(file.name) !== 'table');
   const lineMarks = isText ? threads.filter((t) => !t.resolved && t.anchor?.line).map((t) => ({ id: t.id, ...t.anchor })) : null;
   const [placed, setPlaced] = useState({});
   const [seeChange, setSeeChange] = useState(null); // “See what changed” since you last opened the file: that note ({ version, version_at })
@@ -1582,6 +1584,12 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
         {officeAs(file) && <button type="button" className="btn primary" title="Workspace makes an editable copy next to it; the original stays as it is" onClick={onOpenAs}><Icon name={officeAs(file).icon} size={18} /> Open as {officeAs(file).what}</button>}
         {viewOnly(file) ? <span className="muted small">View only: downloading is turned off</span> : <a className={`btn ${officeAs(file) || isZip ? '' : 'primary'}`} href={`${src}?download`}><Icon name="download" size={18} /> Download</a>}
       </>}>
+        {changedNote && (
+          <div className="row wrap code-since preview-changed" role="status" style={{ marginBottom: 8 }}>
+            <span className="grow">{file.updated_by_name || 'Someone'} changed this file since you last opened it ({new Date(file.updated_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}).</span>
+            <button type="button" className="btn small" onClick={() => setChangedNote(false)}>Hide</button>
+          </div>
+        )}
         <div className={`preview-with-comments ${panel ? 'open' : ''}`}>
           <div className="preview">{body}</div>
           {panel && (

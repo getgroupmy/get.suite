@@ -227,6 +227,9 @@ test('opening a text file says what colleagues changed since you last opened it'
   // In the file list: marked for Ann, who opened it before Ben's saves; not for Ben, who made them.
   assert.equal((await listed(ann)).changed_since_seen, true);
   assert.equal((await ann('GET', '/api/files?view=recent')).body.find((x) => x.id === f.id).changed_since_seen, true, 'in Recent too');
+  // The file itself says so when asked for (a preview opened from a link); folders never.
+  assert.equal((await ann('GET', `/api/files/${f.id}`)).body.changed_since_seen, true);
+  assert.equal((await ben('GET', `/api/files/${f.id}`)).body.changed_since_seen, undefined);
   // …and counted (beside Recent in Drive).
   const count = async (as) => (await as('GET', '/api/files/changed-count')).body.count;
   const [annBefore, benBefore] = [await count(ann), await count(ben)];
@@ -249,6 +252,7 @@ test('opening a text file says what colleagues changed since you last opened it'
   assert.equal((await listed(ann)).changed_since_seen, undefined, 'opened: no longer marked');
   assert.deepEqual(await found(ann, 'q=since.py&changed=1'), []);
   assert.deepEqual([await count(ann), await count(ben)], [annBefore - 1, benBefore]);
+  assert.equal((await ann('GET', `/api/files/${f.id}`)).body.changed_since_seen, undefined);
   // Her own save in between doesn't hide Ben's later one, and only what changed since she last opened is given.
   await save(ann, '# sums\na = 1\nb = 20\nprint(a + b)\nprint(a)\n# end\n');
   assert.equal((await open(ann)).since, undefined, 'only her own change');

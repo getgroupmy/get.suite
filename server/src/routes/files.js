@@ -1576,8 +1576,11 @@ export default function fileRoutes({ maxUploadBytes }) {
   });
   r.get('/:id', (req, res) => {
     const f = loadFile(req.params.id, req.user);
+    // changed_since_seen: someone else changed it since you last opened it (worked out before this opening is noted).
+    const changed = f.kind !== 'folder' && !!q(`SELECT 1 FROM file_views v JOIN files x ON x.id = v.file_id WHERE v.file_id = ? AND v.user_id = ? AND COALESCE(x.updated_by, x.owner_id) != ?
+      AND x.updated_at > MAX(CASE WHEN v.shown_at > 0 THEN v.shown_at ELSE v.last_at END, COALESCE(v.seen_at, 0))`).get(f.id, req.user.id, req.user.id);
     if (req.query.open !== undefined) sawFile(f.id, req.user.id); // opened in its editor
-    res.json({ ...publicFile(f), ...sharedWith(f, req.user.id) });
+    res.json({ ...publicFile(f), ...sharedWith(f, req.user.id), ...(changed && { changed_since_seen: true }) });
   });
 
   // How big a folder is: everything in it, sub-folders too (not what's in the trash), how many files

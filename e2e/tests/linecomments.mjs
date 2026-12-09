@@ -565,7 +565,8 @@ await step('opening a text file a colleague changed since you last opened it: a 
   const v2 = (await api(k, 'GET', `/files/${who.id}/source-text`)).body.version;
   const r2 = await api(k, 'PUT', `/files/${who.id}/source-text`, { text: '# sums\n\na = 10\nb = 4\nprint(a + b)\n# done\n', version: v2 });
   if (r2.status !== 200) throw new Error(JSON.stringify(r2.body));
-  await page.goto(`${B}/drive`);
+  // (No reload: the marker and the number beside Recent turn up by themselves.)
+  await until(async () => (await page.locator('a.subnav-item', { hasText: 'Recent' }).locator('.count').count()) === 1, 15000);
   await page.locator('tr', { hasText: 'who.py' }).locator('.changed-pill').waitFor({ timeout: 15000 });
   await page.getByRole('button', { name: 'Actions for who.py', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Mark as seen' }).click();
@@ -586,6 +587,38 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await page.reload();
   await page.locator('tr', { hasText: 'who.py' }).first().waitFor({ timeout: 15000 });
   if (await page.locator('.changed-pill').count()) throw new Error('marked again after reloading');
+});
+await step('a picture a colleague replaced since you last opened it: its preview says who changed it, once', async () => {
+  const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+  const send = (p, url) => p.evaluate(async ([u, b64]) => { const r = await fetch(u, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'image/png' }, body: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) }); return { status: r.status, body: await r.json().catch(() => null) }; }, [url, PNG]);
+  const pic = (await send(page, '/api/files/upload?name=logo.png')).body;
+  if (!pic?.id) throw new Error(JSON.stringify(pic));
+  const k = await mk('kim5');
+  await k.goto(B);
+  await k.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  await api(page, 'PUT', `/files/${pic.id}/shares`, { shares: [{ user_id: kimId, role: 'editor' }] });
+  // Olivia opens it: nothing to say the first time.
+  await page.goto(`${B}/drive?preview=${pic.id}`);
+  const d = page.getByRole('dialog', { name: 'logo.png' });
+  await d.locator('img').first().waitFor({ timeout: 15000 });
+  if (await d.locator('.preview-changed').count()) throw new Error('said the first time');
+  await page.keyboard.press('Escape');
+  await new Promise((r) => setTimeout(r, 50));
+  const up = await send(k, `/api/files/${pic.id}/versions`);
+  if (up.status !== 200 && up.status !== 201) throw new Error(JSON.stringify(up));
+  await page.goto(`${B}/drive?preview=${pic.id}`);
+  const note = d.locator('.preview-changed');
+  await note.waitFor({ timeout: 15000 });
+  const said = await note.locator('span').first().textContent();
+  if (!/^Kim Park changed this file since you last opened it \(.+\)\.$/.test(said)) throw new Error(said);
+  await page.screenshot({ path: `${SP}/shots/changed-picture.png` });
+  await note.getByRole('button', { name: 'Hide' }).click();
+  if (await note.count()) throw new Error('still shown after Hide');
+  await page.goto(`${B}/drive?preview=${pic.id}`);
+  await d.locator('img').first().waitFor({ timeout: 15000 });
+  if (await d.locator('.preview-changed').count()) throw new Error('said a second time');
+  await page.keyboard.press('Escape');
 });
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;
