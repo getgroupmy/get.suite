@@ -467,7 +467,7 @@ test('Tell me when someone opens it: the asker is told of each person’s first 
   assert.equal((await kim('GET', `/api/files/${f.id}?open`)).status, 200);
   assert.deepEqual(await bells(), [], 'not about herself');
   assert.equal((await ana('GET', `/api/files/${f.id}?open`)).status, 200);
-  assert.deepEqual(await bells(), [['For the first time.', `/drive?preview=${f.id}`]]);
+  assert.deepEqual(await bells(), [['For the first time. Everyone it’s shared with by name has now opened it.', `/drive?preview=${f.id}`]], 'she was the only one it’s shared with');
   const { sawFile } = await import('../src/routes/files.js');
   sawFile(f.id, id('ana@acme.com'), Date.now() + 3600000);
   assert.equal((await bells()).length, 1, 'only the first');
@@ -477,7 +477,7 @@ test('Tell me when someone opens it: the asker is told of each person’s first 
   assert.equal((await kim('PUT', `/api/files/${g.id}/tell-opened`, { on: true })).status, 200);
   assert.equal((await kim('POST', `/api/files/${g.id}/remind-unopened`, {})).body.reminded.length, 1);
   assert.equal((await ana('GET', `/api/files/${g.id}?open`)).status, 200);
-  assert.deepEqual((await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Ana Admin opened “tell2.txt”').map((n) => n.body), ['After your reminder.']);
+  assert.deepEqual((await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Ana Admin opened “tell2.txt”').map((n) => n.body), ['After your reminder. Everyone it’s shared with by name has now opened it.']);
   const h = (await kim('POST', '/api/files/upload?name=tell3.txt', 'tell3', true)).body;
   assert.equal((await kim('PUT', `/api/files/${h.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200);
   assert.equal((await kim('PUT', `/api/files/${h.id}/tell-opened`, { on: true })).status, 200);
@@ -489,9 +489,10 @@ test('Tell me when someone opens it: the asker is told of each person’s first 
   assert.equal((await kim('PUT', `/api/files/${two.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }, { user_id: id('gil@globex.com'), role: 'viewer' }] })).status, 200);
   assert.equal((await kim('PUT', `/api/files/${two.id}/tell-opened`, { on: true })).status, 200);
   assert.equal((await ana('GET', `/api/files/${two.id}?open`)).status, 200);
+  assert.deepEqual((await kim('GET', '/api/notifications')).body.items.filter((n) => /opened “tell4.txt”$/.test(n.title)).map((n) => n.body), ['For the first time.'], 'Gil hasn’t yet');
   assert.equal((await gil('GET', `/api/files/${two.id}?open`)).status, 200);
   const merged = (await kim('GET', '/api/notifications')).body.items.filter((n) => /opened “tell4.txt”$/.test(n.title));
-  assert.deepEqual(merged.map((n) => [n.title, n.body, (n.items || []).map((i) => i.label).sort()]), [['2 people opened “tell4.txt”', 'For the first time.', ['Ana Admin', 'Gil']]]);
+  assert.deepEqual(merged.map((n) => [n.title, n.body, (n.items || []).map((i) => i.label).sort()]), [['2 people opened “tell4.txt”', 'For the first time. Everyone it’s shared with by name has now opened it.', ['Ana Admin', 'Gil']]]);
   // Given to someone else, the file stops telling the old owner.
   assert.equal((await kim('PUT', `/api/files/${h.id}/tell-opened`, { on: true })).status, 200);
   assert.equal((await kim('POST', `/api/files/${h.id}/transfer`, { user_id: id('ana@acme.com') })).status, 200);

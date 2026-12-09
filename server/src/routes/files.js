@@ -397,9 +397,14 @@ export function sawFile(fileId, userId, t = now()) {
     const f = q('SELECT id, name, kind FROM files WHERE id = ?').get(fileId);
     const u = q('SELECT name, username FROM users WHERE id = ?').get(userId);
     const n = { kind: 'share', title: `${u.name || u.username} opened “${f.name}”`, link: f.kind === 'file' ? `/drive?preview=${f.id}` : openLink(f), actor: u.name };
-    if (told) bell([by], { ...n, body: 'After your reminder.' });
     // (several people's first openings close together come as one: "3 people opened …", naming them when opened up)
-    if (tell && tell !== userId && !(told && tell === by)) bell([tell], { ...n, body: 'For the first time.', group: { key: `opened:${f.id}`, item: u.name || u.username, many: (k) => ({ title: `${k} people opened “${f.name}”`, body: 'For the first time.' }) } });
+    // …and says so when that was the last of the people it's shared with by name (as far as openings are shown).
+    const left = q(`SELECT COUNT(*) AS n FROM shares s JOIN users x ON x.id = s.user_id
+                    WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND x.disabled = 0 AND x.hide_views = 0 AND (s.expires_at IS NULL OR s.expires_at > ?)
+                      AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)`).get(f.id, tell || '', t).n;
+    const words = left ? 'For the first time.' : 'For the first time. Everyone it’s shared with by name has now opened it.';
+    if (told) bell([by], { ...n, body: tell === by && !left ? 'After your reminder. Everyone it’s shared with by name has now opened it.' : 'After your reminder.' });
+    if (tell && tell !== userId && !(told && tell === by)) bell([tell], { ...n, body: words, group: { key: `opened:${f.id}`, item: u.name || u.username, many: (k) => ({ title: `${k} people opened “${f.name}”`, body: words }) } });
   }
 }
 

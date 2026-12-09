@@ -242,6 +242,18 @@ await step('Shared by me → ⋮ → Tell me when someone opens it: the row says
   await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
   await page.getByRole('menuitem', { name: 'Tell me when someone opens it' }).click();
   await row.locator('.telling-note').waitFor({ timeout: 15000 });
+  // Kim, the only person it's shared with, opens it: Olivia's bell says so, and that everyone has now.
+  const rota = (await api(page, 'GET', '/files?view=sharedbyme')).body.find((f) => f.name === 'Rota.txt');
+  const kim = await mk('kim-opens');
+  await signIn(kim, 'kim@acme.com');
+  await kim.goto(`${B}/drive?preview=${rota.id}`);
+  await kim.getByRole('dialog', { name: 'Rota.txt' }).waitFor({ timeout: 15000 });
+  await kim.context().close();
+  await page.getByRole('button', { name: /Notifications/ }).first().click();
+  await page.getByText('Kim Park opened “Rota.txt”').first().waitFor({ timeout: 15000 });
+  await page.getByText('After your reminder. Everyone it’s shared with by name has now opened it.').first().waitFor({ timeout: 15000 }); // (she was reminded about it above)
+  await page.screenshot({ path: `${SP}/shots/everyone-opened.png` });
+  await page.keyboard.press('Escape');
 });
 await step('Home → Waiting to be opened: Remind all reminds about each file still due, in one go', async () => {
   const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.username === 'kim@acme.com').id;
