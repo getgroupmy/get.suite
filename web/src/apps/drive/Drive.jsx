@@ -1587,6 +1587,7 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
         {changedNote && (
           <div className="row wrap code-since preview-changed" role="status" style={{ marginBottom: 8 }}>
             <span className="grow">{file.updated_by_name || 'Someone'} changed this file since you last opened it ({new Date(file.updated_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}).</span>
+            {file.seen_version && <a className="btn small" href={`/api/files/${file.id}/versions/${file.seen_version}/raw`} target="_blank" rel="noopener noreferrer" title="The version you last opened, in a new tab">Open it as you saw it</a>}
             <button type="button" className="btn small" onClick={() => setChangedNote(false)}>Hide</button>
           </div>
         )}

@@ -388,6 +388,16 @@ export function sawFile(fileId, userId, t = now()) {
      ON CONFLICT(file_id, user_id) DO UPDATE SET times = times + (CASE WHEN ? - last_at > 600000 THEN 1 ELSE 0 END), last_at = ?`).run(fileId, userId, t, t, t);
 }
 
+/** The kept version of an uploaded file that was current when this person last opened it (to open it as they saw
+ *  it), for those who may take the file away; null when it isn't kept. */
+function seenVersion(f, role, userId) {
+  if (f.kind !== 'file' || !mayTakeAway(f, role)) return null;
+  const v = q('SELECT last_at, shown_at, seen_at FROM file_views WHERE file_id = ? AND user_id = ?').get(f.id, userId);
+  if (!v) return null;
+  const seenAt = Math.max(v.shown_at > 0 ? v.shown_at : v.last_at, v.seen_at ?? 0);
+  return q('SELECT id FROM file_versions WHERE file_id = ? AND storage IS NOT NULL AND saved_at <= ? ORDER BY saved_at DESC, version DESC LIMIT 1').get(f.id, seenAt)?.id ?? null;
+}
+
 function publicFile(f, role) {
   const { storage, page_setup: setup, ...rest } = f;
   return { ...rest, ...(f.kind === 'doc' && { page_setup: setupOf({ page_setup: setup }) }), role: role ?? f.role };
@@ -926,7 +936,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     }
     const taskPath = (f) => ({ doc: `/docs/${f.id}`, sheet: `/sheets/${f.id}`, slides: `/slides/${f.id}`, folder: `/drive/folder/${f.id}` }[f.kind] || `/drive?preview=${f.id}`);
     res.json(rows.map((f) => ({ ...f, ...(starred.has(f.id) && { starred: true }), ...(labels.has(f.id) && { labels: labels.get(f.id) }), ...(sizes.has(f.id) && sizes.get(f.id)), ...(fresh.get(f.id) && { new_comments: fresh.get(f.id) }),
-      ...(changedSince.has(f.id) && { changed_since_seen: true }), ...(todo.get(taskPath(f)) && { tasks_open: todo.get(taskPath(f)) }) })));
+      ...(changedSince.has(f.id) && { changed_since_seen: true, ...(seenVersion(f, f.role, me) && { seen_version: seenVersion(f, f.role, me) }) }), ...(todo.get(taskPath(f)) && { tasks_open: todo.get(taskPath(f)) }) })));
   });
 
   // Your labels, with how many of your files (that you can still open, not in the trash) have each.
@@ -1579,8 +1589,9 @@ export default function fileRoutes({ maxUploadBytes }) {
     // changed_since_seen: someone else changed it since you last opened it (worked out before this opening is noted).
     const changed = f.kind !== 'folder' && !!q(`SELECT 1 FROM file_views v JOIN files x ON x.id = v.file_id WHERE v.file_id = ? AND v.user_id = ? AND COALESCE(x.updated_by, x.owner_id) != ?
       AND x.updated_at > MAX(CASE WHEN v.shown_at > 0 THEN v.shown_at ELSE v.last_at END, COALESCE(v.seen_at, 0))`).get(f.id, req.user.id, req.user.id);
+    const seen = changed ? seenVersion(f, f.role, req.user.id) : null; // (before this opening is noted, too)
     if (req.query.open !== undefined) sawFile(f.id, req.user.id); // opened in its editor
-    res.json({ ...publicFile(f), ...sharedWith(f, req.user.id), ...(changed && { changed_since_seen: true }) });
+    res.json({ ...publicFile(f), ...sharedWith(f, req.user.id), ...(changed && { changed_since_seen: true, ...(seen && { seen_version: seen }) }) });
   });
 
   // How big a folder is: everything in it, sub-folders too (not what's in the trash), how many files

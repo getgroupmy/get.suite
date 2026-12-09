@@ -588,7 +588,7 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await page.locator('tr', { hasText: 'who.py' }).first().waitFor({ timeout: 15000 });
   if (await page.locator('.changed-pill').count()) throw new Error('marked again after reloading');
 });
-await step('a picture a colleague replaced since you last opened it: its preview says who changed it, once', async () => {
+await step('a picture a colleague replaced since you last opened it: its preview says who changed it, once, and offers the one you saw', async () => {
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
   const send = (p, url) => p.evaluate(async ([u, b64]) => { const r = await fetch(u, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'image/png' }, body: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) }); return { status: r.status, body: await r.json().catch(() => null) }; }, [url, PNG]);
   const pic = (await send(page, '/api/files/upload?name=logo.png')).body;
@@ -612,6 +612,11 @@ await step('a picture a colleague replaced since you last opened it: its preview
   await note.waitFor({ timeout: 15000 });
   const said = await note.locator('span').first().textContent();
   if (!/^Kim Park changed this file since you last opened it \(.+\)\.$/.test(said)) throw new Error(said);
+  // “Open it as you saw it”: the kept version that was current then.
+  const href = await note.getByRole('link', { name: 'Open it as you saw it' }).getAttribute('href');
+  if (!new RegExp(`^/api/files/${pic.id}/versions/[^/]+/raw$`).test(href)) throw new Error(href);
+  const got = await page.evaluate(async (u) => { const r = await fetch(u); return [r.status, r.headers.get('content-type')]; }, href);
+  if (got[0] !== 200 || !String(got[1]).startsWith('image/png')) throw new Error(got.join());
   await page.screenshot({ path: `${SP}/shots/changed-picture.png` });
   await note.getByRole('button', { name: 'Hide' }).click();
   if (await note.count()) throw new Error('still shown after Hide');

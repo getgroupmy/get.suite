@@ -297,6 +297,33 @@ test('opening a text file says what colleagues changed since you last opened it'
   assert.ok(st === 401 || st === 403 || st === 404, `got ${st}`);
 });
 
+test('a file changed since you opened it comes with the version you saw, unless you may not download it', async () => {
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const ben = client(); assert.equal((await ben('POST', '/api/auth/login', { username: 'ben@acme.com', password: 'password123' })).status, 200);
+  const annId = ((await ann('GET', '/api/auth/me')).body.user ?? (await ann('GET', '/api/auth/me')).body).id;
+  const wait = () => new Promise((r) => setTimeout(r, 15));
+  const f = (await ben('POST', '/api/files/upload?name=plan-seen.pdf', null, Buffer.from('%PDF-1.4 first'))).body;
+  assert.equal((await ben('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: annId, role: 'viewer' }] })).status, 200);
+  assert.equal((await ann('GET', `/api/files/${f.id}/raw`)).status, 200); // Ann opens it
+  await wait();
+  assert.ok((await ben('POST', `/api/files/${f.id}/versions`, null, Buffer.from('%PDF-1.4 second'))).status < 300);
+  await wait();
+  assert.ok((await ben('POST', `/api/files/${f.id}/versions`, null, Buffer.from('%PDF-1.4 third'))).status < 300);
+  const one = (await ann('GET', `/api/files/${f.id}`)).body;
+  assert.equal(one.changed_since_seen, true);
+  const versions = (await ben('GET', `/api/files/${f.id}/versions`)).body;
+  const first = versions.reduce((a, b) => (a.saved_at <= b.saved_at ? a : b));
+  assert.equal(one.seen_version, first.id, 'the one that was current when she opened it, not the one before now');
+  const listed = (await ann('GET', '/api/files?view=shared')).body.find((x) => x.id === f.id);
+  assert.deepEqual([listed.changed_since_seen, listed.seen_version], [true, first.id]);
+  const raw = await ann('GET', `/api/files/${f.id}/versions/${first.id}/raw`);
+  assert.equal(raw.status, 200);
+  // Downloading turned off for viewers: no version offered.
+  assert.equal((await ben('PATCH', `/api/files/${f.id}`, { no_download: true })).status, 200);
+  const off = (await ann('GET', `/api/files/${f.id}`)).body;
+  assert.deepEqual([off.changed_since_seen, off.seen_version], [true, undefined]);
+});
+
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
   const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
   const first = 'server {\n  listen 80;\n}\nserver {\n  listen 443;\n}\n';
