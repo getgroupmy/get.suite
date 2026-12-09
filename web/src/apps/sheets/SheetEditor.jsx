@@ -12,7 +12,7 @@ import { useAuth } from '../../App.jsx';
 import { useToast, PromptModal, ConfirmModal, Menu, Avatar, ContextMenu, Modal } from '../../components/ui.jsx';
 import Icon from '../../components/Icon.jsx';
 import { ShareDialog } from '../drive/Drive.jsx';
-import { EditorHeader, ReadOnlyBanner } from '../editorCommon.jsx';
+import { EditorHeader, ReadOnlyBanner, ChangedSinceBanner } from '../editorCommon.jsx';
 import { CommentsPanel, useComments, NewCount } from '../comments.jsx';
 import { ChartCard, ChartDialog } from './SheetCharts.jsx';
 import { PictureCard } from './SheetPictures.jsx';
@@ -1510,6 +1510,7 @@ export default function SheetEditor() {
         ]}
       />
       {rebuilt ? <RebuiltNote rebuilt={rebuilt} path="sheets" /> : (status === 'offline' || (fromDevice && status === 'connecting')) && <div className="banner warn">You're offline{fromDevice ? ' (opened from this device)' : ''}. Keep editing: your changes are kept on this device and sync when the connection is back.</div>}
+      <ChangedSinceBanner file={file} what="spreadsheet" onSee={(v) => setDialog({ type: 'history', start: v })} />
       {readOnly && <ReadOnlyBanner file={file} />}
       {fillOffer && (
         <div className="banner smartfill-offer" role="region" aria-label="Smart fill suggestion">
@@ -1919,7 +1920,7 @@ export default function SheetEditor() {
           onSave={({ id: cid, newId, ...ch }) => writeChart(cid || newId, ch)} />
       )}
       {dialog?.type === 'share' && <ShareDialog file={file} onClose={() => setDialog(null)} />}
-      {dialog?.type === 'history' && <VersionHistory file={file} canEdit={!readOnly} onClose={() => setDialog(null)} renderPreview={(content) => <SheetPreview content={content} />} renderChanges={(content) => <SheetChanges before={content} after={dataRef.current} />} />}
+      {dialog?.type === 'history' && <VersionHistory file={file} canEdit={!readOnly} start={dialog.start || null} onClose={() => setDialog(null)} renderPreview={(content) => <SheetPreview content={content} />} renderChanges={(content) => <SheetChanges before={content} after={dataRef.current} />} />}
       {dialog?.type === 'pivot' && (
         <PivotDialog headings={dialog.headings} spec={dialog.spec} editing={dialog.index !== null} table={pivotSource(dialog.spec)}
           source={`${dialog.spec.source}!${colName(dialog.spec.c1)}${dialog.spec.r1 + 1}:${colName(dialog.spec.c2)}`}

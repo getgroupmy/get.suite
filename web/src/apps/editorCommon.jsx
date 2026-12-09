@@ -253,6 +253,22 @@ function PublishDialog({ file, onClose }) {
 
 /** HTML to put a public page (a published file, a form) into another website, with Copy. */
 /**
+ * The line over a document, spreadsheet or presentation someone else changed since you last opened it: who and
+ * when, with **See what changed** (Version history on the version you last saw) while that version is kept.
+ */
+export function ChangedSinceBanner({ file, what = 'document', onSee }) {
+  const [hidden, setHidden] = useState(false);
+  if (!file?.changed_since_seen || hidden) return null;
+  return (
+    <div className="banner doc-since" role="status">
+      <span className="grow">{file.updated_by_name || 'Someone'} changed this {what} since you last opened it ({new Date(file.updated_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}).</span>
+      {file.seen_version && onSee && <button type="button" className="link-btn" onClick={() => onSee(file.seen_version)}>See what changed</button>}
+      <button type="button" className="link-btn" onClick={() => setHidden(true)}>Hide</button>
+    </div>
+  );
+}
+
+/**
  * The banner over a file someone can only view or comment on (or that's locked), with **Request edit access**:
  * the owner gets the request among Drive's access requests, as for someone without access.
  */

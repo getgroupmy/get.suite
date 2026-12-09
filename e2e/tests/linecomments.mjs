@@ -656,6 +656,32 @@ await step('a document a colleague edited since you opened it: the editor says w
   if (await note.count()) throw new Error('still shown after Hide');
   if ((await api(page, 'GET', `/files/${doc.id}?open`)).body.changed_since_seen) throw new Error('said a second time');
 });
+await step('a spreadsheet and a presentation say it in their editors too, with “See what changed”', async () => {
+  const k = await mk('kim7');
+  await k.goto(B);
+  await k.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  for (const [kind, path, what] of [['sheet', 'sheets', 'spreadsheet'], ['slides', 'slides', 'presentation']]) {
+    const f = (await api(page, 'POST', '/files/new', { kind, name: `Seen ${what}` })).body;
+    const save = async (p) => { const c = (await api(p, 'GET', `/files/${f.id}/content`)).body; const r = await api(p, 'PUT', `/files/${f.id}/content`, { version: c.file.version, content: c.content }); if (r.status !== 200) throw new Error(`${kind}: ${JSON.stringify(r.body)}`); };
+    await save(page);
+    await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'editor' }] });
+    if ((await api(page, 'GET', `/files/${f.id}?open`)).body.changed_since_seen) throw new Error(`${kind}: said the first time`);
+    await new Promise((r) => setTimeout(r, 50));
+    await save(k);
+    await page.goto(`${B}/${path}/${f.id}`);
+    const note = page.locator('.doc-since');
+    await note.waitFor({ timeout: 20000 });
+    const said = await note.locator('span').first().textContent();
+    if (!new RegExp(`^Kim Park changed this ${what} since you last opened it \\(.+\\)\\.$`).test(said)) throw new Error(said);
+    await note.getByRole('button', { name: 'See what changed' }).click();
+    const h = page.getByRole('dialog', { name: 'Version history' });
+    await h.locator('.version-item.on').waitFor();
+    await page.keyboard.press('Escape');
+    await note.getByRole('button', { name: 'Hide' }).click();
+    if (await note.count()) throw new Error(`${kind}: still shown after Hide`);
+  }
+});
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;
   const csv = await upload(page, 'prices.csv', 'item,price\ntea,3\ncoffee,4\n');

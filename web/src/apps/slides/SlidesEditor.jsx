@@ -25,7 +25,7 @@ import Icon from '../../components/Icon.jsx';
 import AltTextDialog from '../../components/AltTextDialog.jsx';
 import { ShareDialog } from '../drive/Drive.jsx';
 import { VersionHistory } from '../VersionHistory.jsx';
-import { EditorHeader, ReadOnlyBanner } from '../editorCommon.jsx';
+import { EditorHeader, ReadOnlyBanner, ChangedSinceBanner } from '../editorCommon.jsx';
 import { useUndo, undoKey } from '../useUndo.js';
 import {
   THEMES, themeOf, masterOn, THEME_FONTS, CORNERS, cleanCustom, cleanMaster, LAYOUTS, numberShown, newId, moveBox, snapBox, angleTo, normAngle, alignItems, distributeItems, moveItems, pasteItems, resizeBox, addSlide, duplicateSlide, removeSlide, moveSlide, moveSlides, duplicateSlides, removeSlides,
@@ -85,6 +85,7 @@ export default function SlidesEditor() {
   const [status, setStatus] = useState('connecting');
   const [others, setOthers] = useState([]);
   const [{ ydoc, provider }, setLink] = useState({});
+  const historyStart = useRef(null); // Version history opened on a version (from “See what changed”)
 
   // The presentation is shared live (Yjs): slides and boxes merge one by one.
   useEffect(() => {
@@ -389,6 +390,7 @@ export default function SlidesEditor() {
         ]}
       />
       {rebuilt ? <RebuiltNote rebuilt={rebuilt} path="slides" /> : (status === 'offline' || (fromDevice && status === 'connecting')) && <div className="banner warn">You're offline{fromDevice ? ' (opened from this device)' : ''}. Keep editing: your changes are kept on this device and sync when the connection is back.</div>}
+      <ChangedSinceBanner file={file} what="presentation" onSee={(v) => { historyStart.current = v; setDialog('history'); }} />
       {readOnly && <ReadOnlyBanner file={file} />}
       {!readOnly && (
         <div className={`slides-toolbar foldable ${toolsOpen ? 'open' : ''}`} role="toolbar" aria-label="Slide tools">
@@ -714,7 +716,7 @@ export default function SlidesEditor() {
       {dialog?.type === 'theme' && <ThemeDialog deck={deck} deckId={id} slide={slide} parentId={file.parent_id || null}
         onSave={({ custom, master }) => { change((d) => { const { master: _, ...rest } = d; return { ...rest, ...(custom && { theme: 'custom', custom }), ...(master && { master }) }; }); setDialog(null); }}
         onClose={() => setDialog(null)} />}
-      {dialog === 'history' && <VersionHistory file={file} canEdit={!readOnly} onClose={() => setDialog(null)} renderPreview={(content) => (
+      {dialog === 'history' && <VersionHistory file={file} canEdit={!readOnly} start={historyStart.current} onClose={() => { historyStart.current = null; setDialog(null); }} renderPreview={(content) => (
         <div className="deck-preview">{(content?.slides || []).map((sl, n) => <div key={sl.id || n} className="deck-preview-slide"><span className="muted small">{n + 1}</span><SlideView slide={sl} theme={themeOf(content)} deckId={file.id} /></div>)}</div>
       )} renderChanges={(content) => <SlideChanges before={content} after={deckRef.current} theme={theme} deckId={file.id} />} />}
       {dialog?.type === 'copy-slide-to' && <DrivePicker title={dialog.slides ? `Copy ${dialog.slides.length} slides to a presentation` : `Copy slide ${dialog.number} to a presentation`} empty="No presentations you can edit." accept={(x) => x.kind === 'slides' && (x.role === 'owner' || x.role === 'editor')}
