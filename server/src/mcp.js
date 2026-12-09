@@ -1424,6 +1424,20 @@ export const TOOLS = [
     },
   },
   {
+    name: 'who_has_seen', title: 'Who has opened a file', readOnly: true,
+    description: 'For a file the person owns or can edit: which colleagues have opened it (when they last did, and how many times), and which of the people it’s shared with by name haven’t yet (with when it was shared with them, and whether they were reminded today). People can hide their own openings, and a company can turn this off; then nobody is listed.',
+    inputSchema: { type: 'object', required: ['file'], properties: { file: { type: 'string', description: 'file:… from list_files or search' } } },
+    async run(api, a) {
+      const id = String(a.file || '').replace(/^file:/, '');
+      const r = await api('GET', `/files/${encodeURIComponent(id)}/viewers`);
+      if (r.off) return { turned_off: true, opened_by: [], not_opened_by: [] };
+      return {
+        opened_by: (r.viewers || []).map((v) => ({ name: v.name, last_opened: iso(v.last_at), times: v.times })),
+        not_opened_by: (r.not_yet || []).map((v) => ({ name: v.name, ...(v.shared_at && { shared_at: iso(v.shared_at) }), ...(v.reminded_at > Date.now() - 864e5 && { reminded_today: true }) })),
+      };
+    },
+  },
+  {
     name: 'find_files', title: 'Find Drive files', readOnly: true,
     description: 'Find files in Drive by kind, owner and when they changed, with or without words to look for (in names and inside): e.g. the PDFs changed this week, spreadsheets someone else owns that mention "budget", code and data files, emails kept as files, calendars and contacts. Each comes with where its words matched. changed_since_last_opened leaves only the files someone else changed since the person last opened them. Pass an id to fetch to read one.',
     inputSchema: { type: 'object', properties: {

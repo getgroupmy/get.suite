@@ -56,7 +56,7 @@ test('the handshake: initialize, the initialized notification, ping, tools/list'
   assert.equal((await rpc(rw, 'notifications/initialized', undefined, null)).status, 202);
   assert.deepEqual((await rpc(rw, 'ping')).body.result, {});
   const tools = (await rpc(rw, 'tools/list')).body.result.tools;
-  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'share_file', 'remind_unopened', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'find_files', 'compare_file_versions', 'read_text_lines', 'who_changed_line', 'replace_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
+  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'share_file', 'remind_unopened', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'who_has_seen', 'find_files', 'compare_file_versions', 'read_text_lines', 'who_changed_line', 'replace_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
   assert.equal(tools.find((t) => t.name === 'search').annotations.readOnlyHint, true);
   assert.equal(tools.find((t) => t.name === 'create_event').annotations.readOnlyHint, false);
   assert.equal((await rpc(rw, 'nonsense/method')).body.error.code, -32601);
@@ -1543,6 +1543,8 @@ test('list_files says what a colleague added to a folder since the person last l
   const mine = async () => (await call(ro, 'list_files', { shared_by_me: true })).structuredContent.files.find((x) => x.name === 'for-ava.txt');
   assert.deepEqual([(await mine()).shared_with, (await mine()).not_opened_by], [['Ava Assignee'], ['Ava Assignee']]);
   // Olivia reminds her: Ava's assistant sees who asked.
+  const seenBy = async () => (await call(ro, 'who_has_seen', { file: `file:${out.id}` })).structuredContent;
+  assert.deepEqual([(await seenBy()).opened_by, (await seenBy()).not_opened_by.map((x) => [x.name, !!x.shared_at, x.reminded_today])], [[], [['Ava Assignee', true, undefined]]]);
   assert.equal((await call(ro, 'remind_unopened', { file: `file:${out.id}` })).isError, true, 'not with a read-only token');
   const sent = (await call(rw, 'remind_unopened', { file: `file:${out.id}`, note: 'the codes changed' })).structuredContent;
   assert.deepEqual(sent, { reminded: ['Ava Assignee'] });
@@ -1552,6 +1554,9 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.deepEqual([hers.asked_to_look_by, hers.asked_with_note, hers.opened], ['Olivia Owner', 'the codes changed', false], JSON.stringify(hers));
   assert.equal((await ava('GET', `/api/files/${out.id}?open`)).status, 200);
   assert.deepEqual([(await mine()).shared_with, (await mine()).not_opened_by], [['Ava Assignee'], undefined]);
+  const after = await seenBy();
+  assert.deepEqual([after.opened_by.map((x) => [x.name, x.times, !!x.last_opened]), after.not_opened_by], [[['Ava Assignee', 1, true]], []]);
+  assert.equal((await call(avaToken, 'who_has_seen', { file: `file:${out.id}` })).isError, true, 'not for a viewer');
   assert.ok((await call(ro, 'list_files', { shared_by_me: true, shared_with_me: true })).isError);
 });
 

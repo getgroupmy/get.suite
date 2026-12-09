@@ -349,12 +349,23 @@ await step('an assistant lists what you shared and who hasn’t opened it yet, a
   // Asked to, it reminds her with a note: she is told, and her Shared with me marks the file “Asked”.
   const sent = (await rpc('tools/call', { name: 'remind_unopened', arguments: { file: got.id, note: 'the codes changed' } })).result.structuredContent;
   if (JSON.stringify(sent) !== JSON.stringify({ reminded: ['Kim Park'] })) throw new Error(JSON.stringify(sent));
+  const waitingFor = (await rpc('tools/call', { name: 'who_has_seen', arguments: { file: got.id } })).result.structuredContent;
+  if (waitingFor.opened_by.length || waitingFor.not_opened_by.length !== 1 || waitingFor.not_opened_by[0].name !== 'Kim Park' || waitingFor.not_opened_by[0].reminded_today !== true) throw new Error(JSON.stringify(waitingFor));
   const kim = await mk('kim-asked');
   await signIn(kim, 'kim@acme.com');
   await kim.goto(`${B}/drive/shared`);
   const pill = kim.locator('tr', { hasText: 'alarm-codes.txt' }).locator('.asked-pill');
   await pill.waitFor({ timeout: 15000 });
   if (await pill.getAttribute('title') !== 'Olivia Owner asks you to look at this: “the codes changed”') throw new Error(await pill.getAttribute('title'));
+  // Once she opens it, who_has_seen says so, as Details does.
+  await kim.goto(`${B}/drive?preview=${f.id}`);
+  await kim.getByRole('dialog', { name: 'alarm-codes.txt' }).waitFor({ timeout: 15000 });
+  const now = (await rpc('tools/call', { name: 'who_has_seen', arguments: { file: got.id } })).result.structuredContent;
+  if (now.not_opened_by.length || now.opened_by.length !== 1 || now.opened_by[0].name !== 'Kim Park' || now.opened_by[0].times !== 1) throw new Error(JSON.stringify(now));
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Actions for alarm-codes.txt' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  await page.getByRole('region', { name: 'Who has seen it' }).getByText('Kim Park').waitFor({ timeout: 15000 });
 });
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
