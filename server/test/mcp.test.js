@@ -1542,6 +1542,11 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.equal((await owner('PUT', `/api/files/${out.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }] })).status, 200);
   const mine = async () => (await call(ro, 'list_files', { shared_by_me: true })).structuredContent.files.find((x) => x.name === 'for-ava.txt');
   assert.deepEqual([(await mine()).shared_with, (await mine()).not_opened_by], [['Ava Assignee'], ['Ava Assignee']]);
+  // Olivia reminds her: Ava's assistant sees who asked.
+  assert.deepEqual((await owner('POST', `/api/files/${out.id}/remind-unopened`, {})).body.reminded, ['Ava Assignee']);
+  const avaToken = (await ava('POST', '/api/tokens', { password: 'password123', name: 'Ava’s assistant', scope: 'read', days: 30 })).body.token;
+  const hers = (await call(avaToken, 'list_files', { shared_with_me: true })).structuredContent.files.find((x) => x.name === 'for-ava.txt');
+  assert.deepEqual([hers.asked_to_look_by, hers.opened], ['Olivia Owner', false], JSON.stringify(hers));
   assert.equal((await ava('GET', `/api/files/${out.id}?open`)).status, 200);
   assert.deepEqual([(await mine()).shared_with, (await mine()).not_opened_by], [['Ava Assignee'], undefined]);
   assert.ok((await call(ro, 'list_files', { shared_by_me: true, shared_with_me: true })).isError);

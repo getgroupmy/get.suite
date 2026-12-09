@@ -105,6 +105,11 @@ await step('Drive → Shared by me: your files others can open, with whom', asyn
   await askedPill.waitFor({ timeout: 15000 });
   if (await askedPill.getAttribute('title') !== 'Olivia Owner asks you to look at this') throw new Error(await askedPill.getAttribute('title'));
   await kp.screenshot({ path: `${SP}/shots/asked-to-look.png` });
+  // Home's Shared with you says it too.
+  await kp.goto(`${B}/home`);
+  const hp = kp.getByRole('region', { name: 'Shared with you' }).locator('li', { hasText: 'Brief.txt' }).locator('.asked-pill');
+  await hp.waitFor({ timeout: 15000 });
+  if (await hp.getAttribute('title') !== 'Olivia Owner asks you to look at this') throw new Error(await hp.getAttribute('title'));
   await kp.goto(`${B}/drive?preview=${brief.id}`);
   await kp.getByRole('dialog', { name: 'Brief.txt' }).waitFor({ timeout: 15000 });
   await page.goto(`${B}/home`);

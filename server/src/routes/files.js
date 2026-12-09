@@ -888,8 +888,8 @@ export default function fileRoutes({ maxUploadBytes }) {
   });
   r.get('/shared-recently', (req, res) => {
     const me = req.user.id;
-    const rows = q(`SELECT f.id, f.name, f.kind, f.mime, s.role, s.shared_at, u.name AS by_name FROM shares s JOIN files f ON f.id = s.file_id
-                    LEFT JOIN users u ON u.id = s.shared_by
+    const rows = q(`SELECT f.id, f.name, f.kind, f.mime, s.role, s.shared_at, u.name AS by_name, rb.name AS asked_by FROM shares s JOIN files f ON f.id = s.file_id
+                    LEFT JOIN users u ON u.id = s.shared_by LEFT JOIN users rb ON rb.id = s.reminded_by
                     WHERE s.user_id = ? AND s.direct_role IS NOT NULL AND s.shared_at > ? AND (s.shared_by IS NULL OR s.shared_by != ?) AND f.trashed = 0
                       AND (s.expires_at IS NULL OR s.expires_at > ?)
                     ORDER BY s.shared_at DESC LIMIT 30`).all(me, Date.now() - 14 * 864e5, me, Date.now());
@@ -897,7 +897,11 @@ export default function fileRoutes({ maxUploadBytes }) {
     const idsJson = JSON.stringify(rows.map((x) => x.id));
     const opened = new Map([...q('SELECT file_id AS id, last_at AS at FROM file_views WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?))').all(me, idsJson),
       ...q('SELECT folder_id AS id, at FROM folder_visits WHERE user_id = ? AND folder_id IN (SELECT value FROM json_each(?))').all(me, idsJson)].map((x) => [x.id, x.at]));
-    res.json(rows.filter((x) => roleFor(x.id, me)).slice(0, 6).map((x) => ({ ...x, ...(!(opened.get(x.id) >= x.shared_at) && { unopened: true }) })));
+    // asked_by: who reminded you to look at it (while it's unopened).
+    res.json(rows.filter((x) => roleFor(x.id, me)).slice(0, 6).map(({ asked_by: asked, ...x }) => {
+      const unopened = !(opened.get(x.id) >= x.shared_at);
+      return { ...x, ...(unopened && { unopened: true }), ...(unopened && asked && { asked_by: asked }) };
+    }));
   });
 
   r.get('/', (req, res) => {
