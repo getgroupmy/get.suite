@@ -899,6 +899,16 @@ export default function fileRoutes({ maxUploadBytes }) {
     }
     res.json([...out.values()].slice(0, 50));
   });
+  // What colleagues asked you to look at and you haven't opened since (Home's "Asked of you"), latest ask first:
+  // [{ id, name, kind, asked_by, asked_note?, asked_at }]. Shared with you by name or through a group.
+  r.get('/asked-of-me', (req, res) => {
+    const me = req.user.id;
+    const rows = q(`SELECT f.id, f.name, f.kind, f.mime, rb.name AS asked_by, s.reminded_note AS asked_note, s.reminded_at AS asked_at
+                    FROM shares s JOIN files f ON f.id = s.file_id JOIN users rb ON rb.id = s.reminded_by
+                    WHERE s.user_id = ? AND s.reminded_by != ? AND f.trashed = 0 AND f.kind != 'folder' AND (s.expires_at IS NULL OR s.expires_at > ?)
+                    ORDER BY s.reminded_at DESC LIMIT 30`).all(me, me, Date.now());
+    res.json(rows.filter((x) => roleFor(x.id, me)).slice(0, 12).map(({ asked_note: note, ...x }) => ({ ...x, ...(note && { asked_note: note }) })));
+  });
   r.get('/shared-recently', (req, res) => {
     const me = req.user.id;
     const rows = q(`SELECT f.id, f.name, f.kind, f.mime, s.role, s.shared_at, u.name AS by_name, rb.name AS asked_by FROM shares s JOIN files f ON f.id = s.file_id

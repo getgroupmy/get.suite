@@ -39,7 +39,7 @@ const formatHours = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m %
 export const lateOk = (e, now) => !e.all_day && e.my_status !== 'no' && now >= e.start - 30 * 60e3 && now <= e.end
   && ((e.guests?.length || 0) > 0 || e.my_status != null); // guests on yours, or you're a guest
 export const CARD_NAMES = { events: "Today's events", tasks: 'Tasks for today', unread: 'Unread', approvals: 'Waiting for your approval', out: "Who's out",
-  signing: 'Waiting for your signature', apps: 'Company apps', recent: 'Recent files', notes: 'Pinned notes', dates: 'Birthdays and dates', touch: 'Keep in touch', office: 'In the office today', followups: 'Waiting for a reply', nudges: 'Not answered yet', people: 'People you email most', comments: 'Comments for you', suggestions: 'Suggestions to review', accessrequests: 'Access requests', saved: 'Saved in Chat', waitingopen: 'Waiting to be opened', reminders: 'Chat reminders', notereminders: 'Note reminders', notecomments: 'New note comments', meetings: 'Recent video meetings', sharedwithyou: 'Shared with you', writing: 'Writing this week', tasktime: 'Time this week', kudos: 'Thanks', daily: 'Today’s note', changed: 'Changed since you opened them' };
+  signing: 'Waiting for your signature', apps: 'Company apps', recent: 'Recent files', notes: 'Pinned notes', dates: 'Birthdays and dates', touch: 'Keep in touch', office: 'In the office today', followups: 'Waiting for a reply', nudges: 'Not answered yet', people: 'People you email most', comments: 'Comments for you', suggestions: 'Suggestions to review', accessrequests: 'Access requests', saved: 'Saved in Chat', waitingopen: 'Waiting to be opened', askedofyou: 'Asked of you', reminders: 'Chat reminders', notereminders: 'Note reminders', notecomments: 'New note comments', meetings: 'Recent video meetings', sharedwithyou: 'Shared with you', writing: 'Writing this week', tasktime: 'Time this week', kudos: 'Thanks', daily: 'Today’s note', changed: 'Changed since you opened them' };
 const DEFAULT_LAYOUT = { order: Object.keys(CARD_NAMES), hidden: [] };
 
 export default function Home() {
@@ -60,6 +60,8 @@ export default function Home() {
   const [changed, setChanged] = useState([]);
   // Your files that someone you shared them with by name hasn't opened yet.
   const [waitingOpen, setWaitingOpen] = useState([]);
+  const [askedOfMe, setAskedOfMe] = useState([]); // what colleagues asked you to look at and you haven't opened
+  useEffect(() => { get('/files/asked-of-me').then((r) => setAskedOfMe(Array.isArray(r) ? r : [])).catch(() => {}); }, [data]);
   const loadWaiting = useCallback(() => get('/files/waiting-open').then((r) => setWaitingOpen(Array.isArray(r) ? r : [])).catch(() => {}), []);
   useEffect(() => { loadWaiting(); }, [data, loadWaiting]);
   useEffect(() => { get('/files?view=search&q=&changed=1').then((r) => setChanged(Array.isArray(r) ? r : [])).catch(() => {}); }, [data]);
@@ -356,6 +358,19 @@ export default function Home() {
                     )}</li>
                 ))}
                 {waitingOpen.length > 6 && <li className="muted small">and {waitingOpen.length - 6} more</li>}
+              </ul>
+            </section>
+          )}
+          {askedOfMe.length > 0 && (
+            <section className="card home-card" aria-label="Asked of you" {...cardProps('askedofyou')}>
+              <h2><Link to="/drive/shared"><Icon name="bell" size={18} /> Asked of you</Link></h2>
+              <ul className="home-list">
+                {askedOfMe.slice(0, 6).map((f) => (
+                  <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
+                    <Link className="grow home-item ellipsis" title={`${f.asked_by} asks you to look at it${f.asked_note ? `: “${f.asked_note}”` : ''}`} to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · {f.asked_by} asks you to look at it{f.asked_note ? `: “${f.asked_note}”` : ''}</span></Link>
+                    <span className="muted small nowrap">{formatDate(f.asked_at)}</span></li>
+                ))}
+                {askedOfMe.length > 6 && <li className="muted small">and {askedOfMe.length - 6} more</li>}
               </ul>
             </section>
           )}

@@ -209,6 +209,7 @@ test('Home → Shared with you: what people shared with you directly lately, who
   const { HOME_CARDS } = await import('../src/auth.js');
   assert.ok(HOME_CARDS.includes('sharedwithyou'));
   assert.ok(HOME_CARDS.includes('waitingopen'), 'and so is Waiting to be opened');
+  assert.ok(HOME_CARDS.includes('askedofyou'));
 });
 
 test('Drive → Shared with me: newest shared first, with who shared it and when', async () => {
@@ -526,8 +527,12 @@ test('Who has seen it: people who have the file only through a group and haven�
   assert.ok((await waiting()).not_yet_groups[0].reminded_at > 0);
   const zedSees = async () => { const x = (await zed('GET', '/api/files?view=shared')).body.find((r) => r.id === f.id); return [x.asked_by, x.asked_note]; };
   assert.deepEqual(await zedSees(), ['Kim Park', 'for the group'], 'his Shared with me says who asked');
+  const zedHome = async () => (await zed('GET', '/api/files/asked-of-me')).body.map((x) => [x.name, x.asked_by, x.asked_note, x.asked_at > 0]);
+  assert.deepEqual(await zedHome(), [['grouped.txt', 'Kim Park', 'for the group', true]], 'and Home’s Asked of you lists it');
+  assert.deepEqual((await kim('GET', '/api/files/asked-of-me')).body, [], 'nothing for the one who asked');
   assert.equal((await zed('GET', `/api/files/${f.id}?open`)).status, 200);
   assert.deepEqual(await zedSees(), [undefined, undefined], 'not once he has opened it');
+  assert.deepEqual(await zedHome(), []);
   assert.deepEqual((await waiting()).not_yet_groups, []);
   assert.deepEqual(await inGroup(), [['Readers', 2, 1, 2]]);
   // Reminders stay for the people named.

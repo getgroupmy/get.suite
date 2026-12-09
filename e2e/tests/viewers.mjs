@@ -164,6 +164,11 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   await page.getByRole('menuitem', { name: 'Details' }).click();
   // Once Oli opens it, the group list is gone.
   const op = await mk('oli'); await signIn(op, 'oli@acme.com');
+  // Oli's Home lists it under “Asked of you”, with who asked and the note.
+  await op.goto(`${B}/home`);
+  const acard = op.getByRole('region', { name: 'Asked of you' });
+  await acard.getByText('· Olivia Owner asks you to look at it: “for the readers”').waitFor({ timeout: 15000 });
+  await op.screenshot({ path: `${SP}/shots/asked-of-you.png` });
   // Oli's Shared with me marks it “Asked”, with the note.
   await op.goto(`${B}/drive/shared`);
   const asked = op.locator('tr', { hasText: 'Price list' }).locator('.asked-pill');
@@ -171,6 +176,10 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   if (await asked.getAttribute('title') !== 'Olivia Owner asks you to look at this: “for the readers”') throw new Error(await asked.getAttribute('title'));
   await op.goto(`${B}/docs/${doc.id}`);
   await op.locator('.ProseMirror').waitFor();
+  await op.goto(`${B}/home`); // opened: off the card
+  await op.getByRole('heading', { name: /Good (morning|afternoon|evening)/ }).waitFor({ timeout: 15000 });
+  await op.waitForTimeout(800);
+  if (await op.getByRole('region', { name: 'Asked of you' }).count()) throw new Error('still asked after opening it');
   await op.context().close();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
