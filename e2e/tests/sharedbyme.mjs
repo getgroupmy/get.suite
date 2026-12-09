@@ -65,6 +65,17 @@ await step('Drive → Shared by me: your files others can open, with whom', asyn
   const waits = rows.filter({ hasText: 'Brief.txt' }).locator('.not-opened-by');
   if ((await waits.textContent()).trim() !== '· Kim Park hasn’t opened it yet') throw new Error(await waits.textContent());
   if (await rows.filter({ hasText: 'Handbook.txt' }).locator('.not-opened-by').count()) throw new Error('company share marked');
+  // “Waiting to be opened · 1” narrows the list to it, and back.
+  const only = page.getByRole('button', { name: 'Waiting to be opened · 1' });
+  await only.click();
+  await until(async () => (await rows.count()) === 1);
+  if (!(await rows.first().textContent()).includes('Brief.txt') || await only.getAttribute('aria-pressed') !== 'true') throw new Error('not narrowed to the waiting one');
+  // Left on, it doesn't follow you to another list.
+  await page.getByRole('link', { name: 'My Drive' }).click();
+  await page.locator('.files tbody tr', { hasText: 'Private notes.txt' }).waitFor({ timeout: 15000 });
+  await page.getByRole('link', { name: 'Shared by me' }).click();
+  await until(async () => (await rows.count()) === 2);
+  if (await only.getAttribute('aria-pressed') !== 'false') throw new Error('the narrowing followed to another list and back');
   await page.screenshot({ path: `${SP}/shots/shared-by-me.png` });
   await axe(page, 'shared by me');
   // Remind her from the row's menu: she gets a notification; asking again the same day sends nothing.
@@ -81,6 +92,7 @@ await step('Drive → Shared by me: your files others can open, with whom', asyn
   await page.reload();
   await rows.filter({ hasText: 'Brief.txt' }).getByText('· with Kim Park').waitFor();
   if (await page.locator('.not-opened-by').count()) throw new Error('still said to be unopened');
+  if (await page.getByRole('button', { name: /Waiting to be opened/ }).count()) throw new Error('filter still offered');
   // Stop sharing it: it leaves the list.
   await api(page, 'PUT', `/files/${brief.id}/shares`, { shares: [] });
   await until(async () => (await rows.filter({ hasText: 'Brief.txt' }).count()) === 0);

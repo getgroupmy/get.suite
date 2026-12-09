@@ -173,6 +173,7 @@ export default function Drive() {
   const [onlyChanged, setOnlyChanged] = useState(false); // only what others changed since you last opened it
   const [onlyUnopened, setOnlyUnopened] = useState(false); // Shared with me: only what you never opened
   const [onlyNew, setOnlyNew] = useState(false); // only what arrived (in this folder, or in Shared with me) since you last looked
+  useEffect(() => { setOnlyNew(false); setOnlyUnopened(false); }, [route.view, route.folderId]); // a narrowing belongs to the list it was set on
   const [crumbs, setCrumbs] = useState([]);
   // Sort and list/grid, kept for you on the server (the same on every computer).
   const [look, setLook] = useState(() => user.drive_view || { sort: 'name', desc: false, layout: 'list' });
@@ -637,9 +638,10 @@ export default function Drive() {
   const isNew = (f) => !!(f.new_since_visit || f.new_shared);
   const newCount = sorted.filter(isNew).length;
   const newOnly = onlyNew && newCount > 0;
-  const unopenedCount = route.view === 'shared' ? sorted.filter((f) => f.unopened).length : 0;
+  const isUnopened = (f) => (route.view === 'shared' ? !!f.unopened : route.view === 'sharedbyme' ? f.not_opened_by?.length > 0 : false); // by you; or, of yours, by someone you shared it with
+  const unopenedCount = sorted.filter(isUnopened).length;
   const unopenedOnly = onlyUnopened && unopenedCount > 0;
-  const shown = (from ? sorted.filter((f) => f.owner_id === from) : sorted).filter((f) => !changedOnly || f.changed_since_seen).filter((f) => !newOnly || isNew(f)).filter((f) => !unopenedOnly || f.unopened);
+  const shown = (from ? sorted.filter((f) => f.owner_id === from) : sorted).filter((f) => !changedOnly || f.changed_since_seen).filter((f) => !newOnly || isNew(f)).filter((f) => !unopenedOnly || isUnopened(f));
   // A big folder is put on the page a batch at a time (10,000 rows at once took seconds): more as the end of
   // the list scrolls into view, all of them for End, Select all and the like. The data is all here already.
   const [limit, setLimit] = useState(ROWS_STEP);
@@ -869,7 +871,7 @@ export default function Drive() {
         {((newCount > 0 && sorted.length > newCount) || (unopenedCount > 0 && sorted.length > unopenedCount)) && (
           <div className="row wrap new-only" style={{ gap: 6, margin: '0 0 8px' }}>
             {newCount > 0 && sorted.length > newCount && <button type="button" className={`btn small ${newOnly ? 'primary' : ''}`} aria-pressed={newOnly} onClick={() => setOnlyNew(!newOnly)}>New since you last looked · {newCount}</button>}
-            {unopenedCount > 0 && sorted.length > unopenedCount && <button type="button" className={`btn small ${unopenedOnly ? 'primary' : ''}`} aria-pressed={unopenedOnly} title="What was shared with you that you haven’t opened" onClick={() => setOnlyUnopened(!unopenedOnly)}>Not opened yet · {unopenedCount}</button>}
+            {unopenedCount > 0 && sorted.length > unopenedCount && <button type="button" className={`btn small ${unopenedOnly ? 'primary' : ''}`} aria-pressed={unopenedOnly} title={route.view === 'sharedbyme' ? 'Your files that someone you shared them with hasn’t opened' : 'What was shared with you that you haven’t opened'} onClick={() => setOnlyUnopened(!unopenedOnly)}>{route.view === 'sharedbyme' ? 'Waiting to be opened' : 'Not opened yet'} · {unopenedCount}</button>}
           </div>
         )}
         {changedCount > 0 && (
