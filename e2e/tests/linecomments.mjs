@@ -495,6 +495,12 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await homePill.waitFor({ timeout: 15000 });
   if (await homePill.getAttribute('title') !== 'Kim Park changed this since you last opened it') throw new Error(await homePill.getAttribute('title'));
   if (await page.getByRole('region', { name: 'Recent files' }).locator('.changed-pill').count() !== 1) throw new Error('Home marks more than the one');
+  // …and a card of its own lists every changed file, with who changed it.
+  const card = page.getByRole('region', { name: 'Changed since you opened them' });
+  const row = card.locator('li', { hasText: 'who.py' });
+  await row.waitFor({ timeout: 15000 });
+  if (!(await row.textContent()).includes('· Kim Park')) throw new Error(await row.textContent());
+  if (await card.locator('li').count() !== 1) throw new Error(`card lists: ${await card.locator('li').allTextContents()}`);
   await page.screenshot({ path: `${SP}/shots/changed-on-home.png` });
   // In the file list first: “Changed” beside the name, and who by; not on a file nobody else touched.
   if (who.parent_id) throw new Error('who.py is expected in My Drive itself');
@@ -587,6 +593,10 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await page.reload();
   await page.locator('tr', { hasText: 'who.py' }).first().waitFor({ timeout: 15000 });
   if (await page.locator('.changed-pill').count()) throw new Error('marked again after reloading');
+  await page.goto(`${B}/home`);
+  await page.getByRole('region', { name: 'Recent files' }).waitFor({ timeout: 15000 });
+  await new Promise((r) => setTimeout(r, 800));
+  if (await page.getByRole('region', { name: 'Changed since you opened them' }).count()) throw new Error('Home still has the card with nothing changed');
 });
 await step('a picture two colleagues replaced since you last opened it: its preview names both, once, and offers the one you saw', async () => {
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';

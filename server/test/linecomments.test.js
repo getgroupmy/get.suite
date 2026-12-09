@@ -363,6 +363,12 @@ test('a changed file names everyone who changed it since you opened it, latest f
   const row = (await ann('GET', '/api/files?view=search&q=many-hands.txt')).body.find((x) => x.id === f.id);
   assert.equal(row.changed_since_seen, true);
   assert.deepEqual(row.changed_by_names, [benMe.name], 'since she last opened it (to save), only Ben');
+  // Home has a card for them, which can be hidden like the others.
+  const { HOME_CARDS } = await import('../src/auth.js');
+  assert.ok(HOME_CARDS.includes('changed'));
+  assert.equal((await ann('PUT', '/api/users/me/home-layout', { order: HOME_CARDS, hidden: ['changed'] })).status, 200);
+  assert.deepEqual((await ann('GET', '/api/auth/me')).body.user.home_layout.hidden, ['changed']);
+  assert.equal((await ann('PUT', '/api/users/me/home-layout', { order: HOME_CARDS, hidden: [] })).status, 200);
   // Cat, who opened it before Ann's and Ben's saves: both, latest first, not herself.
   assert.deepEqual((await cat('GET', `/api/files/${f.id}`)).body.changed_by_names, [benMe.name, (await me(ann)).name]);
 });

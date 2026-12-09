@@ -39,7 +39,7 @@ const formatHours = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m %
 export const lateOk = (e, now) => !e.all_day && e.my_status !== 'no' && now >= e.start - 30 * 60e3 && now <= e.end
   && ((e.guests?.length || 0) > 0 || e.my_status != null); // guests on yours, or you're a guest
 export const CARD_NAMES = { events: "Today's events", tasks: 'Tasks for today', unread: 'Unread', approvals: 'Waiting for your approval', out: "Who's out",
-  signing: 'Waiting for your signature', apps: 'Company apps', recent: 'Recent files', notes: 'Pinned notes', dates: 'Birthdays and dates', touch: 'Keep in touch', office: 'In the office today', followups: 'Waiting for a reply', nudges: 'Not answered yet', people: 'People you email most', comments: 'Comments for you', suggestions: 'Suggestions to review', accessrequests: 'Access requests', saved: 'Saved in Chat', reminders: 'Chat reminders', notereminders: 'Note reminders', notecomments: 'New note comments', meetings: 'Recent video meetings', sharedwithyou: 'Shared with you', writing: 'Writing this week', tasktime: 'Time this week', kudos: 'Thanks', daily: 'Today’s note' };
+  signing: 'Waiting for your signature', apps: 'Company apps', recent: 'Recent files', notes: 'Pinned notes', dates: 'Birthdays and dates', touch: 'Keep in touch', office: 'In the office today', followups: 'Waiting for a reply', nudges: 'Not answered yet', people: 'People you email most', comments: 'Comments for you', suggestions: 'Suggestions to review', accessrequests: 'Access requests', saved: 'Saved in Chat', reminders: 'Chat reminders', notereminders: 'Note reminders', notecomments: 'New note comments', meetings: 'Recent video meetings', sharedwithyou: 'Shared with you', writing: 'Writing this week', tasktime: 'Time this week', kudos: 'Thanks', daily: 'Today’s note', changed: 'Changed since you opened them' };
 const DEFAULT_LAYOUT = { order: Object.keys(CARD_NAMES), hidden: [] };
 
 export default function Home() {
@@ -56,6 +56,9 @@ export default function Home() {
   const toast = useToast();
   const mail = useMailStatus();
   const [data, setData] = useState(null);
+  // Files someone else changed since you last opened them (everything you can open, not only the recent ones), asked for again whenever Home is.
+  const [changed, setChanged] = useState([]);
+  useEffect(() => { get('/files?view=search&q=&changed=1').then((r) => setChanged(Array.isArray(r) ? r : [])).catch(() => {}); }, [data]);
   const [meetOpen, setMeetOpen] = useState(null); // { m, what: 'people' | 'chat' }: a recent meeting's Who joined or chat
   // An access request answered here (as asked), as in Drive's Access requests; the card then refreshes.
   const answerAccess = async (a, yes) => {
@@ -322,6 +325,21 @@ export default function Home() {
               </ul>
             )}
           </section>
+          {changed.length > 0 && (
+            <section className="card home-card" aria-label="Changed since you opened them" {...cardProps('changed')}>
+              <h2><Link to="/drive/search?q=&changed=1"><Icon name="clock" size={18} /> Changed since you opened them</Link></h2>
+              <ul className="home-list">
+                {changed.slice(0, 6).map((f) => (
+                  <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
+                    <Link className="grow home-item ellipsis" to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · {changedByWords(f)}</span></Link><span className="muted small nowrap">{formatDate(f.updated_at)}</span></li>
+                ))}
+                {changed.length > 6 && <li className="muted small">and {changed.length - 6} more</li>}
+              </ul>
+              <button type="button" className="btn small" title="Stop marking them as changed, without opening them" onClick={async () => {
+                try { await post('/files/mark-seen', { ids: changed.slice(0, 500).map((f) => f.id) }); setChanged([]); load(); } catch (e) { toast(e.message, 'error'); }
+              }}>Mark all as seen</button>
+            </section>
+          )}
           {data.sharedNew.length > 0 && (
             <section className="card home-card" aria-label="Shared with you" {...cardProps('sharedwithyou')}>
               <h2><Link to="/drive/shared"><Icon name="share" size={18} /> Shared with you</Link></h2>
