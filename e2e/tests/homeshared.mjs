@@ -121,6 +121,19 @@ await step('Olivia reminds Kim about the budget with a note: Kim’s list marks 
   await kim.screenshot({ path: `${SP}/shots/asked-of-you.png` });
   await only.click();
   await until(async () => (await rows.count()) === 2);
+  // ⋮ → Not now takes the ask off without opening the file: the mark and the filter go, and Home's card with them.
+  await kim.getByRole('button', { name: 'Actions for Budget.csv' }).click();
+  await kim.getByRole('menuitem', { name: 'Not now (take the ask off)' }).click();
+  await kim.getByText('No longer marked as asked. Olivia Owner isn’t told.', { exact: true }).waitFor({ timeout: 15000 });
+  await until(async () => (await kim.locator('.asked-pill').count()) === 0);
+  if (await kim.getByRole('button', { name: /Asked of you/ }).count()) throw new Error('the filter is still offered');
+  await kim.getByRole('button', { name: 'Actions for Budget.csv' }).click();
+  if (await kim.getByRole('menuitem', { name: 'Not now (take the ask off)' }).count()) throw new Error('still offered in the menu');
+  await kim.keyboard.press('Escape');
+  await kim.goto(`${B}/home`);
+  await kim.getByRole('heading', { name: /Good (morning|afternoon|evening)/ }).waitFor({ timeout: 15000 });
+  await kim.waitForTimeout(800);
+  if (await kim.getByRole('region', { name: 'Asked of you' }).count()) throw new Error('still on Home’s card');
 });
 
 await step('Remove from Shared with me: gone for Kim, and from Olivia’s Shared by me', async () => {

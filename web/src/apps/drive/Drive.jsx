@@ -608,6 +608,9 @@ export default function Drive() {
       route.view === 'shared' && !!f.direct && !!f.share_ends && { label: 'Ask for longer access', icon: 'clock', onClick: async () => {
         try { await post(`/files/${f.id}/ask-longer`, {}); toast(`Asked ${f.owner_name} to let you keep “${f.name}” longer`); } catch (e) { toast(e.message, 'error'); }
       } },
+      route.view === 'shared' && !!f.asked_by && { label: 'Not now (take the ask off)', icon: 'close', onClick: async () => {
+        try { await del(`/files/${f.id}/asked`); toast(`No longer marked as asked. ${f.asked_by} isn’t told.`); load(); } catch (e) { toast(e.message, 'error'); }
+      } },
       route.view === 'shared' && !!f.direct && f.owner_id !== user.id && { label: 'Remove from Shared with me', icon: 'close', onClick: async () => {
         try {
           const r = await del(`/files/${f.id}/my-access`);
