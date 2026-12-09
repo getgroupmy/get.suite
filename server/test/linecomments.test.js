@@ -426,12 +426,27 @@ test('a folder marks what colleagues added since your last visit as new, until y
   // Opened: no longer new.
   await ann('GET', `/api/files/${later.id}/source-text`);
   assert.equal((await news(ann))['later.txt'], undefined);
+  // Something a colleague moves in is new too, and says who moved it, even a file of her own she had opened before.
+  const hers = (await ann('POST', '/api/files/upload?name=hers-elsewhere.txt', null, Buffer.from('h\n'))).body;
+  await ann('GET', `/api/files/${hers.id}/source-text`);
+  assert.equal((await ann('PUT', `/api/files/${hers.id}/shares`, { shares: [{ user_id: benId, role: 'editor' }] })).status, 200);
+  await wait();
+  const moved = await ben('PATCH', `/api/files/${hers.id}`, { parent_id: folder.id });
+  if (moved.status === 200) {
+    await wait();
+    assert.equal(await above(ann, ''), 1, 'counted on the folder');
+    const row = (await ann('GET', `/api/files?parent=${folder.id}`)).body.find((x) => x.id === hers.id);
+    assert.deepEqual([row.new_since_visit, row.new_by_name, row.new_moved], [true, 'Ben Member', true]);
+    await ann('GET', `/api/files/${hers.id}/source-text`);
+    assert.equal((await news(ann))['hers-elsewhere.txt'], undefined, 'opened since it was moved in');
+    assert.equal((await ann('PATCH', `/api/files/${hers.id}`, { parent_id: null })).status, 200); // (out again, for the counts below)
+  } else assert.fail(`Ben could not move it in: ${moved.status} ${JSON.stringify(moved.body)}`);
   // A visit begins after ten minutes away. What she was already shown as new on the last visit is old news on the next;
   // what was added after her last look is new then, and stays new through that visit.
   const third = await up(ben, 'third.txt');
   assert.equal((await news(ann))['third.txt'], true);
   const fourth = await up(ben, 'fourth.txt'); // (she doesn't look again this visit)
-  const hourAgo = () => { dbq('UPDATE folder_visits SET at = at - 3600000, prev_at = prev_at - 3600000 WHERE folder_id = ?').run(folder.id); dbq('UPDATE files SET created_at = created_at - 3600000 WHERE parent_id = ?').run(folder.id); };
+  const hourAgo = () => { dbq('UPDATE folder_visits SET at = at - 3600000, prev_at = prev_at - 3600000 WHERE folder_id = ?').run(folder.id); dbq('UPDATE files SET created_at = created_at - 3600000 WHERE parent_id = ?').run(folder.id); dbq('UPDATE file_activity SET at = at - 3600000 WHERE file_id IN (SELECT id FROM files WHERE parent_id = ?)').run(folder.id); };
   hourAgo();
   const next = await news(ann);
   assert.deepEqual([next['third.txt'], next['fourth.txt']], [undefined, true]);

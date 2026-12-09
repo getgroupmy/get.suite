@@ -454,14 +454,33 @@ function visitFolder(userId, folderId, t = now()) {
   return prev;
 }
 
+/** How each of these files came to be where it is: its latest making, upload, copy or move → Map(file id → { by, name, at, moved }). */
+function arrivals(ids) {
+  const out = new Map();
+  if (!ids.length) return out;
+  for (const a of q(`SELECT a.file_id, a.user_id, a.action, a.at, u.name FROM file_activity a LEFT JOIN users u ON u.id = a.user_id
+      WHERE a.id IN (SELECT MAX(id) FROM file_activity WHERE file_id IN (SELECT value FROM json_each(?)) AND action IN ('create', 'upload', 'copy', 'move') GROUP BY file_id)`).all(JSON.stringify(ids))) {
+    out.set(a.file_id, { by: a.user_id, name: a.name || null, at: a.at, moved: a.action === 'move' });
+  }
+  return out;
+}
+/** Whether a file is new to someone in its folder: put there by someone else after `since`, and not opened by them since. → the arrival, or null. */
+function newTo(f, me, since, arrived, openedAt) {
+  const a = arrived.get(f.id) || { by: f.owner_id, name: f.owner_name || null, at: f.created_at, moved: false };
+  return a.by !== me && a.at > since && !((openedAt.get(f.id) || 0) >= a.at) ? a : null;
+}
 /** For folders this person has looked into: how many things directly inside someone else added since their last
  *  look, that they haven't opened. Map(folder id → count), only folders with some. */
 function newInside(me, folderIds) {
   const counts = new Map();
   if (!folderIds.length) return counts;
-  for (const r of q(`SELECT f.parent_id AS id, COUNT(*) AS n FROM files f JOIN folder_visits fv ON fv.folder_id = f.parent_id AND fv.user_id = ?
-      WHERE f.parent_id IN (SELECT value FROM json_each(?)) AND f.trashed = 0 AND f.owner_id != ? AND f.created_at > fv.at
-        AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = f.id AND v.user_id = ?) GROUP BY f.parent_id`).all(me, JSON.stringify(folderIds), me, me)) counts.set(r.id, r.n);
+  const visits = new Map(q('SELECT folder_id, at FROM folder_visits WHERE user_id = ? AND folder_id IN (SELECT value FROM json_each(?))').all(me, JSON.stringify(folderIds)).map((v) => [v.folder_id, v.at]));
+  if (!visits.size) return counts;
+  const kids = q('SELECT id, parent_id, owner_id, created_at FROM files WHERE trashed = 0 AND parent_id IN (SELECT value FROM json_each(?))').all(JSON.stringify([...visits.keys()]));
+  const ids = JSON.stringify(kids.map((f) => f.id));
+  const arrived = arrivals(kids.map((f) => f.id));
+  const openedAt = new Map(q('SELECT file_id, last_at FROM file_views WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?))').all(me, ids).map((x) => [x.file_id, x.last_at]));
+  for (const f of kids) if (newTo(f, me, visits.get(f.parent_id), arrived, openedAt)) counts.set(f.parent_id, (counts.get(f.parent_id) || 0) + 1);
   return counts;
 }
 
@@ -833,8 +852,12 @@ export default function fileRoutes({ maxUploadBytes }) {
         // New: what someone else added here since your last visit, until you open it (not noted for an assistant's listing).
         const since = req.apiToken ? q('SELECT prev_at FROM folder_visits WHERE user_id = ? AND folder_id = ?').get(me, parent.id)?.prev_at ?? null : visitFolder(me, parent.id);
         if (since) {
-          const opened = new Set(q('SELECT file_id FROM file_views WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?))').all(me, JSON.stringify(rows.map((f) => f.id))).map((x) => x.file_id));
-          for (const f of rows) if (f.owner_id !== me && f.created_at > since && !opened.has(f.id)) f.new_since_visit = true;
+          const openedAt = new Map(q('SELECT file_id, last_at FROM file_views WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?))').all(me, JSON.stringify(rows.map((f) => f.id))).map((x) => [x.file_id, x.last_at]));
+          const arrived = arrivals(rows.map((f) => f.id));
+          for (const f of rows) {
+            const a = newTo(f, me, since, arrived, openedAt);
+            if (a) Object.assign(f, { new_since_visit: true, new_by_name: a.name, ...(a.moved && { new_moved: true }) });
+          }
         }
       } else {
         rows = q(`SELECT ${COLS} ${FROM} WHERE f.owner_id = ? AND f.parent_id IS NULL AND f.is_drive = 0 AND f.trashed = 0 ${ORDER}`)

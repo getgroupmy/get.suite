@@ -768,6 +768,14 @@ await step('a folder says how many files inside it changed since you opened them
   await page.goto(`${B}/drive`);
   await row.first().waitFor({ timeout: 15000 });
   if (await row.locator('.new-pill').count()) throw new Error('folder still says new after looking in');
+  // A file Kim moves in is new too: “Kim Park moved this here…”.
+  const kims = await k.evaluate(async () => (await fetch('/api/files/upload?name=floorplan.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'plan\n' })).json());
+  const mv = await api(k, 'PATCH', `/files/${kims.id}`, { parent_id: folder.id });
+  if (mv.status !== 200) throw new Error(JSON.stringify(mv.body));
+  await page.goto(`${B}/drive/folder/${folder.id}`);
+  const movedIn = page.locator('tr', { hasText: 'floorplan.txt' }).locator('.new-pill');
+  await movedIn.waitFor({ timeout: 15000 });
+  if (await movedIn.getAttribute('title') !== 'Kim Park moved this here since you were last here') throw new Error(await movedIn.getAttribute('title'));
 });
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;

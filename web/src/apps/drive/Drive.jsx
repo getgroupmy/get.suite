@@ -1471,7 +1471,7 @@ function LinkSharing({ file }) {
 /** A file someone else changed since you last opened it. */
 /** Something a colleague added to this folder since your last visit. */
 const NewHere = ({ f }) => (f.new_since_visit ? (
-  <span className="changed-pill new-pill" title={`${f.owner_name || 'Someone'} added this since you were last here`}>New<span className="sr-only">: added by {f.owner_name || 'someone'} since you were last here</span></span>
+  <span className="changed-pill new-pill" title={`${f.new_by_name || f.owner_name || 'Someone'} ${f.new_moved ? 'moved this here' : 'added this'} since you were last here`}>New<span className="sr-only">: {f.new_moved ? 'moved here' : 'added'} by {f.new_by_name || f.owner_name || 'someone'} since you were last here</span></span>
 ) : null);
 /** A folder colleagues added things to since you last looked into it: how many. */
 const NewInside = ({ f }) => (f.new_inside > 0 ? (

@@ -1404,7 +1404,7 @@ export const TOOLS = [
       const rows = await api('GET', a.changed_only ? '/files?view=recent' : a.shared_with_me ? '/files?view=shared' : id ? `/files?parent=${encodeURIComponent(id)}` : '/files');
       return { files: (Array.isArray(rows) ? rows : rows.files || []).filter((f) => !a.changed_only || f.changed_since_seen).slice(0, 200).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), ...(f.role && { your_access: ACCESS[f.role] || f.role }),
         ...(f.changed_since_seen && { changed_since_last_opened: true, changed_by: f.changed_by_names?.[0] || f.updated_by_name || null, ...(f.changed_by_names?.length > 1 && { also_changed_by: f.changed_by_names.slice(1) }) }), ...(a.changed_only && f.parent_name && { folder: f.parent_name }),
-        ...(f.new_since_visit && { new_since_last_visit: true, added_by: f.owner_name || null }), ...(f.changed_inside && { changed_inside: f.changed_inside }), ...(f.new_inside && { new_inside: f.new_inside }),
+        ...(f.new_since_visit && { new_since_last_visit: true, added_by: f.new_by_name || f.owner_name || null, ...(f.new_moved && { moved_here: true }) }), ...(f.changed_inside && { changed_inside: f.changed_inside }), ...(f.new_inside && { new_inside: f.new_inside }),
         ...(a.shared_with_me && { shared_by: f.shared_by_name || f.owner_name || null, shared_at: f.shared_at ? iso(f.shared_at) : null, ...(f.shared_note && { shared_with_message: f.shared_note }) }), url: fileUrl(f) })) };
     },
   },
