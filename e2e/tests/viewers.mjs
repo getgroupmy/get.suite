@@ -64,6 +64,17 @@ await step('Details shows who has seen it (not you)', async () => {
   await waiting.getByText('Lee Later').waitFor();
   if (await waiting.getByText('Kim Park').count()) throw new Error('Kim opened it');
   await page.screenshot({ path: `${SP}/shots/not-opened-yet.png` });
+  // The Share dialog says it beside each person too.
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: 'Share' }).click();
+  const sdlg = page.getByRole('dialog', { name: /Share “Price list”/ });
+  await sdlg.locator('li', { hasText: 'Lee Later' }).locator('.share-opened', { hasText: 'not opened yet' }).waitFor({ timeout: 15000 });
+  await sdlg.locator('li', { hasText: 'Kim Park' }).locator('.share-opened', { hasText: /· opened / }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/share-opened.png` });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
   // “Remind them” sends Lee a notification; the list says so and the link goes.
   await waiting.getByRole('button', { name: 'Remind them' }).click();
   await page.getByText('Reminded Lee Later', { exact: true }).waitFor({ timeout: 15000 });

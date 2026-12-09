@@ -3520,10 +3520,14 @@ export default function fileRoutes({ maxUploadBytes }) {
 
   r.get('/:id/shares', (req, res) => {
     const f = loadFile(req.params.id, req.user);
-    res.json(q(`SELECT s.user_id, s.direct_role, s.expires_at, u.name, u.username, o.name AS org_name, (u.org_id != ?) AS external
+    // opened_at: for a file's owner and editors, when each person last opened it (null: not yet); left out for
+    // someone who hides their openings, for folders, and with "who has seen files" turned off.
+    const shown = f.kind !== 'folder' && atLeast(f.role, 'editor') && historyOn(f.id);
+    res.json(q(`SELECT s.user_id, s.direct_role, s.expires_at, u.name, u.username, o.name AS org_name, (u.org_id != ?) AS external, u.hide_views,
+                  (SELECT v.last_at FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id) AS opened_at
                 FROM shares s JOIN users u ON u.id = s.user_id JOIN orgs o ON o.id = u.org_id
                 WHERE s.file_id = ? AND s.direct_role IS NOT NULL ORDER BY u.name`).all(req.user.org_id, f.id)
-      .map(({ direct_role: role, ...s }) => ({ ...s, role, external: !!s.external })));
+      .map(({ direct_role: role, hide_views: hidden, opened_at: at, ...s }) => ({ ...s, role, external: !!s.external, ...(shown && !hidden && { opened_at: at ?? null }) })));
   });
 
   // Groups it's shared with: [{ group_id, role, name, members }]; the owner sets them ({ groups: [{ group_id, role }] }).

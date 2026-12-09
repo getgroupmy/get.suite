@@ -1354,7 +1354,8 @@ export function ShareDialog({ file, onClose }) {
           <li key={s.user_id}>
             <Avatar name={s.name} size={28} userId={s.user_id} />
             <span className="grow ellipsis">{s.name} <span className="muted small">{s.username}</span>
-              {s.external && <span className="pill ext">External · {s.org_name}</span>}</span>
+              {s.external && <span className="pill ext">External · {s.org_name}</span>}
+              {s.opened_at !== undefined && !s.added && <span className="muted small share-opened"> · {s.opened_at ? `opened ${formatDate(s.opened_at)}` : 'not opened yet'}</span>}</span>
             <select value={s.role} aria-label={`Access for ${s.name}`} onChange={(e) => setShares(shares.map((x) => (x.user_id === s.user_id ? { ...x, role: e.target.value } : x)))}>
               <option value="viewer">Viewer</option><option value="commenter">Commenter</option><option value="editor">Editor</option>
             </select>

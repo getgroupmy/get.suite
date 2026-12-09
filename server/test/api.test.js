@@ -7858,6 +7858,11 @@ test('who has seen a file: owner and editors see the viewers, last time and how 
   // And who it's shared with that hasn't opened it yet (not you).
   assert.deepEqual((await owner('GET', `/api/files/${doc.id}/viewers`)).body.not_yet.map((x) => x.name), ['Ed Editor']);
   assert.deepEqual((await e('GET', `/api/files/${doc.id}/viewers`)).body.not_yet, [], 'not the one asking');
+  // The Share dialog's list says it per person, for the owner and editors (not for a viewer).
+  const opens = async (as) => Object.fromEntries((await as('GET', `/api/files/${doc.id}/shares`)).body.map((x) => [x.name, x.opened_at === undefined ? 'hidden' : x.opened_at === null ? 'not yet' : 'opened']));
+  assert.deepEqual(await opens(owner), { 'Vi Viewer': 'opened', 'Ed Editor': 'not yet' });
+  assert.deepEqual(await opens(e), { 'Vi Viewer': 'opened', 'Ed Editor': 'not yet' });
+  assert.deepEqual(await opens(v), { 'Vi Viewer': 'hidden', 'Ed Editor': 'hidden' });
   // The owner can remind them from there (an editor can't); the list then says when.
   assert.deepEqual([(await owner('GET', `/api/files/${doc.id}/viewers`)).body.can_remind, (await e('GET', `/api/files/${doc.id}/viewers`)).body.can_remind], [true, false]);
   assert.equal((await owner('GET', `/api/files/${doc.id}/viewers`)).body.not_yet[0].reminded_at, null);
@@ -7876,6 +7881,7 @@ test('who has seen a file: owner and editors see the viewers, last time and how 
   await owner('PUT', `/api/files/${doc.id}/shares`, { shares: [{ user_id: eid, role: 'editor' }, { user_id: vid, role: 'viewer' }] });
   assert.equal((await v('PUT', '/api/users/me/view-history', { show: false })).body.show, false);
   assert.deepEqual((await owner('GET', `/api/files/${doc.id}/viewers`)).body.not_yet, [], 'someone who hides their openings is not said to be unread either');
+  assert.equal((await opens(owner))['Vi Viewer'], 'hidden', 'nor in the Share dialog');
   await v('PUT', '/api/users/me/view-history', { show: true });
   await owner('PUT', `/api/files/${doc.id}/shares`, { shares: [{ user_id: eid, role: 'editor' }] });
   assert.equal((await e('PUT', '/api/users/me/view-history', { show: false })).body.show, false);
