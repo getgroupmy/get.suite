@@ -67,7 +67,15 @@ await step('Drive → Shared by me: your files others can open, with whom', asyn
   if (await rows.filter({ hasText: 'Handbook.txt' }).locator('.not-opened-by').count()) throw new Error('company share marked');
   await page.screenshot({ path: `${SP}/shots/shared-by-me.png` });
   await axe(page, 'shared by me');
+  // Remind her from the row's menu: she gets a notification; asking again the same day sends nothing.
+  for (const said of ['Reminded Kim Park', 'Already reminded today']) {
+    await page.getByRole('button', { name: 'Actions for Brief.txt' }).click();
+    await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it' }).click();
+    await page.getByText(said, { exact: true }).waitFor({ timeout: 15000 });
+  }
   const kp = await mk('kim'); await signIn(kp, 'kim@acme.com');
+  const told = (await api(kp, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at “Brief.txt”');
+  if (told.length !== 1) throw new Error(`${told.length} reminders`);
   await kp.goto(`${B}/drive?preview=${brief.id}`);
   await kp.getByRole('dialog', { name: 'Brief.txt' }).waitFor({ timeout: 15000 });
   await page.reload();

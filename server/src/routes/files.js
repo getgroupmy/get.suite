@@ -445,6 +445,7 @@ q(`CREATE TABLE IF NOT EXISTS folder_visits (
   prev_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, folder_id)
 )`).run();
+if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_at')) q('ALTER TABLE shares ADD COLUMN reminded_at INTEGER').run();
 /** Note a look into a folder; → since when things count as new to this person (null: their first look). */
 function visitFolder(userId, folderId, t = now()) {
   const v = q('SELECT at, prev_at FROM folder_visits WHERE user_id = ? AND folder_id = ?').get(userId, folderId);
@@ -1759,6 +1760,27 @@ export default function fileRoutes({ maxUploadBytes }) {
                   AND (s.expires_at IS NULL OR s.expires_at > ?)
                   AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
                 ORDER BY s.shared_at IS NULL, s.shared_at, u.name LIMIT 200`).all(f.id, req.user.id, Date.now()) });
+  });
+
+  // Remind the people a file is shared with by name who haven't opened it (a notification each; the same person at most once a
+  // day per file). For whoever manages its sharing. → { reminded: [names], waiting: n (already reminded today) }
+  r.post('/:id/remind-unopened', (req, res) => {
+    const f = loadManaged(req.params.id, req.user);
+    if (f.kind === 'folder') throw bad('Reminders are for files');
+    if (!historyOn(f.id)) throw bad('Your company has turned off who has seen files');
+    const t = Date.now();
+    const rows = q(`SELECT s.user_id AS id, u.name, u.username, s.reminded_at FROM shares s JOIN users u ON u.id = s.user_id
+                    WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
+                      AND (s.expires_at IS NULL OR s.expires_at > ?)
+                      AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
+                    ORDER BY u.name COLLATE NOCASE LIMIT 200`).all(f.id, req.user.id, t);
+    const due = rows.filter((x) => !(x.reminded_at > t - 864e5));
+    const who = req.user.name || req.user.username;
+    for (const x of due) {
+      q('UPDATE shares SET reminded_at = ? WHERE file_id = ? AND user_id = ?').run(t, f.id, x.id);
+      bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: 'You haven’t opened it yet.', link: openLink(f), actor: req.user.name });
+    }
+    res.json({ reminded: due.map((x) => x.name || x.username), waiting: rows.length - due.length });
   });
 
   // Your labels on a file or folder: { labels: [...] } replaces them (an empty list takes them all off).

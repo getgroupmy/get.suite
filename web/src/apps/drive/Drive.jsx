@@ -599,6 +599,12 @@ export default function Drive() {
       !f.is_drive && !viewOnly(f) && { label: 'Make a copy', icon: 'copy', onClick: () => copyMany([f]) },
       !f.is_drive && !viewOnly(f) && { label: 'Copy to…', icon: 'copy', onClick: () => setDialog({ type: 'copyto', files: [f] }) },
       { label: 'Add shortcut to Drive…', icon: 'link', onClick: () => setDialog({ type: 'shortcut', files: [f] }) },
+      route.view === 'sharedbyme' && f.not_opened_by?.length > 0 && { label: 'Remind who hasn’t opened it', icon: 'bell', onClick: async () => {
+        try {
+          const r = await post(`/files/${f.id}/remind-unopened`, {});
+          toast(r.reminded.length ? `Reminded ${r.reminded.length === 1 ? r.reminded[0] : `${r.reminded.length} people`}` : 'Already reminded today');
+        } catch (e) { toast(e.message, 'error'); }
+      } },
       route.view === 'shared' && !!f.direct && !!f.share_ends && { label: 'Ask for longer access', icon: 'clock', onClick: async () => {
         try { await post(`/files/${f.id}/ask-longer`, {}); toast(`Asked ${f.owner_name} to let you keep “${f.name}” longer`); } catch (e) { toast(e.message, 'error'); }
       } },

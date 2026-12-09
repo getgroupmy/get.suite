@@ -111,8 +111,18 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
   const memoId = (await kim('GET', '/api/files?view=sharedbyme')).body.find((f) => f.name === 'memo.txt').id;
   q('DELETE FROM file_views WHERE file_id = ?').run(memoId);
   assert.deepEqual(await waiting(), { 'deck.txt': ['Gil'], 'memo.txt': ['Ana Admin'] });
+  // Kim reminds who hasn't opened the memo: Ana is told once (not again the same day); only whoever manages the sharing can.
+  const bells = async () => (await ana('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Kim Park asks you to look at “memo.txt”');
+  assert.deepEqual((await kim('POST', `/api/files/${memoId}/remind-unopened`, {})).body, { reminded: ['Ana Admin'], waiting: 0 });
+  assert.deepEqual((await kim('POST', `/api/files/${memoId}/remind-unopened`, {})).body, { reminded: [], waiting: 1 });
+  assert.equal((await bells()).length, 1);
+  assert.equal((await bells())[0].body, 'You haven’t opened it yet.');
+  assert.equal((await ana('POST', `/api/files/${memoId}/remind-unopened`, {})).status, 403);
+  q('UPDATE shares SET reminded_at = reminded_at - 90000000 WHERE file_id = ?').run(memoId);
+  assert.deepEqual((await kim('POST', `/api/files/${memoId}/remind-unopened`, {})).body.reminded, ['Ana Admin'], 'a day later, again');
   assert.equal((await ana('GET', `/api/files/${memoId}?open`)).status, 200);
   assert.deepEqual(await waiting(), { 'deck.txt': ['Gil'], 'memo.txt': undefined });
+  assert.deepEqual((await kim('POST', `/api/files/${memoId}/remind-unopened`, {})).body, { reminded: [], waiting: 0 }, 'nobody left to remind');
   // A share that has ended doesn't count; nor does what isn't yours.
   q('UPDATE shares SET expires_at = ? WHERE file_id = ?').run(Date.now() - 1000, (await kim('GET', '/api/files?view=sharedbyme')).body.find((f) => f.name === 'memo.txt').id);
   assert.deepEqual((await mine()).map((x) => x[0]), ['deck.txt']);
