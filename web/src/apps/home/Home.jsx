@@ -60,7 +60,8 @@ export default function Home() {
   const [changed, setChanged] = useState([]);
   // Your files that someone you shared them with by name hasn't opened yet.
   const [waitingOpen, setWaitingOpen] = useState([]);
-  useEffect(() => { get('/files?view=sharedbyme').then((r) => setWaitingOpen((Array.isArray(r) ? r : []).filter((f) => f.not_opened_by?.length > 0))).catch(() => {}); }, [data]);
+  const loadWaiting = useCallback(() => get('/files/waiting-open').then((r) => setWaitingOpen(Array.isArray(r) ? r : [])).catch(() => {}), []);
+  useEffect(() => { loadWaiting(); }, [data, loadWaiting]);
   useEffect(() => { get('/files?view=search&q=&changed=1').then((r) => setChanged(Array.isArray(r) ? r : [])).catch(() => {}); }, [data]);
   const [meetOpen, setMeetOpen] = useState(null); // { m, what: 'people' | 'chat' }: a recent meeting's Who joined or chat
   // An access request answered here (as asked), as in Drive's Access requests; the card then refreshes.
@@ -335,12 +336,15 @@ export default function Home() {
                 {waitingOpen.slice(0, 6).map((f) => (
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
                     <Link className="grow home-item ellipsis" to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · not opened by {f.not_opened_by.length === 1 ? f.not_opened_by[0] : `${f.not_opened_by.length} people`}</span></Link>
-                    <button type="button" className="link-btn small" aria-label={`Remind who hasn’t opened ${f.name}`} onClick={async () => {
-                      try {
-                        const r = await post(`/files/${f.id}/remind-unopened`, {});
-                        toast(r.reminded.length ? `Reminded ${r.reminded.length === 1 ? r.reminded[0] : `${r.reminded.length} people`}` : 'Already reminded today');
-                      } catch (e) { toast(e.message, 'error'); }
-                    }}>Remind</button></li>
+                    {f.reminded_today ? <span className="muted small nowrap">reminded today</span> : (
+                      <button type="button" className="link-btn small" aria-label={`Remind who hasn’t opened ${f.name}`} onClick={async () => {
+                        try {
+                          const r = await post(`/files/${f.id}/remind-unopened`, {});
+                          toast(r.reminded.length ? `Reminded ${r.reminded.length === 1 ? r.reminded[0] : `${r.reminded.length} people`}` : 'Already reminded today');
+                          loadWaiting();
+                        } catch (e) { toast(e.message, 'error'); }
+                      }}>Remind</button>
+                    )}</li>
                 ))}
                 {waitingOpen.length > 6 && <li className="muted small">and {waitingOpen.length - 6} more</li>}
               </ul>

@@ -867,6 +867,25 @@ export default function fileRoutes({ maxUploadBytes }) {
                     LIMIT 200`).all(me, at, me, Date.now());
     res.json({ count: rows.filter((x) => roleFor(x.id, me)).length });
   });
+  // Your files that someone you shared them with by name hasn't opened yet (Home's "Waiting to be opened"), longest waiting
+  // first: [{ id, name, kind, not_opened_by: [names], waiting_since, reminded_today }] (reminded_today: everyone was, so Remind has nothing to send).
+  r.get('/waiting-open', (req, res) => {
+    const me = req.user.id, t = Date.now();
+    if (!q('SELECT view_history FROM orgs WHERE id = ?').get(req.user.org_id)?.view_history) return res.json([]);
+    const rows = q(`SELECT f.id, f.name, f.kind, u.name AS uname, u.username, s.shared_at, s.reminded_at FROM shares s JOIN files f ON f.id = s.file_id JOIN users u ON u.id = s.user_id
+                    WHERE f.owner_id = ? AND f.trashed = 0 AND f.is_drive = 0 AND f.kind != 'folder' AND s.direct_role IS NOT NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
+                      AND (s.expires_at IS NULL OR s.expires_at > ?)
+                      AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
+                    ORDER BY s.shared_at IS NULL, s.shared_at, u.name COLLATE NOCASE LIMIT 500`).all(me, me, t);
+    const out = new Map();
+    for (const x of rows) {
+      const o = out.get(x.id) || { id: x.id, name: x.name, kind: x.kind, not_opened_by: [], waiting_since: x.shared_at, reminded_today: true };
+      o.not_opened_by.push(x.uname || x.username);
+      if (!(x.reminded_at > t - 864e5)) o.reminded_today = false;
+      out.set(x.id, o);
+    }
+    res.json([...out.values()].slice(0, 50));
+  });
   r.get('/shared-recently', (req, res) => {
     const me = req.user.id;
     const rows = q(`SELECT f.id, f.name, f.kind, f.mime, s.role, s.shared_at, u.name AS by_name FROM shares s JOIN files f ON f.id = s.file_id
