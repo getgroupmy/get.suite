@@ -244,24 +244,32 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   await api(page, 'PUT', `/files/${plan.id}/shares`, { shares: ['Lee Later', 'Nia Next'].map((n) => ({ user_id: people.find((u) => u.name === n).id, role: 'viewer' })) });
   const on = await api(page, 'PUT', `/files/${plan.id}/auto-remind`, { on: true, days: 2 });
   if (on.status !== 200) throw new Error(JSON.stringify(on));
+  // A second file due at the same time, for Lee alone: each of them hears once about both.
+  const notes2 = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Rollout notes' })).body;
+  await api(page, 'PUT', `/files/${notes2.id}/shares`, { shares: [{ user_id: people.find((u) => u.name === 'Lee Later').id, role: 'viewer' }] });
+  await api(page, 'PUT', `/files/${notes2.id}/auto-remind`, { on: true, days: 2 });
   // Two days pass (the sharing is dated back): the server's own timer sends it.
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(`${SP}/data/workspace.db`);
-  db.prepare('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(2 * 864e5 + 60000, plan.id);
+  db.prepare('UPDATE shares SET shared_at = shared_at - ? WHERE file_id IN (?, ?)').run(2 * 864e5 + 60000, plan.id, notes2.id);
   db.close();
-  const mine = async () => (await api(page, 'GET', '/notifications')).body.items.filter((n) => n.title === 'A reminder went out about “Rollout plan”');
+  const mine = async () => (await api(page, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Reminders went out about 2 files');
   await until(async () => (await mine()).length, 15000);
   await page.waitForTimeout(4500); // the timer runs again: nothing more
   const got = await mine();
-  if (got.length !== 1 || got[0].body !== 'To Lee Later and Nia Next, who haven’t opened it 2 days after you shared it.') throw new Error(JSON.stringify(got));
+  if (got.length !== 1 || got[0].body !== 'To the people who hadn’t opened them, in your name.' || (got[0].items || []).map((i) => i.label).sort().join('|') !== 'Rollout notes|Rollout plan') throw new Error(JSON.stringify(got));
   const lp = await mk('lee-reminded'); await signIn(lp, 'lee@acme.com');
-  const lees = (await api(lp, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at “Rollout plan”');
+  const lees = (await api(lp, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at 2 files');
   if (lees.length !== 1) throw new Error(JSON.stringify(lees));
+  const np2 = await mk('nia-reminded'); await signIn(np2, 'nia@acme.com');
+  const nias = (await api(np2, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at “Rollout plan”');
+  if (nias.length !== 1) throw new Error(JSON.stringify(nias));
+  await np2.context().close();
   await lp.context().close();
   await page.goto(`${B}/drive`);
   await page.getByRole('button', { name: /Notifications/ }).first().click();
-  await page.getByText('A reminder went out about “Rollout plan”').first().waitFor({ timeout: 15000 });
-  await page.getByText('To Lee Later and Nia Next, who haven’t opened it 2 days after you shared it.').first().waitFor({ timeout: 15000 });
+  await page.getByText('Reminders went out about 2 files').first().waitFor({ timeout: 15000 });
+  await page.getByText('To the people who hadn’t opened them, in your name.').first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/auto-reminder-sent.png` });
   await page.keyboard.press('Escape');
 });

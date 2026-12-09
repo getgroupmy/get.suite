@@ -671,3 +671,20 @@ test('your own default: files you share by name remind by themselves from the st
   assert.deepEqual(await state(c.id), [true, 14]);
   assert.deepEqual((await kim('PUT', '/api/users/me/share-reminders', { days: null })).body, { days: null });
 });
+
+test('automatic reminders for several files at once: one notification each for the asker and for the person', async () => {
+  const { sendAutoReminders } = await import('../src/routes/files.js');
+  const lia = client();
+  const liaId = (await ana('POST', '/api/users', { local: 'lia', domain: 'acme.com', name: 'Lia Late', password: 'password123' })).body.id;
+  await lia('POST', '/api/auth/login', { username: 'lia@acme.com', password: 'password123' });
+  for (const name of ['batch-a.txt', 'batch-b.txt']) {
+    const f = (await kim('POST', `/api/files/upload?name=${name}`, 'a', true)).body;
+    await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: liaId, role: 'viewer' }] });
+    await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true, days: 1 });
+  }
+  for (const c of [kim, lia]) await c('POST', '/api/notifications/read', { all: true });
+  assert.equal(sendAutoReminders(Date.now() + 864e5 + 60000), 2);
+  const of = async (c, re) => (await c('GET', '/api/notifications')).body.items.filter((n) => re.test(n.title) && (n.items || []).some((i) => i.label === 'batch-a.txt')).map((n) => [n.title, (n.items || []).map((i) => i.label).sort()]);
+  assert.deepEqual(await of(kim, /went out/), [['Reminders went out about 2 files', ['batch-a.txt', 'batch-b.txt']]]);
+  assert.deepEqual((await of(lia, /asks you to look/)), [['Kim Park asks you to look at 2 files', ['batch-a.txt', 'batch-b.txt']]]);
+});
