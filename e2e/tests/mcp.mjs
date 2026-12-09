@@ -289,6 +289,29 @@ await step('an assistant makes a presentation: its points show as a bulleted lis
   await page.getByRole('list', { name: 'Reminders' }).getByText('rehearse the pitch').waitFor();
   await page.getByRole('list', { name: 'Reminders' }).getByText(/your reminder · 🔁 Weekly on weekdays/).waitFor();
 });
+await step('an assistant lists what colleagues changed since you last opened it; Drive still marks the file “Changed”', async () => {
+  const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
+  const f = await page.evaluate(async () => (await fetch('/api/files/upload?name=handover.md', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/octet-stream' }, body: '# Handover\n\n- keys\n' })).json());
+  if (!f.id) throw new Error(JSON.stringify(f));
+  await api(page, 'GET', `/files/${f.id}/source-text`); // Olivia opens it
+  const kim = await mk('kim-changes');
+  await signIn(kim, 'kim@acme.com');
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'editor' }] });
+  const none = (await rpc('tools/call', { name: 'list_files', arguments: { changed_only: true } })).result;
+  if (none.isError || none.structuredContent.files.some((x) => x.name === 'handover.md')) throw new Error(JSON.stringify(none));
+  await new Promise((r) => setTimeout(r, 30));
+  const v = (await api(kim, 'GET', `/files/${f.id}/source-text`)).body.version;
+  const put = await api(kim, 'PUT', `/files/${f.id}/source-text`, { text: '# Handover\n\n- keys\n- alarm code\n', version: v });
+  if (put.status !== 200) throw new Error(JSON.stringify(put.body));
+  const got = (await rpc('tools/call', { name: 'list_files', arguments: { changed_only: true } })).result;
+  const hit = got.structuredContent?.files.find((x) => x.name === 'handover.md');
+  if (!hit || hit.changed_since_last_opened !== true || hit.changed_by !== 'Kim Park') throw new Error(JSON.stringify(got));
+  await page.goto(`${B}/drive`);
+  const pill = page.locator('tr', { hasText: 'handover.md' }).locator('.changed-pill');
+  await pill.waitFor({ timeout: 15000 });
+  if (await pill.getAttribute('title') !== 'Kim Park changed this since you last opened it') throw new Error(await pill.getAttribute('title'));
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();

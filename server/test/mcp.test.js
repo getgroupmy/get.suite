@@ -1528,9 +1528,18 @@ test('read_text_lines says what colleagues changed since the person last opened 
   // …her file list still marks it as changed (the assistant's reading isn't hers),
   const inList = async () => (await owner('GET', `/api/files/${id}`)).body && (await owner('GET', '/api/files?view=recent')).body.find((x) => x.id === id);
   assert.equal((await inList()).changed_since_seen, true);
+  // …and list_files says so: on the file where it is listed, and alone with changed_only.
+  const top = (await call(ro, 'list_files', {})).structuredContent.files.find((x) => x.id === f.id);
+  assert.deepEqual([top.changed_since_last_opened, top.changed_by], [true, 'Ava Assignee'], JSON.stringify(top));
+  const only = (await call(ro, 'list_files', { changed_only: true })).structuredContent.files;
+  assert.deepEqual(only.map((x) => [x.name, x.changed_since_last_opened, x.changed_by]), [['since.py', true, 'Ava Assignee']]);
+  assert.ok((await call(ro, 'list_files', { changed_only: true, shared_with_me: true })).isError);
+  assert.equal((await inList()).changed_since_seen, true, 'listing them doesn’t use it up');
   // …and she still hears of it when she opens the file, once.
   assert.deepEqual((await open(owner)).since.lines, [2, 4]);
   assert.equal((await inList()).changed_since_seen, undefined);
+  assert.deepEqual((await call(ro, 'list_files', { changed_only: true })).structuredContent.files, []);
+  assert.equal((await call(ro, 'list_files', {})).structuredContent.files.find((x) => x.id === f.id).changed_since_last_opened, undefined);
   assert.equal((await open(owner)).since, undefined);
   assert.equal((await call(ro, 'read_text_lines', { file: f.id })).structuredContent.changed_since_last_opened, undefined);
   // A file her assistant read before she ever opened it: nothing to say when she first does.
