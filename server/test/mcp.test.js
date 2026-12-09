@@ -1565,6 +1565,10 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.equal((await owner('PUT', `/api/files/${wide.id}/company`, { role: 'viewer' })).status, 200);
   const wideSeen = (await call(ro, 'who_has_seen', { file: `file:${wide.id}` })).structuredContent;
   assert.deepEqual(wideSeen.not_opened_in_groups, [{ name: 'Ava Assignee', group: 'Seen readers' }]);
+  // The ordinary reminder has nobody named to reach; through_groups reminds the group's people, once a day.
+  assert.deepEqual((await call(rw, 'remind_unopened', { file: `file:${wide.id}` })).structuredContent, { reminded: [] });
+  assert.deepEqual((await call(rw, 'remind_unopened', { file: `file:${wide.id}`, through_groups: true, note: 'all hands' })).structuredContent, { reminded: ['Ava Assignee'] });
+  assert.deepEqual((await call(rw, 'remind_unopened', { file: `file:${wide.id}`, through_groups: true })).structuredContent, { reminded: [], already_reminded_today: 1 });
   assert.equal(wideSeen.shared_with_whole_company.opened, 0);
   assert.ok(wideSeen.shared_with_whole_company.of >= 1);
   // all: true does it for every file of hers still waiting; with neither a file nor all, it says what to give.

@@ -1864,7 +1864,7 @@ function Viewers({ fileId }) {
     <form className="row remind-note" style={{ gap: 6 }} onSubmit={remind}>
       <input className="grow" autoFocus aria-label="Add a note (optional)" placeholder="Add a note (optional)" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setAsking(false); } }} />
-      <button type="submit" className="btn small primary">Remind</button>
+      <button type="submit" className="btn small primary">{asking === 'groups' && inGroups.filter((v) => !today(v)).length > 1 ? `Remind ${inGroups.filter((v) => !today(v)).length} people` : 'Remind'}</button>
       <button type="button" className="btn small" onClick={() => setAsking(false)}>Cancel</button>
     </form>
   );

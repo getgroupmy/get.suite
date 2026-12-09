@@ -524,7 +524,10 @@ test('Who has seen it: people who have the file only through a group and haven�
   assert.deepEqual((await kim('POST', `/api/files/${f.id}/remind-unopened`, { groups: true })).body, { reminded: [], waiting: 1 });
   assert.deepEqual((await zed('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Kim Park asks you to look at “grouped.txt”').map((n) => n.body), ['“for the group”']);
   assert.ok((await waiting()).not_yet_groups[0].reminded_at > 0);
+  const zedSees = async () => { const x = (await zed('GET', '/api/files?view=shared')).body.find((r) => r.id === f.id); return [x.asked_by, x.asked_note]; };
+  assert.deepEqual(await zedSees(), ['Kim Park', 'for the group'], 'his Shared with me says who asked');
   assert.equal((await zed('GET', `/api/files/${f.id}?open`)).status, 200);
+  assert.deepEqual(await zedSees(), [undefined, undefined], 'not once he has opened it');
   assert.deepEqual((await waiting()).not_yet_groups, []);
   assert.deepEqual(await inGroup(), [['Readers', 2, 1, 2]]);
   // Reminders stay for the people named.

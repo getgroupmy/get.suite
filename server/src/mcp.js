@@ -1325,7 +1325,7 @@ export const TOOLS = [
     description: 'Send a notification to the colleagues a file of the person’s is shared with by name who haven’t opened it yet (list_files with shared_by_me says who: not_opened_by), asking them to look at it, with a short note if given. With all: true instead of a file, it does so for every file of the person’s that someone hasn’t opened, and each colleague gets one notification for the lot. The same colleague is reminded at most once a day per file. Ask the person before reminding on their behalf.',
     inputSchema: {
       type: 'object',
-      properties: { file: { type: 'string', description: 'file:… from list_files or search' }, all: { type: 'boolean', description: 'true (without file): every file of theirs that is waiting to be opened' }, note: { type: 'string', description: 'A short note to them (up to 200 characters), shown as the notification’s text' } },
+      properties: { file: { type: 'string', description: 'file:… from list_files or search' }, all: { type: 'boolean', description: 'true (without file): every file of theirs that is waiting to be opened' }, through_groups: { type: 'boolean', description: 'true (with file): remind the people who have the file only through a group (who_has_seen: not_opened_in_groups) instead of the people named on it' }, note: { type: 'string', description: 'A short note to them (up to 200 characters), shown as the notification’s text' } },
     },
     async run(api, a) {
       const id = String(a.file || '').replace(/^file:/, '');
@@ -1334,7 +1334,7 @@ export const TOOLS = [
         const all = await api('POST', '/files/remind-unopened', { all: true, ...(a.note && { note: String(a.note) }) });
         return { files: all.files, people: all.people };
       }
-      const r = await api('POST', `/files/${encodeURIComponent(id)}/remind-unopened`, { ...(a.note && { note: String(a.note) }) });
+      const r = await api('POST', `/files/${encodeURIComponent(id)}/remind-unopened`, { ...(a.note && { note: String(a.note) }), ...(a.through_groups === true && { groups: true }) });
       return { reminded: r.reminded, ...(r.waiting && { already_reminded_today: r.waiting }) };
     },
   },

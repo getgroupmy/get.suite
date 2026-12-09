@@ -959,7 +959,9 @@ export default function fileRoutes({ maxUploadBytes }) {
         ...q('SELECT folder_id AS id, at FROM folder_visits WHERE user_id = ? AND folder_id IN (SELECT value FROM json_each(?))').all(me, idsJson)].map((x) => [x.id, x.at]));
       for (const f of sent) if (!(opened.get(f.id) >= f.shared_at)) { f.unopened = true; if (since && f.shared_at > since) f.new_shared = true; }
       // asked_by: who reminded you to look at it (until you open it).
-      for (const f of rows) { if (!f.asked_by || !f.unopened) { delete f.asked_by; delete f.asked_note; } else if (!f.asked_note) delete f.asked_note; }
+      // (what you have through a group counts as unopened here while you have no opening of it on record)
+      const never = (f) => !f.direct && f.kind !== 'folder' && !q('SELECT 1 FROM file_views WHERE file_id = ? AND user_id = ?').get(f.id, me);
+      for (const f of rows) { if (!f.asked_by || !(f.unopened || never(f))) { delete f.asked_by; delete f.asked_note; } else if (!f.asked_note) delete f.asked_note; }
       const ids = new Set(rows.map((f) => f.id));
       const company = q(`SELECT ${COLS}, f.org_role AS role ${FROM} WHERE f.org_role IS NOT NULL AND u.org_id = ? AND f.owner_id != ? AND f.trashed = 0 AND f.is_drive = 0 ${ORDER}`).all(org, me)
         .filter((f) => !ids.has(f.id)).map((f) => ({ ...f, role: roleFor(f.id, me) || f.role }));

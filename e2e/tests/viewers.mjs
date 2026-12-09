@@ -134,21 +134,22 @@ await step('Details shows who has seen it (not you)', async () => {
 });
 await step('Details lists apart who has it only through a group and hasn’t opened it', async () => {
   const oli = (await api(page, 'POST', '/users', { local: 'oli', domain: 'acme.com', name: 'Oli Other', password: 'password123' })).body.id;
+  const pat = (await api(page, 'POST', '/users', { local: 'pat', domain: 'acme.com', name: 'Pat Plus', password: 'password123' })).body.id;
   const g = (await api(page, 'POST', '/groups', { name: 'Readers' })).body;
-  await api(page, 'PUT', `/groups/${g.id}/members`, { user_ids: [oli] });
+  await api(page, 'PUT', `/groups/${g.id}/members`, { user_ids: [oli, pat] });
   await api(page, 'PUT', `/files/${doc.id}/groups`, { groups: [{ group_id: g.id, role: 'viewer' }] });
   await page.goto(`${B}/drive`);
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
   const via = page.getByRole('region', { name: 'Who has seen it' }).getByRole('group', { name: 'Not opened yet, through a group' });
-  await via.getByText('Not opened yet, through a group · 1').waitFor({ timeout: 15000 });
+  await via.getByText('Not opened yet, through a group · 2').waitFor({ timeout: 15000 });
   await via.locator('li', { hasText: 'Oli Other' }).getByText('Readers').waitFor();
   await page.screenshot({ path: `${SP}/shots/not-opened-groups.png` });
   // “Remind them…” on that list reminds the people in the group (not the people named), with a note.
   await via.getByRole('button', { name: 'Remind them…' }).click();
   await via.getByLabel('Add a note (optional)').fill('for the readers');
-  await via.getByRole('button', { name: 'Remind', exact: true }).click();
-  await page.getByText('Reminded Oli Other', { exact: true }).waitFor({ timeout: 15000 });
+  await via.getByRole('button', { name: 'Remind 2 people', exact: true }).click(); // the button says how many
+  await page.getByText('Reminded 2 people', { exact: true }).waitFor({ timeout: 15000 });
   await via.locator('li', { hasText: 'Oli Other' }).getByText('Readers · reminded today').waitFor({ timeout: 15000 });
   if (await via.getByRole('button', { name: 'Remind them…' }).count()) throw new Error('still offered');
   // The Share dialog says it on the group's row.
@@ -163,6 +164,11 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   await page.getByRole('menuitem', { name: 'Details' }).click();
   // Once Oli opens it, the group list is gone.
   const op = await mk('oli'); await signIn(op, 'oli@acme.com');
+  // Oli's Shared with me marks it “Asked”, with the note.
+  await op.goto(`${B}/drive/shared`);
+  const asked = op.locator('tr', { hasText: 'Price list' }).locator('.asked-pill');
+  await asked.waitFor({ timeout: 15000 });
+  if (await asked.getAttribute('title') !== 'Olivia Owner asks you to look at this: “for the readers”') throw new Error(await asked.getAttribute('title'));
   await op.goto(`${B}/docs/${doc.id}`);
   await op.locator('.ProseMirror').waitFor();
   await op.context().close();
@@ -170,11 +176,12 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
   await page.getByRole('region', { name: 'Who has seen it' }).getByText('Oli Other').waitFor({ timeout: 15000 });
-  if (await via.count()) throw new Error('still listed as not opened');
+  await via.getByText('Not opened yet, through a group · 1').waitFor({ timeout: 15000 }); // Pat is left
+  if (await via.getByText('Oli Other').count()) throw new Error('still listed as not opened');
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
   await page.getByRole('menuitem', { name: /^Share/ }).first().click();
-  await grow.locator('.share-opened', { hasText: /· opened$/ }).waitFor({ timeout: 15000 });
+  await grow.locator('.share-opened', { hasText: '1 of 2 opened' }).waitFor({ timeout: 15000 });
   await api(page, 'PUT', `/files/${doc.id}/groups`, { groups: [] }); // (off it again, for the steps below)
   await page.keyboard.press('Escape');
   // Shared with the whole company, Details counts how many of its people have opened it.
