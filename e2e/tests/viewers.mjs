@@ -64,6 +64,11 @@ await step('Details shows who has seen it (not you)', async () => {
   await waiting.getByText('Lee Later').waitFor();
   if (await waiting.getByText('Kim Park').count()) throw new Error('Kim opened it');
   await page.screenshot({ path: `${SP}/shots/not-opened-yet.png` });
+  // “Remind them” sends Lee a notification; the list says so and the link goes.
+  await waiting.getByRole('button', { name: 'Remind them' }).click();
+  await page.getByText('Reminded Lee Later', { exact: true }).waitFor({ timeout: 15000 });
+  await waiting.getByText('reminded today').waitFor({ timeout: 15000 });
+  if (await waiting.getByRole('button', { name: 'Remind them' }).count()) throw new Error('still offered');
 });
 await step('Kim, a viewer, does not see the list', async () => {
   await kim.goto(`${B}/drive/shared`);

@@ -1792,7 +1792,18 @@ function Viewers({ fileId }) {
   const { user } = useAuth();
   const [list, setList] = useState(null);
   const [notYet, setNotYet] = useState([]);
-  useEffect(() => { get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); }).catch(() => setList(null)); }, [fileId]);
+  const [canRemind, setCanRemind] = useState(false);
+  const toast = useToast();
+  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setCanRemind(!!r.can_remind); }).catch(() => setList(null)), [fileId]);
+  useEffect(() => { load(); }, [load]);
+  const today = (v) => v.reminded_at > Date.now() - 864e5;
+  const remind = async () => {
+    try {
+      const r = await post(`/files/${fileId}/remind-unopened`, {});
+      toast(r.reminded.length ? `Reminded ${r.reminded.length === 1 ? r.reminded[0] : `${r.reminded.length} people`}` : 'Already reminded today');
+      load();
+    } catch (e) { toast(e.message, 'error'); }
+  };
   if (!list) return null; // loading, or turned off for the company
   const others = list.filter((v) => v.id !== user.id); // not you
   return (
@@ -1806,10 +1817,11 @@ function Viewers({ fileId }) {
       ) : <p className="muted small" style={{ margin: 0 }}>Nobody has opened it yet.</p>}
       {notYet.length > 0 && others.length > 0 && (
         <div className="stack-tight not-opened" role="group" aria-label="Not opened yet">
-          <span className="muted small">Not opened yet</span>
+          <span className="row" style={{ gap: 8 }}><span className="muted small grow">Not opened yet</span>
+            {canRemind && notYet.some((v) => !today(v)) && <button type="button" className="link-btn small" onClick={remind}>Remind them</button>}</span>
           <ul className="viewers-list">
             {notYet.map((v) => <li key={v.id} className="row"><Avatar name={v.name} size={22} userId={v.id} /><span className="grow">{v.name}</span>
-              {v.shared_at && <span className="muted small">shared {formatDate(v.shared_at)}</span>}</li>)}
+              <span className="muted small">{[v.shared_at && `shared ${formatDate(v.shared_at)}`, today(v) && 'reminded today'].filter(Boolean).join(' · ')}</span></li>)}
           </ul>
         </div>
       )}

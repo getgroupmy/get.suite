@@ -7858,6 +7858,11 @@ test('who has seen a file: owner and editors see the viewers, last time and how 
   // And who it's shared with that hasn't opened it yet (not you).
   assert.deepEqual((await owner('GET', `/api/files/${doc.id}/viewers`)).body.not_yet.map((x) => x.name), ['Ed Editor']);
   assert.deepEqual((await e('GET', `/api/files/${doc.id}/viewers`)).body.not_yet, [], 'not the one asking');
+  // The owner can remind them from there (an editor can't); the list then says when.
+  assert.deepEqual([(await owner('GET', `/api/files/${doc.id}/viewers`)).body.can_remind, (await e('GET', `/api/files/${doc.id}/viewers`)).body.can_remind], [true, false]);
+  assert.equal((await owner('GET', `/api/files/${doc.id}/viewers`)).body.not_yet[0].reminded_at, null);
+  assert.deepEqual((await owner('POST', `/api/files/${doc.id}/remind-unopened`, {})).body.reminded, ['Ed Editor']);
+  assert.ok((await owner('GET', `/api/files/${doc.id}/viewers`)).body.not_yet[0].reminded_at > Date.now() - 60000);
   assert.equal((await e('GET', `/api/files/${doc.id}/viewers`)).status, 200, 'editors see it');
   assert.equal((await v('GET', `/api/files/${doc.id}/viewers`)).status, 403, 'viewers do not');
   // Someone who lost access drops off the list.
