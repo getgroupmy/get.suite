@@ -171,6 +171,7 @@ export default function Drive() {
   const [folderClash, setFolderClash] = useState(null); // folders being uploaded whose names are already here: { items, folders }
   const [fromOwner, setFromOwner] = useState(null); // Shared with me: only what this person shared
   const [onlyChanged, setOnlyChanged] = useState(false); // only what others changed since you last opened it
+  const [onlyNew, setOnlyNew] = useState(false); // only what arrived (in this folder, or in Shared with me) since you last looked
   const [crumbs, setCrumbs] = useState([]);
   // Sort and list/grid, kept for you on the server (the same on every computer).
   const [look, setLook] = useState(() => user.drive_view || { sort: 'name', desc: false, layout: 'list' });
@@ -626,7 +627,10 @@ export default function Drive() {
   // Only the files someone else changed since you last opened them (the button above the list, there while any is).
   const changedCount = sorted.filter((f) => f.changed_since_seen).length;
   const changedOnly = onlyChanged && changedCount > 0;
-  const shown = (from ? sorted.filter((f) => f.owner_id === from) : sorted).filter((f) => !changedOnly || f.changed_since_seen);
+  const isNew = (f) => !!(f.new_since_visit || f.new_shared);
+  const newCount = sorted.filter(isNew).length;
+  const newOnly = onlyNew && newCount > 0;
+  const shown = (from ? sorted.filter((f) => f.owner_id === from) : sorted).filter((f) => !changedOnly || f.changed_since_seen).filter((f) => !newOnly || isNew(f));
   // A big folder is put on the page a batch at a time (10,000 rows at once took seconds): more as the end of
   // the list scrolls into view, all of them for End, Select all and the like. The data is all here already.
   const [limit, setLimit] = useState(ROWS_STEP);
@@ -853,6 +857,11 @@ export default function Drive() {
         )}
         {folder && folder.owner_id !== user.id && <p className="muted small">Owned by {folder.owner_name}<OwnerOrg f={folder} user={user} /> · you can {folder.role === 'viewer' ? 'view' : folder.role === 'commenter' ? 'view and comment' : 'edit'}</p>}
 
+        {newCount > 0 && sorted.length > newCount && (
+          <div className="row wrap new-only" style={{ gap: 6, margin: '0 0 8px' }}>
+            <button type="button" className={`btn small ${newOnly ? 'primary' : ''}`} aria-pressed={newOnly} onClick={() => setOnlyNew(!newOnly)}>New since you last looked · {newCount}</button>
+          </div>
+        )}
         {changedCount > 0 && (
           <div className="row wrap changed-only" style={{ gap: 6, margin: '0 0 8px' }}>
             <button type="button" className={`btn small ${changedOnly ? 'primary' : ''}`} aria-pressed={changedOnly} onClick={() => setOnlyChanged(!changedOnly)}>Changed since you opened them · {changedCount}</button>

@@ -759,6 +759,15 @@ await step('a folder says how many files inside it changed since you opened them
   await fresh.waitFor({ timeout: 15000 });
   if (await fresh.getAttribute('title') !== 'Kim Park added this since you were last here') throw new Error(await fresh.getAttribute('title'));
   if (await page.locator('.new-pill').count() !== 1) throw new Error('more than the new file marked');
+  // “New since you last looked · 1” narrows the list to it, and back.
+  const all = await page.locator('tbody tr').count();
+  const only = page.getByRole('button', { name: 'New since you last looked · 1' });
+  await only.click();
+  await until(async () => (await page.locator('tbody tr').count()) === 1);
+  if (await only.getAttribute('aria-pressed') !== 'true' || !(await page.locator('tbody tr').first().textContent()).includes('agenda.txt')) throw new Error('not narrowed to the new one');
+  await only.click();
+  await until(async () => (await page.locator('tbody tr').count()) === all);
+  if (all < 2) throw new Error('nothing else was in the list');
   await page.screenshot({ path: `${SP}/shots/new-in-folder.png` });
   await page.goto(`${B}/drive?preview=${added.id}`);
   await page.getByRole('dialog', { name: 'agenda.txt' }).getByLabel('Text of agenda.txt').waitFor({ timeout: 15000 });
@@ -801,6 +810,7 @@ await step('Shared with me marks what was shared since you last looked, with who
   await until(async () => !(await beside.count()));
   if (await pill.getAttribute('title') !== 'Kim Park shared this since you last looked here') throw new Error(await pill.getAttribute('title'));
   if (await page.locator('.new-pill').count() !== 1) throw new Error('more than the newly shared file marked');
+  if (await page.getByRole('button', { name: /New since you last looked/ }).count()) throw new Error('a filter offered though everything listed is new');
   await page.screenshot({ path: `${SP}/shots/new-shared.png` });
   await page.goto(`${B}/drive?preview=${f.id}`);
   await page.getByRole('dialog', { name: 'handover.txt' }).getByLabel('Text of handover.txt').waitFor({ timeout: 15000 });

@@ -1521,6 +1521,22 @@ test('list_files says what a colleague added to a folder since the person last l
     assert.deepEqual(inside.map((x) => [x.name, x.new_since_last_visit, x.added_by]), [['arrived.txt', true, 'Ava Assignee']]);
   }
   assert.equal((await owner('GET', `/api/files?parent=${folder.id}`)).body[0].new_since_visit, true, 'still new to her');
+  // What she moved in says so; and in Shared with me, what was shared since the person last looked at that list.
+  const moved = (await ava('POST', '/api/files/upload?name=moved-in.txt', null, Buffer.from('m\n'))).body;
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal((await ava('PATCH', `/api/files/${moved.id}`, { parent_id: folder.id })).status, 200);
+  const row = (await call(ro, 'list_files', { folder: `file:${folder.id}` })).structuredContent.files.find((x) => x.name === 'moved-in.txt');
+  assert.deepEqual([row.new_since_last_visit, row.added_by, row.moved_here], [true, 'Ava Assignee', true]);
+  const ownerId = ((await owner('GET', '/api/auth/me')).body.user ?? (await owner('GET', '/api/auth/me')).body).id;
+  await owner('GET', '/api/files?view=shared'); // Olivia looks at Shared with me
+  await new Promise((r) => setTimeout(r, 15));
+  const gift = (await ava('POST', '/api/files/upload?name=for-olivia.txt', null, Buffer.from('g\n'))).body;
+  assert.equal((await ava('PUT', `/api/files/${gift.id}/shares`, { shares: [{ user_id: ownerId, role: 'viewer' }] })).status, 200);
+  for (let i = 0; i < 2; i++) {
+    const got = (await call(ro, 'list_files', { shared_with_me: true })).structuredContent.files.find((x) => x.name === 'for-olivia.txt');
+    assert.deepEqual([got.new_since_last_look, got.shared_by], [true, 'Ava Assignee'], JSON.stringify(got));
+  }
+  assert.equal((await owner('GET', '/api/files/shared-new-count')).body.count, 1, 'the assistant’s listing was not a look');
 });
 
 test('read_text_lines says what colleagues changed since the person last opened the file, without using that up', async () => {
