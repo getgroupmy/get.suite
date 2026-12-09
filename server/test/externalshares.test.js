@@ -632,10 +632,19 @@ test('your own default: files you share by name remind by themselves from the st
   assert.deepEqual(await state(a.id), [false, 3], 'nothing until it is shared');
   await kim('PUT', `/api/files/${a.id}/shares`, { shares: [{ user_id: anaId, role: 'editor' }] });
   assert.deepEqual(await state(a.id), [true, 5]);
-  // Switched off for this file, it stays off when the sharing is saved again without anyone new; someone new turns it on again.
+  // Switched off for this file, it stays off: when the sharing is saved again, and when someone new is added.
   await kim('PUT', `/api/files/${a.id}/auto-remind`, { on: false });
   await kim('PUT', `/api/files/${a.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }] });
   assert.deepEqual((await state(a.id))[0], false);
+  await kim('PUT', `/api/files/${a.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }, { user_id: zedId, role: 'viewer' }] });
+  assert.deepEqual((await state(a.id))[0], false, 'off by hand stays off');
+  // The setting travels with a settings export: kept in it, and brought back where nothing was chosen.
+  const { prefsJson, importPrefs } = await import('../src/prefsexport.js');
+  assert.equal(JSON.parse(prefsJson(id('kim@acme.com'))).settings.share_remind_days, 5);
+  assert.equal(importPrefs(zedId, { settings: { share_remind_days: 4 } }).added, 0, 'not a number on the list');
+  assert.equal(importPrefs(zedId, { settings: { share_remind_days: 7 } }).added, 1);
+  assert.equal(q('SELECT share_remind_days FROM users WHERE id = ?').get(zedId).share_remind_days, 7);
+  q('UPDATE users SET share_remind_days = NULL WHERE id = ?').run(zedId);
   // An editor sharing it on doesn't set it (it is the owner's default, for the owner's files).
   const b = await mk('default-b');
   q('UPDATE users SET share_remind_days = NULL WHERE id = ?').run(id('kim@acme.com'));

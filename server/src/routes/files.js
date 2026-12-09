@@ -878,6 +878,7 @@ if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind')) 
 if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind_days')) q('ALTER TABLE files ADD COLUMN auto_remind_days INTEGER').run(); // after how many days (empty: three)
 export const AUTO_REMIND_CHOICES = [1, 2, 3, 5, 7, 14];
 // Someone's own default (Settings → Who has seen it): every file they share with people by name gets the automatic reminder, after this many days.
+if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind_off')) q('ALTER TABLE files ADD COLUMN auto_remind_off INTEGER').run(); // switched off by hand: the owner's default leaves it be
 if (!q('PRAGMA table_info(users)').all().some((c) => c.name === 'share_remind_days')) q('ALTER TABLE users ADD COLUMN share_remind_days INTEGER').run();
 export function sendAutoReminders(at = Date.now()) {
   let sent = 0;
@@ -1913,8 +1914,8 @@ export default function fileRoutes({ maxUploadBytes }) {
     // days (optional): one of AUTO_REMIND_CHOICES; left out, what the file had (three to begin with).
     if (req.body?.days !== undefined && !AUTO_REMIND_CHOICES.includes(req.body.days)) throw bad(`days: one of ${AUTO_REMIND_CHOICES.join(', ')}`);
     const days = req.body?.days ?? (q('SELECT auto_remind_days FROM files WHERE id = ?').get(f.id).auto_remind_days || AUTO_REMIND_DAYS);
-    if (on) q('UPDATE files SET auto_remind = ?, auto_remind_days = ? WHERE id = ?').run(req.user.id, days, f.id);
-    else q('UPDATE files SET auto_remind = NULL WHERE id = ? AND auto_remind = ?').run(f.id, req.user.id);
+    if (on) q('UPDATE files SET auto_remind = ?, auto_remind_days = ?, auto_remind_off = NULL WHERE id = ?').run(req.user.id, days, f.id);
+    else q('UPDATE files SET auto_remind = NULL, auto_remind_off = 1 WHERE id = ? AND (auto_remind = ? OR auto_remind IS NULL)').run(f.id, req.user.id);
     res.json({ auto_remind: on, days });
   });
 
@@ -3879,10 +3880,10 @@ export default function fileRoutes({ maxUploadBytes }) {
     const added = list.filter((x) => !had.has(x.user_id) && x.user_id !== f.owner_id && x.user_id !== req.user.id);
     const gone = [...had].filter((id) => !list.some((x) => x.user_id === id));
     const who = (id) => q('SELECT name FROM users WHERE id = ?').get(id)?.name || 'someone';
-    // The owner's own default: what they share by name reminds by itself (unless the file already does, in anyone's name).
+    // The owner's own default: what they share by name reminds by itself (unless the file already does, in anyone's name, or it was switched off for this file).
     if (added.length && f.kind !== 'folder' && req.user.id === f.owner_id && historyOn(f.id)) {
       const days = q('SELECT share_remind_days FROM users WHERE id = ?').get(req.user.id)?.share_remind_days;
-      if (days) q('UPDATE files SET auto_remind = ?, auto_remind_days = ? WHERE id = ? AND auto_remind IS NULL').run(req.user.id, days, f.id);
+      if (days) q('UPDATE files SET auto_remind = ?, auto_remind_days = ? WHERE id = ? AND auto_remind IS NULL AND auto_remind_off IS NULL').run(req.user.id, days, f.id);
     }
     if (added.length || gone.length) recordActivity(f.id, req.user.id, 'share', { added: added.map((x) => `${who(x.user_id)} (${canDo(x.role)})`), removed: gone.map(who) });
     const untilText = (x) => (x.expires_at ? ` until ${new Date(Number(x.expires_at)).toISOString().slice(0, 10)}` : '');

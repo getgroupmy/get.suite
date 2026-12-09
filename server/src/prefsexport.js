@@ -14,12 +14,13 @@ const CHECK = {
   world_clocks: (v) => { const z = JSON.parse(v); if (!Array.isArray(z) || z.length > 8) return undefined; z.forEach((x) => new Intl.DateTimeFormat('en', { timeZone: String(x) })); return v; },
   second_tz: (v) => { new Intl.DateTimeFormat('en', { timeZone: v }); return v; },
   digest_tz: (v) => { new Intl.DateTimeFormat('en', { timeZone: v }); return v; },
+  share_remind_days: (v) => { if (![1, 2, 3, 5, 7, 14].includes(v)) throw new Error('not a choice'); return v; },
 };
 
 const USER_PREFS = ['work_hours', 'quiet_hours', 'start_page', 'second_tz', 'cal_prefs', 'ring_off', 'keys_off', 'mail_tips_off', 'search_tips_off', 'mail_advance', 'mail_reply',
   'mail_read_after', 'mail_style', 'mail_pane', 'mail_list_width', 'mail_list', 'world_clocks', 'file_format', 'drive_view', 'home_layout', 'convert_uploads', 'doc_prefs', 'chat_email',
   'chat_email_wait', 'hide_reads', 'chat_keywords', 'hide_views', 'notify_off', 'mail_tidy_days', 'mail_attach', 'mail_nudges', 'inbox_tabs', 'digest_hour', 'digest_tz', 'digest_weekdays',
-  'digest_off', 'digest_skip_empty', 'workloc_week', 'focus_quiet', 'plus_folders'];
+  'digest_off', 'digest_skip_empty', 'workloc_week', 'focus_quiet', 'plus_folders', 'share_remind_days'];
 const MAX_TEXT = 20000;
 
 const columns = () => {

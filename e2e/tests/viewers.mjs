@@ -281,6 +281,18 @@ await step('Settings → Remind people automatically about files I share: the ne
   const seen = page.getByRole('region', { name: 'Who has seen it' });
   await until(async () => seen.getByLabel('Remind people who haven’t opened it automatically').isChecked().catch(() => false), 15000);
   if (await seen.getByLabel('Days before the automatic reminder').inputValue() !== '7') throw new Error('not the seven days from Settings');
+  // Unticked for this file, it stays off when someone else is added to it.
+  await seen.getByLabel('Remind people who haven’t opened it automatically').uncheck();
+  await page.getByText('Nobody will be reminded automatically', { exact: true }).waitFor({ timeout: 15000 });
+  const nia = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Nia Next').id;
+  await api(page, 'PUT', `/files/${notes.id}/shares`, { shares: [{ user_id: lee, role: 'viewer' }, { user_id: nia, role: 'viewer' }] });
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Details' }).waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Actions for Launch notes' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  await seen.getByLabel('Remind people who haven’t opened it automatically').waitFor({ timeout: 15000 });
+  await page.waitForTimeout(600); // (what the server says has arrived)
+  if (await seen.getByLabel('Remind people who haven’t opened it automatically').isChecked()) throw new Error('back on though it was switched off for this file');
   await page.keyboard.press('Escape');
   // Kept after a reload, and off again: the next file doesn't get it.
   await page.goto(`${B}/settings`);
