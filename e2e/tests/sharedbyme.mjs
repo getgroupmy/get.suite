@@ -294,6 +294,26 @@ await step('Home → Waiting to be opened: Remind all reminds about each file st
   if (got.length !== 1 || !(got[0].items || []).some((i) => i.label === 'Prices.txt')) throw new Error(JSON.stringify(got));
   await kim.context().close();
 });
+await step('Shared by me as a grid: each tile says who it’s with, who hasn’t opened it and what you asked for', async () => {
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  const plan = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Tile plan' })).body;
+  await api(page, 'PUT', `/files/${plan.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  await api(page, 'PUT', `/files/${plan.id}/tell-opened`, { on: true });
+  await api(page, 'PUT', `/files/${plan.id}/auto-remind`, { on: true, days: 5 });
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.getByRole('button', { name: 'Grid', exact: true }).click();
+  const tile = page.locator('.file-grid li', { hasText: 'Tile plan' });
+  await tile.waitFor({ timeout: 15000 });
+  const words = await tile.locator('.tile-shared').textContent();
+  if (words !== 'with Kim Park · Kim Park hasn’t opened it yet · you’ll be told when it’s opened · reminds by itself after 5 days') throw new Error(words);
+  await page.screenshot({ path: `${SP}/shots/grid.png` });
+  // The tile's menu switches the automatic reminder off; the tile stops saying so.
+  await page.getByRole('button', { name: 'Actions for Tile plan' }).click();
+  await page.getByRole('menuitem', { name: 'Stop the automatic reminder' }).click();
+  await until(async () => (await tile.locator('.tile-shared').textContent()) === 'with Kim Park · Kim Park hasn’t opened it yet · you’ll be told when it’s opened');
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await page.locator('.files tbody tr', { hasText: 'Tile plan' }).waitFor({ timeout: 15000 });
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

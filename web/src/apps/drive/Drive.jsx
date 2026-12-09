@@ -923,6 +923,7 @@ export default function Drive() {
                     : <Icon name={fileIcon(f)} size={48} className={`ft ft-${fileIcon(f)}`} style={f.color ? { color: f.color } : undefined} />}</span>
                   <span className="tile-name"><Icon name={fileIcon(f)} size={16} className={`ft ft-${fileIcon(f)}`} style={f.color ? { color: f.color } : undefined} />{f.shortcut_id && <span aria-label="Shortcut">↪</span>}<span className="ellipsis">{f.name}</span></span>
                   <NewComments f={f} /><NewHere f={f} /><NewShared f={f} /><AskedToLook f={f} /><ChangedSince f={f} /><ChangedInside f={f} /><NewInside f={f} /><FileTasks f={f} /><span className="tile-meta muted small">{route.view === 'trash' ? goesIn(f.deletes_at) : formatDate(f.updated_at)}{f.kind !== 'folder' && f.size ? ` · ${formatBytes(f.size)}` : ''}{f.kind === 'folder' && f.folder_files !== undefined ? ` · ${f.folder_files ? `${f.folder_files} file${f.folder_files === 1 ? '' : 's'}, ${formatBytes(f.folder_size)}` : 'empty'}` : ''}</span>
+                  {route.view === 'sharedbyme' && <SharedByMeNote f={f} />}
                 </button>
                 {!f.shortcut_id && <input type="checkbox" className="tile-check" aria-label={`Select ${f.name}`} checked={checked.has(f.id)} onChange={() => toggleCheck(f.id)} />}
                 <Menu trigger={(p) => <button className="icon-btn tile-menu" aria-label={`Actions for ${f.name}`} {...p}><Icon name="more" /></button>} items={itemMenu(f)} />
@@ -1821,6 +1822,17 @@ function InChat({ fileId, onOpen }) {
       </ul>
     </section>
   );
+}
+
+/** A tile in Shared by me: who it's with, who hasn't opened it, and what you asked for (the list view says the same beside the name). */
+function SharedByMeNote({ f }) {
+  const parts = [
+    f.shared_with?.length > 0 && `with ${f.shared_with.slice(0, 2).join(', ')}${f.shared_with.length > 2 ? ` and ${f.shared_with.length - 2} more` : ''}`,
+    f.not_opened_by?.length > 0 && (f.not_opened_by.length === 1 ? `${f.not_opened_by[0]} hasn’t opened it yet` : `${f.not_opened_by.length} people haven’t opened it yet`),
+    f.telling && 'you’ll be told when it’s opened',
+    f.auto_days && `reminds by itself after ${f.auto_days === 1 ? 'a day' : `${f.auto_days} days`}`,
+  ].filter(Boolean);
+  return parts.length ? <span className="tile-meta tile-shared muted small" title={parts.join(' · ')}>{parts.join(' · ')}</span> : null;
 }
 
 /** "Remind people who haven't opened it after N days": the switch and how many days (Details and the Share dialog). */
