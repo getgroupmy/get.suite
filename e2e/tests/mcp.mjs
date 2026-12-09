@@ -335,7 +335,7 @@ await step('an assistant lists what a colleague added to a folder since you last
   await pill.waitFor({ timeout: 15000 });
   if (await pill.getAttribute('title') !== 'Kim Park added this since you were last here') throw new Error(await pill.getAttribute('title'));
 });
-await step('an assistant lists what you shared and who hasn’t opened it yet, as Shared by me shows', async () => {
+await step('an assistant lists what you shared and who hasn’t opened it yet, as Shared by me shows, and reminds them when asked', async () => {
   const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
   const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
   const f = await page.evaluate(async () => (await fetch('/api/files/upload?name=alarm-codes.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: '1234\n' })).json());
@@ -346,6 +346,15 @@ await step('an assistant lists what you shared and who hasn’t opened it yet, a
   const says = page.locator('tr', { hasText: 'alarm-codes.txt' }).locator('.not-opened-by');
   await says.waitFor({ timeout: 15000 });
   if ((await says.textContent()).trim() !== '· Kim Park hasn’t opened it yet') throw new Error(await says.textContent());
+  // Asked to, it reminds her with a note: she is told, and her Shared with me marks the file “Asked”.
+  const sent = (await rpc('tools/call', { name: 'remind_unopened', arguments: { file: got.id, note: 'the codes changed' } })).result.structuredContent;
+  if (JSON.stringify(sent) !== JSON.stringify({ reminded: ['Kim Park'] })) throw new Error(JSON.stringify(sent));
+  const kim = await mk('kim-asked');
+  await signIn(kim, 'kim@acme.com');
+  await kim.goto(`${B}/drive/shared`);
+  const pill = kim.locator('tr', { hasText: 'alarm-codes.txt' }).locator('.asked-pill');
+  await pill.waitFor({ timeout: 15000 });
+  if (await pill.getAttribute('title') !== 'Olivia Owner asks you to look at this: “the codes changed”') throw new Error(await pill.getAttribute('title'));
 });
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
