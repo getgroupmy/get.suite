@@ -576,7 +576,7 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   const on = async (c = kim) => (await c('GET', `/api/files/${f.id}/viewers`)).body.auto_remind;
   assert.equal(await on(), false);
   assert.equal((await ana('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).status, 403, 'an editor can’t');
-  assert.deepEqual((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).body, { auto_remind: true });
+  assert.deepEqual((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).body, { auto_remind: true, days: 3 });
   assert.deepEqual([await on(), await on(ana)], [true, false]);
   const told = async (c) => (await c('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Kim Park asks you to look at “auto.txt”').length;
   const before = sendAutoReminders();
@@ -589,7 +589,7 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   assert.equal(sendAutoReminders(later + 864e5 * 5), 0, 'only once');
   assert.equal(before, 0);
   const acts = (await kim('GET', `/api/files/${f.id}/activity`)).body.filter((x) => x.action === 'remind');
-  assert.deepEqual(acts.map((x) => [x.user_name, x.details]), [['Kim Park', { to: ['Ana Admin'], auto: true }]]);
+  assert.deepEqual(acts.map((x) => [x.user_name, x.details]), [['Kim Park', { to: ['Ana Admin'], auto: true, days: 3 }]]);
   assert.equal((await ana('GET', '/api/files/asked-of-me')).body.filter((x) => x.id === f.id).length, 1, 'on her Asked of you');
   // Someone she reminded herself isn't reminded again by it; off: nobody is.
   const g = (await kim('POST', '/api/files/upload?name=auto2.txt', 'a', true)).body;
@@ -600,6 +600,13 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   const h = (await kim('POST', '/api/files/upload?name=auto3.txt', 'a', true)).body;
   assert.equal((await kim('PUT', `/api/files/${h.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200);
   assert.equal((await kim('PUT', `/api/files/${h.id}/auto-remind`, { on: true })).status, 200);
-  assert.deepEqual((await kim('PUT', `/api/files/${h.id}/auto-remind`, { on: false })).body, { auto_remind: false });
+  assert.deepEqual((await kim('PUT', `/api/files/${h.id}/auto-remind`, { on: false })).body, { auto_remind: false, days: 3 });
   assert.equal(sendAutoReminders(later), 0);
+  // After a week instead: nothing at three days, one at seven. Other numbers are refused.
+  assert.equal((await kim('PUT', `/api/files/${h.id}/auto-remind`, { on: true, days: 4 })).status, 400);
+  assert.deepEqual((await kim('PUT', `/api/files/${h.id}/auto-remind`, { on: true, days: 7 })).body, { auto_remind: true, days: 7 });
+  assert.equal((await kim('GET', `/api/files/${h.id}/viewers`)).body.auto_remind_days, 7);
+  assert.equal(sendAutoReminders(later), 0);
+  assert.equal(sendAutoReminders(Date.now() + 7 * 864e5 + 60000), 1);
+  assert.deepEqual((await kim('GET', `/api/files/${h.id}/activity`)).body.filter((x) => x.action === 'remind').map((x) => x.details), [{ to: ['Ana Admin'], auto: true, days: 7 }]);
 });

@@ -860,14 +860,14 @@ function remindUnopened(f, user, note, batch = null, groups = false, auto = null
                     AND (s.expires_at IS NULL OR s.expires_at > ?)
                     AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
                   ORDER BY u.name COLLATE NOCASE LIMIT 200`).all(f.id, user.id, t);
-  const due = rows.filter((x) => (auto ? !x.reminded_at && x.shared_at && x.shared_at <= t - AUTO_REMIND_DAYS * 864e5 : !(x.reminded_at > t - 864e5)));
+  const due = rows.filter((x) => (auto ? !x.reminded_at && x.shared_at && x.shared_at <= t - (auto.days || AUTO_REMIND_DAYS) * 864e5 : !(x.reminded_at > t - 864e5)));
   const who = user.name || user.username;
   for (const x of due) {
     q('UPDATE shares SET reminded_at = ?, reminded_by = ?, reminded_note = ? WHERE file_id = ? AND user_id = ?').run(t, user.id, note || null, f.id, x.id);
     bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: note ? `“${note}”` : 'You haven’t opened it yet.', link: openLink(f), actor: user.name,
       ...(batch && { group: { key: `remind:${user.id}:${batch}`, item: f.name, many: (n) => ({ title: `${who} asks you to look at ${n} files`, body: note ? `“${note}”` : 'You haven’t opened them yet.', link: '/drive/shared' }) } }) });
   }
-  if (due.length) recordActivity(f.id, user.id, 'remind', { to: due.map((x) => x.name || x.username), ...(note && { note }), ...(auto && { auto: true }) });
+  if (due.length) recordActivity(f.id, user.id, 'remind', { to: due.map((x) => x.name || x.username), ...(note && { note }), ...(auto && { auto: true, days: auto.days || AUTO_REMIND_DAYS }) });
   return { reminded: due.map((x) => x.name || x.username), ids: due.map((x) => x.id), waiting: rows.length - due.length };
 }
 
@@ -875,12 +875,14 @@ function remindUnopened(f, user, note, batch = null, groups = false, auto = null
 // opening it and were never reminded get the reminder, in the asker's name. Once per person and file. → how many were sent.
 export const AUTO_REMIND_DAYS = 3;
 if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind')) q('ALTER TABLE files ADD COLUMN auto_remind TEXT').run(); // the user in whose name
+if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind_days')) q('ALTER TABLE files ADD COLUMN auto_remind_days INTEGER').run(); // after how many days (empty: three)
+export const AUTO_REMIND_CHOICES = [1, 2, 3, 5, 7, 14];
 export function sendAutoReminders(at = Date.now()) {
   let sent = 0;
-  for (const f of q("SELECT id, name, kind, owner_id, auto_remind FROM files WHERE auto_remind IS NOT NULL AND trashed = 0 AND kind != 'folder'").all()) {
+  for (const f of q("SELECT id, name, kind, owner_id, auto_remind, auto_remind_days FROM files WHERE auto_remind IS NOT NULL AND trashed = 0 AND kind != 'folder'").all()) {
     const u = q('SELECT id, name, username, disabled FROM users WHERE id = ?').get(f.auto_remind);
     if (!u || u.disabled || !historyOn(f.id)) continue;
-    sent += remindUnopened(f, u, '', null, false, { at }).ids.length;
+    sent += remindUnopened(f, u, '', null, false, { at, days: f.auto_remind_days || AUTO_REMIND_DAYS }).ids.length;
   }
   return sent;
 }
@@ -1860,6 +1862,7 @@ export default function fileRoutes({ maxUploadBytes }) {
       can_remind: f.role === 'owner' || (!!f.is_drive && !f.parent_id),
       tell_opened: q('SELECT tell_opened FROM files WHERE id = ?').get(f.id).tell_opened === req.user.id,
       auto_remind: q('SELECT auto_remind FROM files WHERE id = ?').get(f.id).auto_remind === req.user.id,
+      auto_remind_days: q('SELECT auto_remind_days FROM files WHERE id = ?').get(f.id).auto_remind_days || AUTO_REMIND_DAYS,
       // everyone: for a file shared with the whole company, how many of its people have opened it ({ opened, counted }: the
       // company's active people other than the owner who let their openings be shown).
       ...(f.kind !== 'folder' && q('SELECT org_role FROM files WHERE id = ?').get(f.id).org_role && { everyone: q(`SELECT COUNT(*) AS counted,
@@ -1898,9 +1901,12 @@ export default function fileRoutes({ maxUploadBytes }) {
     if (f.kind === 'folder') throw bad('This is for files');
     if (!historyOn(f.id)) throw bad('Your company has turned off who has seen files');
     const on = req.body?.on === true;
-    if (on) q('UPDATE files SET auto_remind = ? WHERE id = ?').run(req.user.id, f.id);
+    // days (optional): one of AUTO_REMIND_CHOICES; left out, what the file had (three to begin with).
+    if (req.body?.days !== undefined && !AUTO_REMIND_CHOICES.includes(req.body.days)) throw bad(`days: one of ${AUTO_REMIND_CHOICES.join(', ')}`);
+    const days = req.body?.days ?? (q('SELECT auto_remind_days FROM files WHERE id = ?').get(f.id).auto_remind_days || AUTO_REMIND_DAYS);
+    if (on) q('UPDATE files SET auto_remind = ?, auto_remind_days = ? WHERE id = ?').run(req.user.id, days, f.id);
     else q('UPDATE files SET auto_remind = NULL WHERE id = ? AND auto_remind = ?').run(f.id, req.user.id);
-    res.json({ auto_remind: on });
+    res.json({ auto_remind: on, days });
   });
 
   // Remind the people a file is shared with by name who haven't opened it (a notification each; the same person at most once a

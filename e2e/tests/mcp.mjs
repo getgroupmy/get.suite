@@ -389,7 +389,7 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
   await page.goto(`${B}/drive`);
   await page.getByRole('button', { name: 'Actions for alarm-codes.txt' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
-  const abox = page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Remind people who haven’t opened it after 3 days');
+  const abox = page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Remind people who haven’t opened it automatically');
   await abox.waitFor({ timeout: 15000 });
   await until(async () => abox.isChecked());
   const off = (await rpc('tools/call', { name: 'tell_when_opened', arguments: { file: got.id, on: false } })).result.structuredContent;

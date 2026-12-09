@@ -80,12 +80,12 @@ await step('Details shows who has seen it (not you)', async () => {
   await page.getByText('You won’t be told when it’s opened', { exact: true }).waitFor({ timeout: 15000 });
   await page.getByText('You’ll be told the first time each person opens it', { exact: true }).waitFor({ state: 'detached', timeout: 15000 });
   // …and the automatic reminder, on then off again.
-  const sauto = sdlg.getByLabel('Remind people who haven’t opened it after 3 days');
+  const sauto = sdlg.getByLabel('Remind people who haven’t opened it automatically');
   await sauto.check();
-  await page.getByText('People who haven’t opened it three days after you shared it will be reminded once', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByText('People who haven’t opened it 3 days after you shared it will be reminded once', { exact: true }).waitFor({ timeout: 15000 });
   await sauto.uncheck();
   await page.getByText('Nobody will be reminded automatically', { exact: true }).waitFor({ timeout: 15000 });
-  await page.getByText('People who haven’t opened it three days after you shared it will be reminded once', { exact: true }).waitFor({ state: 'detached', timeout: 15000 });
+  await page.getByText('People who haven’t opened it 3 days after you shared it will be reminded once', { exact: true }).waitFor({ state: 'detached', timeout: 15000 });
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
@@ -111,9 +111,12 @@ await step('Details shows who has seen it (not you)', async () => {
   await box.check();
   await page.getByText('You’ll be told the first time each person opens it', { exact: true }).waitFor({ timeout: 15000 });
   // “Remind people who haven’t opened it after 3 days”: ticked, it says what will happen, and stays ticked.
-  const abox = page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Remind people who haven’t opened it after 3 days');
+  const abox = page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Remind people who haven’t opened it automatically');
   await abox.check();
-  await page.getByText('People who haven’t opened it three days after you shared it will be reminded once', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByText('People who haven’t opened it 3 days after you shared it will be reminded once', { exact: true }).waitFor({ timeout: 15000 });
+  // After how long is yours to choose: a week, say.
+  await page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Days before the automatic reminder').selectOption('7');
+  await page.getByText('People who haven’t opened it 7 days after you shared it will be reminded once', { exact: true }).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/tell-opened.png` });
   const nia = (await api(page, 'POST', '/users', { local: 'nia', domain: 'acme.com', name: 'Nia Next', password: 'password123' })).body.id;
   const max = (await api(page, 'POST', '/users', { local: 'max', domain: 'acme.com', name: 'Max New', password: 'password123' })).body.id;
@@ -142,7 +145,8 @@ await step('Details shows who has seen it (not you)', async () => {
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
   if (!(await page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Tell me when someone opens it').isChecked())) throw new Error('not kept');
-  if (!(await page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Remind people who haven’t opened it after 3 days').isChecked())) throw new Error('the automatic reminder is not kept');
+  if (!(await page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Remind people who haven’t opened it automatically').isChecked())) throw new Error('the automatic reminder is not kept');
+  if (await page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Days before the automatic reminder').inputValue() !== '7') throw new Error('the days are not kept');
 });
 await step('Details lists apart who has it only through a group and hasn’t opened it', async () => {
   const oli = (await api(page, 'POST', '/users', { local: 'oli', domain: 'acme.com', name: 'Oli Other', password: 'password123' })).body.id;
