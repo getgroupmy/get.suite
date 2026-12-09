@@ -474,6 +474,11 @@ test('Tell me when someone opens it: the asker is told of each person’s first 
   assert.deepEqual((await kim('PUT', `/api/files/${h.id}/tell-opened`, { on: false })).body, { tell_opened: false });
   assert.equal((await ana('GET', `/api/files/${h.id}?open`)).status, 200);
   assert.equal((await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Ana Admin opened “tell3.txt”').length, 0);
+  // Given to someone else, the file stops telling the old owner.
+  assert.equal((await kim('PUT', `/api/files/${h.id}/tell-opened`, { on: true })).status, 200);
+  assert.equal((await kim('POST', `/api/files/${h.id}/transfer`, { user_id: id('ana@acme.com') })).status, 200);
+  assert.equal(q('SELECT tell_opened FROM files WHERE id = ?').get(h.id).tell_opened, null);
+  assert.equal((await ana('GET', `/api/files/${h.id}/viewers`)).body.tell_opened, false);
   const folder = (await kim('POST', '/api/files/folder', { name: 'Tell folder' })).body;
   assert.equal((await kim('PUT', `/api/files/${folder.id}/tell-opened`, { on: true })).status, 400, 'files only');
 });

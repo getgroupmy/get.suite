@@ -1339,6 +1339,19 @@ export const TOOLS = [
     },
   },
   {
+    name: 'tell_when_opened', title: 'Tell the person when a file is opened', readOnly: false,
+    description: 'Turn on (or, with on: false, off) a notification to the person the first time each colleague opens a file of theirs: the same as “Tell me when someone opens it” in the file’s Details. who_has_seen says whether it is on (telling_when_opened).',
+    inputSchema: {
+      type: 'object', required: ['file'],
+      properties: { file: { type: 'string', description: 'file:… from list_files or search' }, on: { type: 'boolean', description: 'false turns it off (default true)' } },
+    },
+    async run(api, a) {
+      const id = String(a.file || '').replace(/^file:/, '');
+      const r = await api('PUT', `/files/${encodeURIComponent(id)}/tell-opened`, { on: a.on !== false });
+      return { telling_when_opened: r.tell_opened };
+    },
+  },
+  {
     name: 'add_sheet_rows', title: 'Add rows to a spreadsheet', readOnly: false,
     description: 'Add rows to the bottom of a Workspace spreadsheet’s table (after its last used row, lined up with the columns above): e.g. expenses to a budget. Read the spreadsheet with fetch first to see its columns. Cells are text, numbers, true/false or null; text starting with = is a formula.',
     inputSchema: {
@@ -1437,6 +1450,7 @@ export const TOOLS = [
       const r = await api('GET', `/files/${encodeURIComponent(id)}/viewers`);
       if (r.off) return { turned_off: true, opened_by: [], not_opened_by: [] };
       return {
+        ...(r.tell_opened && { telling_when_opened: true }),
         opened_by: (r.viewers || []).map((v) => ({ name: v.name, last_opened: iso(v.last_at), times: v.times })),
         not_opened_by: (r.not_yet || []).map((v) => ({ name: v.name, ...(v.shared_at && { shared_at: iso(v.shared_at) }), ...(v.reminded_at > Date.now() - 864e5 && { reminded_today: true }) })),
       };

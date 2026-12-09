@@ -913,6 +913,7 @@ export default function userRoutes() {
           const folder = insertFile({ owner: heir.id, parentId: null, name: `Files from ${q("SELECT name FROM users WHERE id = ?").get(u.id).name}`.slice(0, 255), kind: 'folder' });
           for (const f of roots) q('UPDATE files SET parent_id = ?, name = ? WHERE id = ?').run(folder, uniqueName(folder, heir.id, f.name), f.id);
         }
+        q('UPDATE files SET tell_opened = NULL WHERE tell_opened = ?').run(u.id);
         moved = q('UPDATE files SET owner_id = ? WHERE owner_id = ?').run(heir.id, u.id).changes;
         q('DELETE FROM shares WHERE user_id = ? AND file_id IN (SELECT id FROM files WHERE owner_id = ?)').run(heir.id, heir.id);
       }

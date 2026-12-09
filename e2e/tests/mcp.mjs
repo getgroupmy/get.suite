@@ -367,6 +367,22 @@ await step('an assistant lists what you shared and who hasn’t opened it yet, a
   await page.getByRole('menuitem', { name: 'Details' }).click();
   await page.getByRole('region', { name: 'Who has seen it' }).getByText('Kim Park').waitFor({ timeout: 15000 });
 });
+await step('an assistant turns on “Tell me when someone opens it”; Details shows it ticked', async () => {
+  const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
+  const got = (await rpc('tools/call', { name: 'list_files', arguments: { shared_by_me: true } })).result.structuredContent.files.find((x) => x.name === 'alarm-codes.txt');
+  const on = (await rpc('tools/call', { name: 'tell_when_opened', arguments: { file: got.id } })).result.structuredContent;
+  if (JSON.stringify(on) !== JSON.stringify({ telling_when_opened: true })) throw new Error(JSON.stringify(on));
+  if ((await rpc('tools/call', { name: 'who_has_seen', arguments: { file: got.id } })).result.structuredContent.telling_when_opened !== true) throw new Error('who_has_seen does not say so');
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Actions for alarm-codes.txt' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const box = page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Tell me when someone opens it');
+  await box.waitFor({ timeout: 15000 });
+  await until(async () => box.isChecked());
+  const off = (await rpc('tools/call', { name: 'tell_when_opened', arguments: { file: got.id, on: false } })).result.structuredContent;
+  if (off.telling_when_opened !== false) throw new Error(JSON.stringify(off));
+  await page.keyboard.press('Escape');
+});
 await step('asked to chase everything, an assistant reminds about every file still waiting, and each person is told once', async () => {
   const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
   const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
