@@ -716,7 +716,7 @@ await step('a spreadsheet and a presentation say it in their editors too, with �
     if (await note.count()) throw new Error(`${kind}: still shown after Hide`);
   }
 });
-await step('a folder says how many files inside it changed since you opened them', async () => {
+await step('a folder says how many files inside it changed since you opened them, and marks what a colleague added as new', async () => {
   const folder = (await api(page, 'POST', '/files/folder', { name: 'Team notes' })).body;
   const inner = await page.evaluate(async (pid) => (await fetch(`/api/files/upload?name=minutes.txt&parent=${pid}`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'Monday: plan\n' })).json(), folder.id);
   if (inner.parent_id !== folder.id) throw new Error(JSON.stringify(inner));
@@ -745,6 +745,20 @@ await step('a folder says how many files inside it changed since you opened them
   await page.goto(`${B}/drive`);
   await row.first().waitFor({ timeout: 15000 });
   if (await row.locator('.changed-pill').count()) throw new Error('folder still marked after marking its file as seen');
+  // Kim adds a file to the folder: “New” beside it when Olivia looks in again, until she opens it; not on what was there.
+  const added = await k.evaluate(async (pid) => (await fetch(`/api/files/upload?name=agenda.txt&parent=${pid}`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'Agenda\n' })).json(), folder.id);
+  if (!added.id) throw new Error(JSON.stringify(added));
+  await page.goto(`${B}/drive/folder/${folder.id}`);
+  const fresh = page.locator('tr', { hasText: 'agenda.txt' }).locator('.new-pill');
+  await fresh.waitFor({ timeout: 15000 });
+  if (await fresh.getAttribute('title') !== 'Kim Park added this since you were last here') throw new Error(await fresh.getAttribute('title'));
+  if (await page.locator('.new-pill').count() !== 1) throw new Error('more than the new file marked');
+  await page.screenshot({ path: `${SP}/shots/new-in-folder.png` });
+  await page.goto(`${B}/drive?preview=${added.id}`);
+  await page.getByRole('dialog', { name: 'agenda.txt' }).getByLabel('Text of agenda.txt').waitFor({ timeout: 15000 });
+  await page.goto(`${B}/drive/folder/${folder.id}`);
+  await page.locator('tr', { hasText: 'agenda.txt' }).first().waitFor({ timeout: 15000 });
+  if (await page.locator('.new-pill').count()) throw new Error('still new after opening it');
 });
 await step('a CSV shown as a table says it too, and “Show the changed lines” gives the text with them marked', async () => {
   const kimId = (await api(page, 'GET', '/users')).body.find((u) => u.username === 'kim@acme.com').id;

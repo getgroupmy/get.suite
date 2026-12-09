@@ -973,6 +973,7 @@ textarea.slide-text.editing { resize: none; border: 0; padding: 0; margin: 0; ba
 .comment-thread.resolved { background: var(--surface-2); border-style: dashed; } /* (not faded: its text stays readable) */
 .new-comments-pill { display: inline-flex; align-items: center; gap: 2px; margin-left: 6px; padding: 0 6px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); font-size: 11px; font-weight: 600; line-height: 18px; vertical-align: middle; }
 .changed-pill { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 10px; background: rgba(24, 128, 56, .16); color: var(--text); font-size: 11px; font-weight: 600; line-height: 18px; vertical-align: middle; white-space: nowrap; }
+.changed-pill.new-pill { background: rgba(26, 115, 232, .16); }
 .comments-new-count { margin-left: 6px; padding: 0 6px; border-radius: 10px; background: var(--danger); color: var(--on-danger); font-size: 11px; font-weight: 600; line-height: 18px; }
 .comment-new-tag { flex: none; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 600; line-height: 18px; }
 .comment-thread.new { border-left: 3px solid var(--accent); }

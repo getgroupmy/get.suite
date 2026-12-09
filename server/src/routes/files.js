@@ -436,6 +436,24 @@ function changedInside(me, folderIds) {
   return counts;
 }
 
+// When each person last looked into a folder, to mark what others added since ("New"). A look within ten minutes
+// of the last one is the same visit, so what turned up since the visit before stays marked while you're there.
+q(`CREATE TABLE IF NOT EXISTS folder_visits (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  folder_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+  at INTEGER NOT NULL,
+  prev_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, folder_id)
+)`).run();
+/** Note a look into a folder; → since when things count as new to this person (null: their first look). */
+function visitFolder(userId, folderId, t = now()) {
+  const v = q('SELECT at, prev_at FROM folder_visits WHERE user_id = ? AND folder_id = ?').get(userId, folderId);
+  if (!v) { q('INSERT INTO folder_visits (user_id, folder_id, at, prev_at) VALUES (?, ?, ?, ?)').run(userId, folderId, t, t); return null; }
+  const prev = t - v.at > 600000 ? v.at : v.prev_at;
+  q('UPDATE folder_visits SET at = ?, prev_at = ? WHERE user_id = ? AND folder_id = ?').run(t, prev, userId, folderId);
+  return prev;
+}
+
 function publicFile(f, role) {
   const { storage, page_setup: setup, ...rest } = f;
   return { ...rest, ...(f.kind === 'doc' && { page_setup: setupOf({ page_setup: setup }) }), role: role ?? f.role };
@@ -801,6 +819,12 @@ export default function fileRoutes({ maxUploadBytes }) {
         rows = q(`SELECT ${COLS} ${FROM} WHERE f.parent_id = ? AND f.trashed = 0 ${ORDER}`).all(parent.id);
         rows = rows.map((f) => publicFile(f, parent.role));
         for (const f of rows) if (f.owner_id === me) f.role = 'owner';
+        // New: what someone else added here since your last visit, until you open it (not noted for an assistant's listing).
+        const since = req.apiToken ? q('SELECT prev_at FROM folder_visits WHERE user_id = ? AND folder_id = ?').get(me, parent.id)?.prev_at ?? null : visitFolder(me, parent.id);
+        if (since) {
+          const opened = new Set(q('SELECT file_id FROM file_views WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?))').all(me, JSON.stringify(rows.map((f) => f.id))).map((x) => x.file_id));
+          for (const f of rows) if (f.owner_id !== me && f.created_at > since && !opened.has(f.id)) f.new_since_visit = true;
+        }
       } else {
         rows = q(`SELECT ${COLS} ${FROM} WHERE f.owner_id = ? AND f.parent_id IS NULL AND f.is_drive = 0 AND f.trashed = 0 ${ORDER}`)
           .all(me).map((f) => publicFile(f, 'owner'));

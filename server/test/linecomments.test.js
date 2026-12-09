@@ -401,6 +401,41 @@ test('a folder says how many files inside it changed since you opened them', asy
   assert.equal(other.kind, 'folder');
 });
 
+test('a folder marks what colleagues added since your last visit as new, until you open it', async () => {
+  const { q: dbq } = await import('../src/db.js');
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const ben = client(); assert.equal((await ben('POST', '/api/auth/login', { username: 'ben@acme.com', password: 'password123' })).status, 200);
+  const benId = ((await ben('GET', '/api/auth/me')).body.user ?? (await ben('GET', '/api/auth/me')).body).id;
+  const wait = () => new Promise((r) => setTimeout(r, 15));
+  const folder = (await ann('POST', '/api/files/folder', { name: 'New arrivals' })).body;
+  assert.equal((await ann('PUT', `/api/files/${folder.id}/shares`, { shares: [{ user_id: benId, role: 'editor' }] })).status, 200);
+  const up = async (as, name) => { await wait(); const r = await as('POST', `/api/files/upload?name=${name}&parent=${folder.id}`, null, Buffer.from('x\n')); assert.ok(r.status < 300); await wait(); return r.body; };
+  const news = async (as) => Object.fromEntries((await as('GET', `/api/files?parent=${folder.id}`)).body.map((x) => [x.name, x.new_since_visit]));
+  const before = await up(ben, 'before.txt'); // there before Ann ever looked
+  assert.deepEqual(await news(ann), { 'before.txt': undefined }, 'her first look: nothing is new');
+  const later = await up(ben, 'later.txt');
+  await up(ann, 'mine.txt');
+  assert.deepEqual(await news(ann), { 'before.txt': undefined, 'later.txt': true, 'mine.txt': undefined });
+  assert.deepEqual(await news(ann), { 'before.txt': undefined, 'later.txt': true, 'mine.txt': undefined }, 'still, looking again within the same visit');
+  assert.equal((await news(ben))['later.txt'], undefined, 'not to who added it');
+  // Opened: no longer new.
+  await ann('GET', `/api/files/${later.id}/source-text`);
+  assert.equal((await news(ann))['later.txt'], undefined);
+  // A visit begins after ten minutes away. What she was already shown as new on the last visit is old news on the next;
+  // what was added after her last look is new then, and stays new through that visit.
+  const third = await up(ben, 'third.txt');
+  assert.equal((await news(ann))['third.txt'], true);
+  const fourth = await up(ben, 'fourth.txt'); // (she doesn't look again this visit)
+  const hourAgo = () => { dbq('UPDATE folder_visits SET at = at - 3600000, prev_at = prev_at - 3600000 WHERE folder_id = ?').run(folder.id); dbq('UPDATE files SET created_at = created_at - 3600000 WHERE parent_id = ?').run(folder.id); };
+  hourAgo();
+  const next = await news(ann);
+  assert.deepEqual([next['third.txt'], next['fourth.txt']], [undefined, true]);
+  assert.equal((await news(ann))['fourth.txt'], true, 'through the visit');
+  hourAgo();
+  assert.equal((await news(ann))['fourth.txt'], undefined, 'and old news the visit after');
+  assert.ok(third.id && fourth.id && before.id);
+});
+
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
   const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
   const first = 'server {\n  listen 80;\n}\nserver {\n  listen 443;\n}\n';
