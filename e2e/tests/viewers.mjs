@@ -265,6 +265,35 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   await page.screenshot({ path: `${SP}/shots/auto-reminder-sent.png` });
   await page.keyboard.press('Escape');
 });
+await step('Settings → Remind people automatically about files I share: the next file shared has it on from the start', async () => {
+  await page.goto(`${B}/settings`);
+  await page.getByLabel('Remind people automatically about files I share, after').check();
+  await page.getByText('Files you share from now on remind people who haven’t opened them after 3 days', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByLabel('Days before files I share remind people').selectOption('7');
+  await page.getByText('Files you share from now on remind people who haven’t opened them after 7 days', { exact: true }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/share-reminders-setting.png` });
+  const lee = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Lee Later').id;
+  const notes = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Launch notes' })).body;
+  await api(page, 'PUT', `/files/${notes.id}/shares`, { shares: [{ user_id: lee, role: 'viewer' }] });
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Actions for Launch notes' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const seen = page.getByRole('region', { name: 'Who has seen it' });
+  await until(async () => seen.getByLabel('Remind people who haven’t opened it automatically').isChecked().catch(() => false), 15000);
+  if (await seen.getByLabel('Days before the automatic reminder').inputValue() !== '7') throw new Error('not the seven days from Settings');
+  await page.keyboard.press('Escape');
+  // Kept after a reload, and off again: the next file doesn't get it.
+  await page.goto(`${B}/settings`);
+  await until(async () => page.getByLabel('Remind people automatically about files I share, after').isChecked().catch(() => false), 15000);
+  if (await page.getByLabel('Days before files I share remind people').inputValue() !== '7') throw new Error('the setting is not kept');
+  await page.getByLabel('Remind people automatically about files I share, after').uncheck();
+  await page.getByText('Files you share won’t remind people by themselves', { exact: true }).waitFor({ timeout: 15000 });
+  const other = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Other notes' })).body;
+  await api(page, 'PUT', `/files/${other.id}/shares`, { shares: [{ user_id: lee, role: 'viewer' }] });
+  if ((await api(page, 'GET', `/files/${other.id}/viewers`)).body.auto_remind !== false) throw new Error('on though the setting is off');
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Actions for Price list' }).waitFor({ timeout: 15000 });
+});
 await step('Kim, a viewer, does not see the list', async () => {
   await kim.goto(`${B}/drive/shared`);
   await kim.getByRole('button', { name: 'Actions for Price list' }).click();

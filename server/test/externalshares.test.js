@@ -619,3 +619,38 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   assert.equal(sendAutoReminders(Date.now() + 7 * 864e5 + 60000), 1);
   assert.deepEqual((await kim('GET', `/api/files/${h.id}/activity`)).body.filter((x) => x.action === 'remind').map((x) => x.details), [{ to: ['Ana Admin'], auto: true, days: 7 }]);
 });
+
+test('your own default: files you share by name remind by themselves from the start', async () => {
+  const anaId = id('ana@acme.com'), zedId = id('zed@acme.com');
+  assert.deepEqual((await kim('GET', '/api/users/me/share-reminders')).body, { days: null });
+  assert.equal((await kim('PUT', '/api/users/me/share-reminders', { days: 4 })).status, 400);
+  assert.deepEqual((await kim('PUT', '/api/users/me/share-reminders', { days: 5 })).body, { days: 5 });
+  assert.deepEqual((await kim('GET', '/api/users/me/share-reminders')).body, { days: 5 });
+  const mk = async (name) => (await kim('POST', '/api/files/new', { kind: 'doc', name })).body;
+  const state = async (id) => { const v = (await kim('GET', `/api/files/${id}/viewers`)).body; return [v.auto_remind, v.auto_remind_days]; };
+  const a = await mk('default-a');
+  assert.deepEqual(await state(a.id), [false, 3], 'nothing until it is shared');
+  await kim('PUT', `/api/files/${a.id}/shares`, { shares: [{ user_id: anaId, role: 'editor' }] });
+  assert.deepEqual(await state(a.id), [true, 5]);
+  // Switched off for this file, it stays off when the sharing is saved again without anyone new; someone new turns it on again.
+  await kim('PUT', `/api/files/${a.id}/auto-remind`, { on: false });
+  await kim('PUT', `/api/files/${a.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }] });
+  assert.deepEqual((await state(a.id))[0], false);
+  // An editor sharing it on doesn't set it (it is the owner's default, for the owner's files).
+  const b = await mk('default-b');
+  q('UPDATE users SET share_remind_days = NULL WHERE id = ?').run(id('kim@acme.com'));
+  await kim('PUT', `/api/files/${b.id}/shares`, { shares: [{ user_id: anaId, role: 'editor' }] });
+  assert.deepEqual((await state(b.id))[0], false, 'off again: nothing');
+  await ana('PUT', '/api/users/me/share-reminders', { days: 2 });
+  await ana('PUT', `/api/files/${b.id}/shares`, { shares: [{ user_id: anaId, role: 'editor' }, { user_id: zedId, role: 'viewer' }] });
+  assert.deepEqual((await state(b.id))[0], false);
+  await ana('PUT', '/api/users/me/share-reminders', { days: null });
+  // A file that already has its own number keeps it.
+  await kim('PUT', '/api/users/me/share-reminders', { days: 5 });
+  const c = await mk('default-c');
+  await kim('PUT', `/api/files/${c.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }] });
+  await kim('PUT', `/api/files/${c.id}/auto-remind`, { on: true, days: 14 });
+  await kim('PUT', `/api/files/${c.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }, { user_id: zedId, role: 'viewer' }] });
+  assert.deepEqual(await state(c.id), [true, 14]);
+  assert.deepEqual((await kim('PUT', '/api/users/me/share-reminders', { days: null })).body, { days: null });
+});

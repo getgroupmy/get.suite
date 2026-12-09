@@ -25,7 +25,7 @@ import { planImport, readablePassword, usersCsv, usersTable } from '../userimpor
 import { sheetFromRows } from '../office/tablesheet.js';
 import { sendTo } from '../hub.js';
 import { hoursOf, setHours, readHours, hoursText, withinHours, quietUntil } from '../workhours.js';
-import { insertFile, uniqueName, keepDriveFiles, sheetAsCsv } from './files.js';
+import { insertFile, uniqueName, keepDriveFiles, sheetAsCsv, AUTO_REMIND_CHOICES } from './files.js';
 import { rehomeSharedMedia } from '../mediahome.js';
 import { focusUntil, calendarStatus, baseUrl } from './calendar.js';
 import { placeOn } from './location.js';
@@ -512,6 +512,16 @@ export default function userRoutes() {
     q('UPDATE users SET hide_views = ? WHERE id = ?').run(show ? 0 : 1, req.user.id);
     if (!show) q('DELETE FROM file_views WHERE user_id = ?').run(req.user.id); // and forget the ones already kept
     res.json({ show });
+  });
+
+  // Your default for what you share: { days } (one of 1, 2, 3, 5, 7, 14; null for off). Files you share with people by name
+  // from then on get the automatic reminder after that many days (Drive → Details → Who has seen it shows it ticked).
+  r.get('/me/share-reminders', (req, res) => res.json({ days: q('SELECT share_remind_days FROM users WHERE id = ?').get(req.user.id)?.share_remind_days || null }));
+  r.put('/me/share-reminders', (req, res) => {
+    const days = req.body?.days ?? null;
+    if (days !== null && !AUTO_REMIND_CHOICES.includes(days)) throw bad(`days: one of ${AUTO_REMIND_CHOICES.join(', ')}, or null`);
+    q('UPDATE users SET share_remind_days = ? WHERE id = ?').run(days, req.user.id);
+    res.json({ days });
   });
 
   r.put('/me/start-page', (req, res) => {

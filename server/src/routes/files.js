@@ -877,6 +877,8 @@ export const AUTO_REMIND_DAYS = 3;
 if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind')) q('ALTER TABLE files ADD COLUMN auto_remind TEXT').run(); // the user in whose name
 if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind_days')) q('ALTER TABLE files ADD COLUMN auto_remind_days INTEGER').run(); // after how many days (empty: three)
 export const AUTO_REMIND_CHOICES = [1, 2, 3, 5, 7, 14];
+// Someone's own default (Settings → Who has seen it): every file they share with people by name gets the automatic reminder, after this many days.
+if (!q('PRAGMA table_info(users)').all().some((c) => c.name === 'share_remind_days')) q('ALTER TABLE users ADD COLUMN share_remind_days INTEGER').run();
 export function sendAutoReminders(at = Date.now()) {
   let sent = 0;
   for (const f of q("SELECT id, name, kind, owner_id, auto_remind, auto_remind_days FROM files WHERE auto_remind IS NOT NULL AND trashed = 0 AND kind != 'folder'").all()) {
@@ -3877,6 +3879,11 @@ export default function fileRoutes({ maxUploadBytes }) {
     const added = list.filter((x) => !had.has(x.user_id) && x.user_id !== f.owner_id && x.user_id !== req.user.id);
     const gone = [...had].filter((id) => !list.some((x) => x.user_id === id));
     const who = (id) => q('SELECT name FROM users WHERE id = ?').get(id)?.name || 'someone';
+    // The owner's own default: what they share by name reminds by itself (unless the file already does, in anyone's name).
+    if (added.length && f.kind !== 'folder' && req.user.id === f.owner_id && historyOn(f.id)) {
+      const days = q('SELECT share_remind_days FROM users WHERE id = ?').get(req.user.id)?.share_remind_days;
+      if (days) q('UPDATE files SET auto_remind = ?, auto_remind_days = ? WHERE id = ? AND auto_remind IS NULL').run(req.user.id, days, f.id);
+    }
     if (added.length || gone.length) recordActivity(f.id, req.user.id, 'share', { added: added.map((x) => `${who(x.user_id)} (${canDo(x.role)})`), removed: gone.map(who) });
     const untilText = (x) => (x.expires_at ? ` until ${new Date(Number(x.expires_at)).toISOString().slice(0, 10)}` : '');
     // A message for the people added now, from the Share window: theirs to read with the notification.

@@ -435,6 +435,27 @@ function ReadReceipts() {
   );
 }
 
+/** Your default for files you share: the automatic reminder on from the start, after so many days. */
+function ShareReminders() {
+  const toast = useToast();
+  const [days, setDays] = useState(undefined); // null: off
+  const [pick, setPick] = useState(3);
+  useEffect(() => { get('/users/me/share-reminders').then((r) => { setDays(r.days); if (r.days) setPick(r.days); }).catch(() => {}); }, []);
+  if (days === undefined) return null;
+  const save = async (next) => {
+    const was = days; setDays(next);
+    try { await put('/users/me/share-reminders', { days: next }); toast(next ? `Files you share from now on remind people who haven’t opened them after ${next === 1 ? 'a day' : `${next} days`}` : 'Files you share won’t remind people by themselves'); } catch (err) { setDays(was); toast(err.message, 'error'); }
+  };
+  return (
+    <span className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+      <label className="check"><input type="checkbox" checked={!!days} onChange={(e) => save(e.target.checked ? pick : null)} /> Remind people automatically about files I share, after</label>
+      <select aria-label="Days before files I share remind people" value={pick} disabled={!days} onChange={(e) => { const n = Number(e.target.value); setPick(n); save(n); }}>
+        {[1, 2, 3, 5, 7, 14].map((d) => <option key={d} value={d}>{d === 1 ? '1 day' : `${d} days`}</option>)}
+      </select>
+    </span>
+  );
+}
+
 function ViewHistory() {
   const toast = useToast();
   const [show, setShow] = useState(null);
@@ -448,6 +469,7 @@ function ViewHistory() {
         try { await put('/users/me/view-history', { show: next }); toast(next ? 'Owners and editors can see when you open their files' : 'Your openings are hidden, and the ones kept so far are forgotten'); } catch (err) { setShow(!next); toast(err.message, 'error'); }
       }} /> Show the owners and editors of files when I've opened them</label>
       <p className="muted small" style={{ margin: 0 }}>They see it in Drive → Details → Who has seen it. Turning this off also forgets the openings kept so far.</p>
+      <ShareReminders />
     </section>
   );
 }
