@@ -71,7 +71,14 @@ await step('Details shows who has seen it (not you)', async () => {
   const sdlg = page.getByRole('dialog', { name: /Share “Price list”/ });
   await sdlg.locator('li', { hasText: 'Lee Later' }).locator('.share-opened', { hasText: 'not opened yet' }).waitFor({ timeout: 15000 });
   await sdlg.locator('li', { hasText: 'Kim Park' }).locator('.share-opened', { hasText: /· opened / }).waitFor({ timeout: 15000 });
+  // The dialog has the “Tell me when someone opens it” switch too: on, then off again.
+  const sbox = sdlg.getByLabel('Tell me when someone opens it');
+  await sbox.check();
+  await page.getByText('You’ll be told the first time each person opens it', { exact: true }).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/share-opened.png` });
+  await sbox.uncheck();
+  await page.getByText('You won’t be told when it’s opened', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByText('You’ll be told the first time each person opens it', { exact: true }).waitFor({ state: 'detached', timeout: 15000 });
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();

@@ -602,7 +602,7 @@ export default function Drive() {
       !f.is_drive && !viewOnly(f) && { label: 'Copy to…', icon: 'copy', onClick: () => setDialog({ type: 'copyto', files: [f] }) },
       { label: 'Add shortcut to Drive…', icon: 'link', onClick: () => setDialog({ type: 'shortcut', files: [f] }) },
       route.view === 'sharedbyme' && f.not_opened_by?.length > 0 && { label: 'Remind who hasn’t opened it…', icon: 'bell', onClick: () => setDialog({ type: 'remind', file: f }) },
-      route.view === 'sharedbyme' && f.kind !== 'folder' && { label: f.telling ? 'Stop telling me when it’s opened' : 'Tell me when someone opens it', icon: 'bell', onClick: async () => {
+      route.view === 'sharedbyme' && (f.can_tell || f.telling) && { label: f.telling ? 'Stop telling me when it’s opened' : 'Tell me when someone opens it', icon: 'bell', onClick: async () => {
         try { await put(`/files/${f.id}/tell-opened`, { on: !f.telling }); toast(f.telling ? 'You won’t be told when it’s opened' : 'You’ll be told the first time each person opens it'); load(); } catch (e) { toast(e.message, 'error'); }
       } },
       route.view === 'shared' && !!f.direct && !!f.share_ends && { label: 'Ask for longer access', icon: 'clock', onClick: async () => {
@@ -1378,6 +1378,7 @@ export function ShareDialog({ file, onClose }) {
         );
       })()}
       {mine && file.kind !== 'folder' && <NoDownload file={file} />}
+      {mine && file.kind !== 'folder' && <TellOpened fileId={file.id} />}
       {shares?.length > 0 && <p className="muted small">A date beside someone ends their access after that day; leave it empty for no end.</p>}
       {external > 0 && <p className="muted small">{external === 1 ? '1 person' : `${external} people`} outside {user.org_name} can open this.</p>}
       {file.kind === 'folder' && <p className="muted small">People get the same access to everything inside this folder.</p>}
@@ -1810,6 +1811,24 @@ function InChat({ fileId, onOpen }) {
         ))}
       </ul>
     </section>
+  );
+}
+
+/** The Share dialog's "Tell me when someone opens it" (the same switch as in Details); nothing with "who has seen files" turned off. */
+function TellOpened({ fileId }) {
+  const toast = useToast();
+  const [tell, setTell] = useState(null); // null: not offered
+  useEffect(() => { get(`/files/${fileId}/viewers`).then((r) => setTell(!r.off && r.can_remind ? !!r.tell_opened : null)).catch(() => {}); }, [fileId]);
+  if (tell === null) return null;
+  return (
+    <label className="row small tell-opened" style={{ gap: 6 }}>
+      <input type="checkbox" checked={tell} onChange={async (e) => {
+        const on = e.target.checked;
+        setTell(on);
+        try { await put(`/files/${fileId}/tell-opened`, { on }); toast(on ? 'You’ll be told the first time each person opens it' : 'You won’t be told when it’s opened'); }
+        catch (err) { setTell(!on); toast(err.message, 'error'); }
+      }} /> Tell me when someone opens it
+    </label>
   );
 }
 
