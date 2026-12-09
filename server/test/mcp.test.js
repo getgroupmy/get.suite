@@ -1557,6 +1557,16 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.deepEqual((await call(rw, 'tell_when_opened', { file: `file:${out.id}`, on: false })).structuredContent, { telling_when_opened: false });
   assert.equal((await seenBy()).telling_when_opened, undefined);
   assert.equal((await mine()).telling_when_opened, undefined);
+  // Shared with a group and the whole company as well: who_has_seen says who in the group hasn't opened it, and how many in the company have.
+  const readers = (await owner('POST', '/api/groups', { name: 'Seen readers' })).body;
+  assert.equal((await owner('PUT', `/api/groups/${readers.id}/members`, { user_ids: [avaId] })).status, 200);
+  const wide = (await owner('POST', '/api/files/upload?name=for-all.txt', null, Buffer.from('a\n'))).body;
+  assert.equal((await owner('PUT', `/api/files/${wide.id}/groups`, { groups: [{ group_id: readers.id, role: 'viewer' }] })).status, 200);
+  assert.equal((await owner('PUT', `/api/files/${wide.id}/company`, { role: 'viewer' })).status, 200);
+  const wideSeen = (await call(ro, 'who_has_seen', { file: `file:${wide.id}` })).structuredContent;
+  assert.deepEqual(wideSeen.not_opened_in_groups, [{ name: 'Ava Assignee', group: 'Seen readers' }]);
+  assert.equal(wideSeen.shared_with_whole_company.opened, 0);
+  assert.ok(wideSeen.shared_with_whole_company.of >= 1);
   // all: true does it for every file of hers still waiting; with neither a file nor all, it says what to give.
   for (const n of ['wait-1.txt', 'wait-2.txt']) { const w = (await owner('POST', `/api/files/upload?name=${n}`, null, Buffer.from('w\n'))).body; assert.equal((await owner('PUT', `/api/files/${w.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }] })).status, 200); }
   assert.equal((await call(rw, 'remind_unopened', {})).isError, true);

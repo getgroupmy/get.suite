@@ -179,6 +179,12 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   await line.waitFor({ timeout: 15000 });
   if ((await line.textContent()) !== `Shared with the whole company: 4 of ${all} people have opened it.`) throw new Error(await line.textContent()); // Kim, Max, Nia, Oli
   await page.screenshot({ path: `${SP}/shots/everyone-opened.png` });
+  // The Share dialog says it on the company's row.
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: /^Share/ }).first().click();
+  await page.getByRole('dialog', { name: /Share “Price list”/ }).locator('li', { hasText: 'Everyone at Acme Trading' }).locator('.share-opened', { hasText: `4 of ${all} opened` }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/share-company-opened.png` });
   await api(page, 'PUT', `/files/${doc.id}/company`, { role: null });
   await page.keyboard.press('Escape');
 });

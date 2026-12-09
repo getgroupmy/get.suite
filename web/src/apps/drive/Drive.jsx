@@ -1202,6 +1202,8 @@ export function ShareDialog({ file, onClose }) {
   const [role, setRole] = useState('viewer');
   const [error, setError] = useState('');
   const [company, setCompany] = useState(file.org_role || '');
+  const [everyone, setEveryone] = useState(null); // shared with the whole company: { opened, counted } (owner and editors)
+  useEffect(() => { if (company && file.kind !== 'folder') get(`/files/${file.id}/viewers`).then((r) => setEveryone(r.off ? null : r.everyone || null)).catch(() => {}); else setEveryone(null); }, [file.id, file.kind, company]);
   const setCompanyRole = async (next) => {
     const was = company;
     setCompany(next);
@@ -1324,7 +1326,7 @@ export function ShareDialog({ file, onClose }) {
         {manages && (
           <li className="share-company">
             <span className="avatar company-avatar" aria-hidden="true"><Icon name="people" size={16} /></span>
-            <span className="grow">Everyone at {user.org_name} <span className="muted small">(also people who join later)</span></span>
+            <span className="grow">Everyone at {user.org_name} <span className="muted small">(also people who join later)</span>{everyone?.counted > 0 && <span className="muted small share-opened"> · {everyone.opened === everyone.counted ? 'all opened' : everyone.opened ? `${everyone.opened} of ${everyone.counted} opened` : 'not opened yet'}</span>}</span>
             <select value={company} aria-label={`Access for everyone at ${user.org_name}`} onChange={(e) => setCompanyRole(e.target.value)}>
               <option value="">No access</option><option value="viewer">Viewer</option><option value="commenter">Commenter</option><option value="editor">Editor</option>
             </select>
