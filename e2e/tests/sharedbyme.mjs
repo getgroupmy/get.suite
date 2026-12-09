@@ -107,6 +107,7 @@ await step('Shared by me → Open in Sheets: a row per file and who it’s share
   await page.locator('[data-k="A2"]', { hasText: 'Handbook.txt' }).waitFor();
   await page.locator('[data-k="C2"]', { hasText: 'Everyone at Acme Trading' }).waitFor();
   await page.locator('[data-k="F2"]', { hasText: 'Can view' }).waitFor();
+  await page.locator('[data-k="H1"]', { hasText: 'Opened' }).waitFor();
 });
 
 await step('select and Stop sharing: gone from Shared by me, and Kim can no longer open it', async () => {

@@ -3108,13 +3108,18 @@ export default function fileRoutes({ maxUploadBytes }) {
       const kind = KIND[f.kind] || 'File';
       if (f.org_role) rows.push([f.name, kind, `Everyone at ${orgName}`, '', 'Company', ROLE[f.org_role] || f.org_role, '']);
       for (const g of q('SELECT gr.name, g.role FROM group_shares g JOIN groups gr ON gr.id = g.group_id WHERE g.file_id = ? ORDER BY gr.name COLLATE NOCASE').all(f.id)) rows.push([f.name, kind, g.name, '', 'Group', ROLE[g.role] || g.role, '']);
-      for (const p of q(`SELECT u.name, u.username, u.org_id, s.direct_role, s.expires_at FROM shares s JOIN users u ON u.id = s.user_id
+      // Opened: for a file, the day each person last opened it, or "Not yet" (blank for someone who hides their openings, or with that turned off).
+      const shown = f.kind !== 'folder' && historyOn(f.id);
+      for (const p of q(`SELECT u.name, u.username, u.org_id, u.disabled, u.hide_views, s.direct_role, s.expires_at,
+                           (SELECT v.last_at FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id) AS opened_at
+                         FROM shares s JOIN users u ON u.id = s.user_id
                          WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND (s.expires_at IS NULL OR s.expires_at > ?) ORDER BY u.name COLLATE NOCASE`).all(f.id, at)) {
-        rows.push([f.name, kind, p.name || p.username, p.username, p.org_id !== req.user.org_id ? 'Person (outside)' : 'Person', ROLE[p.direct_role] || p.direct_role, p.expires_at ? new Date(p.expires_at).toISOString().slice(0, 10) : '']);
+        const opened = !shown || p.hide_views || p.disabled ? '' : p.opened_at ? new Date(p.opened_at).toISOString().slice(0, 10) : 'Not yet';
+        rows.push([f.name, kind, p.name || p.username, p.username, p.org_id !== req.user.org_id ? 'Person (outside)' : 'Person', ROLE[p.direct_role] || p.direct_role, p.expires_at ? new Date(p.expires_at).toISOString().slice(0, 10) : '', opened]);
       }
     }
     if (!rows.length) throw bad('You haven’t shared anything yet');
-    const json = JSON.stringify(sheetFromRows([['File or folder', 'Kind', 'Shared with', 'Email', 'Who', 'Access', 'Until'], ...rows], { header: true, name: 'Shared by me' }));
+    const json = JSON.stringify(sheetFromRows([['File or folder', 'Kind', 'Shared with', 'Email', 'Who', 'Access', 'Until', 'Opened'], ...rows], { header: true, name: 'Shared by me' }));
     const id = insertFile({ owner: me, parentId: null, name: `Shared by me ${new Date(at).toISOString().slice(0, 10)}`, kind: 'sheet', content: json, size: Buffer.byteLength(json) });
     res.status(201).json({ id, name: q('SELECT name FROM files WHERE id = ?').get(id).name, shares: rows.length });
   });

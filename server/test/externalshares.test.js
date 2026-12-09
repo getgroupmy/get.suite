@@ -139,6 +139,13 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
     ['deck.txt', 'File', 'Everyone at Acme', '', 'Company', 'Can view'],
     ['deck.txt', 'File', 'Design', '', 'Group', 'Can view'],
     ['deck.txt', 'File', 'Gil', 'gil@globex.com', 'Person (outside)', 'Can view']]);
+  // The last column: whether each person has opened the file (blank for the company and groups).
+  assert.deepEqual([1, 2, 3, 4].map((n) => cells[`H${n}`] || ''), ['Opened', '', '', 'Not yet']);
+  const { sawFile } = await import('../src/routes/files.js');
+  sawFile(deck.id, id('gil@globex.com'), Date.now());
+  const again = await kim('POST', '/api/files/shared-by-me/sheet', {});
+  assert.equal(String((await kim('GET', `/api/files/${again.body.id}/content`)).body.content.sheets[0].cells.H4), new Date().toISOString().slice(0, 10));
+  await kim('DELETE', `/api/files/${again.body.id}`);
   assert.equal((await ana('POST', '/api/files/shared-by-me/sheet', {})).status, 400, 'nothing shared');
 });
 
