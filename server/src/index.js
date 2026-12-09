@@ -26,7 +26,7 @@ import { startChatScheduler } from './routes/chat.js';
 import { startNotesScheduler } from './routes/notes.js';
 import { startShareExpiry } from './shareexpiry.js';
 import { purgeAudit } from './audit.js';
-import { emptyOldTrash } from './routes/files.js';
+import { emptyOldTrash, sendAutoReminders } from './routes/files.js';
 import { purgeOldChat } from './routes/chat.js';
 import { notifyDueTouches, meetingsCountAsTouch } from './routes/contacts.js';
 import { releaseNoShows, askCheckIns } from './routes/rooms.js';
@@ -65,6 +65,7 @@ setInterval(() => { if (mailEnabled()) autoPracticeTick().catch((e) => console.e
 setInterval(() => weeklyCheckupNotice().catch((e) => console.error('[checkup]', e.message)), 6 * 3600e3).unref(); // admins told weekly of what the security checkup finds
 setInterval(() => emptyOldTrash(), 3600e3).unref(); // Drive: trash older than each company keeps it
 setTimeout(() => emptyOldTrash(), 60e3).unref();
+setInterval(() => { try { sendAutoReminders(); } catch (e) { console.error('[drive] reminders:', e.message); } }, 3600e3).unref(); // Drive: "remind them after three days"
 setInterval(() => { try { purgeOldChat(); } catch (e) { console.error('[chat] keeping:', e.message); } }, 3600e3).unref(); // Chat: messages older than each company keeps them
 setTimeout(() => { try { purgeOldChat(); } catch {} }, 90e3).unref();
 setInterval(() => sendChatEmails().catch((e) => console.error('[chat] email:', e.message)), 5 * 60e3).unref(); // unread mentions and direct messages

@@ -566,3 +566,40 @@ test('Who has seen it: people who have the file only through a group and haven�
   assert.deepEqual((await waiting()).everyone, { counted: people - 1, opened: 1 });
   q('UPDATE users SET hide_views = 0 WHERE username = ?').run('zed@acme.com');
 });
+
+test('Remind them after three days: once, in the asker’s name, only who was never reminded and has had it that long', async () => {
+  const { sendAutoReminders } = await import('../src/routes/files.js');
+  const zed = client();
+  await zed('POST', '/api/auth/login', { username: 'zed@acme.com', password: 'password123' });
+  const f = (await kim('POST', '/api/files/upload?name=auto.txt', 'a', true)).body;
+  assert.equal((await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'editor' }, { user_id: id('zed@acme.com'), role: 'viewer' }] })).status, 200);
+  const on = async (c = kim) => (await c('GET', `/api/files/${f.id}/viewers`)).body.auto_remind;
+  assert.equal(await on(), false);
+  assert.equal((await ana('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).status, 403, 'an editor can’t');
+  assert.deepEqual((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).body, { auto_remind: true });
+  assert.deepEqual([await on(), await on(ana)], [true, false]);
+  const told = async (c) => (await c('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Kim Park asks you to look at “auto.txt”').length;
+  const before = sendAutoReminders();
+  assert.deepEqual([await told(ana), await told(zed)], [0, 0], 'not on the day it was shared');
+  // Three days on: Zed opened it meanwhile, so only Ana is reminded; a later run sends nothing more.
+  assert.equal((await zed('GET', `/api/files/${f.id}?open`)).status, 200);
+  const later = Date.now() + 3 * 864e5 + 60000;
+  assert.equal(sendAutoReminders(later), 1);
+  assert.deepEqual([await told(ana), await told(zed)], [1, 0]);
+  assert.equal(sendAutoReminders(later + 864e5 * 5), 0, 'only once');
+  assert.equal(before, 0);
+  const acts = (await kim('GET', `/api/files/${f.id}/activity`)).body.filter((x) => x.action === 'remind');
+  assert.deepEqual(acts.map((x) => [x.user_name, x.details]), [['Kim Park', { to: ['Ana Admin'], auto: true }]]);
+  assert.equal((await ana('GET', '/api/files/asked-of-me')).body.filter((x) => x.id === f.id).length, 1, 'on her Asked of you');
+  // Someone she reminded herself isn't reminded again by it; off: nobody is.
+  const g = (await kim('POST', '/api/files/upload?name=auto2.txt', 'a', true)).body;
+  assert.equal((await kim('PUT', `/api/files/${g.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200);
+  assert.equal((await kim('PUT', `/api/files/${g.id}/auto-remind`, { on: true })).status, 200);
+  assert.equal((await kim('POST', `/api/files/${g.id}/remind-unopened`, {})).body.reminded.length, 1);
+  assert.equal(sendAutoReminders(later), 0);
+  const h = (await kim('POST', '/api/files/upload?name=auto3.txt', 'a', true)).body;
+  assert.equal((await kim('PUT', `/api/files/${h.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200);
+  assert.equal((await kim('PUT', `/api/files/${h.id}/auto-remind`, { on: true })).status, 200);
+  assert.deepEqual((await kim('PUT', `/api/files/${h.id}/auto-remind`, { on: false })).body, { auto_remind: false });
+  assert.equal(sendAutoReminders(later), 0);
+});

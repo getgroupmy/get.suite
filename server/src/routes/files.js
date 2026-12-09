@@ -660,7 +660,7 @@ function moveOwnership(rootId, fromId, toId) {
   const ids = q(`WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT f.id FROM files f JOIN t ON f.parent_id = t.id)
                  SELECT id FROM files WHERE id IN (SELECT id FROM t) AND owner_id = ?`).all(rootId, fromId).map((r) => r.id);
   for (const id of ids) {
-    q('UPDATE files SET owner_id = ?, tell_opened = CASE WHEN tell_opened = ? THEN NULL ELSE tell_opened END WHERE id = ?').run(toId, fromId, id); // (their "tell me when it's opened" goes with it)
+    q('UPDATE files SET owner_id = ?, tell_opened = CASE WHEN tell_opened = ? THEN NULL ELSE tell_opened END, auto_remind = CASE WHEN auto_remind = ? THEN NULL ELSE auto_remind END WHERE id = ?').run(toId, fromId, fromId, id); // (their "tell me when it's opened" goes with it)
     q('DELETE FROM shares WHERE file_id = ? AND user_id = ?').run(id, toId);
     q('DELETE FROM file_stars WHERE file_id = ? AND user_id = ?').run(id, fromId);
   }
@@ -851,6 +851,39 @@ export const convertToWorkspace = (f, user) => {
   if (!convertOfficeFile) throw new Error('Drive isn’t ready');
   return convertOfficeFile(f, user);
 };
+
+const noteOf = (body) => (typeof body?.note === 'string' ? body.note.replace(/\s+/g, ' ').trim().slice(0, 200) : ''); // their words, sent along (optional)
+function remindUnopened(f, user, note, batch = null, groups = false, auto = null) { // auto: { at }: the automatic one, for whoever was never reminded and has had it three days // batch: one go for several files, whose notifications each person gets as one; groups: the people who have it only through a group instead
+  const t = auto?.at ?? Date.now();
+  const rows = q(`SELECT s.user_id AS id, u.name, u.username, s.reminded_at, s.shared_at FROM shares s JOIN users u ON u.id = s.user_id
+                  WHERE s.file_id = ? AND s.direct_role IS ${groups ? '' : 'NOT'} NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
+                    AND (s.expires_at IS NULL OR s.expires_at > ?)
+                    AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
+                  ORDER BY u.name COLLATE NOCASE LIMIT 200`).all(f.id, user.id, t);
+  const due = rows.filter((x) => (auto ? !x.reminded_at && x.shared_at && x.shared_at <= t - AUTO_REMIND_DAYS * 864e5 : !(x.reminded_at > t - 864e5)));
+  const who = user.name || user.username;
+  for (const x of due) {
+    q('UPDATE shares SET reminded_at = ?, reminded_by = ?, reminded_note = ? WHERE file_id = ? AND user_id = ?').run(t, user.id, note || null, f.id, x.id);
+    bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: note ? `“${note}”` : 'You haven’t opened it yet.', link: openLink(f), actor: user.name,
+      ...(batch && { group: { key: `remind:${user.id}:${batch}`, item: f.name, many: (n) => ({ title: `${who} asks you to look at ${n} files`, body: note ? `“${note}”` : 'You haven’t opened them yet.', link: '/drive/shared' }) } }) });
+  }
+  if (due.length) recordActivity(f.id, user.id, 'remind', { to: due.map((x) => x.name || x.username), ...(note && { note }), ...(auto && { auto: true }) });
+  return { reminded: due.map((x) => x.name || x.username), ids: due.map((x) => x.id), waiting: rows.length - due.length };
+}
+
+// "Remind them after three days": for each file someone asked that of, the people named who have had it that long without
+// opening it and were never reminded get the reminder, in the asker's name. Once per person and file. → how many were sent.
+export const AUTO_REMIND_DAYS = 3;
+if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind')) q('ALTER TABLE files ADD COLUMN auto_remind TEXT').run(); // the user in whose name
+export function sendAutoReminders(at = Date.now()) {
+  let sent = 0;
+  for (const f of q("SELECT id, name, kind, owner_id, auto_remind FROM files WHERE auto_remind IS NOT NULL AND trashed = 0 AND kind != 'folder'").all()) {
+    const u = q('SELECT id, name, username, disabled FROM users WHERE id = ?').get(f.auto_remind);
+    if (!u || u.disabled || !historyOn(f.id)) continue;
+    sent += remindUnopened(f, u, '', null, false, { at }).ids.length;
+  }
+  return sent;
+}
 
 export default function fileRoutes({ maxUploadBytes }) {
   const r = Router();
@@ -1826,6 +1859,7 @@ export default function fileRoutes({ maxUploadBytes }) {
       // not_yet: the people it's shared with by name who haven't opened it (as far as they let that be shown), longest waiting first.
       can_remind: f.role === 'owner' || (!!f.is_drive && !f.parent_id),
       tell_opened: q('SELECT tell_opened FROM files WHERE id = ?').get(f.id).tell_opened === req.user.id,
+      auto_remind: q('SELECT auto_remind FROM files WHERE id = ?').get(f.id).auto_remind === req.user.id,
       // everyone: for a file shared with the whole company, how many of its people have opened it ({ opened, counted }: the
       // company's active people other than the owner who let their openings be shown).
       ...(f.kind !== 'folder' && q('SELECT org_role FROM files WHERE id = ?').get(f.id).org_role && { everyone: q(`SELECT COUNT(*) AS counted,
@@ -1858,26 +1892,19 @@ export default function fileRoutes({ maxUploadBytes }) {
     res.json({ tell_opened: on });
   });
 
+  // Remind them after three days by itself: { on } (one asker per file, whoever manages its sharing).
+  r.put('/:id/auto-remind', (req, res) => {
+    const f = loadManaged(req.params.id, req.user);
+    if (f.kind === 'folder') throw bad('This is for files');
+    if (!historyOn(f.id)) throw bad('Your company has turned off who has seen files');
+    const on = req.body?.on === true;
+    if (on) q('UPDATE files SET auto_remind = ? WHERE id = ?').run(req.user.id, f.id);
+    else q('UPDATE files SET auto_remind = NULL WHERE id = ? AND auto_remind = ?').run(f.id, req.user.id);
+    res.json({ auto_remind: on });
+  });
+
   // Remind the people a file is shared with by name who haven't opened it (a notification each; the same person at most once a
   // day per file). For whoever manages its sharing. → { reminded: [names], waiting: n (already reminded today) }
-  const noteOf = (body) => (typeof body?.note === 'string' ? body.note.replace(/\s+/g, ' ').trim().slice(0, 200) : ''); // their words, sent along (optional)
-  function remindUnopened(f, user, note, batch = null, groups = false) { // batch: one go for several files, whose notifications each person gets as one; groups: the people who have it only through a group instead
-    const t = Date.now();
-    const rows = q(`SELECT s.user_id AS id, u.name, u.username, s.reminded_at FROM shares s JOIN users u ON u.id = s.user_id
-                    WHERE s.file_id = ? AND s.direct_role IS ${groups ? '' : 'NOT'} NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
-                      AND (s.expires_at IS NULL OR s.expires_at > ?)
-                      AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
-                    ORDER BY u.name COLLATE NOCASE LIMIT 200`).all(f.id, user.id, t);
-    const due = rows.filter((x) => !(x.reminded_at > t - 864e5));
-    const who = user.name || user.username;
-    for (const x of due) {
-      q('UPDATE shares SET reminded_at = ?, reminded_by = ?, reminded_note = ? WHERE file_id = ? AND user_id = ?').run(t, user.id, note || null, f.id, x.id);
-      bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: note ? `“${note}”` : 'You haven’t opened it yet.', link: openLink(f), actor: user.name,
-        ...(batch && { group: { key: `remind:${user.id}:${batch}`, item: f.name, many: (n) => ({ title: `${who} asks you to look at ${n} files`, body: note ? `“${note}”` : 'You haven’t opened them yet.', link: '/drive/shared' }) } }) });
-    }
-    if (due.length) recordActivity(f.id, user.id, 'remind', { to: due.map((x) => x.name || x.username), ...(note && { note }) });
-    return { reminded: due.map((x) => x.name || x.username), ids: due.map((x) => x.id), waiting: rows.length - due.length };
-  }
   r.post('/:id/remind-unopened', (req, res) => {
     const f = loadManaged(req.params.id, req.user);
     if (f.kind === 'folder') throw bad('Reminders are for files');

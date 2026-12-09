@@ -1846,8 +1846,9 @@ function Viewers({ fileId }) {
   const [inGroups, setInGroups] = useState([]); // who has it only through a group and hasn't opened it
   const [everyone, setEveryone] = useState(null); // shared with the whole company: { opened, counted }
   const [tell, setTell] = useState(false);
+  const [autoRemind, setAutoRemind] = useState(false);
   const toast = useToast();
-  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setInGroups(r.off ? [] : r.not_yet_groups || []); setEveryone(r.off ? null : r.everyone || null); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); }).catch(() => setList(null)), [fileId]);
+  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setInGroups(r.off ? [] : r.not_yet_groups || []); setEveryone(r.off ? null : r.everyone || null); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); setAutoRemind(!!r.auto_remind); }).catch(() => setList(null)), [fileId]);
   useEffect(() => { load(); }, [load]);
   const today = (v) => v.reminded_at > Date.now() - 864e5;
   const [asking, setAsking] = useState(false); // the note box is open: 'named' (the people named) or 'groups' (those who have it through a group)
@@ -1889,6 +1890,16 @@ function Viewers({ fileId }) {
             try { await put(`/files/${fileId}/tell-opened`, { on }); toast(on ? 'You’ll be told the first time each person opens it' : 'You won’t be told when it’s opened'); }
             catch (err) { setTell(!on); toast(err.message, 'error'); }
           }} /> Tell me when someone opens it
+        </label>
+      )}
+      {canRemind && (
+        <label className="row small auto-remind" style={{ gap: 6 }}>
+          <input type="checkbox" checked={autoRemind} onChange={async (e) => {
+            const on = e.target.checked;
+            setAutoRemind(on);
+            try { await put(`/files/${fileId}/auto-remind`, { on }); toast(on ? 'People who haven’t opened it three days after you shared it will be reminded once' : 'Nobody will be reminded automatically'); }
+            catch (err) { setAutoRemind(!on); toast(err.message, 'error'); }
+          }} /> Remind people who haven’t opened it after 3 days
         </label>
       )}
       {notYet.length > 0 && others.length > 0 && (
@@ -2175,7 +2186,7 @@ function activityText(a, it = a.file ? `“${a.file.name}”` : 'it') { // in a 
     case 'transfer': return `${who} made ${d.to} the owner`;
     case 'version': return `${who} brought back ${d.label ? `the version “${d.label}”` : `the version from ${new Date(d.saved_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`}`;
     case 'share': return [d.added?.length && `${who} shared ${it} with ${d.added.join(', ')}`, d.removed?.length && `${d.added?.length ? 'and' : who} stopped sharing ${it} with ${d.removed.join(', ')}`].filter(Boolean).join(' ') || `${who} changed who has ${it}`;
-    case 'remind': return `${who} reminded ${(d.to || []).join(', ') || 'someone'} to look at ${it}${d.note ? `: “${d.note}”` : ''}`;
+    case 'remind': return `${who} reminded ${(d.to || []).join(', ') || 'someone'} to look at ${it}${d.note ? `: “${d.note}”` : ''}${d.auto ? ' (automatically, after three days)' : ''}`;
     case 'lock': return `${who} locked ${it}`;
     case 'unlock': return `${who} unlocked ${it}`;
     case 'approval': return d.asked ? `${who} asked ${d.asked.join(', ')} to approve ${it}` : `${who} ${d.decision === 'approved' ? 'approved' : 'rejected'} ${it}${d.comment ? `: “${d.comment}”` : ''}`;
