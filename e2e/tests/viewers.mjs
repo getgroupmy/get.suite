@@ -340,8 +340,15 @@ await step('Settings → Remind people automatically about files I share: the ne
   const seen = page.getByRole('region', { name: 'Who has seen it' });
   await until(async () => seen.getByLabel('Remind people who haven’t opened it automatically').isChecked().catch(() => false), 15000);
   if (await seen.getByLabel('Days before the automatic reminder').inputValue() !== '7') throw new Error('not the seven days from Settings');
-  // Unticked for this file, it stays off when someone else is added to it.
+  // Nobody has opened it yet, but as it reminds by itself the people waiting are listed, with when theirs goes out.
+  await seen.getByText('Nobody has opened it yet.').waitFor({ timeout: 15000 });
+  const waitingFor = seen.getByRole('group', { name: 'Not opened yet', exact: true });
+  const when = await waitingFor.locator('li', { hasText: 'Lee Later' }).locator('.auto-due').textContent({ timeout: 15000 });
+  if (!/^ · reminder (?!within)\S/.test(when)) throw new Error(when);
+  await page.screenshot({ path: `${SP}/shots/auto-due-nobody.png` });
+  // Unticked for this file, it stays off when someone else is added to it (and the list goes again).
   await seen.getByLabel('Remind people who haven’t opened it automatically').uncheck();
+  await until(async () => (await waitingFor.count()) === 0);
   await page.getByText('Nobody will be reminded automatically', { exact: true }).waitFor({ timeout: 15000 });
   const nia = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Nia Next').id;
   await api(page, 'PUT', `/files/${notes.id}/shares`, { shares: [{ user_id: lee, role: 'viewer' }, { user_id: nia, role: 'viewer' }] });

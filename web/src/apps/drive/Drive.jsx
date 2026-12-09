@@ -1945,7 +1945,7 @@ function Viewers({ fileId }) {
         </label>
       )}
       {canRemind && <AutoRemind fileId={fileId} on={autoRemind} days={autoDays} onChange={(on, days) => { setAutoRemind(on); setAutoDays(days); }} />}
-      {notYet.length > 0 && others.length > 0 && (
+      {notYet.length > 0 && (others.length > 0 || autoRemind) && ( // nobody opened it yet: listed all the same once it reminds by itself, to show when
         <div className="stack-tight not-opened" role="group" aria-label="Not opened yet">
           <span className="row" style={{ gap: 8 }}><span className="muted small grow">Not opened yet</span>
             {canRemind && notYet.some((v) => !today(v)) && !asking && <button type="button" className="link-btn small" onClick={() => setAsking('named')}>Remind them…</button>}</span>
