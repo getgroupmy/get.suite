@@ -428,3 +428,19 @@ test('Admin → Shared outside: Undo a Stop puts the shares back; once, by that 
   const one = (await ana('DELETE', `/api/external-shares/${doc.id}/${id('gil@globex.com')}`)).body;
   assert.equal((await ana('POST', '/api/external-shares/undo', { undo: one.undo })).body.restored, 1);
 });
+
+test('Remind about everything waiting at once (all: true): each file still due, nobody twice in a day', async () => {
+  // all: true is every file of hers someone is still due a reminder about (whatever was waiting, plus two new ones).
+  const due = (await kim('GET', '/api/files/waiting-open')).body.filter((f) => !f.reminded_today).length;
+  const more = [];
+  for (const n of ['four.txt', 'five.txt']) { const f = (await kim('POST', `/api/files/upload?name=${n}`, n, true)).body; more.push(f); assert.equal((await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200); }
+  const allSent = (await kim('POST', '/api/files/remind-unopened', { all: true, note: 'all of them' })).body;
+  assert.equal(allSent.files, due + 2, JSON.stringify(allSent));
+  assert.ok(allSent.people >= 1);
+  assert.deepEqual((await kim('POST', '/api/files/remind-unopened', { all: true })).body, { files: 0, people: 0 }, 'nobody twice in a day');
+  assert.ok((await kim('GET', '/api/files/waiting-open')).body.every((f) => f.reminded_today));
+  assert.equal((await kim('POST', '/api/files/remind-unopened', { all: 'yes' })).status, 400, 'all has to be true');
+  const told = (await ana('GET', '/api/notifications')).body.items.filter((n) => n.body === '“all of them”');
+  assert.equal(told.length, 1, 'one notification for the lot');
+  assert.ok((told[0].items || []).map((i) => i.label).includes('four.txt'));
+});

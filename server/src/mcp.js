@@ -1322,13 +1322,18 @@ export const TOOLS = [
   },
   {
     name: 'remind_unopened', title: 'Remind who hasn’t opened a file', readOnly: false,
-    description: 'Send a notification to the colleagues a file of the person’s is shared with by name who haven’t opened it yet (list_files with shared_by_me says who: not_opened_by), asking them to look at it, with a short note if given. The same colleague is reminded at most once a day per file. Ask the person before reminding on their behalf.',
+    description: 'Send a notification to the colleagues a file of the person’s is shared with by name who haven’t opened it yet (list_files with shared_by_me says who: not_opened_by), asking them to look at it, with a short note if given. With all: true instead of a file, it does so for every file of the person’s that someone hasn’t opened, and each colleague gets one notification for the lot. The same colleague is reminded at most once a day per file. Ask the person before reminding on their behalf.',
     inputSchema: {
-      type: 'object', required: ['file'],
-      properties: { file: { type: 'string', description: 'file:… from list_files or search' }, note: { type: 'string', description: 'A short note to them (up to 200 characters), shown as the notification’s text' } },
+      type: 'object',
+      properties: { file: { type: 'string', description: 'file:… from list_files or search' }, all: { type: 'boolean', description: 'true (without file): every file of theirs that is waiting to be opened' }, note: { type: 'string', description: 'A short note to them (up to 200 characters), shown as the notification’s text' } },
     },
     async run(api, a) {
       const id = String(a.file || '').replace(/^file:/, '');
+      if (!id) {
+        if (a.all !== true) throw new ToolError('Give a file, or all: true for every file waiting to be opened');
+        const all = await api('POST', '/files/remind-unopened', { all: true, ...(a.note && { note: String(a.note) }) });
+        return { files: all.files, people: all.people };
+      }
       const r = await api('POST', `/files/${encodeURIComponent(id)}/remind-unopened`, { ...(a.note && { note: String(a.note) }) });
       return { reminded: r.reminded, ...(r.waiting && { already_reminded_today: r.waiting }) };
     },

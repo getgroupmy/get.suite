@@ -367,6 +367,28 @@ await step('an assistant lists what you shared and who hasn’t opened it yet, a
   await page.getByRole('menuitem', { name: 'Details' }).click();
   await page.getByRole('region', { name: 'Who has seen it' }).getByText('Kim Park').waitFor({ timeout: 15000 });
 });
+await step('asked to chase everything, an assistant reminds about every file still waiting, and each person is told once', async () => {
+  const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  for (const n of ['rota-a.txt', 'rota-b.txt']) {
+    const f = await page.evaluate(async (name) => (await fetch(`/api/files/upload?name=${name}`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'x\n' })).json(), n);
+    await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  }
+  const due = (await api(page, 'GET', '/files/waiting-open')).body.filter((f) => !f.reminded_today).length;
+  if (due < 2) throw new Error(`due ${due}`);
+  const sent = (await rpc('tools/call', { name: 'remind_unopened', arguments: { all: true, note: 'rotas are out' } })).result.structuredContent;
+  if (sent?.files !== due || !(sent.people >= 1)) throw new Error(JSON.stringify(sent));
+  const kim = await mk('kim-all');
+  await signIn(kim, 'kim@acme.com');
+  const told = (await api(kim, 'GET', '/notifications')).body.items.filter((n) => /^Olivia Owner asks you to look at \d+ files$/.test(n.title) && n.body === '“rotas are out”');
+  if (told.length !== 1) throw new Error(JSON.stringify(told));
+  // Home's card now says each was reminded today, and a second go sends nothing.
+  await page.goto(`${B}/home`);
+  await page.getByRole('region', { name: 'Waiting to be opened' }).locator('li', { hasText: 'rota-a.txt' }).getByText('reminded today').waitFor({ timeout: 15000 });
+  const again = (await rpc('tools/call', { name: 'remind_unopened', arguments: { all: true } })).result.structuredContent;
+  if (JSON.stringify(again) !== JSON.stringify({ files: 0, people: 0 })) throw new Error(JSON.stringify(again));
+  await kim.context().close();
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();

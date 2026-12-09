@@ -1827,10 +1827,19 @@ export default function fileRoutes({ maxUploadBytes }) {
     res.json({ reminded, waiting });
   });
   // The same for several files at once ({ ids, note? }): those you don't manage, folders and files nobody is due a reminder
-  // about are passed over. → { files (that someone was reminded about), people (how many different ones) }
+  // about are passed over. { all: true } instead of ids: every file of yours someone hasn't opened (up to 1000 of them).
+  // → { files (that someone was reminded about), people (how many different ones) }
   r.post('/remind-unopened', (req, res) => {
-    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.filter((x) => typeof x === 'string'))] : null;
-    if (!ids?.length || ids.length > 100) return res.status(400).json({ error: 'ids: a list of 1 to 100 file ids' });
+    const t0 = Date.now();
+    const ids = req.body?.all === true
+      ? q(`SELECT DISTINCT f.id FROM shares s JOIN files f ON f.id = s.file_id JOIN users u ON u.id = s.user_id
+           WHERE f.owner_id = ? AND f.trashed = 0 AND f.is_drive = 0 AND f.kind != 'folder' AND s.direct_role IS NOT NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
+             AND (s.expires_at IS NULL OR s.expires_at > ?) AND (s.reminded_at IS NULL OR s.reminded_at <= ?)
+             AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
+           LIMIT 1000`).all(req.user.id, req.user.id, t0, t0 - 864e5).map((x) => x.id)
+      : Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.filter((x) => typeof x === 'string'))] : null;
+    if (req.body?.all === true && !ids.length) return res.json({ files: 0, people: 0 });
+    if (!ids?.length || (req.body?.all !== true && ids.length > 100)) return res.status(400).json({ error: 'ids: a list of 1 to 100 file ids (or all: true)' });
     const note = noteOf(req.body);
     const people = new Set(); let files = 0;
     const batch = Date.now();

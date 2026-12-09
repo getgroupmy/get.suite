@@ -1549,6 +1549,13 @@ test('list_files says what a colleague added to a folder since the person last l
   const sent = (await call(rw, 'remind_unopened', { file: `file:${out.id}`, note: 'the codes changed' })).structuredContent;
   assert.deepEqual(sent, { reminded: ['Ava Assignee'] });
   assert.deepEqual((await call(rw, 'remind_unopened', { file: `file:${out.id}` })).structuredContent, { reminded: [], already_reminded_today: 1 });
+  // all: true does it for every file of hers still waiting; with neither a file nor all, it says what to give.
+  for (const n of ['wait-1.txt', 'wait-2.txt']) { const w = (await owner('POST', `/api/files/upload?name=${n}`, null, Buffer.from('w\n'))).body; assert.equal((await owner('PUT', `/api/files/${w.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }] })).status, 200); }
+  assert.equal((await call(rw, 'remind_unopened', {})).isError, true);
+  assert.equal((await call(ro, 'remind_unopened', { all: true })).isError, true, 'not with a read-only token');
+  const lot = (await call(rw, 'remind_unopened', { all: true, note: 'before Friday' })).structuredContent;
+  assert.ok(lot.files >= 2 && lot.people >= 1, JSON.stringify(lot));
+  assert.deepEqual((await call(rw, 'remind_unopened', { all: true })).structuredContent, { files: 0, people: 0 });
   const avaToken = (await ava('POST', '/api/tokens', { password: 'password123', name: 'Ava’s assistant', scope: 'read', days: 30 })).body.token;
   const hers = (await call(avaToken, 'list_files', { shared_with_me: true })).structuredContent.files.find((x) => x.name === 'for-ava.txt');
   assert.deepEqual([hers.asked_to_look_by, hers.asked_with_note, hers.opened], ['Olivia Owner', 'the codes changed', false], JSON.stringify(hers));
