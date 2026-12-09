@@ -84,12 +84,24 @@ await step('Drive → Shared by me: your files others can open, with whom', asyn
     await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it' }).click();
     await page.getByText(said, { exact: true }).waitFor({ timeout: 15000 });
   }
+  // Home lists it under “Waiting to be opened”, with Remind beside it.
+  await page.goto(`${B}/home`);
+  const hcard = page.getByRole('region', { name: 'Waiting to be opened' });
+  await hcard.getByText('· not opened by Kim Park').waitFor({ timeout: 15000 });
+  if ((await hcard.locator('li .home-item').count()) !== 1) throw new Error('more than the one file waiting');
+  await page.screenshot({ path: `${SP}/shots/home-waiting-open.png` });
+  await hcard.getByRole('button', { name: 'Remind who hasn’t opened Brief.txt' }).click();
+  await page.getByText('Already reminded today', { exact: true }).waitFor({ timeout: 15000 });
   const kp = await mk('kim'); await signIn(kp, 'kim@acme.com');
   const told = (await api(kp, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at “Brief.txt”');
   if (told.length !== 1) throw new Error(`${told.length} reminders`);
   await kp.goto(`${B}/drive?preview=${brief.id}`);
   await kp.getByRole('dialog', { name: 'Brief.txt' }).waitFor({ timeout: 15000 });
   await page.reload();
+  await page.getByRole('region', { name: 'Recent files' }).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(800);
+  if (await page.getByRole('region', { name: 'Waiting to be opened' }).count()) throw new Error('the card stays after she opened it');
+  await page.goto(`${B}/drive/sharedbyme`);
   await rows.filter({ hasText: 'Brief.txt' }).getByText('· with Kim Park').waitFor();
   if (await page.locator('.not-opened-by').count()) throw new Error('still said to be unopened');
   // She opened it after the reminder: Olivia's bell says so.

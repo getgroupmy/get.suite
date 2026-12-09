@@ -179,6 +179,7 @@ test('Home → Shared with you: what people shared with you directly lately, who
   // It's a Home card (in the layout list).
   const { HOME_CARDS } = await import('../src/auth.js');
   assert.ok(HOME_CARDS.includes('sharedwithyou'));
+  assert.ok(HOME_CARDS.includes('waitingopen'), 'and so is Waiting to be opened');
 });
 
 test('Drive → Shared with me: newest shared first, with who shared it and when', async () => {
