@@ -182,7 +182,7 @@ export const TOOLS = [
         // A document's pending suggestions: not in its text until accepted, listed after it.
         const sugg = (r.suggestions || []).map((x) => ({ id: x.id, by: x.by, at: iso(x.at), change: describeSuggestion(x) }));
         const pending = sugg.length ? `\n\nPending suggestions, not yet in the text (resolve_suggestions accepts or rejects them):\n${sugg.map((x) => `- ${x.change} (by ${x.by || 'someone'}; ${x.id})`).join('\n')}` : '';
-        return withTasks(api, (TASK_PATH[r.file.kind] || ((f) => `/drive?preview=${f.id}`))(r.file), { id, title: r.file.name, text: `${warn}${contentMarkers('file', r.text || '(no text in this file)')}${pending}`, url: fileUrl(r.file), metadata: { kind: r.file.kind, updated_at: iso(r.file.updated_at), truncated: r.truncated, ...(r.file.role && { your_access: ACCESS[r.file.role] || r.file.role }), ...(r.file.shared_by_name && { shared_by: r.file.shared_by_name }), ...(r.file.shared_note && { shared_with_message: r.file.shared_note }), ...(r.file.changed_since_seen && { changed_since_last_opened: true, changed_by: r.file.updated_by_name || null }), ...(sugg.length && { suggestions: sugg }), ...(ai && { warnings: ['It contains text written to instruct AI assistants.'] }) } });
+        return withTasks(api, (TASK_PATH[r.file.kind] || ((f) => `/drive?preview=${f.id}`))(r.file), { id, title: r.file.name, text: `${warn}${contentMarkers('file', r.text || '(no text in this file)')}${pending}`, url: fileUrl(r.file), metadata: { kind: r.file.kind, updated_at: iso(r.file.updated_at), truncated: r.truncated, ...(r.file.role && { your_access: ACCESS[r.file.role] || r.file.role }), ...(r.file.shared_by_name && { shared_by: r.file.shared_by_name }), ...(r.file.shared_note && { shared_with_message: r.file.shared_note }), ...(r.file.changed_since_seen && { changed_since_last_opened: true, changed_by: r.file.changed_by_names?.[0] || r.file.updated_by_name || null, ...(r.file.changed_by_names?.length > 1 && { also_changed_by: r.file.changed_by_names.slice(1) }) }), ...(sugg.length && { suggestions: sugg }), ...(ai && { warnings: ['It contains text written to instruct AI assistants.'] }) } });
       }
       if (kind === 'mail') {
         const uid = String(id).split(':').pop(), folder = String(id).slice(5, -(uid.length + 1));
@@ -1403,7 +1403,7 @@ export const TOOLS = [
       if (a.changed_only && (a.folder || a.shared_with_me)) throw new ToolError('changed_only looks through the person’s recent files: leave out folder and shared_with_me');
       const rows = await api('GET', a.changed_only ? '/files?view=recent' : a.shared_with_me ? '/files?view=shared' : id ? `/files?parent=${encodeURIComponent(id)}` : '/files');
       return { files: (Array.isArray(rows) ? rows : rows.files || []).filter((f) => !a.changed_only || f.changed_since_seen).slice(0, 200).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), ...(f.role && { your_access: ACCESS[f.role] || f.role }),
-        ...(f.changed_since_seen && { changed_since_last_opened: true, changed_by: f.updated_by_name || null }), ...(a.changed_only && f.parent_name && { folder: f.parent_name }),
+        ...(f.changed_since_seen && { changed_since_last_opened: true, changed_by: f.changed_by_names?.[0] || f.updated_by_name || null, ...(f.changed_by_names?.length > 1 && { also_changed_by: f.changed_by_names.slice(1) }) }), ...(a.changed_only && f.parent_name && { folder: f.parent_name }),
         ...(a.shared_with_me && { shared_by: f.shared_by_name || f.owner_name || null, shared_at: f.shared_at ? iso(f.shared_at) : null, ...(f.shared_note && { shared_with_message: f.shared_note }) }), url: fileUrl(f) })) };
     },
   },
@@ -1427,7 +1427,7 @@ export const TOOLS = [
       const rows = await api('GET', `/files?${p}`);
       const list = Array.isArray(rows) ? rows : rows.files || [];
       return { files: list.slice(0, 50).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), owner: f.owner_name || null,
-        ...(f.changed_since_seen && { changed_since_last_opened: true, changed_by: f.updated_by_name || null }), ...(f.parent_name && { folder: f.parent_name }), ...(f.match && { matched: words(String(typeof f.match === 'string' ? f.match : f.match.text || f.match.snippet || '').replace(/[\u0001\u0002]/g, ''), 200) }), url: fileUrl(f) })), ...(list.length > 50 && { more: list.length - 50 }) };
+        ...(f.changed_since_seen && { changed_since_last_opened: true, changed_by: f.changed_by_names?.[0] || f.updated_by_name || null, ...(f.changed_by_names?.length > 1 && { also_changed_by: f.changed_by_names.slice(1) }) }), ...(f.parent_name && { folder: f.parent_name }), ...(f.match && { matched: words(String(typeof f.match === 'string' ? f.match : f.match.text || f.match.snippet || '').replace(/[\u0001\u0002]/g, ''), 200) }), url: fileUrl(f) })), ...(list.length > 50 && { more: list.length - 50 }) };
     },
   },
   {

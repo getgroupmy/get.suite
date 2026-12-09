@@ -1,3 +1,4 @@
+import { changedByWords } from '../changedby.js';
 import MoveDialog from '../../components/MoveDialog.jsx';
 import { guestsFromText } from '../calendar/guesttext.js';
 import { matchesFilter } from '../contacts/contactfilter.js';
@@ -1469,7 +1470,7 @@ function LinkSharing({ file }) {
 /** 💬 2 on a file with comment threads that are new for you since you last looked at its comments. */
 /** A file someone else changed since you last opened it. */
 const ChangedSince = ({ f }) => (f.changed_since_seen ? (
-  <span className="changed-pill" title={`${f.updated_by_name || 'Someone'} changed this since you last opened it`}>Changed<span className="sr-only"> by {f.updated_by_name || 'someone'} since you last opened it</span></span>
+  <span className="changed-pill" title={`${changedByWords(f)} changed this since you last opened it`}>Changed<span className="sr-only"> by {changedByWords(f)} since you last opened it</span></span>
 ) : null);
 const NewComments = ({ f }) => (f.new_comments > 0 ? (
   <span className="new-comments-pill" title={`${f.new_comments} comment thread${f.new_comments === 1 ? '' : 's'} new for you`} aria-label={`${f.new_comments} new comment${f.new_comments === 1 ? '' : 's'}`}>
@@ -1586,7 +1587,7 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
       </>}>
         {changedNote && (
           <div className="row wrap code-since preview-changed" role="status" style={{ marginBottom: 8 }}>
-            <span className="grow">{file.updated_by_name || 'Someone'} changed this file since you last opened it ({new Date(file.updated_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}).</span>
+            <span className="grow">{changedByWords(file)} changed this file since you last opened it ({new Date(file.updated_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}).</span>
             {file.seen_version && <a className="btn small" href={`/api/files/${file.id}/versions/${file.seen_version}/raw`} target="_blank" rel="noopener noreferrer" title="The version you last opened, in a new tab">Open it as you saw it</a>}
             <button type="button" className="btn small" onClick={() => setChangedNote(false)}>Hide</button>
           </div>

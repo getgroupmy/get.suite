@@ -588,7 +588,7 @@ await step('opening a text file a colleague changed since you last opened it: a 
   await page.locator('tr', { hasText: 'who.py' }).first().waitFor({ timeout: 15000 });
   if (await page.locator('.changed-pill').count()) throw new Error('marked again after reloading');
 });
-await step('a picture a colleague replaced since you last opened it: its preview says who changed it, once, and offers the one you saw', async () => {
+await step('a picture two colleagues replaced since you last opened it: its preview names both, once, and offers the one you saw', async () => {
   const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
   const send = (p, url) => p.evaluate(async ([u, b64]) => { const r = await fetch(u, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'image/png' }, body: Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)) }); return { status: r.status, body: await r.json().catch(() => null) }; }, [url, PNG]);
   const pic = (await send(page, '/api/files/upload?name=logo.png')).body;
@@ -597,7 +597,12 @@ await step('a picture a colleague replaced since you last opened it: its preview
   await k.goto(B);
   await k.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
   const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
-  await api(page, 'PUT', `/files/${pic.id}/shares`, { shares: [{ user_id: kimId, role: 'editor' }] });
+  // (Ava too: when two people changed it, both are named, the latest first.)
+  const ava = (await api(page, 'POST', '/users', { local: 'ava', domain: 'acme.com', name: 'Ava Lee', password: 'password123' })).body;
+  const a = await mk('ava');
+  await a.goto(B);
+  await a.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'ava@acme.com', password: 'password123' }) }));
+  await api(page, 'PUT', `/files/${pic.id}/shares`, { shares: [{ user_id: kimId, role: 'editor' }, { user_id: ava.id, role: 'editor' }] });
   // Olivia opens it: nothing to say the first time.
   await page.goto(`${B}/drive?preview=${pic.id}`);
   const d = page.getByRole('dialog', { name: 'logo.png' });
@@ -607,11 +612,18 @@ await step('a picture a colleague replaced since you last opened it: its preview
   await new Promise((r) => setTimeout(r, 50));
   const up = await send(k, `/api/files/${pic.id}/versions`);
   if (up.status !== 200 && up.status !== 201) throw new Error(JSON.stringify(up));
+  await new Promise((r) => setTimeout(r, 50));
+  const up2 = await send(a, `/api/files/${pic.id}/versions`);
+  if (up2.status !== 200 && up2.status !== 201) throw new Error(JSON.stringify(up2));
+  await page.goto(`${B}/drive`);
+  const pill = page.locator('tr', { hasText: 'logo.png' }).locator('.changed-pill');
+  await pill.waitFor({ timeout: 15000 });
+  if (await pill.getAttribute('title') !== 'Ava Lee and Kim Park changed this since you last opened it') throw new Error(await pill.getAttribute('title'));
   await page.goto(`${B}/drive?preview=${pic.id}`);
   const note = d.locator('.preview-changed');
   await note.waitFor({ timeout: 15000 });
   const said = await note.locator('span').first().textContent();
-  if (!/^Kim Park changed this file since you last opened it \(.+\)\.$/.test(said)) throw new Error(said);
+  if (!/^Ava Lee and Kim Park changed this file since you last opened it \(.+\)\.$/.test(said)) throw new Error(said);
   // “Open it as you saw it”: the kept version that was current then.
   const href = await note.getByRole('link', { name: 'Open it as you saw it' }).getAttribute('href');
   if (!new RegExp(`^/api/files/${pic.id}/versions/[^/]+/raw$`).test(href)) throw new Error(href);

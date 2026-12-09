@@ -1,3 +1,4 @@
+import { changedByWords } from './changedby.js';
 import { emailPeopleWithAccess, meetPeopleWithAccess } from './emailpeople.js';
 import MakeCopy from '../components/MakeCopy.jsx';
 import MoveDialog from '../components/MoveDialog.jsx';
@@ -261,7 +262,7 @@ export function ChangedSinceBanner({ file, what = 'document', onSee }) {
   if (!file?.changed_since_seen || hidden) return null;
   return (
     <div className="banner doc-since" role="status">
-      <span className="grow">{file.updated_by_name || 'Someone'} changed this {what} since you last opened it ({new Date(file.updated_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}).</span>
+      <span className="grow">{changedByWords(file)} changed this {what} since you last opened it ({new Date(file.updated_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}).</span>
       {file.seen_version && onSee && <button type="button" className="link-btn" onClick={() => onSee(file.seen_version)}>See what changed</button>}
       <button type="button" className="link-btn" onClick={() => setHidden(true)}>Hide</button>
     </div>

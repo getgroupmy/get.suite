@@ -404,6 +404,19 @@ function changedForUser(f, userId) {
     AND x.updated_at > MAX(CASE WHEN v.shown_at > 0 THEN v.shown_at ELSE v.last_at END, COALESCE(v.seen_at, 0))`).get(f.id, userId, userId);
 }
 
+/** Who else changed the file since this person last opened it, by name, latest first (up to 10): whoever made
+ *  the file as it is now, and whoever made the kept versions in between. */
+function changersSince(f, userId) {
+  const v = q('SELECT last_at, shown_at, seen_at FROM file_views WHERE file_id = ? AND user_id = ?').get(f.id, userId);
+  if (!v) return [];
+  const seenAt = Math.max(v.shown_at > 0 ? v.shown_at : v.last_at, v.seen_at ?? 0);
+  const cur = q('SELECT updated_by, owner_id FROM files WHERE id = ?').get(f.id);
+  const ids = [cur.updated_by || cur.owner_id, ...q('SELECT saved_by FROM file_versions WHERE file_id = ? AND saved_at > ? ORDER BY saved_at DESC, version DESC').all(f.id, seenAt).map((x) => x.saved_by)];
+  return [...new Set(ids.filter((id) => id && id !== userId))].slice(0, 10).map((id) => q('SELECT name FROM users WHERE id = ?').get(id)?.name).filter(Boolean);
+}
+/** What a changed file carries: { changed_since_seen, changed_by_names } (nothing when it isn't). */
+const changedFields = (f, userId) => (changedForUser(f, userId) ? { changed_since_seen: true, changed_by_names: changersSince(f, userId) } : {});
+
 function publicFile(f, role) {
   const { storage, page_setup: setup, ...rest } = f;
   return { ...rest, ...(f.kind === 'doc' && { page_setup: setupOf({ page_setup: setup }) }), role: role ?? f.role };
@@ -942,7 +955,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     }
     const taskPath = (f) => ({ doc: `/docs/${f.id}`, sheet: `/sheets/${f.id}`, slides: `/slides/${f.id}`, folder: `/drive/folder/${f.id}` }[f.kind] || `/drive?preview=${f.id}`);
     res.json(rows.map((f) => ({ ...f, ...(starred.has(f.id) && { starred: true }), ...(labels.has(f.id) && { labels: labels.get(f.id) }), ...(sizes.has(f.id) && sizes.get(f.id)), ...(fresh.get(f.id) && { new_comments: fresh.get(f.id) }),
-      ...(changedSince.has(f.id) && { changed_since_seen: true, ...(seenVersion(f, f.role, me) && { seen_version: seenVersion(f, f.role, me) }) }), ...(todo.get(taskPath(f)) && { tasks_open: todo.get(taskPath(f)) }) })));
+      ...(changedSince.has(f.id) && { changed_since_seen: true, changed_by_names: changersSince(f, me), ...(seenVersion(f, f.role, me) && { seen_version: seenVersion(f, f.role, me) }) }), ...(todo.get(taskPath(f)) && { tasks_open: todo.get(taskPath(f)) }) })));
   });
 
   // Your labels, with how many of your files (that you can still open, not in the trash) have each.
@@ -1595,8 +1608,9 @@ export default function fileRoutes({ maxUploadBytes }) {
     // changed_since_seen: someone else changed it since you last opened it (worked out before this opening is noted).
     const changed = changedForUser(f, req.user.id);
     const seen = changed ? seenVersion(f, f.role, req.user.id) : null; // (before this opening is noted, too)
+    const names = changed ? changersSince(f, req.user.id) : [];
     if (req.query.open !== undefined) sawFile(f.id, req.user.id); // opened in its editor
-    res.json({ ...publicFile(f), ...sharedWith(f, req.user.id), ...(changed && { changed_since_seen: true, ...(seen && { seen_version: seen }) }) });
+    res.json({ ...publicFile(f), ...sharedWith(f, req.user.id), ...(changed && { changed_since_seen: true, changed_by_names: names, ...(seen && { seen_version: seen }) }) });
   });
 
   // How big a folder is: everything in it, sub-folders too (not what's in the trash), how many files
@@ -2023,7 +2037,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     const text = String((sheetJson ? await sheetReadingText(sheetJson) : docJson ? docText(withoutSuggestions(docJson)) : await textOf(full)) || '');
     const suggestions = docJson ? suggestionsOf(f.id).map(({ id, name, at, deleted, inserted }) => ({ id, by: name, at, deleted, inserted })) : undefined;
     // (reading its text isn't an opening: an assistant is told the person hasn't seen the latest change, and they still are)
-    res.json({ file: { ...publicFile(f), ...sharedWith(f, req.user.id), ...(changedForUser(f, req.user.id) && { changed_since_seen: true }) }, text: text.slice(0, 200000), truncated: text.length > 200000, ...(suggestions?.length && { suggestions }) });
+    res.json({ file: { ...publicFile(f), ...sharedWith(f, req.user.id), ...changedFields(f, req.user.id) }, text: text.slice(0, 200000), truncated: text.length > 200000, ...(suggestions?.length && { suggestions }) });
   });
   r.get('/:id/content', (req, res) => {
     const f = loadFile(req.params.id, req.user);

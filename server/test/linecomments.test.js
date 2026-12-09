@@ -292,9 +292,9 @@ test('opening a text file says what colleagues changed since you last opened it'
   assert.equal((await ann('PUT', `/api/files/${f.id}/shares`, { shares: [] })).status, 200);
   assert.equal(await count(ben), benHad - 1);
   // Someone who can't open the file can't mark it.
-  const cat = client(); await cat('POST', '/api/auth/login', { username: 'cat@acme.com', password: 'password123' });
-  const st = (await cat('POST', `/api/files/${f.id}/mark-seen`)).status;
-  assert.ok(st === 401 || st === 403 || st === 404, `got ${st}`);
+  assert.equal((await ann('POST', '/api/users', { local: 'cat', domain: 'acme.com', name: 'Cat Colleague', password: 'password123' })).status, 201);
+  const cat = client(); assert.equal((await cat('POST', '/api/auth/login', { username: 'cat@acme.com', password: 'password123' })).status, 200);
+  assert.equal((await cat('POST', `/api/files/${f.id}/mark-seen`)).status, 404);
 });
 
 test('a file changed since you opened it comes with the version you saw, unless you may not download it', async () => {
@@ -341,6 +341,30 @@ test('a document a colleague edited since you opened it says so when opened, wit
   const seen = (await ann('GET', `/api/files/${doc.id}/versions/${opened.seen_version}/content`)).body;
   assert.equal(JSON.stringify(seen.content).includes('First draft'), true, 'the document as she last saw it');
   assert.equal((await ann('GET', `/api/files/${doc.id}?open`)).body.changed_since_seen, undefined, 'once');
+});
+
+test('a changed file names everyone who changed it since you opened it, latest first', async () => {
+  const ann = client(); assert.equal((await ann('POST', '/api/auth/login', { username: 'ann@acme.com', password: 'password123' })).status, 200);
+  const ben = client(); assert.equal((await ben('POST', '/api/auth/login', { username: 'ben@acme.com', password: 'password123' })).status, 200);
+  const cat = client(); assert.equal((await cat('POST', '/api/auth/login', { username: 'cat@acme.com', password: 'password123' })).status, 200);
+  const me = async (as) => ((await as('GET', '/api/auth/me')).body.user ?? (await as('GET', '/api/auth/me')).body);
+  const [benMe, catMe] = [await me(ben), await me(cat)];
+  const wait = () => new Promise((r) => setTimeout(r, 15));
+  const f = (await ann('POST', '/api/files/upload?name=many-hands.txt', null, Buffer.from('one\n'))).body;
+  assert.equal((await ann('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: benMe.id, role: 'editor' }, { user_id: catMe.id, role: 'editor' }] })).status, 200);
+  const save = async (as, text) => { await wait(); const v = (await as('GET', `/api/files/${f.id}/source-text`)).body.version; assert.equal((await as('PUT', `/api/files/${f.id}/source-text`, { text, version: v })).status, 200); await wait(); };
+  await ann('GET', `/api/files/${f.id}/source-text`); // Ann opens it
+  await save(ben, 'one\ntwo\n');
+  const one = (await ann('GET', `/api/files/${f.id}/text`)).body.file;
+  assert.deepEqual([one.changed_since_seen, one.changed_by_names], [true, [benMe.name]]);
+  await save(cat, 'one\ntwo\nthree\n');
+  await save(ann, 'one\ntwo\nthree\nfour\n'); // her own save through the API: not an opening of what they changed… but hers is the latest
+  await save(ben, 'one\ntwo\nthree\nfour\nfive\n');
+  const row = (await ann('GET', '/api/files?view=search&q=many-hands.txt')).body.find((x) => x.id === f.id);
+  assert.equal(row.changed_since_seen, true);
+  assert.deepEqual(row.changed_by_names, [benMe.name], 'since she last opened it (to save), only Ben');
+  // Cat, who opened it before Ann's and Ben's saves: both, latest first, not herself.
+  assert.deepEqual((await cat('GET', `/api/files/${f.id}`)).body.changed_by_names, [benMe.name, (await me(ann)).name]);
 });
 
 test('a new version uploaded over a text file, and an earlier version restored, move the line comments the same way', async () => {
