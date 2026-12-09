@@ -218,8 +218,13 @@ await step('Remind all…: one go for every file someone hasn’t opened, with a
   }
   const kim = await mk('kim-all');
   await signIn(kim, 'kim@acme.com');
-  const got = (await api(kim, 'GET', '/notifications')).body.items.filter((n) => /^Olivia Owner asks you to look at “(Rota|Roadmap)\.txt”$/.test(n.title) && n.body === '“both this week, please”');
-  if (got.length !== 2) throw new Error(`${got.length} reminders`);
+  // She gets them as one notification naming both files.
+  await kim.goto(`${B}/home`);
+  await kim.getByRole('button', { name: /Notifications/ }).first().click();
+  await kim.getByText('Olivia Owner asks you to look at 2 files').first().waitFor({ timeout: 15000 });
+  await kim.screenshot({ path: `${SP}/shots/remind-all-bell.png` });
+  const got = (await api(kim, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at 2 files' && n.body === '“both this week, please”');
+  if (got.length !== 1 || (got[0].items || []).map((i) => i.label).sort().join('|') !== 'Roadmap.txt|Rota.txt') throw new Error(JSON.stringify(got));
 });
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');

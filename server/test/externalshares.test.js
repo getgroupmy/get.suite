@@ -119,7 +119,9 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
   assert.deepEqual((await kim('POST', '/api/files/remind-unopened', { ids: [two.id, three.id] })).body, { files: 0, people: 0 });
   assert.deepEqual((await ana('POST', '/api/files/remind-unopened', { ids: [two.id] })).body, { files: 0, people: 0 }, 'not hers to remind about');
   assert.equal((await kim('POST', '/api/files/remind-unopened', { ids: [] })).status, 400);
-  assert.equal((await ana('GET', '/api/notifications')).body.items.filter((n) => /^Kim Park asks you to look at “(two|three)\.txt”$/.test(n.title) && n.body === '“both, please”').length, 2);
+  // Ana gets the two as one notification, naming both.
+  const both = (await ana('GET', '/api/notifications')).body.items.filter((n) => /^Kim Park asks you to look at /.test(n.title));
+  assert.deepEqual(both.map((n) => [n.title, n.body, n.link, (n.items || []).map((i) => i.label).sort()]), [['Kim Park asks you to look at 2 files', '“both, please”', '/drive/shared', ['three.txt', 'two.txt']]]);
   for (const f of [two, three]) assert.equal((await kim('PUT', `/api/files/${f.id}/shares`, { shares: [] })).status, 200);
   // Home's "Waiting to be opened" asks for just those, longest waiting first; nothing for someone with none.
   const home = async (c = kim) => (await c('GET', '/api/files/waiting-open')).body.map((f) => [f.name, f.not_opened_by, f.reminded_today]);

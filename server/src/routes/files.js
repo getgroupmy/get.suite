@@ -1802,7 +1802,7 @@ export default function fileRoutes({ maxUploadBytes }) {
   // Remind the people a file is shared with by name who haven't opened it (a notification each; the same person at most once a
   // day per file). For whoever manages its sharing. → { reminded: [names], waiting: n (already reminded today) }
   const noteOf = (body) => (typeof body?.note === 'string' ? body.note.replace(/\s+/g, ' ').trim().slice(0, 200) : ''); // their words, sent along (optional)
-  function remindUnopened(f, user, note) {
+  function remindUnopened(f, user, note, batch = null) { // batch: one go for several files, whose notifications each person gets as one
     const t = Date.now();
     const rows = q(`SELECT s.user_id AS id, u.name, u.username, s.reminded_at FROM shares s JOIN users u ON u.id = s.user_id
                     WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
@@ -1813,7 +1813,8 @@ export default function fileRoutes({ maxUploadBytes }) {
     const who = user.name || user.username;
     for (const x of due) {
       q('UPDATE shares SET reminded_at = ?, reminded_by = ?, reminded_note = ? WHERE file_id = ? AND user_id = ?').run(t, user.id, note || null, f.id, x.id);
-      bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: note ? `“${note}”` : 'You haven’t opened it yet.', link: openLink(f), actor: user.name });
+      bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: note ? `“${note}”` : 'You haven’t opened it yet.', link: openLink(f), actor: user.name,
+        ...(batch && { group: { key: `remind:${user.id}:${batch}`, item: f.name, many: (n) => ({ title: `${who} asks you to look at ${n} files`, body: note ? `“${note}”` : 'You haven’t opened them yet.', link: '/drive/shared' }) } }) });
     }
     if (due.length) recordActivity(f.id, user.id, 'remind', { to: due.map((x) => x.name || x.username), ...(note && { note }) });
     return { reminded: due.map((x) => x.name || x.username), ids: due.map((x) => x.id), waiting: rows.length - due.length };
@@ -1832,10 +1833,11 @@ export default function fileRoutes({ maxUploadBytes }) {
     if (!ids?.length || ids.length > 100) return res.status(400).json({ error: 'ids: a list of 1 to 100 file ids' });
     const note = noteOf(req.body);
     const people = new Set(); let files = 0;
+    const batch = Date.now();
     for (const id of ids) {
       let f; try { f = loadManaged(id, req.user); } catch { continue; }
       if (f.kind === 'folder' || !historyOn(f.id)) continue;
-      const r1 = remindUnopened(f, req.user, note);
+      const r1 = remindUnopened(f, req.user, note, batch);
       if (r1.ids.length) { files++; for (const p of r1.ids) people.add(p); }
     }
     res.json({ files, people: people.size });
