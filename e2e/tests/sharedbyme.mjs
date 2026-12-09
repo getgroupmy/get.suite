@@ -236,10 +236,21 @@ await step('Shared by me → ⋮ → Tell me when someone opens it: the row says
   await row.locator('.telling-note').waitFor({ timeout: 15000 });
   // The automatic reminder from the same menu: the row says after how many days; off again.
   await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
-  await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it after 3 days' }).click();
+  await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it automatically' }).click();
   await page.getByText('People who haven’t opened it 3 days after you shared it will be reminded once', { exact: true }).waitFor({ timeout: 15000 });
   await until(async () => ((await row.locator('.auto-note').textContent().catch(() => '')) || '').includes('reminds by itself after 3 days'));
   await page.screenshot({ path: `${SP}/shots/telling.png` });
+  await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
+  await page.getByRole('menuitem', { name: 'Stop the automatic reminder' }).click();
+  await until(async () => (await row.locator('.auto-note').count()) === 0);
+  // A week was chosen for it once (in Details, say): switched back on from the menu, it is still a week.
+  const rotaId = (await api(page, 'GET', '/files?view=sharedbyme')).body.find((f) => f.name === 'Rota.txt').id;
+  await api(page, 'PUT', `/files/${rotaId}/auto-remind`, { on: true, days: 7 });
+  await api(page, 'PUT', `/files/${rotaId}/auto-remind`, { on: false });
+  await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
+  await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it automatically' }).click();
+  await page.getByText('People who haven’t opened it 7 days after you shared it will be reminded once', { exact: true }).waitFor({ timeout: 15000 });
+  await until(async () => ((await row.locator('.auto-note').textContent().catch(() => '')) || '').includes('reminds by itself after 7 days'));
   await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
   await page.getByRole('menuitem', { name: 'Stop the automatic reminder' }).click();
   await until(async () => (await row.locator('.auto-note').count()) === 0);

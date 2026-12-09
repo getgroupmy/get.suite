@@ -602,8 +602,9 @@ export default function Drive() {
       !f.is_drive && !viewOnly(f) && { label: 'Copy to…', icon: 'copy', onClick: () => setDialog({ type: 'copyto', files: [f] }) },
       { label: 'Add shortcut to Drive…', icon: 'link', onClick: () => setDialog({ type: 'shortcut', files: [f] }) },
       route.view === 'sharedbyme' && f.not_opened_by?.length > 0 && { label: 'Remind who hasn’t opened it…', icon: 'bell', onClick: () => setDialog({ type: 'remind', file: f }) },
-      route.view === 'sharedbyme' && (f.can_tell || f.auto_days) && { label: f.auto_days ? 'Stop the automatic reminder' : 'Remind who hasn’t opened it after 3 days', icon: 'bell', onClick: async () => {
-        try { await put(`/files/${f.id}/auto-remind`, { on: !f.auto_days, days: 3 }); toast(f.auto_days ? 'Nobody will be reminded automatically' : 'People who haven’t opened it 3 days after you shared it will be reminded once'); load(); } catch (e) { toast(e.message, 'error'); }
+      route.view === 'sharedbyme' && (f.can_tell || f.auto_days) && { label: f.auto_days ? 'Stop the automatic reminder' : 'Remind who hasn’t opened it automatically', icon: 'bell', onClick: async () => {
+        // No days sent: the file keeps what was chosen for it before (three to begin with).
+        try { const r = await put(`/files/${f.id}/auto-remind`, { on: !f.auto_days }); toast(f.auto_days ? 'Nobody will be reminded automatically' : `People who haven’t opened it ${r.days === 1 ? 'a day' : `${r.days} days`} after you shared it will be reminded once`); load(); } catch (e) { toast(e.message, 'error'); }
       } },
       route.view === 'sharedbyme' && (f.can_tell || f.telling) && { label: f.telling ? 'Stop telling me when it’s opened' : 'Tell me when someone opens it', icon: 'bell', onClick: async () => {
         try { await put(`/files/${f.id}/tell-opened`, { on: !f.telling }); toast(f.telling ? 'You won’t be told when it’s opened' : 'You’ll be told the first time each person opens it'); load(); } catch (e) { toast(e.message, 'error'); }

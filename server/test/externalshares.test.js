@@ -609,6 +609,9 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   assert.equal((await kim('PUT', `/api/files/${h.id}/auto-remind`, { on: true, days: 4 })).status, 400);
   assert.deepEqual((await kim('PUT', `/api/files/${h.id}/auto-remind`, { on: true, days: 7 })).body, { auto_remind: true, days: 7 });
   assert.equal((await kim('GET', `/api/files/${h.id}/viewers`)).body.auto_remind_days, 7);
+  // Off and on again without saying how many: still a week.
+  await kim('PUT', `/api/files/${h.id}/auto-remind`, { on: false });
+  assert.deepEqual((await kim('PUT', `/api/files/${h.id}/auto-remind`, { on: true })).body, { auto_remind: true, days: 7 });
   assert.equal(sendAutoReminders(later), 0);
   assert.equal(sendAutoReminders(Date.now() + 7 * 864e5 + 60000), 1);
   assert.deepEqual((await kim('GET', `/api/files/${h.id}/activity`)).body.filter((x) => x.action === 'remind').map((x) => x.details), [{ to: ['Ana Admin'], auto: true, days: 7 }]);
