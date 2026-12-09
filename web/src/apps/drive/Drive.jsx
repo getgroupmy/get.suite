@@ -354,6 +354,8 @@ export default function Drive() {
   // Files someone else changed since you last opened them, counted beside Recent (again whenever the list is loaded).
   const [changedTotal, setChangedTotal] = useState(0);
   useEffect(() => { get('/files/changed-count').then((r) => setChangedTotal(r.count || 0)).catch(() => {}); }, [files]);
+  const [sharedNew, setSharedNew] = useState(0);
+  useEffect(() => { get('/files/shared-new-count').then((r) => setSharedNew(r.count || 0)).catch(() => {}); }, [files]);
   // Documents waiting for your signature, counted beside Signatures.
   const [signCount, setSignCount] = useState(0);
   useEffect(() => {
@@ -723,7 +725,7 @@ export default function Drive() {
         <input ref={folderInput} type="file" multiple hidden webkitdirectory="" aria-label="Folder to upload" onChange={(e) => { startUploads(e.target.files); e.target.value = ''; }} />
         <NavLink end to="/drive" className={() => `subnav-item ${route.view === 'mine' && !crumbs[0]?.is_drive ? 'active' : ''}`}><Icon name="folder" />My Drive</NavLink>
         <NavLink to="/drive/drives" className={() => `subnav-item ${route.view === 'drives' || (route.view === 'mine' && crumbs[0]?.is_drive) ? 'active' : ''}`}><Icon name="people" />Shared drives</NavLink>
-        <NavLink to="/drive/shared" className="subnav-item"><Icon name="share" />Shared with me</NavLink>
+        <NavLink to="/drive/shared" className="subnav-item"><Icon name="share" /><span className="grow">Shared with me</span>{sharedNew > 0 && <span className="count" aria-label={`${sharedNew} shared since you last looked`} title="Shared with you since you last looked here, and not opened yet">{sharedNew}</span>}</NavLink>
         <NavLink to="/drive/sharedbyme" className="subnav-item"><Icon name="people" />Shared by me</NavLink>
         <NavLink to="/drive/recent" className="subnav-item"><Icon name="clock" /><span className="grow">Recent</span>{changedTotal > 0 && <span className="count" aria-label={`${changedTotal} changed since you opened ${changedTotal === 1 ? 'it' : 'them'}`} title="Changed by someone else since you opened them">{changedTotal}</span>}</NavLink>
         <NavLink to="/drive/starred" className="subnav-item"><Icon name="staroutline" />Starred</NavLink>

@@ -843,6 +843,19 @@ export default function fileRoutes({ maxUploadBytes }) {
 
   // How many files someone else changed since you last opened them (the number beside Recent in Drive). → { count }
   r.get('/changed-count', (req, res) => res.json({ count: changedFilesFor(req.user.id).length }));
+  // How many things were shared with you since you last looked at Shared with me and not opened yet (the number beside it in Drive). → { count }
+  r.get('/shared-new-count', (req, res) => {
+    const me = req.user.id;
+    const at = q("SELECT at FROM list_visits WHERE user_id = ? AND list = 'shared'").get(me)?.at;
+    if (!at) return res.json({ count: 0 });
+    const rows = q(`SELECT f.id FROM shares s JOIN files f ON f.id = s.file_id
+                    WHERE s.user_id = ? AND s.direct_role IS NOT NULL AND s.shared_at > ? AND s.shared_by IS NOT NULL AND s.shared_by != ? AND f.trashed = 0 AND f.is_drive = 0
+                      AND (s.expires_at IS NULL OR s.expires_at > ?)
+                      AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = f.id AND v.user_id = s.user_id AND v.last_at >= s.shared_at)
+                      AND NOT EXISTS (SELECT 1 FROM folder_visits fv WHERE fv.folder_id = f.id AND fv.user_id = s.user_id AND fv.at >= s.shared_at)
+                    LIMIT 200`).all(me, at, me, Date.now());
+    res.json({ count: rows.filter((x) => roleFor(x.id, me)).length });
+  });
   r.get('/shared-recently', (req, res) => {
     const me = req.user.id;
     const rows = q(`SELECT f.id, f.name, f.kind, f.mime, s.role, s.shared_at, u.name AS by_name FROM shares s JOIN files f ON f.id = s.file_id

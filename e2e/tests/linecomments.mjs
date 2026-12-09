@@ -785,12 +785,20 @@ await step('Shared with me marks what was shared since you last looked, with who
   await page.goto(`${B}/drive/shared`);
   await page.getByRole('heading', { name: 'Shared with me' }).first().waitFor({ timeout: 15000 });
   await page.waitForTimeout(500);
+  await page.goto(`${B}/drive`); // (the open list would take the share in by itself: that's a look)
+  await page.locator('a.subnav-item', { hasText: 'Shared with me' }).waitFor({ timeout: 15000 });
   const f = await k.evaluate(async () => (await fetch('/api/files/upload?name=handover.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'keys\n' })).json());
   const sh = await api(k, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: meId, role: 'viewer' }] });
   if (sh.status !== 200) throw new Error(JSON.stringify(sh.body));
+  // From elsewhere in Drive, the sidebar says how many beside Shared with me (no reload).
+  const beside = page.locator('a.subnav-item', { hasText: 'Shared with me' }).locator('.count');
+  await beside.waitFor({ timeout: 15000 });
+  if ((await beside.textContent()).trim() !== '1' || await beside.getAttribute('aria-label') !== '1 shared since you last looked') throw new Error(`${await beside.textContent()} / ${await beside.getAttribute('aria-label')}`);
+  await page.screenshot({ path: `${SP}/shots/new-shared-count.png` });
   await page.goto(`${B}/drive/shared`);
   const pill = page.locator('tr', { hasText: 'handover.txt' }).locator('.new-pill');
   await pill.waitFor({ timeout: 15000 });
+  await until(async () => !(await beside.count()));
   if (await pill.getAttribute('title') !== 'Kim Park shared this since you last looked here') throw new Error(await pill.getAttribute('title'));
   if (await page.locator('.new-pill').count() !== 1) throw new Error('more than the newly shared file marked');
   await page.screenshot({ path: `${SP}/shots/new-shared.png` });

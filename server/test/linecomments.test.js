@@ -472,10 +472,17 @@ test('Shared with me marks what was shared since you last looked there, until yo
   dbq('DELETE FROM list_visits WHERE user_id = ?').run(benId); // (earlier tests looked at his list)
   const news = async () => Object.fromEntries((await ben('GET', '/api/files?view=shared')).body.filter((x) => mine.has(x.id)).map((x) => [x.name, x.new_shared]));
   const track = async (...a) => { const f = await share(...a); mine.add(f.id); return f; };
+  const count = async (as = ben) => (await as('GET', '/api/files/shared-new-count')).body.count;
   await track('shared-before.txt');
+  assert.equal(await count(), 0, 'never looked at the list: nothing counted');
   assert.deepEqual(await news(), { 'shared-before.txt': undefined }, 'his first look: nothing is new');
-  const b = await track('shared-b.txt'); const dir = await track('Shared dir', true); await track('shared-c.txt');
+  const b = await track('shared-b.txt'); const dir = await track('Shared dir', true); const c = await track('shared-c.txt');
+  assert.deepEqual([await count(), await count(ann)], [3, 0], 'beside Shared with me: what he hasn’t seen in the list yet');
+  assert.equal((await ben('GET', `/api/files/${c.id}?open=1`)).status, 200);
+  assert.equal(await count(), 2, 'not what he opened meanwhile');
+  dbq('DELETE FROM file_views WHERE file_id = ? AND user_id = ?').run(c.id, benId);
   assert.deepEqual(await news(), { 'shared-before.txt': undefined, 'shared-b.txt': true, 'Shared dir': true, 'shared-c.txt': true });
+  assert.equal(await count(), 0, 'he has looked now');
   assert.equal((await ben('GET', `/api/files/${b.id}?open=1`)).status, 200); // opening a file,
   assert.equal((await ben('GET', `/api/files?parent=${dir.id}`)).status, 200); // or looking into a folder, clears it
   assert.deepEqual(await news(), { 'shared-before.txt': undefined, 'shared-b.txt': undefined, 'Shared dir': undefined, 'shared-c.txt': true }, 'through the visit, unless opened');
