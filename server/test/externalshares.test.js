@@ -629,9 +629,17 @@ test('your own default: files you share by name remind by themselves from the st
   const mk = async (name) => (await kim('POST', '/api/files/new', { kind: 'doc', name })).body;
   const state = async (id) => { const v = (await kim('GET', `/api/files/${id}/viewers`)).body; return [v.auto_remind, v.auto_remind_days]; };
   const a = await mk('default-a');
-  assert.deepEqual(await state(a.id), [false, 3], 'nothing until it is shared');
+  assert.deepEqual(await state(a.id), [false, 5], 'not on until it is shared');
+  assert.equal((await kim('GET', `/api/files/${a.id}/viewers`)).body.auto_remind_pending, true, 'but the Share dialog can show that it will be');
   await kim('PUT', `/api/files/${a.id}/shares`, { shares: [{ user_id: anaId, role: 'editor' }] });
   assert.deepEqual(await state(a.id), [true, 5]);
+  assert.equal((await kim('GET', `/api/files/${a.id}/viewers`)).body.auto_remind_pending, undefined);
+  // Unticked in the dialog before sharing: it isn't switched on then.
+  const n = await mk('default-n');
+  await kim('PUT', `/api/files/${n.id}/auto-remind`, { on: false });
+  assert.equal((await kim('GET', `/api/files/${n.id}/viewers`)).body.auto_remind_pending, undefined);
+  await kim('PUT', `/api/files/${n.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }] });
+  assert.deepEqual((await state(n.id))[0], false);
   // Switched off for this file, it stays off: when the sharing is saved again, and when someone new is added.
   await kim('PUT', `/api/files/${a.id}/auto-remind`, { on: false });
   await kim('PUT', `/api/files/${a.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }] });

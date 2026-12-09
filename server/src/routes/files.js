@@ -1866,13 +1866,20 @@ export default function fileRoutes({ maxUploadBytes }) {
   r.get('/:id/viewers', (req, res) => {
     const f = loadFile(req.params.id, req.user, 'editor');
     if (!historyOn(f.id)) return res.json({ off: true, viewers: [], not_yet: [], not_yet_groups: [] });
+    // auto_remind_pending: not on yet, but it will be the moment the owner shares it by name (their own default in Settings,
+    // and nobody has it by name yet, and it wasn't switched off for this file); auto_remind_days is then the default's.
+    const ar = q('SELECT auto_remind, auto_remind_days, auto_remind_off FROM files WHERE id = ?').get(f.id);
+    const pending = !ar.auto_remind && !ar.auto_remind_off && f.kind !== 'folder' && f.owner_id === req.user.id
+      && !q('SELECT 1 FROM shares WHERE file_id = ? AND direct_role IS NOT NULL').get(f.id)
+      ? q('SELECT share_remind_days FROM users WHERE id = ?').get(req.user.id)?.share_remind_days || null : null;
     res.json({ off: false, viewers: q(`SELECT v.user_id AS id, u.name, u.username, v.last_at, v.times FROM file_views v JOIN users u ON u.id = v.user_id
                 WHERE v.file_id = ? AND u.disabled = 0 AND u.hide_views = 0 ORDER BY v.last_at DESC LIMIT 200`).all(f.id).filter((v) => roleFor(f.id, v.id)) ,
       // not_yet: the people it's shared with by name who haven't opened it (as far as they let that be shown), longest waiting first.
       can_remind: f.role === 'owner' || (!!f.is_drive && !f.parent_id),
       tell_opened: q('SELECT tell_opened FROM files WHERE id = ?').get(f.id).tell_opened === req.user.id,
-      auto_remind: q('SELECT auto_remind FROM files WHERE id = ?').get(f.id).auto_remind === req.user.id,
-      auto_remind_days: q('SELECT auto_remind_days FROM files WHERE id = ?').get(f.id).auto_remind_days || AUTO_REMIND_DAYS,
+      auto_remind: ar.auto_remind === req.user.id,
+      auto_remind_days: pending || ar.auto_remind_days || AUTO_REMIND_DAYS,
+      ...(pending && { auto_remind_pending: true }),
       // everyone: for a file shared with the whole company, how many of its people have opened it ({ opened, counted }: the
       // company's active people other than the owner who let their openings be shown).
       ...(f.kind !== 'folder' && q('SELECT org_role FROM files WHERE id = ?').get(f.id).org_role && { everyone: q(`SELECT COUNT(*) AS counted,

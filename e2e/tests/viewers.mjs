@@ -272,6 +272,26 @@ await step('Settings → Remind people automatically about files I share: the ne
   await page.getByLabel('Days before files I share remind people').selectOption('7');
   await page.getByText('Files you share from now on remind people who haven’t opened them after 7 days', { exact: true }).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/share-reminders-setting.png` });
+  // The Share dialog of a file not shared yet shows it ticked already; shared from there it is on, unless unticked first.
+  const fresh = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Fresh plan' })).body;
+  const unwanted = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Quiet plan' })).body;
+  for (const [name, id, keep] of [['Fresh plan', fresh.id, true], ['Quiet plan', unwanted.id, false]]) {
+    await page.goto(`${B}/drive`);
+    await page.getByRole('button', { name: `Actions for ${name}` }).click();
+    await page.getByRole('menuitem', { name: 'Share' }).click();
+    const d = page.getByRole('dialog', { name: new RegExp(`Share “${name}”`) });
+    const box = d.getByLabel('Remind people who haven’t opened it automatically');
+    await until(async () => box.isChecked().catch(() => false), 15000);
+    if (await d.getByLabel('Days before the automatic reminder').inputValue() !== '7') throw new Error('not the seven days from Settings');
+    if (keep) await page.screenshot({ path: `${SP}/shots/share-default-ticked.png` });
+    else { await box.uncheck(); await page.getByText('Nobody will be reminded automatically', { exact: true }).waitFor({ timeout: 15000 }); }
+    await d.getByLabel('Email address').fill('lee@acme.com');
+    await d.getByRole('button', { name: 'Add' }).click();
+    await d.getByRole('button', { name: 'Save' }).click();
+    await page.getByText('Sharing updated').waitFor({ timeout: 15000 });
+    const v = (await api(page, 'GET', `/files/${id}/viewers`)).body;
+    if (v.auto_remind !== keep || (keep && v.auto_remind_days !== 7)) throw new Error(`${name}: ${JSON.stringify([v.auto_remind, v.auto_remind_days])}`);
+  }
   const lee = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Lee Later').id;
   const notes = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Launch notes' })).body;
   await api(page, 'PUT', `/files/${notes.id}/shares`, { shares: [{ user_id: lee, role: 'viewer' }] });

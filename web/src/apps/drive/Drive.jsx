@@ -1861,7 +1861,7 @@ function TellOpened({ fileId }) {
   const [tell, setTell] = useState(null); // null: not offered
   const [auto, setAuto] = useState(false);
   const [autoDays, setAutoDays] = useState(3);
-  useEffect(() => { get(`/files/${fileId}/viewers`).then((r) => { setTell(!r.off && r.can_remind ? !!r.tell_opened : null); setAuto(!!r.auto_remind); setAutoDays(r.auto_remind_days || 3); }).catch(() => {}); }, [fileId]);
+  useEffect(() => { get(`/files/${fileId}/viewers`).then((r) => { setTell(!r.off && r.can_remind ? !!r.tell_opened : null); setAuto(!!r.auto_remind || !!r.auto_remind_pending); setAutoDays(r.auto_remind_days || 3); }).catch(() => {}); }, [fileId]);
   if (tell === null) return null;
   return (
     <>
