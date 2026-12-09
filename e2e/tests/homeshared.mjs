@@ -61,12 +61,19 @@ await step('Home → Shared with you: what Olivia just shared with Kim, by whom,
   if (items.join('|') !== 'Budget.csv|Project brief.txt') throw new Error(items.join('|'));
   await card.locator('li', { hasText: 'Project brief.txt' }).getByText('Olivia Owner · can edit').waitFor();
   await card.locator('li', { hasText: 'Budget.csv' }).getByText('Olivia Owner · can view').waitFor();
+  // Neither is opened yet: “New” beside both, until she opens one.
+  if (await card.locator('.new-pill').count() !== 2) throw new Error('not both marked as unopened');
+  if (await card.locator('li', { hasText: 'Budget.csv' }).locator('.new-pill').getAttribute('title') !== 'You haven’t opened this since it was shared with you') throw new Error('title');
   await kim.screenshot({ path: `${SP}/shots/home-shared.png` });
   await axe(kim, 'home shared');
   await card.getByRole('link', { name: 'Shared with you' }).click();
   await kim.waitForURL(/\/drive\/shared$/);
-  // In Customize, by name.
+  await kim.goto(`${B}/drive?preview=${brief.id}`);
+  await kim.getByRole('dialog', { name: 'Project brief.txt' }).waitFor({ timeout: 15000 });
   await kim.goto(`${B}/home`);
+  await card.locator('li', { hasText: 'Budget.csv' }).locator('.new-pill').waitFor({ timeout: 15000 });
+  if (await card.locator('.new-pill').count() !== 1) throw new Error('the opened one is still marked');
+  // In Customize, by name.
   await kim.getByRole('button', { name: 'Customize' }).click();
   await kim.getByRole('dialog', { name: 'Customize Home' }).getByText('Shared with you').waitFor();
 });

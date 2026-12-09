@@ -863,7 +863,11 @@ export default function fileRoutes({ maxUploadBytes }) {
                     WHERE s.user_id = ? AND s.direct_role IS NOT NULL AND s.shared_at > ? AND (s.shared_by IS NULL OR s.shared_by != ?) AND f.trashed = 0
                       AND (s.expires_at IS NULL OR s.expires_at > ?)
                     ORDER BY s.shared_at DESC LIMIT 30`).all(me, Date.now() - 14 * 864e5, me, Date.now());
-    res.json(rows.filter((r) => roleFor(r.id, me)).slice(0, 6));
+    // unopened: you haven't opened the file (or looked into the folder) since it was shared with you.
+    const idsJson = JSON.stringify(rows.map((x) => x.id));
+    const opened = new Map([...q('SELECT file_id AS id, last_at AS at FROM file_views WHERE user_id = ? AND file_id IN (SELECT value FROM json_each(?))').all(me, idsJson),
+      ...q('SELECT folder_id AS id, at FROM folder_visits WHERE user_id = ? AND folder_id IN (SELECT value FROM json_each(?))').all(me, idsJson)].map((x) => [x.id, x.at]));
+    res.json(rows.filter((x) => roleFor(x.id, me)).slice(0, 6).map((x) => ({ ...x, ...(!(opened.get(x.id) >= x.shared_at) && { unopened: true }) })));
   });
 
   r.get('/', (req, res) => {

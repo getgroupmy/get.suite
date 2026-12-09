@@ -351,6 +351,7 @@ export default function Home() {
                   <li key={f.id}><Icon name={f.kind === 'folder' ? 'folder' : { doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
                     <span className="grow" style={{ minWidth: 0 }}><Link className="home-item ellipsis" style={{ display: 'block' }} to={FILE_LINK[f.kind]?.(f) || '/drive/shared'}>{f.name}</Link>
                       <span className="muted small">{f.by_name ? `${f.by_name} · ` : ''}{f.role === 'editor' ? 'can edit' : f.role === 'commenter' ? 'can comment' : 'can view'}</span></span>
+                    {f.unopened && <span className="changed-pill new-pill" title="You haven’t opened this since it was shared with you">New<span className="sr-only">: not opened yet</span></span>}
                     <span className="muted small nowrap">{formatDate(f.shared_at)}</span></li>
                 ))}
               </ul>

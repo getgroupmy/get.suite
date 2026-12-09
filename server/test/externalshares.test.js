@@ -132,6 +132,11 @@ test('Home → Shared with you: what people shared with you directly lately, who
   await kim('PUT', `/api/files/${report.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'editor' }] });
   await kim('PUT', `/api/files/${sheet.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] });
   assert.deepEqual((await recent(ana)).slice(0, 2), [['numbers.csv', 'Kim Park', 'viewer'], ['report.txt', 'Kim Park', 'editor']]);
+  // What she hasn't opened since it was shared says so, until she does.
+  const unopened = async () => (await ana('GET', '/api/files/shared-recently')).body.filter((f) => ['numbers.csv', 'report.txt'].includes(f.name)).map((f) => [f.name, f.unopened]);
+  assert.deepEqual(await unopened(), [['numbers.csv', true], ['report.txt', true]]);
+  assert.equal((await ana('GET', `/api/files/${report.id}?open`)).status, 200);
+  assert.deepEqual(await unopened(), [['numbers.csv', true], ['report.txt', undefined]]);
   // Saving the sharing again (a role changed) keeps when it was first shared.
   const first = q('SELECT shared_at FROM shares WHERE file_id = ? AND user_id = ?').get(report.id, id('ana@acme.com')).shared_at;
   await new Promise((r) => setTimeout(r, 5));
