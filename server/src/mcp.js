@@ -1349,6 +1349,19 @@ export const TOOLS = [
     },
   },
   {
+    name: 'remind_automatically', title: 'Remind who hasn’t opened a file after three days', readOnly: false,
+    description: 'Turn on (or, with on: false, off) the automatic reminder for a file of the person’s: each colleague named on it who has had it three days without opening it, and was never reminded, gets one reminder in the person’s name. The same as “Remind people who haven’t opened it after 3 days” in the file’s Details. who_has_seen says whether it is on (reminding_automatically). Ask the person first.',
+    inputSchema: {
+      type: 'object', required: ['file'],
+      properties: { file: { type: 'string', description: 'file:… from list_files or search' }, on: { type: 'boolean', description: 'false turns it off (default true)' } },
+    },
+    async run(api, a) {
+      const id = String(a.file || '').replace(/^file:/, '');
+      const r = await api('PUT', `/files/${encodeURIComponent(id)}/auto-remind`, { on: a.on !== false });
+      return { reminding_automatically: r.auto_remind };
+    },
+  },
+  {
     name: 'tell_when_opened', title: 'Tell the person when a file is opened', readOnly: false,
     description: 'Turn on (or, with on: false, off) a notification to the person the first time each colleague opens a file of theirs: the same as “Tell me when someone opens it” in the file’s Details. who_has_seen says whether it is on (telling_when_opened), as does list_files with shared_by_me.',
     inputSchema: {
@@ -1461,6 +1474,7 @@ export const TOOLS = [
       if (r.off) return { turned_off: true, opened_by: [], not_opened_by: [] };
       return {
         ...(r.tell_opened && { telling_when_opened: true }),
+        ...(r.auto_remind && { reminding_automatically: true }),
         opened_by: (r.viewers || []).map((v) => ({ name: v.name, last_opened: iso(v.last_at), times: v.times })),
         not_opened_by: (r.not_yet || []).map((v) => ({ name: v.name, ...(v.shared_at && { shared_at: iso(v.shared_at) }), ...(v.reminded_at > Date.now() - 864e5 && { reminded_today: true }) })),
         ...(r.everyone && { shared_with_whole_company: { opened: r.everyone.opened, of: r.everyone.counted } }),

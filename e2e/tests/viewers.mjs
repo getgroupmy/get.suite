@@ -79,6 +79,13 @@ await step('Details shows who has seen it (not you)', async () => {
   await sbox.uncheck();
   await page.getByText('You won’t be told when it’s opened', { exact: true }).waitFor({ timeout: 15000 });
   await page.getByText('You’ll be told the first time each person opens it', { exact: true }).waitFor({ state: 'detached', timeout: 15000 });
+  // …and the automatic reminder, on then off again.
+  const sauto = sdlg.getByLabel('Remind people who haven’t opened it after 3 days');
+  await sauto.check();
+  await page.getByText('People who haven’t opened it three days after you shared it will be reminded once', { exact: true }).waitFor({ timeout: 15000 });
+  await sauto.uncheck();
+  await page.getByText('Nobody will be reminded automatically', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByText('People who haven’t opened it three days after you shared it will be reminded once', { exact: true }).waitFor({ state: 'detached', timeout: 15000 });
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();

@@ -1823,17 +1823,28 @@ function InChat({ fileId, onOpen }) {
 function TellOpened({ fileId }) {
   const toast = useToast();
   const [tell, setTell] = useState(null); // null: not offered
-  useEffect(() => { get(`/files/${fileId}/viewers`).then((r) => setTell(!r.off && r.can_remind ? !!r.tell_opened : null)).catch(() => {}); }, [fileId]);
+  const [auto, setAuto] = useState(false);
+  useEffect(() => { get(`/files/${fileId}/viewers`).then((r) => { setTell(!r.off && r.can_remind ? !!r.tell_opened : null); setAuto(!!r.auto_remind); }).catch(() => {}); }, [fileId]);
   if (tell === null) return null;
   return (
-    <label className="row small tell-opened" style={{ gap: 6 }}>
-      <input type="checkbox" checked={tell} onChange={async (e) => {
-        const on = e.target.checked;
-        setTell(on);
-        try { await put(`/files/${fileId}/tell-opened`, { on }); toast(on ? 'You’ll be told the first time each person opens it' : 'You won’t be told when it’s opened'); }
-        catch (err) { setTell(!on); toast(err.message, 'error'); }
-      }} /> Tell me when someone opens it
-    </label>
+    <>
+      <label className="row small tell-opened" style={{ gap: 6 }}>
+        <input type="checkbox" checked={tell} onChange={async (e) => {
+          const on = e.target.checked;
+          setTell(on);
+          try { await put(`/files/${fileId}/tell-opened`, { on }); toast(on ? 'You’ll be told the first time each person opens it' : 'You won’t be told when it’s opened'); }
+          catch (err) { setTell(!on); toast(err.message, 'error'); }
+        }} /> Tell me when someone opens it
+      </label>
+      <label className="row small auto-remind" style={{ gap: 6 }}>
+        <input type="checkbox" checked={auto} onChange={async (e) => {
+          const on = e.target.checked;
+          setAuto(on);
+          try { await put(`/files/${fileId}/auto-remind`, { on }); toast(on ? 'People who haven’t opened it three days after you shared it will be reminded once' : 'Nobody will be reminded automatically'); }
+          catch (err) { setAuto(!on); toast(err.message, 'error'); }
+        }} /> Remind people who haven’t opened it after 3 days
+      </label>
+    </>
   );
 }
 
