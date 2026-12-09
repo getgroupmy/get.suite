@@ -92,6 +92,10 @@ await step('Drive → Shared by me: your files others can open, with whom', asyn
   await page.reload();
   await rows.filter({ hasText: 'Brief.txt' }).getByText('· with Kim Park').waitFor();
   if (await page.locator('.not-opened-by').count()) throw new Error('still said to be unopened');
+  // She opened it after the reminder: Olivia's bell says so.
+  await page.getByRole('button', { name: /Notifications/ }).first().click();
+  await page.getByText('Kim Park opened “Brief.txt”').first().waitFor({ timeout: 15000 });
+  await page.keyboard.press('Escape');
   if (await page.getByRole('button', { name: /Waiting to be opened/ }).count()) throw new Error('filter still offered');
   // Stop sharing it: it leaves the list.
   await api(page, 'PUT', `/files/${brief.id}/shares`, { shares: [] });

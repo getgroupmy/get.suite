@@ -384,8 +384,17 @@ const historyOn = (fileId) => !!q('SELECT o.view_history FROM files f JOIN users
 /** Count an opening (several within ten minutes count once). */
 export function sawFile(fileId, userId, t = now()) {
   if (q('SELECT hide_views FROM users WHERE id = ?').get(userId)?.hide_views || !historyOn(fileId)) return;
+  const first = !q('SELECT 1 FROM file_views WHERE file_id = ? AND user_id = ?').get(fileId, userId);
   q(`INSERT INTO file_views (file_id, user_id, last_at, times) VALUES (?, ?, ?, 1)
      ON CONFLICT(file_id, user_id) DO UPDATE SET times = times + (CASE WHEN ? - last_at > 600000 THEN 1 ELSE 0 END), last_at = ?`).run(fileId, userId, t, t, t);
+  // Their first opening after being reminded: whoever reminded them is told, once.
+  const by = first && q('SELECT reminded_by FROM shares WHERE file_id = ? AND user_id = ? AND reminded_by IS NOT NULL').get(fileId, userId)?.reminded_by;
+  if (by && by !== userId) {
+    q('UPDATE shares SET reminded_by = NULL WHERE file_id = ? AND user_id = ?').run(fileId, userId);
+    const f = q('SELECT id, name, kind FROM files WHERE id = ?').get(fileId);
+    const u = q('SELECT name, username FROM users WHERE id = ?').get(userId);
+    bell([by], { kind: 'share', title: `${u.name || u.username} opened “${f.name}”`, body: 'After your reminder.', link: f.kind === 'file' ? `/drive?preview=${f.id}` : openLink(f), actor: u.name });
+  }
 }
 
 /** The kept version of an uploaded file that was current when this person last opened it (to open it as they saw
@@ -446,6 +455,7 @@ q(`CREATE TABLE IF NOT EXISTS folder_visits (
   PRIMARY KEY (user_id, folder_id)
 )`).run();
 if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_at')) q('ALTER TABLE shares ADD COLUMN reminded_at INTEGER').run();
+if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_by')) q('ALTER TABLE shares ADD COLUMN reminded_by TEXT').run();
 /** Note a look into a folder; → since when things count as new to this person (null: their first look). */
 function visitFolder(userId, folderId, t = now()) {
   const v = q('SELECT at, prev_at FROM folder_visits WHERE user_id = ? AND folder_id = ?').get(userId, folderId);
@@ -1778,7 +1788,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     const due = rows.filter((x) => !(x.reminded_at > t - 864e5));
     const who = req.user.name || req.user.username;
     for (const x of due) {
-      q('UPDATE shares SET reminded_at = ? WHERE file_id = ? AND user_id = ?').run(t, f.id, x.id);
+      q('UPDATE shares SET reminded_at = ?, reminded_by = ? WHERE file_id = ? AND user_id = ?').run(t, req.user.id, f.id, x.id);
       bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: 'You haven’t opened it yet.', link: openLink(f), actor: req.user.name });
     }
     res.json({ reminded: due.map((x) => x.name || x.username), waiting: rows.length - due.length });

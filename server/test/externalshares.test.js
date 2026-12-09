@@ -123,6 +123,12 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
   assert.equal((await ana('GET', `/api/files/${memoId}?open`)).status, 200);
   assert.deepEqual(await waiting(), { 'deck.txt': ['Gil'], 'memo.txt': undefined });
   assert.deepEqual((await kim('POST', `/api/files/${memoId}/remind-unopened`, {})).body, { reminded: [], waiting: 0 }, 'nobody left to remind');
+  // Ana opened it after the reminder: Kim is told, once (not when Ana opens it again).
+  const opened = async () => (await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Ana Admin opened “memo.txt”');
+  assert.deepEqual((await opened()).map((n) => [n.body, n.link]), [['After your reminder.', `/drive?preview=${memoId}`]]);
+  const { sawFile } = await import('../src/routes/files.js');
+  sawFile(memoId, id('ana@acme.com'), Date.now() + 3600000);
+  assert.equal((await opened()).length, 1);
   // A share that has ended doesn't count; nor does what isn't yours.
   q('UPDATE shares SET expires_at = ? WHERE file_id = ?').run(Date.now() - 1000, (await kim('GET', '/api/files?view=sharedbyme')).body.find((f) => f.name === 'memo.txt').id);
   assert.deepEqual((await mine()).map((x) => x[0]), ['deck.txt']);
@@ -141,7 +147,6 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
     ['deck.txt', 'File', 'Gil', 'gil@globex.com', 'Person (outside)', 'Can view']]);
   // The last column: whether each person has opened the file (blank for the company and groups).
   assert.deepEqual([1, 2, 3, 4].map((n) => cells[`H${n}`] || ''), ['Opened', '', '', 'Not yet']);
-  const { sawFile } = await import('../src/routes/files.js');
   sawFile(deck.id, id('gil@globex.com'), Date.now());
   const again = await kim('POST', '/api/files/shared-by-me/sheet', {});
   assert.equal(String((await kim('GET', `/api/files/${again.body.id}/content`)).body.content.sheets[0].cells.H4), new Date().toISOString().slice(0, 10));
