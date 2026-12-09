@@ -172,8 +172,9 @@ export default function Drive() {
   const [fromOwner, setFromOwner] = useState(null); // Shared with me: only what this person shared
   const [onlyChanged, setOnlyChanged] = useState(false); // only what others changed since you last opened it
   const [onlyUnopened, setOnlyUnopened] = useState(false); // Shared with me: only what you never opened
+  const [onlyAsked, setOnlyAsked] = useState(false); // Shared with me: only what its sharer reminded you about
   const [onlyNew, setOnlyNew] = useState(false); // only what arrived (in this folder, or in Shared with me) since you last looked
-  useEffect(() => { setOnlyNew(false); setOnlyUnopened(false); setOnlyChanged(false); }, [route.view, route.folderId]); // a narrowing belongs to the list it was set on
+  useEffect(() => { setOnlyNew(false); setOnlyUnopened(false); setOnlyChanged(false); setOnlyAsked(false); }, [route.view, route.folderId]); // a narrowing belongs to the list it was set on
   const [crumbs, setCrumbs] = useState([]);
   // Sort and list/grid, kept for you on the server (the same on every computer).
   const [look, setLook] = useState(() => user.drive_view || { sort: 'name', desc: false, layout: 'list' });
@@ -636,7 +637,9 @@ export default function Drive() {
   const isUnopened = (f) => (route.view === 'shared' ? !!f.unopened : route.view === 'sharedbyme' ? f.not_opened_by?.length > 0 : false); // by you; or, of yours, by someone you shared it with
   const unopenedCount = sorted.filter(isUnopened).length;
   const unopenedOnly = onlyUnopened && unopenedCount > 0;
-  const shown = (from ? sorted.filter((f) => f.owner_id === from) : sorted).filter((f) => !changedOnly || f.changed_since_seen).filter((f) => !newOnly || isNew(f)).filter((f) => !unopenedOnly || isUnopened(f));
+  const askedCount = sorted.filter((f) => f.asked_by).length;
+  const askedOnly = onlyAsked && askedCount > 0;
+  const shown = (from ? sorted.filter((f) => f.owner_id === from) : sorted).filter((f) => !changedOnly || f.changed_since_seen).filter((f) => !newOnly || isNew(f)).filter((f) => !unopenedOnly || isUnopened(f)).filter((f) => !askedOnly || f.asked_by);
   // A big folder is put on the page a batch at a time (10,000 rows at once took seconds): more as the end of
   // the list scrolls into view, all of them for End, Select all and the like. The data is all here already.
   const [limit, setLimit] = useState(ROWS_STEP);
@@ -863,10 +866,11 @@ export default function Drive() {
         )}
         {folder && folder.owner_id !== user.id && <p className="muted small">Owned by {folder.owner_name}<OwnerOrg f={folder} user={user} /> · you can {folder.role === 'viewer' ? 'view' : folder.role === 'commenter' ? 'view and comment' : 'edit'}</p>}
 
-        {((newCount > 0 && sorted.length > newCount) || (unopenedCount > 0 && sorted.length > unopenedCount)) && (
+        {((newCount > 0 && sorted.length > newCount) || (unopenedCount > 0 && sorted.length > unopenedCount) || (askedCount > 0 && sorted.length > askedCount)) && (
           <div className="row wrap new-only" style={{ gap: 6, margin: '0 0 8px' }}>
             {newCount > 0 && sorted.length > newCount && <button type="button" className={`btn small ${newOnly ? 'primary' : ''}`} aria-pressed={newOnly} onClick={() => setOnlyNew(!newOnly)}>New since you last looked · {newCount}</button>}
             {unopenedCount > 0 && sorted.length > unopenedCount && <button type="button" className={`btn small ${unopenedOnly ? 'primary' : ''}`} aria-pressed={unopenedOnly} title={route.view === 'sharedbyme' ? 'Your files that someone you shared them with hasn’t opened' : 'What was shared with you that you haven’t opened'} onClick={() => setOnlyUnopened(!unopenedOnly)}>{route.view === 'sharedbyme' ? 'Waiting to be opened' : 'Not opened yet'} · {unopenedCount}</button>}
+            {askedCount > 0 && sorted.length > askedCount && <button type="button" className={`btn small ${askedOnly ? 'primary' : ''}`} aria-pressed={askedOnly} title="What its sharer reminded you to look at" onClick={() => setOnlyAsked(!askedOnly)}>Asked of you · {askedCount}</button>}
           </div>
         )}
         {changedCount > 0 && (

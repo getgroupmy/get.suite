@@ -90,6 +90,33 @@ await step('Drive → Shared with me: newest shared first, with who shared it an
   await axe(kim, 'shared with me');
 });
 
+await step('Olivia reminds Kim about the budget with a note: Kim’s list marks it “Asked” with the note, and “Asked of you” narrows to it', async () => {
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.getByRole('button', { name: 'Actions for Budget.csv' }).click();
+  await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it…' }).click();
+  const ask = page.getByRole('dialog', { name: 'Remind who hasn’t opened “Budget.csv”' });
+  await ask.getByLabel('Add a note (optional)').fill('before Thursday, please');
+  await ask.getByRole('button', { name: 'Remind' }).click();
+  await page.getByText('Reminded Kim Park', { exact: true }).waitFor({ timeout: 15000 });
+  const kim = await mk('kim-asked');
+  await signIn(kim, 'kim@acme.com');
+  const bell = (await api(kim, 'GET', '/notifications')).body.items.find((n) => n.title === 'Olivia Owner asks you to look at “Budget.csv”');
+  if (bell?.body !== '“before Thursday, please”') throw new Error(JSON.stringify(bell));
+  await kim.goto(`${B}/drive/shared`);
+  const rows = kim.locator('.files tbody tr');
+  const pill = rows.filter({ hasText: 'Budget.csv' }).locator('.asked-pill');
+  await pill.waitFor({ timeout: 15000 });
+  if (await pill.getAttribute('title') !== 'Olivia Owner asks you to look at this: “before Thursday, please”') throw new Error(await pill.getAttribute('title'));
+  if (await kim.locator('.asked-pill').count() !== 1) throw new Error('more than the one marked');
+  const only = kim.getByRole('button', { name: 'Asked of you · 1' });
+  await only.click();
+  await until(async () => (await rows.count()) === 1);
+  if (!(await rows.first().innerText()).includes('Budget.csv')) throw new Error('not narrowed to the asked one');
+  await kim.screenshot({ path: `${SP}/shots/asked-of-you.png` });
+  await only.click();
+  await until(async () => (await rows.count()) === 2);
+});
+
 await step('Remove from Shared with me: gone for Kim, and from Olivia’s Shared by me', async () => {
   const kim = await mk('kim3');
   await signIn(kim, 'kim@acme.com');
