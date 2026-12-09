@@ -1339,6 +1339,16 @@ export const TOOLS = [
     },
   },
   {
+    name: 'dismiss_ask', title: 'Take a colleague’s ask off the person’s list', readOnly: false,
+    description: 'Take a file off the person’s “Asked of you” list (asked_of_me) without them opening it: the same as “Not now” in Workspace. The colleague who asked isn’t told, and the file still counts as not opened for them. Only when the person says so.',
+    inputSchema: { type: 'object', required: ['file'], properties: { file: { type: 'string', description: 'file:… from asked_of_me' } } },
+    async run(api, a) {
+      const id = String(a.file || '').replace(/^file:/, '');
+      const r = await api('DELETE', `/files/${encodeURIComponent(id)}/asked`);
+      return { dismissed: r.dismissed };
+    },
+  },
+  {
     name: 'tell_when_opened', title: 'Tell the person when a file is opened', readOnly: false,
     description: 'Turn on (or, with on: false, off) a notification to the person the first time each colleague opens a file of theirs: the same as “Tell me when someone opens it” in the file’s Details. who_has_seen says whether it is on (telling_when_opened), as does list_files with shared_by_me.',
     inputSchema: {

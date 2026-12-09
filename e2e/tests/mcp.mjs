@@ -400,6 +400,19 @@ await step('an assistant lists what colleagues asked you to look at, as Home’s
   if (got.length !== 1 || got[0].name !== 'stocktake.txt' || got[0].asked_by !== 'Kim Park' || got[0].note !== 'count again, please' || got[0].id !== `file:${f.id}`) throw new Error(JSON.stringify(got));
   await page.goto(`${B}/home`);
   await page.getByRole('region', { name: 'Asked of you' }).getByText('· Kim Park asks you to look at it: “count again, please”').waitFor({ timeout: 15000 });
+  // A second file she asked about: “Not now” through the assistant takes it off the list and off Home.
+  const kim2 = await mk('kim-asks-2');
+  await signIn(kim2, 'kim@acme.com');
+  const g = await kim2.evaluate(async () => (await fetch('/api/files/upload?name=float.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: '50\n' })).json());
+  await api(kim2, 'PUT', `/files/${g.id}/shares`, { shares: [{ user_id: me, role: 'viewer' }] });
+  await api(kim2, 'POST', `/files/${g.id}/remind-unopened`, {});
+  await kim2.context().close();
+  const off = (await rpc('tools/call', { name: 'dismiss_ask', arguments: { file: `file:${g.id}` } })).result.structuredContent;
+  if (off.dismissed !== true) throw new Error(JSON.stringify(off));
+  await page.reload();
+  const card = page.getByRole('region', { name: 'Asked of you' });
+  await card.getByText('stocktake.txt').waitFor({ timeout: 15000 });
+  if (await card.getByText('float.txt').count()) throw new Error('still on Home after the assistant dismissed it');
   // The assistant reading it isn't you opening it: still asked. Opening it yourself clears it for both.
   await rpc('tools/call', { name: 'fetch', arguments: { id: `file:${f.id}` } });
   if ((await rpc('tools/call', { name: 'asked_of_me', arguments: {} })).result.structuredContent.files.length !== 1) throw new Error('the assistant reading it counted as opening it');
