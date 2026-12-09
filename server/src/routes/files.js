@@ -456,6 +456,7 @@ q(`CREATE TABLE IF NOT EXISTS folder_visits (
 )`).run();
 if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_at')) q('ALTER TABLE shares ADD COLUMN reminded_at INTEGER').run();
 if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_by')) q('ALTER TABLE shares ADD COLUMN reminded_by TEXT').run();
+if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_note')) q('ALTER TABLE shares ADD COLUMN reminded_note TEXT').run();
 /** Note a look into a folder; → since when things count as new to this person (null: their first look). */
 function visitFolder(userId, folderId, t = now()) {
   const v = q('SELECT at, prev_at FROM folder_visits WHERE user_id = ? AND folder_id = ?').get(userId, folderId);
@@ -933,7 +934,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     } else if (view === 'shared') {
       // Shared with you, and shared with everyone in your company (by someone else).
       // Newest shared first (when that's known), then by name; with who shared it, and when.
-      rows = q(`SELECT ${COLS}, s.role, s.shared_at, sb.name AS shared_by_name, s.shared_note, s.direct_role IS NOT NULL AS direct, s.expires_at AS share_ends, rb.name AS asked_by ${FROM} JOIN shares s ON s.file_id = f.id
+      rows = q(`SELECT ${COLS}, s.role, s.shared_at, sb.name AS shared_by_name, s.shared_note, s.direct_role IS NOT NULL AS direct, s.expires_at AS share_ends, rb.name AS asked_by, s.reminded_note AS asked_note ${FROM} JOIN shares s ON s.file_id = f.id
                 LEFT JOIN users sb ON sb.id = s.shared_by LEFT JOIN users rb ON rb.id = s.reminded_by
                 WHERE s.user_id = ? AND f.trashed = 0 AND f.is_drive = 0 AND ${REACHABLE}
                 ORDER BY s.shared_at IS NULL, s.shared_at DESC, (f.kind = 'folder') DESC, f.name COLLATE NOCASE`).all(me, org, org);
@@ -946,7 +947,7 @@ export default function fileRoutes({ maxUploadBytes }) {
         ...q('SELECT folder_id AS id, at FROM folder_visits WHERE user_id = ? AND folder_id IN (SELECT value FROM json_each(?))').all(me, idsJson)].map((x) => [x.id, x.at]));
       for (const f of sent) if (!(opened.get(f.id) >= f.shared_at)) { f.unopened = true; if (since && f.shared_at > since) f.new_shared = true; }
       // asked_by: who reminded you to look at it (until you open it).
-      for (const f of rows) if (!f.asked_by || !f.unopened) delete f.asked_by;
+      for (const f of rows) { if (!f.asked_by || !f.unopened) { delete f.asked_by; delete f.asked_note; } else if (!f.asked_note) delete f.asked_note; }
       const ids = new Set(rows.map((f) => f.id));
       const company = q(`SELECT ${COLS}, f.org_role AS role ${FROM} WHERE f.org_role IS NOT NULL AND u.org_id = ? AND f.owner_id != ? AND f.trashed = 0 AND f.is_drive = 0 ${ORDER}`).all(org, me)
         .filter((f) => !ids.has(f.id)).map((f) => ({ ...f, role: roleFor(f.id, me) || f.role }));
@@ -1811,10 +1812,11 @@ export default function fileRoutes({ maxUploadBytes }) {
                       AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
                     ORDER BY u.name COLLATE NOCASE LIMIT 200`).all(f.id, req.user.id, t);
     const due = rows.filter((x) => !(x.reminded_at > t - 864e5));
+    const note = typeof req.body?.note === 'string' ? req.body.note.replace(/\s+/g, ' ').trim().slice(0, 200) : ''; // their words, sent along (optional)
     const who = req.user.name || req.user.username;
     for (const x of due) {
-      q('UPDATE shares SET reminded_at = ?, reminded_by = ? WHERE file_id = ? AND user_id = ?').run(t, req.user.id, f.id, x.id);
-      bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: 'You haven’t opened it yet.', link: openLink(f), actor: req.user.name });
+      q('UPDATE shares SET reminded_at = ?, reminded_by = ?, reminded_note = ? WHERE file_id = ? AND user_id = ?').run(t, req.user.id, note || null, f.id, x.id);
+      bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: note ? `“${note}”` : 'You haven’t opened it yet.', link: openLink(f), actor: req.user.name });
     }
     res.json({ reminded: due.map((x) => x.name || x.username), waiting: rows.length - due.length });
   });

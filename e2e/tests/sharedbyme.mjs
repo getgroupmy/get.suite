@@ -91,11 +91,13 @@ await step('Drive → Shared by me: your files others can open, with whom', asyn
   await page.goto(`${B}/drive/sharedbyme`);
   await rows.filter({ hasText: 'Brief.txt' }).getByText('· with Kim Park').waitFor();
   // From the row's menu the same day: nothing more is sent, and it says so. She got the one notification.
-  for (const said of ['Already reminded today']) {
-    await page.getByRole('button', { name: 'Actions for Brief.txt' }).click();
-    await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it' }).click();
-    await page.getByText(said, { exact: true }).waitFor({ timeout: 15000 });
-  }
+  await page.getByRole('button', { name: 'Actions for Brief.txt' }).click();
+  await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it…' }).click();
+  const ask = page.getByRole('dialog', { name: 'Remind who hasn’t opened “Brief.txt”' });
+  await ask.getByText('Kim Park will get a notification asking them to look at it.').waitFor({ timeout: 15000 });
+  await ask.getByLabel('Add a note (optional)').fill('before Thursday, please');
+  await ask.getByRole('button', { name: 'Remind' }).click();
+  await page.getByText('Already reminded today', { exact: true }).waitFor({ timeout: 15000 });
   const kp = await mk('kim'); await signIn(kp, 'kim@acme.com');
   const told = (await api(kp, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at “Brief.txt”');
   if (told.length !== 1) throw new Error(`${told.length} reminders`);

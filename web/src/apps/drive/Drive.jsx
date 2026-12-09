@@ -600,12 +600,7 @@ export default function Drive() {
       !f.is_drive && !viewOnly(f) && { label: 'Make a copy', icon: 'copy', onClick: () => copyMany([f]) },
       !f.is_drive && !viewOnly(f) && { label: 'Copy to…', icon: 'copy', onClick: () => setDialog({ type: 'copyto', files: [f] }) },
       { label: 'Add shortcut to Drive…', icon: 'link', onClick: () => setDialog({ type: 'shortcut', files: [f] }) },
-      route.view === 'sharedbyme' && f.not_opened_by?.length > 0 && { label: 'Remind who hasn’t opened it', icon: 'bell', onClick: async () => {
-        try {
-          const r = await post(`/files/${f.id}/remind-unopened`, {});
-          toast(r.reminded.length ? `Reminded ${r.reminded.length === 1 ? r.reminded[0] : `${r.reminded.length} people`}` : 'Already reminded today');
-        } catch (e) { toast(e.message, 'error'); }
-      } },
+      route.view === 'sharedbyme' && f.not_opened_by?.length > 0 && { label: 'Remind who hasn’t opened it…', icon: 'bell', onClick: () => setDialog({ type: 'remind', file: f }) },
       route.view === 'shared' && !!f.direct && !!f.share_ends && { label: 'Ask for longer access', icon: 'clock', onClick: async () => {
         try { await post(`/files/${f.id}/ask-longer`, {}); toast(`Asked ${f.owner_name} to let you keep “${f.name}” longer`); } catch (e) { toast(e.message, 'error'); }
       } },
@@ -985,6 +980,14 @@ export default function Drive() {
       {dialog?.type === 'rename' && (
         <PromptModal title="Rename" label="New name" initial={dialog.file.name} onClose={() => setDialog(null)}
           onSubmit={async (name) => { await patch(`/files/${dialog.file.id}`, { name }); load(); }} />
+      )}
+      {dialog?.type === 'remind' && (
+        <PromptModal title={`Remind who hasn’t opened “${dialog.file.name}”`} label="Add a note (optional)" initial="" confirm="Remind" optional onClose={() => setDialog(null)}
+          message={`${dialog.file.not_opened_by.join(', ')} will get a notification asking them to look at it.`}
+          onSubmit={async (note) => {
+            const r = await post(`/files/${dialog.file.id}/remind-unopened`, { note });
+            toast(r.reminded.length ? `Reminded ${r.reminded.length === 1 ? r.reminded[0] : `${r.reminded.length} people`}` : 'Already reminded today');
+          }} />
       )}
       {dialog?.type === 'delete' && (
         <ConfirmModal title="Delete forever?" message={`“${dialog.file.name}” will be deleted permanently. This cannot be undone.`} confirm="Delete forever"
@@ -1498,7 +1501,7 @@ const NewHere = ({ f }) => (f.new_since_visit ? (
 ) : null);
 /** In Shared with me: someone reminded you to look at it, and you haven't opened it yet. */
 const AskedToLook = ({ f }) => (f.asked_by ? (
-  <span className="changed-pill asked-pill" title={`${f.asked_by} asks you to look at this`}>Asked<span className="sr-only">: {f.asked_by} asks you to look at this</span></span>
+  <span className="changed-pill asked-pill" title={`${f.asked_by} asks you to look at this${f.asked_note ? `: “${f.asked_note}”` : ''}`}>Asked<span className="sr-only">: {f.asked_by} asks you to look at this{f.asked_note ? `: “${f.asked_note}”` : ''}</span></span>
 ) : null);
 /** In Shared with me: shared with you since you last looked at the list, and not opened yet. */
 const NewShared = ({ f }) => (f.new_shared ? (

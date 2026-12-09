@@ -32,7 +32,7 @@ export function Modal({ title, onClose, children, footer, wide, scrollLabel }) {
 }
 
 /** Ask for a single line of text. */
-export function PromptModal({ title, label, initial = '', confirm = 'Save', onSubmit, onClose, message }) {
+export function PromptModal({ title, label, initial = '', confirm = 'Save', onSubmit, onClose, message, optional = false }) {
   const [value, setValue] = useState(initial);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,7 +45,7 @@ export function PromptModal({ title, label, initial = '', confirm = 'Save', onSu
   }, [initial]);
   async function submit(e) {
     e.preventDefault();
-    if (!value.trim()) return;
+    if (!value.trim() && !optional) return;
     setBusy(true);
     try { await onSubmit(value.trim()); onClose(); }
     catch (err) { setError(err.message); setBusy(false); }
@@ -58,7 +58,7 @@ export function PromptModal({ title, label, initial = '', confirm = 'Save', onSu
         {error && <p className="error">{error}</p>}
         <div className="row end">
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
-          <button className="btn primary" disabled={busy || !value.trim()}>{confirm}</button>
+          <button className="btn primary" disabled={busy || (!value.trim() && !optional)}>{confirm}</button>
         </div>
       </form>
     </Modal>
