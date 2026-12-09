@@ -398,6 +398,12 @@ function seenVersion(f, role, userId) {
   return q(`SELECT id FROM file_versions WHERE file_id = ? AND ${f.kind === 'file' ? 'storage' : 'content'} IS NOT NULL AND saved_at <= ? ORDER BY saved_at DESC, version DESC LIMIT 1`).get(f.id, seenAt)?.id ?? null;
 }
 
+/** Whether someone else changed the file since this person last opened it (or marked it as seen). */
+function changedForUser(f, userId) {
+  return f.kind !== 'folder' && !!q(`SELECT 1 FROM file_views v JOIN files x ON x.id = v.file_id WHERE v.file_id = ? AND v.user_id = ? AND COALESCE(x.updated_by, x.owner_id) != ?
+    AND x.updated_at > MAX(CASE WHEN v.shown_at > 0 THEN v.shown_at ELSE v.last_at END, COALESCE(v.seen_at, 0))`).get(f.id, userId, userId);
+}
+
 function publicFile(f, role) {
   const { storage, page_setup: setup, ...rest } = f;
   return { ...rest, ...(f.kind === 'doc' && { page_setup: setupOf({ page_setup: setup }) }), role: role ?? f.role };
@@ -1587,8 +1593,7 @@ export default function fileRoutes({ maxUploadBytes }) {
   r.get('/:id', (req, res) => {
     const f = loadFile(req.params.id, req.user);
     // changed_since_seen: someone else changed it since you last opened it (worked out before this opening is noted).
-    const changed = f.kind !== 'folder' && !!q(`SELECT 1 FROM file_views v JOIN files x ON x.id = v.file_id WHERE v.file_id = ? AND v.user_id = ? AND COALESCE(x.updated_by, x.owner_id) != ?
-      AND x.updated_at > MAX(CASE WHEN v.shown_at > 0 THEN v.shown_at ELSE v.last_at END, COALESCE(v.seen_at, 0))`).get(f.id, req.user.id, req.user.id);
+    const changed = changedForUser(f, req.user.id);
     const seen = changed ? seenVersion(f, f.role, req.user.id) : null; // (before this opening is noted, too)
     if (req.query.open !== undefined) sawFile(f.id, req.user.id); // opened in its editor
     res.json({ ...publicFile(f), ...sharedWith(f, req.user.id), ...(changed && { changed_since_seen: true, ...(seen && { seen_version: seen }) }) });
@@ -2017,7 +2022,8 @@ export default function fileRoutes({ maxUploadBytes }) {
     if (f.kind === 'doc') { saveNow(f.id); try { docJson = JSON.parse(q('SELECT content FROM files WHERE id = ?').get(f.id).content || '{}'); } catch { docJson = null; } }
     const text = String((sheetJson ? await sheetReadingText(sheetJson) : docJson ? docText(withoutSuggestions(docJson)) : await textOf(full)) || '');
     const suggestions = docJson ? suggestionsOf(f.id).map(({ id, name, at, deleted, inserted }) => ({ id, by: name, at, deleted, inserted })) : undefined;
-    res.json({ file: { ...publicFile(f), ...sharedWith(f, req.user.id) }, text: text.slice(0, 200000), truncated: text.length > 200000, ...(suggestions?.length && { suggestions }) });
+    // (reading its text isn't an opening: an assistant is told the person hasn't seen the latest change, and they still are)
+    res.json({ file: { ...publicFile(f), ...sharedWith(f, req.user.id), ...(changedForUser(f, req.user.id) && { changed_since_seen: true }) }, text: text.slice(0, 200000), truncated: text.length > 200000, ...(suggestions?.length && { suggestions }) });
   });
   r.get('/:id/content', (req, res) => {
     const f = loadFile(req.params.id, req.user);

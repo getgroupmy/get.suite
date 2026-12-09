@@ -307,6 +307,9 @@ await step('an assistant lists what colleagues changed since you last opened it;
   const got = (await rpc('tools/call', { name: 'list_files', arguments: { changed_only: true } })).result;
   const hit = got.structuredContent?.files.find((x) => x.name === 'handover.md');
   if (!hit || hit.changed_since_last_opened !== true || hit.changed_by !== 'Kim Park') throw new Error(JSON.stringify(got));
+  // Reading the file itself says so too (and isn't an opening: Drive still marks it, below).
+  const read = (await rpc('tools/call', { name: 'fetch', arguments: { id: hit.id } })).result;
+  if (read.isError || read.structuredContent.metadata.changed_since_last_opened !== true || read.structuredContent.metadata.changed_by !== 'Kim Park' || !read.structuredContent.text.includes('alarm code')) throw new Error(JSON.stringify(read).slice(0, 400));
   await page.goto(`${B}/drive`);
   const pill = page.locator('tr', { hasText: 'handover.md' }).locator('.changed-pill');
   await pill.waitFor({ timeout: 15000 });
