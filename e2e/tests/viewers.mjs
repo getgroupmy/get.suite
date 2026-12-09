@@ -162,6 +162,16 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
+  // Pat, asked too, says “Not now” on Home: off the card without opening it, and still not opened for Olivia.
+  const pp = await mk('pat'); await signIn(pp, 'pat@acme.com');
+  await pp.goto(`${B}/home`);
+  const pcard = pp.getByRole('region', { name: 'Asked of you' });
+  await pcard.getByRole('button', { name: 'Not now: Price list' }).click();
+  await pcard.waitFor({ state: 'detached', timeout: 15000 });
+  await pp.goto(`${B}/drive/shared`);
+  await pp.locator('tr', { hasText: 'Price list' }).waitFor({ timeout: 15000 });
+  if (await pp.locator('.asked-pill').count()) throw new Error('still marked Asked');
+  await pp.context().close();
   // Once Oli opens it, the group list is gone.
   const op = await mk('oli'); await signIn(op, 'oli@acme.com');
   // Oli's Home lists it under “Asked of you”, with who asked and the note.

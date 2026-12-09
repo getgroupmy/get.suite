@@ -383,7 +383,10 @@ if (!q('PRAGMA table_info(users)').all().some((c) => c.name === 'hide_views')) q
 const historyOn = (fileId) => !!q('SELECT o.view_history FROM files f JOIN users u ON u.id = f.owner_id JOIN orgs o ON o.id = u.org_id WHERE f.id = ?').get(fileId)?.view_history;
 /** Count an opening (several within ten minutes count once). */
 export function sawFile(fileId, userId, t = now()) {
-  if (q('SELECT hide_views FROM users WHERE id = ?').get(userId)?.hide_views || !historyOn(fileId)) return;
+  if (q('SELECT hide_views FROM users WHERE id = ?').get(userId)?.hide_views || !historyOn(fileId)) {
+    q('UPDATE shares SET reminded_by = NULL, reminded_note = NULL WHERE file_id = ? AND user_id = ? AND reminded_by IS NOT NULL').run(fileId, userId); // an ask of them is answered all the same (nobody is told)
+    return;
+  }
   const first = !q('SELECT 1 FROM file_views WHERE file_id = ? AND user_id = ?').get(fileId, userId);
   q(`INSERT INTO file_views (file_id, user_id, last_at, times) VALUES (?, ?, ?, 1)
      ON CONFLICT(file_id, user_id) DO UPDATE SET times = times + (CASE WHEN ? - last_at > 600000 THEN 1 ELSE 0 END), last_at = ?`).run(fileId, userId, t, t, t);
@@ -908,6 +911,12 @@ export default function fileRoutes({ maxUploadBytes }) {
                     WHERE s.user_id = ? AND s.reminded_by != ? AND f.trashed = 0 AND f.kind != 'folder' AND (s.expires_at IS NULL OR s.expires_at > ?)
                     ORDER BY s.reminded_at DESC LIMIT 30`).all(me, me, Date.now());
     res.json(rows.filter((x) => roleFor(x.id, me)).slice(0, 12).map(({ asked_note: note, ...x }) => ({ ...x, ...(note && { asked_note: note }) })));
+  });
+  // "Not now": take a colleague's ask off your lists without opening the file (they aren't told).
+  r.delete('/:id/asked', (req, res) => {
+    const f = loadFile(req.params.id, req.user);
+    const n = q('UPDATE shares SET reminded_by = NULL, reminded_note = NULL WHERE file_id = ? AND user_id = ? AND reminded_by IS NOT NULL').run(f.id, req.user.id).changes;
+    res.json({ dismissed: n > 0 });
   });
   r.get('/shared-recently', (req, res) => {
     const me = req.user.id;

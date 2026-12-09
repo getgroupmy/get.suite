@@ -537,6 +537,24 @@ test('Who has seen it: people who have the file only through a group and haven�
   assert.deepEqual(await inGroup(), [['Readers', 2, 1, 2]]);
   // Reminders stay for the people named.
   assert.deepEqual((await kim('POST', `/api/files/${f.id}/remind-unopened`, {})).body.reminded, ['Ana Admin']);
+  // Ana says "not now": the ask is off her lists, Kim isn't told, and she can't be asked again today.
+  const anaAsked = async () => (await ana('GET', '/api/files/asked-of-me')).body.filter((x) => x.id === f.id).length;
+  assert.equal(await anaAsked(), 1);
+  assert.deepEqual((await ana('DELETE', `/api/files/${f.id}/asked`)).body, { dismissed: true });
+  assert.deepEqual((await ana('DELETE', `/api/files/${f.id}/asked`)).body, { dismissed: false });
+  assert.equal(await anaAsked(), 0);
+  assert.equal((await ana('GET', '/api/files?view=shared')).body.find((r) => r.id === f.id).asked_by, undefined);
+  assert.equal((await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Ana Admin opened “grouped.txt”').length, 0);
+  assert.equal((await gil('DELETE', `/api/files/${f.id}/asked`)).status, 404, 'not someone who can’t open it');
+  // Someone who hides their openings after being asked: opening the file still clears the ask.
+  const hid = (await kim('POST', '/api/files/upload?name=hid.txt', 'h', true)).body;
+  assert.equal((await kim('PUT', `/api/files/${hid.id}/shares`, { shares: [{ user_id: id('zed@acme.com'), role: 'viewer' }] })).status, 200);
+  assert.equal((await kim('POST', `/api/files/${hid.id}/remind-unopened`, {})).body.reminded.length, 1);
+  q('UPDATE users SET hide_views = 1 WHERE username = ?').run('zed@acme.com');
+  assert.equal((await zed('GET', '/api/files/asked-of-me')).body.filter((x) => x.id === hid.id).length, 1);
+  assert.equal((await zed('GET', `/api/files/${hid.id}?open`)).status, 200);
+  assert.equal((await zed('GET', '/api/files/asked-of-me')).body.filter((x) => x.id === hid.id).length, 0);
+  q('UPDATE users SET hide_views = 0 WHERE username = ?').run('zed@acme.com');
   // Shared with the whole company: how many of its people have opened it (not the owner; not who hides their openings).
   assert.equal((await waiting()).everyone, undefined, 'not while it isn’t');
   assert.equal((await kim('PUT', `/api/files/${f.id}/company`, { role: 'viewer' })).status, 200);

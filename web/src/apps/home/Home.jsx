@@ -61,7 +61,8 @@ export default function Home() {
   // Your files that someone you shared them with by name hasn't opened yet.
   const [waitingOpen, setWaitingOpen] = useState([]);
   const [askedOfMe, setAskedOfMe] = useState([]); // what colleagues asked you to look at and you haven't opened
-  useEffect(() => { get('/files/asked-of-me').then((r) => setAskedOfMe(Array.isArray(r) ? r : [])).catch(() => {}); }, [data]);
+  const loadAsked = useCallback(() => get('/files/asked-of-me').then((r) => setAskedOfMe(Array.isArray(r) ? r : [])).catch(() => {}), []);
+  useEffect(() => { loadAsked(); }, [data, loadAsked]);
   const loadWaiting = useCallback(() => get('/files/waiting-open').then((r) => setWaitingOpen(Array.isArray(r) ? r : [])).catch(() => {}), []);
   useEffect(() => { loadWaiting(); }, [data, loadWaiting]);
   useEffect(() => { get('/files?view=search&q=&changed=1').then((r) => setChanged(Array.isArray(r) ? r : [])).catch(() => {}); }, [data]);
@@ -368,7 +369,10 @@ export default function Home() {
                 {askedOfMe.slice(0, 6).map((f) => (
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
                     <Link className="grow home-item ellipsis" title={`${f.asked_by} asks you to look at it${f.asked_note ? `: “${f.asked_note}”` : ''}`} to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · {f.asked_by} asks you to look at it{f.asked_note ? `: “${f.asked_note}”` : ''}</span></Link>
-                    <span className="muted small nowrap">{formatDate(f.asked_at)}</span></li>
+                    <span className="muted small nowrap">{formatDate(f.asked_at)}</span>
+                    <button type="button" className="icon-btn" title="Not now: take it off this list (they aren’t told)" aria-label={`Not now: ${f.name}`} onClick={async () => {
+                      try { await del(`/files/${f.id}/asked`); loadAsked(); } catch (e) { toast(e.message, 'error'); }
+                    }}><Icon name="close" size={16} /></button></li>
                 ))}
                 {askedOfMe.length > 6 && <li className="muted small">and {askedOfMe.length - 6} more</li>}
               </ul>
