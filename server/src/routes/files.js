@@ -1816,7 +1816,7 @@ export default function fileRoutes({ maxUploadBytes }) {
                   AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
                 ORDER BY s.shared_at IS NULL, s.shared_at, u.name LIMIT 200`).all(f.id, req.user.id, Date.now()),
       // not_yet_groups: the same for people who have it only through a group ({ id, name, via: the group's name }); they aren't reminded.
-      not_yet_groups: f.kind === 'folder' ? [] : q(`SELECT s.user_id AS id, u.name, u.username,
+      not_yet_groups: f.kind === 'folder' ? [] : q(`SELECT s.user_id AS id, u.name, u.username, s.reminded_at,
                   (SELECT g.name FROM group_shares gs JOIN group_members m ON m.group_id = gs.group_id JOIN groups g ON g.id = gs.group_id
                    WHERE gs.file_id = s.file_id AND m.user_id = s.user_id ORDER BY g.name COLLATE NOCASE LIMIT 1) AS via
                 FROM shares s JOIN users u ON u.id = s.user_id
@@ -1840,10 +1840,10 @@ export default function fileRoutes({ maxUploadBytes }) {
   // Remind the people a file is shared with by name who haven't opened it (a notification each; the same person at most once a
   // day per file). For whoever manages its sharing. → { reminded: [names], waiting: n (already reminded today) }
   const noteOf = (body) => (typeof body?.note === 'string' ? body.note.replace(/\s+/g, ' ').trim().slice(0, 200) : ''); // their words, sent along (optional)
-  function remindUnopened(f, user, note, batch = null) { // batch: one go for several files, whose notifications each person gets as one
+  function remindUnopened(f, user, note, batch = null, groups = false) { // batch: one go for several files, whose notifications each person gets as one; groups: the people who have it only through a group instead
     const t = Date.now();
     const rows = q(`SELECT s.user_id AS id, u.name, u.username, s.reminded_at FROM shares s JOIN users u ON u.id = s.user_id
-                    WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
+                    WHERE s.file_id = ? AND s.direct_role IS ${groups ? '' : 'NOT'} NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
                       AND (s.expires_at IS NULL OR s.expires_at > ?)
                       AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
                     ORDER BY u.name COLLATE NOCASE LIMIT 200`).all(f.id, user.id, t);
@@ -1861,7 +1861,8 @@ export default function fileRoutes({ maxUploadBytes }) {
     const f = loadManaged(req.params.id, req.user);
     if (f.kind === 'folder') throw bad('Reminders are for files');
     if (!historyOn(f.id)) throw bad('Your company has turned off who has seen files');
-    const { reminded, waiting } = remindUnopened(f, req.user, noteOf(req.body));
+    // { groups: true }: the people who have it only through a group and haven't opened it, instead of the people named.
+    const { reminded, waiting } = remindUnopened(f, req.user, noteOf(req.body), null, req.body?.groups === true);
     res.json({ reminded, waiting });
   });
   // The same for several files at once ({ ids, note? }): those you don't manage, folders and files nobody is due a reminder

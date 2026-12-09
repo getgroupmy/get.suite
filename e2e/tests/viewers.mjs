@@ -144,6 +144,13 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   await via.getByText('Not opened yet, through a group · 1').waitFor({ timeout: 15000 });
   await via.locator('li', { hasText: 'Oli Other' }).getByText('Readers').waitFor();
   await page.screenshot({ path: `${SP}/shots/not-opened-groups.png` });
+  // “Remind them…” on that list reminds the people in the group (not the people named), with a note.
+  await via.getByRole('button', { name: 'Remind them…' }).click();
+  await via.getByLabel('Add a note (optional)').fill('for the readers');
+  await via.getByRole('button', { name: 'Remind', exact: true }).click();
+  await page.getByText('Reminded Oli Other', { exact: true }).waitFor({ timeout: 15000 });
+  await via.locator('li', { hasText: 'Oli Other' }).getByText('Readers · reminded today').waitFor({ timeout: 15000 });
+  if (await via.getByRole('button', { name: 'Remind them…' }).count()) throw new Error('still offered');
   // The Share dialog says it on the group's row.
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Actions for Price list' }).click();

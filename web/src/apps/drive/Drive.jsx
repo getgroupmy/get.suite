@@ -1847,12 +1847,12 @@ function Viewers({ fileId }) {
   const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setInGroups(r.off ? [] : r.not_yet_groups || []); setEveryone(r.off ? null : r.everyone || null); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); }).catch(() => setList(null)), [fileId]);
   useEffect(() => { load(); }, [load]);
   const today = (v) => v.reminded_at > Date.now() - 864e5;
-  const [asking, setAsking] = useState(false); // the note box is open
+  const [asking, setAsking] = useState(false); // the note box is open: 'named' (the people named) or 'groups' (those who have it through a group)
   const [note, setNote] = useState('');
   const remind = async (e) => {
     e.preventDefault();
     try {
-      const r = await post(`/files/${fileId}/remind-unopened`, { note });
+      const r = await post(`/files/${fileId}/remind-unopened`, { note, ...(asking === 'groups' && { groups: true }) });
       setAsking(false); setNote('');
       toast(r.reminded.length ? `Reminded ${r.reminded.length === 1 ? r.reminded[0] : `${r.reminded.length} people`}` : 'Already reminded today');
       load();
@@ -1860,6 +1860,14 @@ function Viewers({ fileId }) {
   };
   if (!list) return null; // loading, or turned off for the company
   const others = list.filter((v) => v.id !== user.id); // not you
+  const noteBox = (
+    <form className="row remind-note" style={{ gap: 6 }} onSubmit={remind}>
+      <input className="grow" autoFocus aria-label="Add a note (optional)" placeholder="Add a note (optional)" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)}
+        onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setAsking(false); } }} />
+      <button type="submit" className="btn small primary">Remind</button>
+      <button type="button" className="btn small" onClick={() => setAsking(false)}>Cancel</button>
+    </form>
+  );
   return (
     <section className="stack-tight" aria-label="Who has seen it">
       <span className="muted small">Who has seen it</span>
@@ -1883,15 +1891,8 @@ function Viewers({ fileId }) {
       {notYet.length > 0 && others.length > 0 && (
         <div className="stack-tight not-opened" role="group" aria-label="Not opened yet">
           <span className="row" style={{ gap: 8 }}><span className="muted small grow">Not opened yet</span>
-            {canRemind && notYet.some((v) => !today(v)) && !asking && <button type="button" className="link-btn small" onClick={() => setAsking(true)}>Remind them…</button>}</span>
-          {asking && (
-            <form className="row remind-note" style={{ gap: 6 }} onSubmit={remind}>
-              <input className="grow" autoFocus aria-label="Add a note (optional)" placeholder="Add a note (optional)" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); setAsking(false); } }} />
-              <button type="submit" className="btn small primary">Remind</button>
-              <button type="button" className="btn small" onClick={() => setAsking(false)}>Cancel</button>
-            </form>
-          )}
+            {canRemind && notYet.some((v) => !today(v)) && !asking && <button type="button" className="link-btn small" onClick={() => setAsking('named')}>Remind them…</button>}</span>
+          {asking === 'named' && noteBox}
           <ul className="viewers-list">
             {notYet.map((v) => <li key={v.id} className="row"><Avatar name={v.name} size={22} userId={v.id} /><span className="grow">{v.name}</span>
               <span className="muted small">{[v.shared_at && `shared ${formatDate(v.shared_at)}`, today(v) && 'reminded today'].filter(Boolean).join(' · ')}</span></li>)}
@@ -1900,10 +1901,12 @@ function Viewers({ fileId }) {
       )}
       {inGroups.length > 0 && (others.length > 0 || notYet.length > 0) && (
         <div className="stack-tight not-opened-groups" role="group" aria-label="Not opened yet, through a group">
-          <span className="muted small">Not opened yet, through a group · {inGroups.length}</span>
+          <span className="row" style={{ gap: 8 }}><span className="muted small grow">Not opened yet, through a group · {inGroups.length}</span>
+            {canRemind && inGroups.some((v) => !today(v)) && !asking && <button type="button" className="link-btn small" onClick={() => setAsking('groups')}>Remind them…</button>}</span>
+          {asking === 'groups' && noteBox}
           <ul className="viewers-list">
             {inGroups.slice(0, 8).map((v) => <li key={v.id} className="row"><Avatar name={v.name} size={22} userId={v.id} /><span className="grow">{v.name}</span>
-              <span className="muted small">{v.via}</span></li>)}
+              <span className="muted small">{[v.via, today(v) && 'reminded today'].filter(Boolean).join(' · ')}</span></li>)}
             {inGroups.length > 8 && <li className="muted small">and {inGroups.length - 8} more</li>}
           </ul>
         </div>
