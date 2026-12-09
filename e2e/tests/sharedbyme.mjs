@@ -201,6 +201,26 @@ await step('Shared with me → Open in Sheets: what’s shared with Kim, whose i
   await kim.locator('[data-k="H2"]', { hasText: 'Can comment' }).waitFor();
 });
 
+await step('Remind all…: one go for every file someone hasn’t opened, with a note; not twice the same day', async () => {
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.username === 'kim@acme.com').id;
+  const f = await page.evaluate(async () => (await fetch('/api/files/upload?name=Rota.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'x' })).json());
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  await page.goto(`${B}/drive/sharedbyme`);
+  const rows = page.locator('.files tbody tr');
+  await until(async () => (await rows.locator('.not-opened-by').count()) === 2);
+  for (const said of ['Reminded 1 person about 2 files', 'Already reminded today']) {
+    await page.getByRole('button', { name: 'Remind all…' }).click();
+    const ask = page.getByRole('dialog', { name: 'Remind about 2 files' });
+    await ask.getByLabel('Add a note (optional)').fill('both this week, please');
+    if (said.startsWith('Reminded')) await page.screenshot({ path: `${SP}/shots/remind-all.png` });
+    await ask.getByRole('button', { name: 'Remind' }).click();
+    await page.getByText(said, { exact: true }).waitFor({ timeout: 15000 });
+  }
+  const kim = await mk('kim-all');
+  await signIn(kim, 'kim@acme.com');
+  const got = (await api(kim, 'GET', '/notifications')).body.items.filter((n) => /^Olivia Owner asks you to look at “(Rota|Roadmap)\.txt”$/.test(n.title) && n.body === '“both this week, please”');
+  if (got.length !== 2) throw new Error(`${got.length} reminders`);
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

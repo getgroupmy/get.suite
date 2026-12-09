@@ -111,6 +111,16 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
   const memoId = (await kim('GET', '/api/files?view=sharedbyme')).body.find((f) => f.name === 'memo.txt').id;
   q('DELETE FROM file_views WHERE file_id = ?').run(memoId);
   assert.deepEqual(await waiting(), { 'deck.txt': ['Gil'], 'memo.txt': ['Ana Admin'] });
+  // Several at once: only what's hers to remind about counts; a second go the same day sends nothing.
+  const two = (await kim('POST', '/api/files/upload?name=two.txt', 'two', true)).body;
+  const three = (await kim('POST', '/api/files/upload?name=three.txt', 'three', true)).body;
+  for (const f of [two, three]) assert.equal((await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200);
+  assert.deepEqual((await kim('POST', '/api/files/remind-unopened', { ids: [two.id, three.id, 'nope'], note: 'both, please' })).body, { files: 2, people: 1 });
+  assert.deepEqual((await kim('POST', '/api/files/remind-unopened', { ids: [two.id, three.id] })).body, { files: 0, people: 0 });
+  assert.deepEqual((await ana('POST', '/api/files/remind-unopened', { ids: [two.id] })).body, { files: 0, people: 0 }, 'not hers to remind about');
+  assert.equal((await kim('POST', '/api/files/remind-unopened', { ids: [] })).status, 400);
+  assert.equal((await ana('GET', '/api/notifications')).body.items.filter((n) => /^Kim Park asks you to look at “(two|three)\.txt”$/.test(n.title) && n.body === '“both, please”').length, 2);
+  for (const f of [two, three]) assert.equal((await kim('PUT', `/api/files/${f.id}/shares`, { shares: [] })).status, 200);
   // Home's "Waiting to be opened" asks for just those, longest waiting first; nothing for someone with none.
   const home = async (c = kim) => (await c('GET', '/api/files/waiting-open')).body.map((f) => [f.name, f.not_opened_by, f.reminded_today]);
   assert.deepEqual((await home()).sort(), [['deck.txt', ['Gil'], false], ['memo.txt', ['Ana Admin'], false]]);

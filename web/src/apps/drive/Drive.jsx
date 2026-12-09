@@ -866,10 +866,11 @@ export default function Drive() {
         )}
         {folder && folder.owner_id !== user.id && <p className="muted small">Owned by {folder.owner_name}<OwnerOrg f={folder} user={user} /> · you can {folder.role === 'viewer' ? 'view' : folder.role === 'commenter' ? 'view and comment' : 'edit'}</p>}
 
-        {((newCount > 0 && sorted.length > newCount) || (unopenedCount > 0 && sorted.length > unopenedCount) || (askedCount > 0 && sorted.length > askedCount)) && (
+        {((newCount > 0 && sorted.length > newCount) || (unopenedCount > 0 && sorted.length > unopenedCount) || (askedCount > 0 && sorted.length > askedCount) || (route.view === 'sharedbyme' && unopenedCount > 1)) && (
           <div className="row wrap new-only" style={{ gap: 6, margin: '0 0 8px' }}>
             {newCount > 0 && sorted.length > newCount && <button type="button" className={`btn small ${newOnly ? 'primary' : ''}`} aria-pressed={newOnly} onClick={() => setOnlyNew(!newOnly)}>New since you last looked · {newCount}</button>}
             {unopenedCount > 0 && sorted.length > unopenedCount && <button type="button" className={`btn small ${unopenedOnly ? 'primary' : ''}`} aria-pressed={unopenedOnly} title={route.view === 'sharedbyme' ? 'Your files that someone you shared them with hasn’t opened' : 'What was shared with you that you haven’t opened'} onClick={() => setOnlyUnopened(!unopenedOnly)}>{route.view === 'sharedbyme' ? 'Waiting to be opened' : 'Not opened yet'} · {unopenedCount}</button>}
+            {route.view === 'sharedbyme' && unopenedCount > 1 && <button type="button" className="btn small" title="Send a reminder about each of them" onClick={() => setDialog({ type: 'remind-all', files: sorted.filter(isUnopened).slice(0, 100) })}>Remind all…</button>}
             {askedCount > 0 && sorted.length > askedCount && <button type="button" className={`btn small ${askedOnly ? 'primary' : ''}`} aria-pressed={askedOnly} title="What its sharer reminded you to look at" onClick={() => setOnlyAsked(!askedOnly)}>Asked of you · {askedCount}</button>}
           </div>
         )}
@@ -991,6 +992,14 @@ export default function Drive() {
           onSubmit={async (note) => {
             const r = await post(`/files/${dialog.file.id}/remind-unopened`, { note });
             toast(r.reminded.length ? `Reminded ${r.reminded.length === 1 ? r.reminded[0] : `${r.reminded.length} people`}` : 'Already reminded today');
+          }} />
+      )}
+      {dialog?.type === 'remind-all' && (
+        <PromptModal title={`Remind about ${dialog.files.length} files`} label="Add a note (optional)" initial="" confirm="Remind" optional onClose={() => setDialog(null)}
+          message="Everyone who hasn’t opened one of them will get a notification about it (nobody twice in a day for the same file)."
+          onSubmit={async (note) => {
+            const r = await post('/files/remind-unopened', { ids: dialog.files.map((f) => f.id), note });
+            toast(r.people ? `Reminded ${r.people === 1 ? '1 person' : `${r.people} people`} about ${r.files === 1 ? '1 file' : `${r.files} files`}` : 'Already reminded today');
           }} />
       )}
       {dialog?.type === 'delete' && (

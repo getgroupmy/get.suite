@@ -1801,25 +1801,44 @@ export default function fileRoutes({ maxUploadBytes }) {
 
   // Remind the people a file is shared with by name who haven't opened it (a notification each; the same person at most once a
   // day per file). For whoever manages its sharing. → { reminded: [names], waiting: n (already reminded today) }
-  r.post('/:id/remind-unopened', (req, res) => {
-    const f = loadManaged(req.params.id, req.user);
-    if (f.kind === 'folder') throw bad('Reminders are for files');
-    if (!historyOn(f.id)) throw bad('Your company has turned off who has seen files');
+  const noteOf = (body) => (typeof body?.note === 'string' ? body.note.replace(/\s+/g, ' ').trim().slice(0, 200) : ''); // their words, sent along (optional)
+  function remindUnopened(f, user, note) {
     const t = Date.now();
     const rows = q(`SELECT s.user_id AS id, u.name, u.username, s.reminded_at FROM shares s JOIN users u ON u.id = s.user_id
                     WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
                       AND (s.expires_at IS NULL OR s.expires_at > ?)
                       AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
-                    ORDER BY u.name COLLATE NOCASE LIMIT 200`).all(f.id, req.user.id, t);
+                    ORDER BY u.name COLLATE NOCASE LIMIT 200`).all(f.id, user.id, t);
     const due = rows.filter((x) => !(x.reminded_at > t - 864e5));
-    const note = typeof req.body?.note === 'string' ? req.body.note.replace(/\s+/g, ' ').trim().slice(0, 200) : ''; // their words, sent along (optional)
-    const who = req.user.name || req.user.username;
+    const who = user.name || user.username;
     for (const x of due) {
-      q('UPDATE shares SET reminded_at = ?, reminded_by = ?, reminded_note = ? WHERE file_id = ? AND user_id = ?').run(t, req.user.id, note || null, f.id, x.id);
-      bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: note ? `“${note}”` : 'You haven’t opened it yet.', link: openLink(f), actor: req.user.name });
+      q('UPDATE shares SET reminded_at = ?, reminded_by = ?, reminded_note = ? WHERE file_id = ? AND user_id = ?').run(t, user.id, note || null, f.id, x.id);
+      bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: note ? `“${note}”` : 'You haven’t opened it yet.', link: openLink(f), actor: user.name });
     }
-    if (due.length) recordActivity(f.id, req.user.id, 'remind', { to: due.map((x) => x.name || x.username), ...(note && { note }) });
-    res.json({ reminded: due.map((x) => x.name || x.username), waiting: rows.length - due.length });
+    if (due.length) recordActivity(f.id, user.id, 'remind', { to: due.map((x) => x.name || x.username), ...(note && { note }) });
+    return { reminded: due.map((x) => x.name || x.username), ids: due.map((x) => x.id), waiting: rows.length - due.length };
+  }
+  r.post('/:id/remind-unopened', (req, res) => {
+    const f = loadManaged(req.params.id, req.user);
+    if (f.kind === 'folder') throw bad('Reminders are for files');
+    if (!historyOn(f.id)) throw bad('Your company has turned off who has seen files');
+    const { reminded, waiting } = remindUnopened(f, req.user, noteOf(req.body));
+    res.json({ reminded, waiting });
+  });
+  // The same for several files at once ({ ids, note? }): those you don't manage, folders and files nobody is due a reminder
+  // about are passed over. → { files (that someone was reminded about), people (how many different ones) }
+  r.post('/remind-unopened', (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.filter((x) => typeof x === 'string'))] : null;
+    if (!ids?.length || ids.length > 100) return res.status(400).json({ error: 'ids: a list of 1 to 100 file ids' });
+    const note = noteOf(req.body);
+    const people = new Set(); let files = 0;
+    for (const id of ids) {
+      let f; try { f = loadManaged(id, req.user); } catch { continue; }
+      if (f.kind === 'folder' || !historyOn(f.id)) continue;
+      const r1 = remindUnopened(f, req.user, note);
+      if (r1.ids.length) { files++; for (const p of r1.ids) people.add(p); }
+    }
+    res.json({ files, people: people.size });
   });
 
   // Your labels on a file or folder: { labels: [...] } replaces them (an empty list takes them all off).
