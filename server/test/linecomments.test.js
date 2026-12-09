@@ -227,6 +227,12 @@ test('opening a text file says what colleagues changed since you last opened it'
   // In the file list: marked for Ann, who opened it before Ben's saves; not for Ben, who made them.
   assert.equal((await listed(ann)).changed_since_seen, true);
   assert.equal((await ann('GET', '/api/files?view=recent')).body.find((x) => x.id === f.id).changed_since_seen, true, 'in Recent too');
+  // Search can ask for just those (changed=1), with or without words.
+  const found = async (as, qs) => (await as('GET', `/api/files?view=search&${qs}`)).body.map((x) => x.name);
+  assert.ok((await found(ann, 'q=&changed=1')).includes('since.py'));
+  assert.deepEqual(await found(ann, 'q=since.py&changed=1'), ['since.py']);
+  assert.ok(!(await found(ben, 'q=&changed=1')).includes('since.py'), 'not for who changed it');
+  assert.equal((await ann('GET', '/api/files?view=search&q=&changed=yes')).status, 400);
   assert.equal((await listed(ben)).changed_since_seen, undefined);
   assert.equal((await open(ben)).since, undefined, 'not about your own changes');
   const got = (await open(ann)).since;
@@ -237,6 +243,7 @@ test('opening a text file says what colleagues changed since you last opened it'
   assert.deepEqual([seen.added, seen.removed], [3, 2]);
   assert.equal((await open(ann)).since, undefined, 'said once: now she has seen it');
   assert.equal((await listed(ann)).changed_since_seen, undefined, 'opened: no longer marked');
+  assert.deepEqual(await found(ann, 'q=since.py&changed=1'), []);
   // Her own save in between doesn't hide Ben's later one, and only what changed since she last opened is given.
   await save(ann, '# sums\na = 1\nb = 20\nprint(a + b)\nprint(a)\n# end\n');
   assert.equal((await open(ann)).since, undefined, 'only her own change');

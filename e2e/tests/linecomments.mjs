@@ -482,6 +482,13 @@ await step('opening a text file a colleague changed since you last opened it: a 
   // (Olivia last opened it in the step before: # sums / blank / a = 1 / b = 3 / print(a + b) / print(a).)
   const r = await api(k, 'PUT', `/files/${who.id}/source-text`, { text: '# sums\n\na = 10\nb = 3\nprint(a + b)\n# done\n', version: v });
   if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+  // Search: the “Changes” filter set to “Changed since I opened it” finds just that file.
+  await page.goto(`${B}/drive/search?q=.py`);
+  await page.locator('tbody tr .name-text').nth(1).waitFor({ timeout: 15000 });
+  await page.getByLabel('Changes', { exact: true }).selectOption({ label: 'Changed since I opened it' });
+  await until(async () => (await page.locator('tbody tr .name-text').count()) === 1);
+  if (!(await page.locator('tbody tr .name-text').first().textContent()).startsWith('who.py')) throw new Error(await page.locator('tbody tr .name-text').first().textContent());
+  if (!page.url().includes('changed=1')) throw new Error(page.url());
   // On Home, Recent files marks it too.
   await page.goto(`${B}/home`);
   const homePill = page.getByRole('region', { name: 'Recent files' }).locator('li', { hasText: 'who.py' }).locator('.changed-pill');

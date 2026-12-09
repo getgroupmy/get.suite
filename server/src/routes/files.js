@@ -841,6 +841,13 @@ export default function fileRoutes({ maxUploadBytes }) {
       const days = Number(req.query.modified);
       if (req.query.modified && !(days > 0)) throw bad('Bad date filter');
       if (days > 0) { extra.push('f.updated_at >= ?'); args.push(Date.now() - days * 864e5); }
+      // changed=1: only what someone else changed since you last opened it (as the list marks “Changed”).
+      if (req.query.changed && req.query.changed !== '1') throw bad('Bad changed filter');
+      if (req.query.changed) {
+        extra.push(`f.kind != 'folder' AND COALESCE(f.updated_by, f.owner_id) != ? AND f.id IN (SELECT v.file_id FROM file_views v WHERE v.user_id = ?
+          AND f.updated_at > MAX(CASE WHEN v.shown_at > 0 THEN v.shown_at ELSE v.last_at END, COALESCE(v.seen_at, 0)))`);
+        args.push(me, me);
+      }
       if (req.query.label) { extra.push('f.id IN (SELECT file_id FROM file_labels WHERE user_id = ? AND label = ?)'); args.push(me, String(req.query.label)); } // one of your labels
       // Yours, what's shared with you or your company, and everything inside folders shared that way.
       rows = q(`WITH RECURSIVE acc(id) AS (

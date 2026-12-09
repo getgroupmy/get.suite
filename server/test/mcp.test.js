@@ -1534,6 +1534,8 @@ test('read_text_lines says what colleagues changed since the person last opened 
   const only = (await call(ro, 'list_files', { changed_only: true })).structuredContent.files;
   assert.deepEqual(only.map((x) => [x.name, x.changed_since_last_opened, x.changed_by]), [['since.py', true, 'Ava Assignee']]);
   assert.ok((await call(ro, 'list_files', { changed_only: true, shared_with_me: true })).isError);
+  const hits = (await call(ro, 'find_files', { changed_since_last_opened: true })).structuredContent.files;
+  assert.deepEqual(hits.map((x) => [x.name, x.changed_since_last_opened, x.changed_by]), [['since.py', true, 'Ava Assignee']]);
   assert.equal((await inList()).changed_since_seen, true, 'listing them doesn’t use it up');
   // …and she still hears of it when she opens the file, once.
   assert.deepEqual((await open(owner)).since.lines, [2, 4]);
