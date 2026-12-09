@@ -482,6 +482,13 @@ await step('opening a text file a colleague changed since you last opened it: a 
   // (Olivia last opened it in the step before: # sums / blank / a = 1 / b = 3 / print(a + b) / print(a).)
   const r = await api(k, 'PUT', `/files/${who.id}/source-text`, { text: '# sums\n\na = 10\nb = 3\nprint(a + b)\n# done\n', version: v });
   if (r.status !== 200) throw new Error(JSON.stringify(r.body));
+  // On Home, Recent files marks it too.
+  await page.goto(`${B}/home`);
+  const homePill = page.getByRole('region', { name: 'Recent files' }).locator('li', { hasText: 'who.py' }).locator('.changed-pill');
+  await homePill.waitFor({ timeout: 15000 });
+  if (await homePill.getAttribute('title') !== 'Kim Park changed this since you last opened it') throw new Error(await homePill.getAttribute('title'));
+  if (await page.getByRole('region', { name: 'Recent files' }).locator('.changed-pill').count() !== 1) throw new Error('Home marks more than the one');
+  await page.screenshot({ path: `${SP}/shots/changed-on-home.png` });
   // In the file list first: “Changed” beside the name, and who by; not on a file nobody else touched.
   if (who.parent_id) throw new Error('who.py is expected in My Drive itself');
   await page.goto(`${B}/drive`);

@@ -316,7 +316,7 @@ export default function Home() {
               <ul className="home-list">
                 {data.recent.map((f) => (
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
-                    <Link className="grow home-item ellipsis" to={FILE_LINK[f.kind]?.(f) || '/drive/recent'}>{f.name}{f.parent_name && <span className="muted small"> · in {f.parent_name}</span>}</Link><span className="muted small nowrap">{formatDate(f.updated_at)}</span></li>
+                    <Link className="grow home-item ellipsis" to={FILE_LINK[f.kind]?.(f) || '/drive/recent'}>{f.name}{f.parent_name && <span className="muted small"> · in {f.parent_name}</span>}</Link>{f.changed_since_seen && <span className="changed-pill" title={`${f.updated_by_name || 'Someone'} changed this since you last opened it`}>Changed<span className="sr-only"> by {f.updated_by_name || 'someone'} since you last opened it</span></span>}<span className="muted small nowrap">{formatDate(f.updated_at)}</span></li>
                 ))}
               </ul>
             )}
