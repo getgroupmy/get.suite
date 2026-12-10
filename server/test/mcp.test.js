@@ -1672,12 +1672,27 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.ok((await call(ro, 'list_files', { shared_by_me: true, shared_with_me: true })).isError);
   // Files shared before the setting: the answer counts them and who would hear right away; including_already_shared switches them on.
   {
+    const fresh = (await owner('POST', '/api/files/upload?name=due-names.txt', null, Buffer.from('d\n'))).body;
+    assert.equal((await owner('PUT', `/api/files/${fresh.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }] })).status, 200);
     const first = (await call(rw, 'remind_automatically', { everything_i_share: true, after_days: 5 })).structuredContent;
     assert.ok(first.already_shared_files_not_reminding >= 1, JSON.stringify(first));
     assert.equal(first.people_reminded_within_the_hour_if_included, 0);
     assert.equal(first.already_shared_files_switched_on, undefined);
+    // With the sharing dated a week back, someone is due at once: the answer says how many, and who.
+    {
+      const { q } = await import('../src/db.js');
+      const stamps = q('SELECT file_id, user_id, shared_at FROM shares WHERE shared_at IS NOT NULL').all();
+      q('UPDATE shares SET shared_at = shared_at - ? WHERE shared_at IS NOT NULL').run(7 * 864e5);
+      const dated = (await call(rw, 'remind_automatically', { everything_i_share: true })).structuredContent;
+      for (const x of stamps) q('UPDATE shares SET shared_at = ? WHERE file_id = ? AND user_id = ?').run(x.shared_at, x.file_id, x.user_id);
+      assert.ok(dated.people_reminded_within_the_hour_if_included >= 1, JSON.stringify(dated));
+      assert.equal(dated.among_them.length, Math.min(5, dated.people_reminded_within_the_hour_if_included));
+      assert.ok(dated.among_them.every((n) => typeof n === 'string' && n), JSON.stringify(dated.among_them));
+      assert.ok(dated.among_them.includes('Ava Assignee'), JSON.stringify(dated.among_them));
+      assert.equal((await owner('DELETE', `/api/files/${fresh.id}`)).status < 300, true);
+    }
     const done = (await call(rw, 'remind_automatically', { everything_i_share: true, including_already_shared: true })).structuredContent;
-    assert.deepEqual(done, { reminding_about_everything_shared: true, after_days: 5, already_shared_files_switched_on: first.already_shared_files_not_reminding });
+    assert.deepEqual(done, { reminding_about_everything_shared: true, after_days: 5, already_shared_files_switched_on: first.already_shared_files_not_reminding - 1 });
     assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, including_already_shared: true })).structuredContent, { reminding_about_everything_shared: true, after_days: 5, already_shared_files_switched_on: 0 });
     assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, on: false })).structuredContent, { reminding_about_everything_shared: false });
   }
