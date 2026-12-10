@@ -425,6 +425,13 @@ await step('tick several → Remind automatically: all of them at once; all remi
   const want = n - had === 1 ? '1 more file reminds by itself' : `${n - had} more files remind by themselves`;
   if ((await said.textContent()) !== want) throw new Error(`${await said.textContent()} (wanted ${want})`);
   await until(async () => (await page.locator('.files .auto-note').count()) === n);
+  // Undo on the message: only what reminded before still does; then switched on again.
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByText(n - had === 1 ? 'Back as it was on 1 file' : `Back as it was on ${n - had} files`, { exact: true }).waitFor({ timeout: 15000 });
+  await until(async () => (await page.locator('.files .auto-note').count()) === had);
+  await page.getByRole('checkbox', { name: 'Select all' }).check();
+  await bar.getByRole('button', { name: 'Remind automatically', exact: true }).click();
+  await until(async () => (await page.locator('.files .auto-note').count()) === n);
   // Tile plan was on five days before it was switched off: it kept them.
   await until(async () => ((await page.locator('.files tbody tr', { hasText: 'Tile plan' }).locator('.auto-note').textContent().catch(() => '')) || '').includes('after 5 days'));
   await page.screenshot({ path: `${SP}/shots/remind-many.png` });

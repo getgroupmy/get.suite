@@ -607,6 +607,14 @@ test('the automatic reminder for several files at once: each keeps its days; fol
   assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids: [a.id], on: false })).body, { files: 1, ids: [a.id] });
   assert.deepEqual((await v(a)).slice(0, 2), [false, 7]);
   assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids, on: false })).body, { files: 1, ids: [b.id] });
+  // Taking a switch-on back (undo) leaves each file as it was: one never touched isn't marked "switched off by hand"; one that was stays so.
+  const fresh = await mk('many-fresh.txt');
+  assert.equal((await kim('PUT', `/api/files/${fresh.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200);
+  const mark = (f) => q('SELECT auto_remind, auto_remind_off FROM files WHERE id = ?').get(f.id);
+  assert.deepEqual([{ ...mark(fresh) }, mark(a).auto_remind_off], [{ auto_remind: null, auto_remind_off: null }, 1]);
+  assert.equal((await kim('PUT', '/api/files/auto-remind', { ids: [fresh.id, a.id], on: true })).body.files, 2);
+  assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids: [fresh.id, a.id], on: false, undo: true })).body, { files: 2, ids: [fresh.id, a.id] });
+  assert.deepEqual([{ ...mark(fresh) }, { ...mark(a) }], [{ auto_remind: null, auto_remind_off: null }, { auto_remind: null, auto_remind_off: 1 }]);
   assert.equal((await v(b))[0], false);
 });
 

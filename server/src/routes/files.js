@@ -1932,14 +1932,17 @@ export default function fileRoutes({ maxUploadBytes }) {
     const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids)].slice(0, 1000) : null;
     if (!ids?.length || ids.some((i) => typeof i !== 'string')) throw bad('ids: the files');
     const on = req.body?.on === true;
+    const undo = req.body?.undo === true; // taking back a switch-on made a moment ago
     const changed = []; // (for Undo: the same call with these and the other on)
     for (const fid of ids) {
       let f;
       try { f = loadManaged(fid, req.user); } catch { continue; }
       if (f.kind === 'folder' || !historyOn(f.id)) continue;
       if (on
-        ? q('UPDATE files SET auto_remind = ?, auto_remind_days = COALESCE(auto_remind_days, ?), auto_remind_off = NULL WHERE id = ? AND auto_remind IS NOT ?').run(req.user.id, AUTO_REMIND_DAYS, f.id, req.user.id).changes
-        : q('UPDATE files SET auto_remind = NULL, auto_remind_off = 1 WHERE id = ? AND auto_remind = ?').run(f.id, req.user.id).changes) changed.push(f.id);
+        // (the "switched off by hand" mark is left as it is while a file reminds, and an undo doesn't set it: so
+        // undoing a switch-on leaves each file exactly as it was, still open to your default in Settings)
+        ? q('UPDATE files SET auto_remind = ?, auto_remind_days = COALESCE(auto_remind_days, ?) WHERE id = ? AND auto_remind IS NOT ?').run(req.user.id, AUTO_REMIND_DAYS, f.id, req.user.id).changes
+        : q(`UPDATE files SET auto_remind = NULL${undo ? '' : ', auto_remind_off = 1'} WHERE id = ? AND auto_remind = ?`).run(f.id, req.user.id).changes) changed.push(f.id);
     }
     res.json({ files: changed.length, ...(changed.length && { ids: changed }) });
   });
