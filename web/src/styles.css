@@ -435,9 +435,11 @@ input[type=checkbox], input[type=radio] { flex: none; } /* never squeezed by a l
 .dm-pick { margin: 8px 4px 0 12px; }
 
 /* ---------- responsive ---------- */
+.only-sm { display: none; } /* shown only where .hide-sm hides */
 @media (max-width: 900px) {
   .subnav { width: 200px; }
   .hide-sm { display: none; }
+  .only-sm { display: revert; }
 }
 @media (max-width: 700px) {
   .shell { grid-template-columns: 1fr; grid-template-areas: "top" "main"; }
@@ -1093,7 +1095,7 @@ textarea.slide-text.editing { resize: none; border: 0; padding: 0; margin: 0; ba
 /* On a narrow screen the other columns are hidden: the name takes the room they leave, not half the table */
 @media (max-width: 700px) { .files .name { width: 100%; } }
 /* Shared by me: the notes under a name wrap on a narrow screen instead of being cut off */
-@media (max-width: 700px) { .files td.name .name-text > :is(.shared-note, .not-opened-by, .telling-note, .auto-note, .auto-next) { white-space: normal; overflow-wrap: anywhere; } }
+@media (max-width: 700px) { .files td.name .name-text > :is(.shared-note, .not-opened-by, .telling-note, .auto-note, .auto-next, .link-summary) { white-space: normal; overflow-wrap: anywhere; } }
 /* Home → Waiting to be opened: the file's name shrinks before who hasn't opened it does */
 .home-waiting-item { display: flex; min-width: 0; align-items: baseline; gap: 0; }
 /* (the name shrinks a hundred times faster, down to a few letters; only then does the person's name give way) */

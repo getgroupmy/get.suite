@@ -24,12 +24,14 @@ export default function MyLinks() {
       {links === null ? <p className="muted">Loading…</p> : !links.length ? <Empty icon="link" title="No links">{expired ? 'You haven’t made any.' : 'None of your links is working now.'} Make one from a file’s Share window.</Empty> : (
         <table className="files">
           <caption className="sr-only">Your share links</caption>
-          <thead><tr><th>File or folder</th><th>Kind</th><th className="hide-sm">Works until</th><th className="num hide-sm">Opened</th><th aria-label="Actions" /></tr></thead>
+          <thead><tr><th>File or folder</th><th className="hide-sm">Kind</th><th className="hide-sm">Works until</th><th className="num hide-sm">Opened</th><th aria-label="Actions" /></tr></thead>
           <tbody>
             {links.map((l) => (
               <tr key={l.id} className={l.expired ? 'muted' : ''}>
-                <td className="name"><Icon name={l.file_kind === 'folder' ? 'folder' : 'file'} /><span>{l.file_name}{l.trashed && <span className="muted small"> (in the trash)</span>}</span></td>
-                <td>{l.mode === 'upload' ? 'File request' : 'View and download'}{l.has_password && <span className="muted small"> · 🔑</span>}{l.notify_open && <span className="muted small"> · 🔔</span>}</td>
+                <td className="name"><Icon name={l.file_kind === 'folder' ? 'folder' : 'file'} /><span className="name-text"><span className="name-main">{l.file_name}{l.trashed && <span className="muted small"> (in the trash)</span>}</span>
+                  {/* On a phone the other columns are hidden: what they say goes under the name. */}
+                  <span className="muted small only-sm link-summary">{[l.mode === 'upload' ? 'File request' : 'View and download', l.has_password && 'password', l.expired ? 'expired' : l.expires_at ? `until ${formatDate(l.expires_at)}` : 'no expiry', `opened ${l.opens || 0}×`].filter(Boolean).join(' · ')}</span></span></td>
+                <td className="hide-sm">{l.mode === 'upload' ? 'File request' : 'View and download'}{l.has_password && <span className="muted small"> · 🔑</span>}{l.notify_open && <span className="muted small"> · 🔔</span>}</td>
                 <td className="hide-sm">{l.expired ? 'Expired' : l.expires_at ? formatDate(l.expires_at) : 'No expiry'}</td>
                 <td className="num hide-sm">{l.opens || 0}</td>
                 <td className="actions">

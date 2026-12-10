@@ -390,6 +390,36 @@ await step('Details → Who has seen it, with a long-named group, at desktop and
   }
 });
 
+// Drive's other lists on the phone, with something long in each: Shared by link, Activity, Approvals, Signatures.
+await step('Shared by link, Activity, Approvals and Signatures at phone width', async () => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const id = (await api('GET', '/files?view=sharedbyme')).body.find((f) => f.name === LONG).id;
+  const link = await api('POST', '/links', { file_id: id, expires_at: Date.now() + 5 * 864e5 });
+  if (link.status !== 200) throw new Error(`link: ${link.status}`);
+  for (const [path, shot] of [['/drive/links', 'phone-links'], ['/drive/activity', 'phone-activity'], ['/drive/approvals', 'phone-approvals'], ['/drive/signatures', 'phone-signatures']]) {
+    await page.goto(`${B}${path}`);
+    await page.locator('main h1').first().waitFor({ timeout: 15000 });
+    if (path === '/drive/links') await page.getByText('Quarterly supplier').first().waitFor({ timeout: 15000 });
+    await pageFits(shot, null);
+    if (path === '/drive/links') {
+      // The name has most of the row (it used to be squeezed to a word by the Kind column), with what the hidden columns say under it.
+      const row = await page.locator('.files tbody tr').first().evaluate((tr) => ({ name: tr.querySelector('.name-main').getBoundingClientRect().width, row: tr.getBoundingClientRect().width, under: tr.querySelector('.link-summary')?.textContent, cut: tr.querySelector('.link-summary').scrollWidth > tr.querySelector('.link-summary').clientWidth + 1, shown: getComputedStyle(tr.querySelector('.link-summary')).display !== 'none' }));
+      if (row.name < row.row * 0.35) throw new Error(`the name has ${Math.round(row.name)}px of ${Math.round(row.row)}px`);
+      if (row.cut) throw new Error('the line under the name is cut short');
+      if (!row.shown || !/^View and download · until .+ · opened 0×$/.test(row.under)) throw new Error(`under the name: ${row.under} (shown: ${row.shown})`);
+    }
+  }
+  // At desktop width the columns say it, and the line under the name is not there.
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto(`${B}/drive/links`);
+  await page.getByText('Quarterly supplier').first().waitFor({ timeout: 15000 });
+  await pageFits('desktop-links', null);
+  if (await page.locator('.link-summary').first().isVisible()) throw new Error('the phone summary shows at desktop width');
+  if (!(await page.getByRole('columnheader', { name: 'Kind' }).isVisible())) throw new Error('no Kind column at desktop width');
+  await page.setViewportSize({ width: 390, height: 800 });
+  await api('DELETE', `/links/${link.body.id}`);
+});
+
 // Home on wider screens, for both people: nothing cut short that has room, nothing past the edge.
 await step('Home at desktop widths, for the sharer and the person shared with', async () => {
   const cutShort = (pg) => pg.evaluate(() => [...document.querySelectorAll('.home-waiting-who')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
