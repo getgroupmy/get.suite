@@ -417,7 +417,13 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
     if ((await nx.textContent()) !== ` · next reminder ${day}`) throw new Error(`${await nx.textContent()} (assistant: ${mineRow.next_reminder_at})`);
     // On this narrow screen the words wrap rather than being cut off.
     if (await nx.evaluate((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > el.closest('td').getBoundingClientRect().right + 1)) throw new Error('the next reminder is cut off');
+    // …and the name column takes the room the hidden columns leave (it used to stop at half the table).
+    const share = await nx.evaluate((el) => el.closest('td').getBoundingClientRect().width / el.closest('table').getBoundingClientRect().width);
+    if (share < 0.6) throw new Error(`the name column is ${Math.round(share * 100)}% of the table`);
     await page.screenshot({ path: `${SP}/shots/mcp-next-reminder.png` });
+    await page.goto(`${B}/drive`);
+    await page.locator('.files tbody tr').first().waitFor({ timeout: 15000 });
+    await page.screenshot({ path: `${SP}/shots/mcp-drive-phone.png` });
   } finally { putBack(); }
   await page.goto(`${B}/drive`);
   await page.getByRole('button', { name: 'Actions for alarm-codes.txt' }).click();
