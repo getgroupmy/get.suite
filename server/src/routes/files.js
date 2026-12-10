@@ -660,7 +660,7 @@ function moveOwnership(rootId, fromId, toId) {
   const ids = q(`WITH RECURSIVE t(id) AS (SELECT ? UNION SELECT f.id FROM files f JOIN t ON f.parent_id = t.id)
                  SELECT id FROM files WHERE id IN (SELECT id FROM t) AND owner_id = ?`).all(rootId, fromId).map((r) => r.id);
   for (const id of ids) {
-    q('UPDATE files SET owner_id = ?, tell_opened = CASE WHEN tell_opened = ? THEN NULL ELSE tell_opened END, auto_remind = CASE WHEN auto_remind = ? THEN NULL ELSE auto_remind END WHERE id = ?').run(toId, fromId, fromId, id); // (their "tell me when it's opened" goes with it)
+    q('UPDATE files SET owner_id = ?, tell_opened = CASE WHEN tell_opened = ? THEN NULL ELSE tell_opened END, auto_remind = CASE WHEN auto_remind = ? THEN NULL ELSE auto_remind END, auto_remind_note = NULL, auto_remind_off = NULL WHERE id = ?').run(toId, fromId, fromId, id); // (their "tell me when it's opened" goes with it)
     q('DELETE FROM shares WHERE file_id = ? AND user_id = ?').run(id, toId);
     q('DELETE FROM file_stars WHERE file_id = ? AND user_id = ?').run(id, fromId);
   }

@@ -406,6 +406,35 @@ await step('Settings → Remind people automatically about files I share: the ne
   await page.goto(`${B}/drive`);
   await page.getByRole('button', { name: 'Actions for Price list' }).waitFor({ timeout: 15000 });
 });
+await step('Given to Kim, a file no longer reminds in Olivia’s name, and Kim’s own reminder starts without Olivia’s note', async () => {
+  const people = (await api(page, 'GET', '/users/directory')).body;
+  const hand = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Handover plan' })).body;
+  await api(page, 'PUT', `/files/${hand.id}/shares`, { shares: [{ user_id: people.find((u) => u.name === 'Kim Park').id, role: 'editor' }, { user_id: people.find((u) => u.name === 'Lee Later').id, role: 'viewer' }] });
+  await api(page, 'PUT', `/files/${hand.id}/auto-remind`, { on: true, days: 5, note: 'Olivia’s words' });
+  const moved = await api(page, 'POST', `/files/${hand.id}/transfer`, { user_id: people.find((u) => u.name === 'Kim Park').id });
+  if (moved.status !== 200) throw new Error(JSON.stringify(moved));
+  await kim.goto(`${B}/drive`);
+  await kim.getByRole('button', { name: 'Actions for Handover plan' }).click();
+  await kim.getByRole('menuitem', { name: 'Details' }).click();
+  const hers = kim.getByRole('region', { name: 'Who has seen it' });
+  const box = hers.getByLabel('Remind people who haven’t opened it automatically');
+  await box.waitFor({ timeout: 15000 });
+  await kim.waitForTimeout(600); // (what the server says has arrived)
+  if (await box.isChecked()) throw new Error('still reminding after the handover');
+  await box.check();
+  await kim.getByText(/People who haven’t opened it .* will be reminded once/).waitFor({ timeout: 15000 });
+  const words = await hers.getByLabel('Note for the automatic reminder (optional)').inputValue();
+  if (words) throw new Error(`Olivia’s note came along: ${words}`);
+  // Opened again: still no note of Olivia's (what the server kept).
+  await kim.keyboard.press('Escape');
+  await kim.getByRole('dialog', { name: 'Details' }).waitFor({ state: 'detached' });
+  await kim.getByRole('button', { name: 'Actions for Handover plan' }).click();
+  await kim.getByRole('menuitem', { name: 'Details' }).click();
+  await until(async () => box.isChecked().catch(() => false), 15000);
+  if (await hers.getByLabel('Note for the automatic reminder (optional)').inputValue()) throw new Error('Olivia’s note is back after reopening');
+  await kim.keyboard.press('Escape');
+  await api(kim, 'PUT', `/files/${hand.id}/auto-remind`, { on: false });
+}, kim);
 await step('Kim, a viewer, does not see the list', async () => {
   await kim.goto(`${B}/drive/shared`);
   await kim.getByRole('button', { name: 'Actions for Price list' }).click();

@@ -751,3 +751,23 @@ test('automatic reminders about several files at once: each file’s own note be
   assert.deepEqual(got.map((n) => [n.title, n.body, n.items.map((i) => i.label).sort()]),
     [['Kim Park asks you to look at 3 files', 'You haven’t opened them yet.', ['two-a.txt: “sign page 2”', 'two-b.txt', 'two-c.txt: “figures only”']]]);
 });
+
+test('given to another owner, a file stops reminding in the old owner’s name and forgets their note', async () => {
+  const f = (await kim('POST', '/api/files/upload?name=handover.txt', 'a', true)).body;
+  await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'editor' }, { user_id: id('lia@acme.com'), role: 'viewer' }] });
+  await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true, days: 1, note: 'Kim’s words' });
+  assert.equal((await kim('POST', `/api/files/${f.id}/transfer`, { user_id: id('ana@acme.com') })).status, 200);
+  const { sendAutoReminders } = await import('../src/routes/files.js');
+  const lia = client();
+  await lia('POST', '/api/auth/login', { username: 'lia@acme.com', password: 'password123' });
+  await lia('POST', '/api/notifications/read', { all: true });
+  sendAutoReminders(Date.now() + 864e5 + 60000);
+  assert.equal((await lia('GET', '/api/files/asked-of-me')).body.some((x) => x.id === f.id), false, 'nothing goes out');
+  const v = (await ana('GET', `/api/files/${f.id}/viewers`)).body;
+  assert.deepEqual([v.auto_remind, v.auto_remind_note], [false, undefined]);
+  // The new owner switches it on: her own, without Kim's words.
+  assert.deepEqual((await ana('PUT', `/api/files/${f.id}/auto-remind`, { on: true, days: 1 })).body, { auto_remind: true, days: 1 });
+  assert.equal(sendAutoReminders(Date.now() + 864e5 + 60000), 1);
+  const asked = (await lia('GET', '/api/files/asked-of-me')).body.find((x) => x.id === f.id);
+  assert.deepEqual([asked.asked_by, asked.asked_note], ['Ana Admin', undefined]);
+});
