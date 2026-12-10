@@ -1519,7 +1519,7 @@ export const TOOLS = [
   },
   {
     name: 'who_has_access', title: 'Who can open a file', readOnly: true,
-    description: 'Everyone who can open a Drive file or folder the person owns or manages, as its Details say under Access: the whole company (when it is shared with everyone), each group, and each person added by name, with what they can do (view, comment, edit), people outside the company marked, and the day a person’s access ends when one is set. only_the_owner is true when nobody else has it. For a file someone else owns it says only who owns it and what the person can do. It does not list links for people without an account.',
+    description: 'Everyone who can open a Drive file or folder the person owns or manages, as its Details say under Access: the whole company (when it is shared with everyone), each group, and each person added by name, with what they can do (view, comment, edit), people outside the company marked, and the day a person’s access ends when one is set. only_the_owner is true when nobody else has it. For a file someone else owns it says only who owns it and what the person can do. For the owner it also counts the links for people without an account that still work (links: what each is for, whether it has a password, when it ends, how often it was opened); the links themselves are never given out here.',
     inputSchema: { type: 'object', required: ['file'], properties: { file: { type: 'string', description: 'file:… from list_files or search' } } },
     async run(api, a) {
       const id = encodeURIComponent(String(a.file || '').replace(/^file:/, ''));
@@ -1527,12 +1527,15 @@ export const TOOLS = [
       const base = { file: f.name, owner: f.owner_name };
       if (f.role !== 'owner' && !(f.is_drive && !f.parent_id && f.role === 'editor')) return { ...base, your_access: f.role };
       const [people, groups] = [await api('GET', `/files/${id}/shares`), await api('GET', `/files/${id}/groups`)];
+      // Links are the owner's alone; only those that still work, and never the link itself.
+      const links = f.role === 'owner' ? (await api('GET', `/links?file=${id}`).catch(() => [])).filter((l) => !l.expired) : [];
       return {
         ...base,
         ...(f.org_role && { whole_company: f.org_role }),
         ...(groups.length && { groups: groups.map((g) => ({ name: g.name, role: g.role, people: g.members })) }),
         ...(people.length && { people: people.map((p) => ({ name: p.name, email: p.username, role: p.role, ...(p.external && { outside_the_company: p.org_name || true }), ...(p.expires_at && { until: iso(p.expires_at) }) })) }),
-        ...(!f.org_role && !groups.length && !people.length && { only_the_owner: true }),
+        ...(links.length && { links: links.map((l) => ({ for: l.mode === 'upload' ? 'sending files in' : 'viewing', ...(l.has_password && { with_password: true }), ...(l.expires_at && { until: iso(l.expires_at) }), opened: l.opens || 0, ...(l.last_opened && { last_opened: iso(l.last_opened) }) })) }),
+        ...(!f.org_role && !groups.length && !people.length && !links.length && { only_the_owner: true }),
         url: fileUrl(f),
       };
     },

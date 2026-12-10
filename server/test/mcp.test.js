@@ -1655,6 +1655,17 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.equal(loneAccess.only_the_owner, true);
   assert.equal(loneAccess.file, 'lone.txt');
   assert.equal(loneAccess.people, undefined);
+  assert.equal(loneAccess.links, undefined);
+  // A link for people without an account counts as access too: what it is for and when it ends, never the link itself.
+  const linkEnds = Date.now() + 3 * 864e5;
+  const made = await owner('POST', '/api/links', { file_id: lone.id, expires_at: linkEnds, password: 'open-sesame-42' });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const linked = (await call(ro, 'who_has_access', { file: `file:${lone.id}` })).structuredContent;
+  assert.equal(linked.only_the_owner, undefined);
+  assert.equal(linked.links.length, 1);
+  assert.deepEqual({ ...linked.links[0], until: undefined }, { for: 'viewing', with_password: true, until: undefined, opened: 0 });
+  assert.ok(Math.abs(Date.parse(linked.links[0].until) - linkEnds) < 1000);
+  assert.ok(!JSON.stringify(linked).includes(made.body.token), 'the link itself is not given out');
   const untilDay = Date.now() + 5 * 864e5;
   assert.equal((await owner('PUT', `/api/files/${wide.id}/shares`, { shares: [{ user_id: avaId, role: 'commenter', expires_at: untilDay }] })).status, 200);
   const access = (await call(ro, 'who_has_access', { file: `file:${wide.id}` })).structuredContent;

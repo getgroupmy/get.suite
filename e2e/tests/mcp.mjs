@@ -362,6 +362,12 @@ await step('an assistant lists what you shared and who hasn’t opened it yet, a
   // who_has_access says who can open it, as Details says under Access.
   const access = (await rpc('tools/call', { name: 'who_has_access', arguments: { file: got.id } })).result.structuredContent;
   if (access.file !== 'alarm-codes.txt' || access.people?.length !== 1 || access.people[0].name !== 'Kim Park' || access.people[0].email !== 'kim@acme.com' || !['viewer', 'commenter', 'editor'].includes(access.people[0].role) || access.only_the_owner) throw new Error(JSON.stringify(access));
+  // …and a link made for people without an account shows there as one more way in (not the link itself).
+  const link = await api(page, 'POST', '/links', { file_id: f.id });
+  if (link.status !== 200) throw new Error(`link: ${link.status} ${JSON.stringify(link.body)}`);
+  const withLink = (await rpc('tools/call', { name: 'who_has_access', arguments: { file: got.id } })).result.structuredContent;
+  if (withLink.links?.length !== 1 || withLink.links[0].for !== 'viewing' || withLink.links[0].opened !== 0 || JSON.stringify(withLink).includes(link.body.token)) throw new Error(JSON.stringify(withLink));
+  await api(page, 'DELETE', `/links/${link.body.id}`);
   // Once she opens it, who_has_seen says so, as Details does.
   await kim.goto(`${B}/drive?preview=${f.id}`);
   await kim.getByRole('dialog', { name: 'alarm-codes.txt' }).waitFor({ timeout: 15000 });
