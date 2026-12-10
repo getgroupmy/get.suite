@@ -347,9 +347,15 @@ export default function Home() {
               <ul className="home-list">
                 {waitingOpen.slice(0, 6).map((f) => (
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
-                    <Link className="grow home-item ellipsis" title={`${f.name} · not opened by ${f.not_opened_by.join(', ')}`} to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · not opened by {f.not_opened_by.length === 1 ? f.not_opened_by[0] : `${f.not_opened_by.length} people`}</span></Link>
-                    {f.remind_at && <span className="muted small nowrap home-remind-at" title="The automatic reminder goes out then">{f.remind_at <= Date.now() ? 'reminds within the hour' : `reminds ${new Date(f.remind_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</span>}
-                    {!f.reminded_today && f.reminded_at && <span className="muted small nowrap home-reminded" title={f.reminded_auto ? 'The file’s automatic reminder went out then' : 'You last reminded them then'}>reminded {new Date(f.reminded_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}{f.reminded_auto ? ', by itself' : ''}</span>}
+                    {/* the name and who; under it, when they were last reminded and when the file reminds by itself (a line of its own, so neither squeezes the names) */}
+                    <span className="grow" style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                      <Link className="home-item ellipsis" title={`${f.name} · not opened by ${f.not_opened_by.join(', ')}`} to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · not opened by {f.not_opened_by.length === 1 ? f.not_opened_by[0] : `${f.not_opened_by.length} people`}</span></Link>
+                      {(f.remind_at || (!f.reminded_today && f.reminded_at)) && <span className="muted small ellipsis home-status">
+                        {!f.reminded_today && f.reminded_at && <span className="muted small nowrap home-reminded" title={f.reminded_auto ? 'The file’s automatic reminder went out then' : 'You last reminded them then'}>reminded {new Date(f.reminded_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}{f.reminded_auto ? ', by itself' : ''}</span>}
+                        {!f.reminded_today && f.reminded_at && f.remind_at && ' · '}
+                        {f.remind_at && <span className="muted small nowrap home-remind-at" title="The automatic reminder goes out then">{f.remind_at <= Date.now() ? 'reminds within the hour' : `reminds ${new Date(f.remind_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</span>}
+                      </span>}
+                    </span>
                     {f.reminded_today ? <span className="muted small nowrap">reminded today{f.reminded_auto ? ', by itself' : ''}</span> : (
                       <button type="button" className="link-btn small" aria-label={`Remind who hasn’t opened ${f.name}`} onClick={async () => {
                         try {

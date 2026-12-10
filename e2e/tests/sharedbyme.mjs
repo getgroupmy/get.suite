@@ -325,6 +325,9 @@ await step('Home → Waiting to be opened: Remind all reminds about each file st
   await mrow.getByRole('button', { name: /Remind who/ }).waitFor({ timeout: 15000 });
   const shows = await mrow.evaluate((li) => { const el = li.querySelector('.home-reminded'), a = el.getBoundingClientRect(), b = li.getBoundingClientRect(); return a.left >= b.left && a.right <= b.right + 1 && el.scrollWidth <= el.clientWidth + 1; });
   if (!shows) throw new Error('“reminded …” is cut off');
+  // It sits under the name, so who hasn't opened it still shows in full beside the name.
+  const room = await mrow.evaluate((li) => { const a = li.querySelector('a'), s = li.querySelector('.home-status'); return { whole: a.scrollWidth <= a.clientWidth + 1, under: s.getBoundingClientRect().top >= a.getBoundingClientRect().bottom - 2 }; });
+  if (!room.whole || !room.under) throw new Error(`the row: ${JSON.stringify(room)}`);
   if (await card.locator('li', { hasText: 'Prices.txt' }).locator('.home-reminded').count()) throw new Error('Prices.txt was reminded today: no date beside it');
   await page.screenshot({ path: `${SP}/shots/home-reminded-earlier.png` });
   db3.prepare('UPDATE shares SET reminded_at = reminded_at + ?, reminded_auto = NULL WHERE file_id = ?').run(3 * 864e5, menuId);
