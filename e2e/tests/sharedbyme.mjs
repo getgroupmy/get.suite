@@ -293,6 +293,20 @@ await step('Home → Waiting to be opened: Remind all reminds about each file st
     return a.width > 40 && a.left >= b.left && a.right <= b.right + 1 && el.scrollWidth <= el.clientWidth + 1;
   });
   if (!fits) throw new Error('the date is cut off');
+  // The names it shortens are there in full on hover.
+  if (await card.locator('li', { hasText: 'Menu.txt' }).getByRole('link').getAttribute('title') !== 'Menu.txt · not opened by Kim Park') throw new Error('no full names on hover');
+  // Two days on (the sharing dated back in the database), it is due: the server's hourly look sends it.
+  const { DatabaseSync } = await import('node:sqlite');
+  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  const menuId = (await api(page, 'GET', '/files?view=sharedbyme')).body.find((f) => f.name === 'Menu.txt').id;
+  db.prepare('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(2 * 864e5 + 60000, menuId);
+  await page.reload();
+  await until(async () => (await card.locator('li', { hasText: 'Menu.txt' }).locator('.home-remind-at').textContent().catch(() => '')) === 'reminds within the hour', 15000);
+  await page.screenshot({ path: `${SP}/shots/home-remind-due.png` });
+  db.prepare('UPDATE shares SET shared_at = shared_at + ? WHERE file_id = ?').run(2 * 864e5 + 60000, menuId);
+  db.close();
+  await page.reload();
+  await card.locator('li', { hasText: 'Menu.txt' }).getByRole('button', { name: /Remind who/ }).waitFor({ timeout: 15000 });
   if (await card.locator('li', { hasText: 'Prices.txt' }).locator('.home-remind-at').count()) throw new Error('Prices.txt does not remind by itself');
   await page.screenshot({ path: `${SP}/shots/home-remind-all.png` });
   await card.getByRole('button', { name: 'Remind all' }).click();
