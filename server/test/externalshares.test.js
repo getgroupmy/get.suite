@@ -853,7 +853,16 @@ test('your own default, also for what you already share: counted, switched on in
   q('UPDATE shares SET shared_at = shared_at + ? WHERE file_id IN (?, ?)').run(6 * 864e5, a.id, b.id);
   assert.equal(await dueNow(), dueBefore, 'people are counted once, however many files');
   assert.ok(both >= 1);
-  assert.deepEqual((await kim('POST', '/api/users/me/share-reminders/apply', {})).body, { files: n });
+  const applied = (await kim('POST', '/api/users/me/share-reminders/apply', {})).body;
+  assert.deepEqual([applied.files, applied.ids.length, applied.ids.includes(a.id), applied.ids.includes(off.id), applied.ids.includes(own.id)], [n, n, true, false, false]);
+  // Undo: they stop reminding without counting as switched off by hand, and are offered again; then done once more.
+  assert.equal((await kim('POST', '/api/users/me/share-reminders/apply/undo', {})).status, 400);
+  assert.deepEqual((await kim('POST', '/api/users/me/share-reminders/apply/undo', { ids: [...applied.ids, own.id, 'nope'] })).body, { files: n + 1 }, '(own was reminding in her name too, and was named)');
+  await kim('PUT', `/api/files/${own.id}/auto-remind`, { on: true, days: 14, note: 'its own' });
+  assert.deepEqual([(await kim('GET', `/api/files/${a.id}/viewers`)).body.auto_remind, q('SELECT auto_remind_note, auto_remind_off FROM files WHERE id = ?').get(a.id)].map((x) => (x && typeof x === 'object' ? { ...x } : x)), [false, { auto_remind_note: null, auto_remind_off: null }]);
+  assert.equal((await kim('GET', '/api/users/me/share-reminders/already-shared')).body.files, n);
+  assert.equal((await ana('POST', '/api/users/me/share-reminders/apply/undo', { ids: applied.ids })).body.files, 0, 'not someone else’s files');
+  assert.equal((await kim('POST', '/api/users/me/share-reminders/apply', {})).body.files, n);
   const state = async (f) => { const v = (await kim('GET', `/api/files/${f.id}/viewers`)).body; return [v.auto_remind, v.auto_remind_days, v.auto_remind_note]; };
   assert.deepEqual([await state(a), await state(b)], [[true, 5, 'a look, please'], [true, 5, 'a look, please']]);
   assert.equal((await state(off))[0], false, 'switched off by hand: left alone');

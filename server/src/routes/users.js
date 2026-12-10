@@ -553,7 +553,17 @@ export default function userRoutes() {
     if (!mine?.days) throw bad('Turn on reminders for files you share first');
     const ids = sharedUnreminded(req.user);
     tx(() => { for (const fid of ids) q('UPDATE files SET auto_remind = ?, auto_remind_days = ?, auto_remind_note = COALESCE(auto_remind_note, ?) WHERE id = ?').run(req.user.id, mine.days, mine.note || null, fid); });
-    res.json({ files: ids.length });
+    res.json({ files: ids.length, ...(ids.length && { ids }) });
+  });
+  // Undo of that ({ ids: what it switched on }): those files stop reminding again, without counting as switched off by
+  // hand (so the setting's link offers them again). The note it gave them goes too. Reminders already sent stay sent.
+  r.post('/me/share-reminders/apply/undo', (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids)].filter((i) => typeof i === 'string').slice(0, 5000) : [];
+    if (!ids.length) throw bad('ids: the files it switched on');
+    const note = q('SELECT share_remind_note AS note FROM users WHERE id = ?').get(req.user.id)?.note || null;
+    let files = 0;
+    tx(() => { for (const fid of ids) files += q('UPDATE files SET auto_remind = NULL, auto_remind_note = CASE WHEN auto_remind_note IS ? THEN NULL ELSE auto_remind_note END WHERE id = ? AND owner_id = ? AND auto_remind = ?').run(note, fid, req.user.id, req.user.id).changes; });
+    res.json({ files });
   });
 
   r.put('/me/start-page', (req, res) => {

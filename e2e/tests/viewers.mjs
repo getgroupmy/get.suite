@@ -412,6 +412,14 @@ await step('Settings → Remind people automatically about files I share: the ne
   await sure.getByRole('button', { name: 'Switch it on' }).click();
   await page.getByText(waitingN === 1 ? 'The file you already share reminds people too' : `The ${waitingN} files you already share remind people too`, { exact: true }).waitFor({ timeout: 15000 });
   await also.waitFor({ state: 'detached', timeout: 15000 });
+  // Undo on the message: the older file stops reminding again and the link is back; then done for good.
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByText(waitingN === 1 ? 'That file doesn’t remind by itself again' : `Those ${waitingN} files don’t remind by themselves again`, { exact: true }).waitFor({ timeout: 15000 });
+  if ((await api(page, 'GET', `/files/${older.id}/viewers`)).body.auto_remind) throw new Error('undone, yet still reminding');
+  await also.waitFor({ timeout: 15000 });
+  await also.click();
+  await sure.getByRole('button', { name: 'Switch it on' }).click();
+  await also.waitFor({ state: 'detached', timeout: 15000 });
   const olderNow = (await api(page, 'GET', `/files/${older.id}/viewers`)).body;
   if (!olderNow.auto_remind || olderNow.auto_remind_days !== 3) throw new Error(JSON.stringify([olderNow.auto_remind, olderNow.auto_remind_days]));
   await page.getByLabel('Days before files I share remind people').selectOption('7');

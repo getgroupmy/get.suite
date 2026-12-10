@@ -477,7 +477,12 @@ function ShareReminders() {
     {asking && <ConfirmModal title={asking.files === 1 ? 'Switch it on for the file you already share?' : `Switch it on for the ${asking.files} files you already share?`} confirm="Switch it on" danger={false}
       message={asking.due_now ? `${asking.due_now === 1 ? '1 person has' : `${asking.due_now} people have`} had one for more than ${days === 1 ? 'a day' : `${days} days`} without opening it, and will be reminded within the hour, in your name. Everyone else is reminded once they have had theirs that long.` : `Nobody is reminded right away: each person is reminded once they have had a file for ${days === 1 ? 'a day' : `${days} days`} without opening it.`}
       onClose={() => setAsking(null)}
-      onConfirm={async () => { const r = await post('/users/me/share-reminders/apply', {}); toast(r.files === 1 ? 'The file you already share reminds people too' : `The ${r.files} files you already share remind people too`); setAlready(0); setAsking(null); }} />}
+      onConfirm={async () => {
+        const r = await post('/users/me/share-reminders/apply', {});
+        toast(r.files === 1 ? 'The file you already share reminds people too' : `The ${r.files} files you already share remind people too`, undefined,
+          r.ids?.length ? { action: { label: 'Undo', onClick: async () => { try { const u = await post('/users/me/share-reminders/apply/undo', { ids: r.ids }); toast(u.files === 1 ? 'That file doesn’t remind by itself again' : `Those ${u.files} files don’t remind by themselves again`); loadAlready(); } catch (err) { toast(err.message, 'error'); } } } } : undefined);
+        setAlready(0); setAsking(null);
+      }} />}
     </>
   );
 }
