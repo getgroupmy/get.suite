@@ -1585,6 +1585,19 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.deepEqual([(await mine()).reminding_automatically, (await mine()).after_days], [undefined, undefined]);
   assert.equal((await seenBy()).reminding_automatically, undefined);
   assert.equal((await seenBy()).after_days, undefined);
+  // Someone has had it ten days, never reminded: switching it on (alone, or among several) names who hears within the hour.
+  {
+    const { q } = await import('../src/db.js');
+    const was = q('SELECT user_id, shared_at, reminded_at FROM shares WHERE file_id = ?').all(out.id);
+    q('UPDATE shares SET shared_at = ?, reminded_at = NULL WHERE file_id = ?').run(Date.now() - 10 * 864e5, out.id);
+    const one = (await call(rw, 'remind_automatically', { file: `file:${out.id}` })).structuredContent;
+    assert.deepEqual([one.reminding_automatically, one.after_days, one.reminded_within_the_hour_count, one.reminded_within_the_hour.length], [true, 7, 1, 1], JSON.stringify(one));
+    assert.equal((await call(rw, 'remind_automatically', { file: `file:${out.id}`, on: false })).structuredContent.reminded_within_the_hour, undefined);
+    const many = (await call(rw, 'remind_automatically', { files: [`file:${out.id}`] })).structuredContent;
+    assert.deepEqual(many, { reminding_automatically: true, files_changed: 1, reminded_within_the_hour: one.reminded_within_the_hour, reminded_within_the_hour_count: 1 });
+    await call(rw, 'remind_automatically', { file: `file:${out.id}`, on: false });
+    for (const x of was) q('UPDATE shares SET shared_at = ?, reminded_at = ? WHERE file_id = ? AND user_id = ?').run(x.shared_at, x.reminded_at, out.id, x.user_id);
+  }
   // Several at once: each keeps its days; what is already so isn't counted; days and a note aren't taken here.
   assert.deepEqual((await call(rw, 'remind_automatically', { files: [`file:${out.id}`, 'file:nope'] })).structuredContent, { reminding_automatically: true, files_changed: 1 });
   assert.equal((await seenBy()).after_days, 7, 'its seven days stayed');

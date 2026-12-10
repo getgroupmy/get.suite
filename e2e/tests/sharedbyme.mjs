@@ -259,6 +259,16 @@ await step('Shared by me → ⋮ → Tell me when someone opens it: the row says
       await page.getByText('People who haven’t opened it 3 days after you shared it will be reminded once · Kim Park is reminded within the hour', { exact: true }).waitFor({ timeout: 15000 });
       await page.screenshot({ path: `${SP}/shots/remind-one-soon.png` });
       await api(page, 'PUT', '/files/auto-remind', { ids: [pid], on: false, undo: true });
+      // The same from the file's Details.
+      await page.reload();
+      await page.getByRole('button', { name: 'Actions for Roadmap.txt' }).click();
+      await page.getByRole('menuitem', { name: 'Details' }).click();
+      const dbox = page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Remind people who haven’t opened it automatically');
+      await dbox.check();
+      await page.getByText('People who haven’t opened it 3 days after you shared it will be reminded once · Kim Park is reminded within the hour', { exact: true }).waitFor({ timeout: 15000 });
+      await page.screenshot({ path: `${SP}/shots/remind-details-soon.png` });
+      await api(page, 'PUT', '/files/auto-remind', { ids: [pid], on: false, undo: true });
+      await page.keyboard.press('Escape');
     } finally { back(); }
     await page.reload();
     await row.waitFor({ timeout: 15000 });
