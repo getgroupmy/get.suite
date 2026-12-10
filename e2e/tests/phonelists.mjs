@@ -132,6 +132,35 @@ await step('Share dialog of a long-named file at phone width', async () => {
   if (noteShare < 0.8) throw new Error(`the note box is ${Math.round(noteShare * 100)}% of the dialog`);
   await page.keyboard.press('Escape');
 });
+// Home and Settings on the phone, with the long-named shared file and the reminder setting on: nothing past the screen's edge.
+const pageFits = async (shot, scrollTo) => {
+  await page.waitForTimeout(500);
+  if (scrollTo) await scrollTo.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/${shot}.png` });
+  const m = await page.evaluate(() => ({ side: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    out: [...document.querySelectorAll('main *')].filter((c) => { const r = c.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0 && r.right > innerWidth + 1)) return false; for (let p = c.parentElement; p; p = p.parentElement) { if (/auto|scroll|hidden/.test(getComputedStyle(p).overflowX) && p.getBoundingClientRect().right <= innerWidth + 1) return false; } return true; }).slice(0, 3).map((c) => `${c.tagName.toLowerCase()}.${String(c.className?.baseVal ?? c.className).split(' ')[0]} ends at ${Math.round(c.getBoundingClientRect().right)}`) }));
+  if (m.side > 1) throw new Error(`the page scrolls sideways by ${m.side}px`);
+  if (m.out.length) throw new Error(`past the screen's edge: ${m.out.join('; ')}`);
+};
+await step('Home at phone width: Waiting to be opened', async () => {
+  await page.goto(`${B}/home`);
+  const card = page.getByRole('region', { name: 'Waiting to be opened' });
+  await card.waitFor({ timeout: 15000 });
+  await pageFits('phone-home', card);
+  // The long-named file still says who hasn't opened it: its name gives way, not the person's.
+  const who = card.locator('li', { hasText: 'Quarterly supplier' }).locator('.home-waiting-who');
+  if ((await who.textContent()) !== ' · not opened by Kim Park') throw new Error(await who.textContent());
+  const seen = await who.evaluate((el) => ({ whole: el.scrollWidth <= el.clientWidth + 1, right: Math.round(el.getBoundingClientRect().right), row: Math.round(el.closest('li').getBoundingClientRect().right) }));
+  if (!seen.whole || seen.right > seen.row) throw new Error(`who hasn’t opened it: ${JSON.stringify(seen)}`);
+});
+await step('Settings at phone width: reminders about files I share', async () => {
+  await api('PUT', '/users/me/share-reminders', { days: 5, note: 'A quick look before the Friday supplier call would be a great help, thank you' });
+  await page.goto(`${B}/settings`);
+  const box = page.getByLabel('Remind people automatically about files I share, after');
+  await box.waitFor({ timeout: 15000 });
+  await pageFits('phone-settings-reminders', box);
+  await api('PUT', '/users/me/share-reminders', { days: null });
+});
 // The same lists on a desktop screen (a narrower window than most, so the long name still has to give way).
 W = 1100;
 await page.setViewportSize({ width: W, height: 800 });

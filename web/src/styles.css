@@ -1093,6 +1093,10 @@ textarea.slide-text.editing { resize: none; border: 0; padding: 0; margin: 0; ba
 @media (max-width: 700px) { .files .name { width: 100%; } }
 /* Shared by me: the notes under a name wrap on a narrow screen instead of being cut off */
 @media (max-width: 700px) { .files td.name .name-text > :is(.shared-note, .not-opened-by, .telling-note, .auto-note, .auto-next) { white-space: normal; overflow-wrap: anywhere; } }
+/* Home → Waiting to be opened: the file's name shrinks before who hasn't opened it does */
+.home-waiting-item { display: flex; min-width: 0; align-items: baseline; gap: 0; }
+.home-waiting-name { flex: 0 1 auto; min-width: 0; }
+.home-waiting-who { flex: none; white-space: pre; overflow: hidden; text-overflow: ellipsis; max-width: 65%; }
 /* the automatic reminder's note takes the dialog's width, in Details and in the Share dialog alike */
 input.auto-remind-note { width: 100%; box-sizing: border-box; }
 /* a long name ends in … rather than being cut mid-letter */
