@@ -429,6 +429,12 @@ await step('tick several → Remind automatically: all of them at once; all remi
   await page.getByRole('button', { name: 'Undo' }).click();
   await page.getByText(n - had === 1 ? 'Back as it was on 1 file' : `Back as it was on ${n - had} files`, { exact: true }).waitFor({ timeout: 15000 });
   await until(async () => (await page.locator('.files .auto-note').count()) === had);
+  // Undone, they don't count as switched off by hand: her default in Settings would still offer them.
+  const never = (await api(page, 'GET', '/files?view=sharedbyme')).body.filter((f) => !f.auto_days).length;
+  await api(page, 'PUT', '/users/me/share-reminders', { days: 3 });
+  const offered = (await api(page, 'GET', '/users/me/share-reminders/already-shared')).body.files;
+  await api(page, 'PUT', '/users/me/share-reminders', { days: null });
+  if (!(offered >= 1) || offered > never) throw new Error(`Settings would offer ${offered} of the ${never} that don’t remind`);
   await page.getByRole('checkbox', { name: 'Select all' }).check();
   await bar.getByRole('button', { name: 'Remind automatically', exact: true }).click();
   await until(async () => (await page.locator('.files .auto-note').count()) === n);
