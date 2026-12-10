@@ -334,7 +334,7 @@ export default function Home() {
           </section>
           {waitingOpen.length > 0 && (
             <section className="card home-card" aria-label="Waiting to be opened" {...cardProps('waitingopen')}>
-              <h2><Link className="grow" to="/drive/sharedbyme"><Icon name="people" size={18} /> Waiting to be opened</Link>
+              <h2><Link className="grow" to="/drive/sharedbyme?waiting=1"><Icon name="people" size={18} /> Waiting to be opened</Link>
                 {waitingOpen.filter((f) => !f.reminded_today).length > 1 && (
                   <button type="button" className="link-btn small" title="Send a reminder about each of them" onClick={async () => {
                     try {
@@ -367,13 +367,13 @@ export default function Home() {
                       }}>Remind</button>
                     )}</li>
                 ))}
-                {waitingOpen.length > 6 && <li className="muted small">and {waitingOpen.length - 6} more</li>}
+                {waitingOpen.length > 6 && <li className="small"><Link to="/drive/sharedbyme?waiting=1">and {waitingOpen.length - 6} more</Link></li>}
               </ul>
             </section>
           )}
           {askedOfMe.length > 0 && (
             <section className="card home-card" aria-label="Asked of you" {...cardProps('askedofyou')}>
-              <h2><Link to="/drive/shared"><Icon name="bell" size={18} /> Asked of you</Link></h2>
+              <h2><Link to="/drive/shared?asked=1"><Icon name="bell" size={18} /> Asked of you</Link></h2>
               <ul className="home-list">
                 {askedOfMe.slice(0, 6).map((f) => (
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
@@ -383,7 +383,7 @@ export default function Home() {
                       try { await del(`/files/${f.id}/asked`); loadAsked(); } catch (e) { toast(e.message, 'error'); }
                     }}><Icon name="close" size={16} /></button></li>
                 ))}
-                {askedOfMe.length > 6 && <li className="muted small">and {askedOfMe.length - 6} more</li>}
+                {askedOfMe.length > 6 && <li className="small"><Link to="/drive/shared?asked=1">and {askedOfMe.length - 6} more</Link></li>}
               </ul>
             </section>
           )}

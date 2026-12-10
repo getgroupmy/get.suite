@@ -180,6 +180,12 @@ await step('Kim’s Home and Shared with me at phone width', async () => {
   await kim.screenshot({ path: `${SP}/shots/phone-kim-asked.png` });
   const aw = await asked.locator('li', { hasText: 'Quarterly supplier' }).locator('.home-waiting-who').evaluate((el) => { const n = el.parentElement.querySelector('.home-waiting-name').getBoundingClientRect(), r = el.getBoundingClientRect(); return { words: el.innerText, under: r.top >= n.bottom - 2, width: Math.round(r.width), name: Math.round(n.width), whole: el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1 }; });
   if (!aw.words.startsWith('Olivia Owner asks you to look at it: “Could you look') || !aw.under || aw.width < 150 || aw.name < 150 || !aw.whole) throw new Error(JSON.stringify(aw));
+  // The card's heading opens Shared with me narrowed to what she was asked to look at.
+  await asked.getByRole('link', { name: 'Asked of you' }).click();
+  await kim.waitForURL(/\/drive\/shared\?asked=1$/);
+  const chipA = kim.getByRole('button', { name: 'Asked of you · 1' });
+  await chipA.waitFor({ timeout: 15000 });
+  if ((await chipA.getAttribute('aria-pressed')) !== 'true' || (await kim.locator('.files tbody tr').count()) !== 1) throw new Error('Shared with me is not narrowed to the ask');
   await kim.goto(`${B}/drive/shared`);
   await kim.locator('.files tbody tr').first().waitFor({ timeout: 15000 });
   await pageFits('phone-kim-shared', null, kim);

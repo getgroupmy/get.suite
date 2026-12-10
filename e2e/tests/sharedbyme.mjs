@@ -390,6 +390,20 @@ await step('Home → Waiting to be opened: Remind all reminds about each file st
   const got = (await api(kim, 'GET', '/notifications')).body.items.filter((n) => /asks you to look at/.test(n.title) && (n.items || []).some((i) => i.label === 'Menu.txt'));
   if (got.length !== 1 || !(got[0].items || []).some((i) => i.label === 'Prices.txt')) throw new Error(JSON.stringify(got));
   await kim.context().close();
+  // The card's heading opens Shared by me already narrowed to what is waiting (when some of it isn't).
+  await page.goto(`${B}/home`);
+  await page.getByRole('region', { name: 'Waiting to be opened' }).getByRole('link', { name: 'Waiting to be opened' }).click();
+  await page.waitForURL(/\/drive\/sharedbyme\?waiting=1$/);
+  const all = (await api(page, 'GET', '/files?view=sharedbyme')).body;
+  const waitingN = all.filter((f) => f.not_opened_by?.length).length;
+  if (!(waitingN > 0 && waitingN < all.length)) throw new Error(`nothing to narrow: ${waitingN} of ${all.length}`);
+  const chipW = page.getByRole('button', { name: `Waiting to be opened · ${waitingN}` });
+  await chipW.waitFor({ timeout: 15000 });
+  if ((await chipW.getAttribute('aria-pressed')) !== 'true') throw new Error('the list is not narrowed');
+  await until(async () => (await page.locator('.files tbody tr').count()) === waitingN, 15000);
+  await page.screenshot({ path: `${SP}/shots/home-to-waiting.png` });
+  await chipW.click();
+  await until(async () => (await page.locator('.files tbody tr').count()) === all.length, 15000);
 });
 await step('Shared by me as a grid: each tile says who it’s with, who hasn’t opened it and what you asked for', async () => {
   const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;

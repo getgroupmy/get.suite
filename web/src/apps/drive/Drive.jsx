@@ -176,7 +176,7 @@ export default function Drive() {
   const [onlyUnopened, setOnlyUnopened] = useState(false); // Shared with me: only what you never opened
   const [onlyAsked, setOnlyAsked] = useState(false); // Shared with me: only what its sharer reminded you about
   const [onlyNew, setOnlyNew] = useState(false); // only what arrived (in this folder, or in Shared with me) since you last looked
-  useEffect(() => { setOnlyNew(false); setOnlyUnopened(false); setOnlyChanged(false); setOnlyAsked(false); setOnlyAuto(false); }, [route.view, route.folderId]); // a narrowing belongs to the list it was set on
+  useEffect(() => { const want = new URLSearchParams(window.location.search); setOnlyNew(false); setOnlyUnopened(want.get('waiting') === '1'); setOnlyChanged(false); setOnlyAsked(want.get('asked') === '1'); setOnlyAuto(false); }, [route.view, route.folderId]); // (?waiting=1 / ?asked=1: Home's cards open the list already narrowed) // a narrowing belongs to the list it was set on
   const [crumbs, setCrumbs] = useState([]);
   // Sort and list/grid, kept for you on the server (the same on every computer).
   const [look, setLook] = useState(() => user.drive_view || { sort: 'name', desc: false, layout: 'list' });
