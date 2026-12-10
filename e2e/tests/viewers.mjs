@@ -404,7 +404,7 @@ await step('Settings → Remind people automatically about files I share: the ne
     const dbs = new DatabaseSync(`${SP}/data/workspace.db`);
     dbs.prepare('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(4 * 864e5, older.id);
     await also.click();
-    await sure.getByText('1 person has had one for more than 3 days without opening it, and will be reminded within the hour, in your name. Everyone else is reminded once they have had theirs that long.').waitFor({ timeout: 15000 });
+    await sure.getByText('Lee Later has had one for more than 3 days without opening it, and will be reminded within the hour, in your name. Everyone else is reminded once they have had theirs that long.').waitFor({ timeout: 15000 });
     await page.screenshot({ path: `${SP}/shots/share-reminders-ask.png` });
     dbs.prepare('UPDATE shares SET shared_at = shared_at + ? WHERE file_id = ?').run(4 * 864e5, older.id); // (not sent in this test: dated forward again)
     dbs.close();

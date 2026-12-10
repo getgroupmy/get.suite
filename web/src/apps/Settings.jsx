@@ -475,7 +475,7 @@ function ShareReminders() {
       }}>Also switch it on for the {already === 1 ? 'file' : `${already} files`} I already share</button>
     </span>}
     {asking && <ConfirmModal title={asking.files === 1 ? 'Switch it on for the file you already share?' : `Switch it on for the ${asking.files} files you already share?`} confirm="Switch it on" danger={false}
-      message={asking.due_now ? `${asking.due_now === 1 ? '1 person has' : `${asking.due_now} people have`} had one for more than ${days === 1 ? 'a day' : `${days} days`} without opening it, and will be reminded within the hour, in your name. Everyone else is reminded once they have had theirs that long.` : `Nobody is reminded right away: each person is reminded once they have had a file for ${days === 1 ? 'a day' : `${days} days`} without opening it.`}
+      message={asking.due_now ? `${(() => { const p = asking.due_people || [], more = asking.due_now - p.length; return !p.length ? (asking.due_now === 1 ? '1 person has' : `${asking.due_now} people have`) : `${more > 0 ? `${p.join(', ')} and ${more} more` : p.length > 1 ? `${p.slice(0, -1).join(', ')} and ${p[p.length - 1]}` : p[0]} ${asking.due_now === 1 ? 'has' : 'have'}`; })()} had one for more than ${days === 1 ? 'a day' : `${days} days`} without opening it, and will be reminded within the hour, in your name. Everyone else is reminded once they have had theirs that long.` : `Nobody is reminded right away: each person is reminded once they have had a file for ${days === 1 ? 'a day' : `${days} days`} without opening it.`}
       onClose={() => setAsking(null)}
       onConfirm={async () => {
         const r = await post('/users/me/share-reminders/apply', {});

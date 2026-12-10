@@ -532,21 +532,22 @@ export default function userRoutes() {
     ? q(`SELECT f.id FROM files f WHERE f.owner_id = ? AND f.trashed = 0 AND f.is_drive = 0 AND f.kind != 'folder' AND f.auto_remind IS NULL AND f.auto_remind_off IS NULL
            AND EXISTS (SELECT 1 FROM shares s JOIN users p ON p.id = s.user_id WHERE s.file_id = f.id AND s.direct_role IS NOT NULL AND s.user_id != ? AND p.disabled = 0 AND (s.expires_at IS NULL OR s.expires_at > ?))
          LIMIT 5000`).all(u.id, u.id, Date.now()).map((x) => x.id) : []);
-  // due_now: with your days, how many people would hear within the hour (they have had one that long, unopened, never reminded).
+  // due_now: with your days, how many people would hear within the hour (they have had one that long, unopened, never reminded);
+  // due_people: the names of up to five of them, by name.
   r.get('/me/share-reminders/already-shared', (req, res) => {
     const ids = sharedUnreminded(req.user);
     const days = q('SELECT share_remind_days AS d FROM users WHERE id = ?').get(req.user.id)?.d;
-    const due = new Set();
+    const due = new Map();
     if (days) {
       const t = Date.now();
       for (const fid of ids) {
-        for (const x of q(`SELECT s.user_id FROM shares s JOIN users p ON p.id = s.user_id
+        for (const x of q(`SELECT s.user_id, p.name, p.username FROM shares s JOIN users p ON p.id = s.user_id
                            WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND p.disabled = 0 AND p.hide_views = 0 AND (s.expires_at IS NULL OR s.expires_at > ?)
                              AND s.reminded_at IS NULL AND s.shared_at IS NOT NULL AND s.shared_at <= ?
-                             AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)`).all(fid, req.user.id, t, t - days * 864e5)) due.add(x.user_id);
+                             AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)`).all(fid, req.user.id, t, t - days * 864e5)) due.set(x.user_id, x.name || x.username);
       }
     }
-    res.json({ files: ids.length, ...(days && { due_now: due.size }) });
+    res.json({ files: ids.length, ...(days && { due_now: due.size, ...(due.size && { due_people: [...due.values()].sort((a, b) => a.localeCompare(b)).slice(0, 5) }) }) });
   });
   r.post('/me/share-reminders/apply', (req, res) => {
     const mine = q('SELECT share_remind_days AS days, share_remind_note AS note FROM users WHERE id = ?').get(req.user.id);

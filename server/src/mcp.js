@@ -1368,7 +1368,7 @@ export const TOOLS = [
         const left = await api('GET', '/users/me/share-reminders/already-shared');
         return { reminding_about_everything_shared: true, after_days: r.days, ...(r.note && { note: r.note }),
           ...(switched !== undefined && { already_shared_files_switched_on: switched }),
-          ...(left.files > 0 && { already_shared_files_not_reminding: left.files, people_reminded_within_the_hour_if_included: left.due_now || 0 }) };
+          ...(left.files > 0 && { already_shared_files_not_reminding: left.files, people_reminded_within_the_hour_if_included: left.due_now || 0, ...(left.due_people && { among_them: left.due_people }) }) };
       }
       if (Array.isArray(a.files)) {
         if (a.file) throw new ToolError('Give file or files, not both');

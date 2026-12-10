@@ -856,6 +856,7 @@ test('your own default, also for what you already share: counted, switched on in
   const dueBefore = await dueNow();
   q('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(6 * 864e5, a.id);
   assert.ok(await dueNow() >= 1 && await dueNow() >= dueBefore, 'Ana is due');
+  assert.ok((await kim('GET', '/api/users/me/share-reminders/already-shared')).body.due_people.includes('Ana Admin'), 'by name');
   q('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(6 * 864e5, b.id);
   const both = await dueNow();
   q('UPDATE shares SET shared_at = shared_at + ? WHERE file_id IN (?, ?)').run(6 * 864e5, a.id, b.id);
