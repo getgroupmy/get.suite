@@ -84,6 +84,47 @@ await step('My Drive as a grid at phone width', async () => {
   for (const [l, r] of g.tiles) if (l < 0 || r > 391) throw new Error(`a tile spans ${l}–${r}px`);
   await page.getByRole('button', { name: 'List', exact: true }).click();
 });
+await step('Shared by me as a grid at phone width', async () => {
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.getByRole('button', { name: 'Grid', exact: true }).click();
+  await page.locator('.file-grid li').first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${SP}/shots/phone-grid-sharedbyme.png` });
+  const g = await page.evaluate(() => ({ side: document.documentElement.scrollWidth - document.documentElement.clientWidth, tiles: [...document.querySelectorAll('.file-grid li')].map((li) => [Math.round(li.getBoundingClientRect().left), Math.round(li.getBoundingClientRect().right)]) }));
+  if (g.side > 1) throw new Error(`the page scrolls sideways by ${g.side}px`);
+  for (const [l, r] of g.tiles) if (l < 0 || r > 391) throw new Error(`a tile spans ${l}–${r}px`);
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+});
+// The file's dialogs on the phone: inside the screen, with nothing in them running past their edge.
+const dialogFits = async (dlg, shot) => {
+  await dlg.waitFor({ timeout: 15000 });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${SP}/shots/${shot}.png` });
+  const d = await dlg.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const out = [...el.querySelectorAll('*')].filter((c) => { const r = c.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.right > box.right + 1 || r.left < box.left - 1) && !c.closest('.sr-only'); }).slice(0, 3).map((c) => `${c.tagName.toLowerCase()}.${String(c.className?.baseVal ?? c.className).split(' ')[0]} ${Math.round(c.getBoundingClientRect().left)}–${Math.round(c.getBoundingClientRect().right)}`);
+    return { left: Math.round(box.left), right: Math.round(box.right), out, side: el.scrollWidth - el.clientWidth };
+  });
+  if (d.left < 0 || d.right > 391) throw new Error(`the dialog spans ${d.left}–${d.right}px`);
+  if (d.out.length) throw new Error(`runs past the dialog (${d.left}–${d.right}): ${d.out.join('; ')}`);
+};
+await step('Details of a long-named shared file at phone width', async () => {
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.getByRole('button', { name: `Actions for ${LONG}` }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  await dialogFits(page.getByRole('dialog', { name: 'Details' }), 'phone-details');
+  await page.keyboard.press('Escape');
+});
+await step('Share dialog of a long-named file at phone width', async () => {
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.getByRole('button', { name: `Actions for ${LONG}` }).click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  await dialogFits(page.getByRole('dialog').first(), 'phone-share');
+  // The reminder's note has the dialog's width to itself (it used to stop two-thirds across, hiding the end of the note).
+  const noteShare = await page.getByLabel('Note for the automatic reminder (optional)').evaluate((el) => el.getBoundingClientRect().width / el.closest('[role=dialog]').getBoundingClientRect().width);
+  if (noteShare < 0.8) throw new Error(`the note box is ${Math.round(noteShare * 100)}% of the dialog`);
+  await page.keyboard.press('Escape');
+});
 // The same lists on a desktop screen (a narrower window than most, so the long name still has to give way).
 W = 1100;
 await page.setViewportSize({ width: W, height: 800 });

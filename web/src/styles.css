@@ -1093,6 +1093,8 @@ textarea.slide-text.editing { resize: none; border: 0; padding: 0; margin: 0; ba
 @media (max-width: 700px) { .files .name { width: 100%; } }
 /* Shared by me: the notes under a name wrap on a narrow screen instead of being cut off */
 @media (max-width: 700px) { .files td.name .name-text > :is(.shared-note, .not-opened-by, .telling-note, .auto-note, .auto-next) { white-space: normal; overflow-wrap: anywhere; } }
+/* the automatic reminder's note takes the dialog's width, in Details and in the Share dialog alike */
+input.auto-remind-note { width: 100%; box-sizing: border-box; }
 /* a long name ends in … rather than being cut mid-letter */
 /* (the cell itself must not put its own … in place of the whole name block when a star or badge after it runs out of room) */
 .files td.name:has(> .name-text) { text-overflow: clip; }
