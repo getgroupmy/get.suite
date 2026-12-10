@@ -581,6 +581,20 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   await row.getByText('Approved').first().waitFor({ timeout: 15000 });
   await row.getByText('go ahead').waitFor({ timeout: 15000 });
   await kim.screenshot({ path: `${SP}/shots/approval-by-assistant.png` });
+  // Asked to, the assistant asks Kim to approve a file of Olivia's: it shows on Kim's page as waiting for her; withdrawn, it goes.
+  const mineF = await page.evaluate(async () => (await fetch('/api/files/upload?name=new-terms.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 't\n' })).json());
+  const kimId2 = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  await api(page, 'PUT', `/files/${mineF.id}/shares`, { shares: [{ user_id: kimId2, role: 'viewer' }] });
+  const req = (await rpc('tools/call', { name: 'request_approval', arguments: { file: `file:${mineF.id}`, reviewers: ['kim@acme.com'], message: 'new terms ok?' } })).result.structuredContent;
+  if (req.name !== 'new-terms.txt' || JSON.stringify(req.asked) !== '["Kim Park"]') throw new Error(JSON.stringify(req));
+  await kim.reload();
+  const waitingRow = kim.locator('.approval-row', { hasText: 'new-terms.txt' });
+  await waitingRow.getByText('new terms ok?').waitFor({ timeout: 15000 });
+  await waitingRow.getByRole('button', { name: '✓ Approve' }).waitFor();
+  const gone = (await rpc('tools/call', { name: 'request_approval', arguments: { cancel: true, approval: req.approval } })).result.structuredContent;
+  if (gone.withdrawn !== true) throw new Error(JSON.stringify(gone));
+  await kim.reload();
+  await kim.getByText('Nothing to approve.').waitFor({ timeout: 15000 });
   await kim.context().close();
 });
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }

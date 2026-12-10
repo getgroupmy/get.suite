@@ -1314,6 +1314,36 @@ export const TOOLS = [
     },
   },
   {
+    name: 'request_approval', title: 'Ask colleagues to approve a file', readOnly: false,
+    description: 'Ask one or more colleagues (by email address) to approve a Drive file the person can edit, with an optional message and due day; they’re told, as with Request approval in Drive. Each must already be able to open the file (share_file first if not; the answer names who can’t). A new request replaces one still waiting on the same file. With cancel: true (and an approval from list_approvals → i_asked) it withdraws a request of the person’s that is still waiting instead. Ask the person before asking on their behalf.',
+    inputSchema: {
+      type: 'object',
+      properties: { file: { type: 'string', description: 'file:… from search or list_files' }, reviewers: { type: 'array', items: { type: 'string' }, description: 'Colleagues’ email addresses' }, message: { type: 'string', description: 'A short note to them' }, due: { type: 'string', description: 'A day, YYYY-MM-DD (optional)' },
+        cancel: { type: 'boolean', description: 'Withdraw a waiting request instead' }, approval: { type: 'string', description: 'approval:… from list_approvals (with cancel)' } },
+    },
+    async run(api, a) {
+      if (a.cancel) {
+        const id = String(a.approval || '').replace(/^approval:/, '');
+        const mine = (await api('GET', '/approvals')).requested.find((x) => x.id === id);
+        if (!mine) throw new ToolError('That isn’t an approval the person asked for (list_approvals → i_asked shows them)');
+        if (mine.status !== 'pending') throw new ToolError(`That request is already ${mine.status}: there is nothing to withdraw`);
+        await api('POST', `/approvals/${encodeURIComponent(id)}/cancel`);
+        return { name: mine.file.name, withdrawn: true };
+      }
+      const id = String(a.file || '').replace(/^file:/, '');
+      if (!id) throw new ToolError('Say which file (file:… from search or list_files)');
+      const emails = [...new Set((Array.isArray(a.reviewers) ? a.reviewers : []).map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
+      if (!emails.length) throw new ToolError('Name at least one reviewer by email address');
+      if (a.due != null && !/^\d{4}-\d{2}-\d{2}$/.test(String(a.due))) throw new ToolError('due is a day, YYYY-MM-DD');
+      const dir = await api('GET', '/users/directory');
+      const found = emails.map((e) => dir.find((u) => u.username.toLowerCase() === e));
+      const unknown = emails.filter((e, i) => !found[i]);
+      if (unknown.length) throw new ToolError(`Not ${unknown.length === 1 ? 'a colleague' : 'colleagues'} in the person’s company: ${unknown.join(', ')}`);
+      const r = await api('POST', '/approvals', { file_id: id, reviewers: found.map((u) => u.id), ...(a.message && { message: String(a.message).slice(0, 1000) }), due: a.due ? String(a.due) : null });
+      return { approval: `approval:${r.id}`, name: r.file.name, asked: r.reviewers.map((v) => v.name), ...(r.due && { due: r.due }), url: fileUrl(r.file) };
+    },
+  },
+  {
     name: 'decide_approval', title: 'Approve or reject a file', readOnly: false,
     description: 'Record the person’s decision on an approval that is waiting for them (from list_approvals): approved or rejected, with an optional comment the colleague who asked sees. The colleague is told, as when deciding in Drive; one rejection ends the request, and it is approved once every reviewer has approved. Only on the person’s say-so: never decide for them unasked.',
     inputSchema: {
