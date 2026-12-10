@@ -37,11 +37,12 @@ await step('setup', async () => {
   if (bin.status !== 200) throw new Error(`trash: ${bin.status} ${JSON.stringify(bin.body)}`);
 });
 // The list in each view: no sideways scroll on the page, each name cell inside the table, the name column most of the width.
-const check = async (name, path, { rows = true } = {}) => step(`${name} at phone width`, async () => {
+let W = 390;
+const check = async (name, path, { rows = true } = {}) => step(`${name} at ${W === 390 ? 'phone' : 'desktop'} width`, async () => {
   await page.goto(`${B}${path}`);
   if (rows) await page.locator('.files tbody tr').first().waitFor({ timeout: 15000 });
   await page.waitForTimeout(400);
-  await page.screenshot({ path: `${SP}/shots/phone-${name.replace(/\W+/g, '-').toLowerCase()}.png` });
+  await page.screenshot({ path: `${SP}/shots/${W === 390 ? 'phone' : 'desktop'}-${name.replace(/\W+/g, '-').toLowerCase()}.png` });
   const m = await page.evaluate(() => {
     const t = document.querySelector('.files');
     const td = t?.querySelector('tbody td.name');
@@ -53,19 +54,42 @@ const check = async (name, path, { rows = true } = {}) => step(`${name} at phone
   for (const [cls, right, cell] of after) if (right > cell + 1) throw new Error(`“${cls}” after a name ends at ${right}px of ${cell}px`);
   if (name === 'Starred' && !after.length) throw new Error('no star after the name?');
   if (m.side > 1) throw new Error(`the page scrolls sideways by ${m.side}px`);
-  if (rows && m.table > 391) throw new Error(`the table ends at ${m.table}px`);
+  if (rows && m.table > W + 1) throw new Error(`the table ends at ${m.table}px`);
   // A name too long for its line ends in … (its box clips with an ellipsis), and stays inside its cell.
   const cut = await page.evaluate(() => [...document.querySelectorAll('.files tbody td.name .name-main')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => [getComputedStyle(el).textOverflow, Math.round(el.getBoundingClientRect().right), Math.round(el.closest('td').getBoundingClientRect().right)]));
-  if (name !== 'Rota' && !cut.length) throw new Error('the long name fits?');
+  // The notes under a name too: a line too long for the row ends in … (on the phone they wrap instead).
+  const notes = await page.evaluate(() => [...document.querySelectorAll('.files tbody td.name .name-text > span.small')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => [el.className, getComputedStyle(el).textOverflow]));
+  for (const [cls, how] of notes) if (how !== 'ellipsis') throw new Error(`“${cls}” is cut off without …`);
+  if (W !== 390 && name === 'Shared by me' && !notes.length) throw new Error('the long note fits?');
+  if (W === 390 && !cut.length) throw new Error('the long name fits?');
   for (const [how, right, cell] of cut) if (how !== 'ellipsis' || right > cell + 1) throw new Error(`a long name: ${how}, ends at ${right}px of ${cell}px`);
-  if (rows && m.share < 0.6) throw new Error(`the name column is ${Math.round(m.share * 100)}% of the table`);
-  if (m.actions.some((r) => r > 391)) throw new Error(`a row's ⋮ button ends at ${Math.max(...m.actions)}px`);
+  if (rows && W === 390 && m.share < 0.6) throw new Error(`the name column is ${Math.round(m.share * 100)}% of the table`);
+  if (m.actions.some((r) => r > W + 1)) throw new Error(`a row's ⋮ button ends at ${Math.max(...m.actions)}px`);
 });
 await check('My Drive', '/drive');
 await check('Shared by me', '/drive/sharedbyme');
 await check('Recent', '/drive/recent');
 await check('Starred', '/drive/starred');
 await check('Trash', '/drive/trash');
+await check('Search', `/drive/search?q=${encodeURIComponent('supplier')}`);
+// As a grid on the phone: every tile inside the screen, its name ending in … when too long.
+await step('My Drive as a grid at phone width', async () => {
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Grid', exact: true }).click();
+  await page.locator('.file-grid li').first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: `${SP}/shots/phone-grid.png` });
+  const g = await page.evaluate(() => ({ side: document.documentElement.scrollWidth - document.documentElement.clientWidth, tiles: [...document.querySelectorAll('.file-grid li')].map((li) => [Math.round(li.getBoundingClientRect().left), Math.round(li.getBoundingClientRect().right)]) }));
+  if (g.side > 1) throw new Error(`the page scrolls sideways by ${g.side}px`);
+  for (const [l, r] of g.tiles) if (l < 0 || r > 391) throw new Error(`a tile spans ${l}–${r}px`);
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+});
+// The same lists on a desktop screen (a narrower window than most, so the long name still has to give way).
+W = 1100;
+await page.setViewportSize({ width: W, height: 800 });
+await check('My Drive', '/drive');
+await check('Shared by me', '/drive/sharedbyme');
+await check('Starred', '/drive/starred');
 await check('Search', `/drive/search?q=${encodeURIComponent('supplier')}`);
 
 if (errors.length) { console.log('PAGE ERRORS', errors.slice(0, 5)); failed++; }
