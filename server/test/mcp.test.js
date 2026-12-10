@@ -1889,6 +1889,12 @@ test('list_approvals and decide_approval: what waits for the person and what the
   assert.deepEqual({ ...again, approval: undefined, url: undefined }, { approval: undefined, name: 'plan-to-approve.txt', asked: ['Ava Assignee'], due: '2030-02-15', url: undefined });
   const againForAva = (await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.name === 'plan-to-approve.txt');
   assert.deepEqual([againForAva.approval, againForAva.message, againForAva.due], [again.approval, 'fixed the total', '2030-02-15']);
+  assert.equal('overdue' in againForAva, false);
+  // Once its day has passed, both sides' assistants say it is overdue.
+  (await import('../src/db.js')).q('UPDATE approvals SET due = ? WHERE id = ?').run('2020-01-01', again.approval.replace('approval:', ''));
+  assert.equal((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.approval === again.approval).overdue, true);
+  assert.equal((await call(rw, 'list_approvals', {})).structuredContent.i_asked.find((x) => x.approval === again.approval).overdue, true);
+  assert.match((await rpc(rw, 'prompts/get', { name: 'catch_me_up' })).body.result.messages[0].content.text, /list_approvals for files waiting for my approval/);
   // …reminds her, once a day; her assistant can't, and the list says when.
   assert.equal((await call(avaWrite, 'request_approval', { remind: true, approval: again.approval })).isError, true, 'not hers to remind');
   assert.equal((await call(ro, 'request_approval', { remind: true, approval: again.approval })).isError, true, 'read-only');

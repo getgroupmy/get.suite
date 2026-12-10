@@ -101,6 +101,15 @@ await step('whoever asked reminds the reviewer from Drive → Approvals: she is 
   await kim.getByRole('button', { name: /Notifications/ }).first().click();
   await kim.getByText('is waiting for your approval of “Supplier contract”').first().waitFor({ timeout: 15000 });
   await kim.keyboard.press('Escape');
+  // The file's activity says who was reminded (it used to read as a rejection).
+  const acts = (await api(page, 'GET', `/files/${doc.id}/activity`)).body;
+  if (!JSON.stringify(acts).includes('"reminded":["Kim Park"]')) throw new Error(JSON.stringify(acts).slice(0, 400));
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Actions for Supplier contract' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  await page.getByText('Olivia Owner reminded Kim Park to approve', { exact: false }).first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/approval-reminded-activity.png` });
+  await page.keyboard.press('Escape');
 });
 await step('one needed by a day that has passed is marked overdue and comes first, in Drive → Approvals and on Home; the reviewer is not told about her own reminder', async () => {
   const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
@@ -125,6 +134,13 @@ await step('one needed by a day that has passed is marked overdue and comes firs
   await card.locator('.approval-late', { hasText: /^overdue: / }).waitFor({ timeout: 15000 });
   await card.getByText('by tomorrow').waitFor();
   await card.screenshot({ path: `${SP}/shots/approval-overdue-home.png` });
+  // The banner at the top of the file says it too.
+  await card.getByRole('link', { name: 'Late rota' }).click();
+  await banner(kim).locator('.approval-late', { hasText: /^overdue: was needed by / }).waitFor({ timeout: 15000 });
+  // Approve and Reject share the comment's line in the banner.
+  const ys = await Promise.all(['✓ Approve', '✕ Reject'].map(async (n) => { const b = await banner(kim).getByRole('button', { name: n }).boundingBox(); return Math.round(b.y); }));
+  if (Math.abs(ys[0] - ys[1]) > 4) throw new Error(`Approve at ${ys[0]}px, Reject at ${ys[1]}px`);
+  await kim.screenshot({ path: `${SP}/shots/approval-overdue-banner.png` });
   // Decided, they leave the list for the next step.
   for (const a of (await api(kim, 'GET', '/approvals')).body.waiting.filter((x) => /rota/.test(x.file.name))) await api(kim, 'POST', `/approvals/${a.id}/decide`, { decision: 'approved' });
 });

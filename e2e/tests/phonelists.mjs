@@ -425,10 +425,12 @@ await step('Approvals at phone width: what you asked for, and what is asked of y
   await page.setViewportSize({ width: 390, height: 800 });
   const id = (await api('GET', '/files?view=sharedbyme')).body.find((f) => f.name === LONG).id;
   const kimId = (await api('GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
-  const asked = await api('POST', '/approvals', { file_id: id, reviewers: [kimId], message: 'Please check the renegotiated prices for the northern region before Friday’s supplier call, especially the haulage surcharge.', due: null });
+  const asked = await api('POST', '/approvals', { file_id: id, reviewers: [kimId], message: 'Please check the renegotiated prices for the northern region before Friday’s supplier call, especially the haulage surcharge.', due: '2026-01-05' });
   if (asked.status !== 200 && asked.status !== 201) throw new Error(`approval: ${asked.status} ${JSON.stringify(asked.body)}`);
   await page.goto(`${B}/drive/approvals`);
   await page.getByText('Quarterly supplier').first().waitFor({ timeout: 15000 });
+  await page.locator('.approval-late', { hasText: 'overdue: was needed by' }).waitFor();
+  await page.getByRole('button', { name: /^Remind the reviewers of / }).waitFor();
   await pageFits('phone-approvals-asked', null);
   const kim = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage();
   kim.on('pageerror', (e) => errors.push(`kim: ${e.message}`));
