@@ -857,6 +857,15 @@ test('your own default, also for what you already share: counted, switched on in
   q('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(6 * 864e5, a.id);
   assert.ok(await dueNow() >= 1 && await dueNow() >= dueBefore, 'Ana is due');
   assert.ok((await kim('GET', '/api/users/me/share-reminders/already-shared')).body.due_people.includes('Ana Admin'), 'by name');
+  {
+    const one = (await kim('GET', '/api/users/me/share-reminders/already-shared')).body;
+    assert.ok(one.due_file_names.includes('already-a') && !one.due_file_names.includes('already-b'), JSON.stringify(one));
+    assert.ok(one.due_files >= 1 && one.due_file_names.length === Math.min(3, one.due_files), JSON.stringify(one));
+    q('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(6 * 864e5, b.id);
+    const two = (await kim('GET', '/api/users/me/share-reminders/already-shared')).body;
+    q('UPDATE shares SET shared_at = shared_at + ? WHERE file_id = ?').run(6 * 864e5, b.id);
+    assert.equal(two.due_files, one.due_files + 1, 'a second file, the same person or not');
+  }
   q('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(6 * 864e5, b.id);
   const both = await dueNow();
   q('UPDATE shares SET shared_at = shared_at + ? WHERE file_id IN (?, ?)').run(6 * 864e5, a.id, b.id);

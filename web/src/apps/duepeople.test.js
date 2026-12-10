@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { duePeopleWords } from './duepeople.js';
+import { duePeopleWords, dueFilesWords } from './duepeople.js';
+
+test('dueFilesWords: the file names in quotes, then how many more; a count alone when no names came', () => {
+  assert.equal(dueFilesWords(['Older plan'], 1), '“Older plan”');
+  assert.equal(dueFilesWords(['A', 'B'], 2), '“A” and “B”');
+  assert.equal(dueFilesWords(['A', 'B', 'C'], 3), '“A”, “B” and “C”');
+  assert.equal(dueFilesWords(['A', 'B', 'C'], 4), '“A”, “B”, “C” and 1 more file');
+  assert.equal(dueFilesWords(['A', 'B', 'C'], 9), '“A”, “B”, “C” and 6 more files');
+  assert.equal(dueFilesWords(undefined, 1), '1 file');
+  assert.equal(dueFilesWords([], 4), '4 files');
+});
 
 test('duePeopleWords: the names given, then how many more; a count alone when no names came', () => {
   assert.equal(duePeopleWords(['Lee Later'], 1), 'Lee Later has');

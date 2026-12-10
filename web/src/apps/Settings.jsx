@@ -10,7 +10,7 @@ import { changeText } from './changetext.js';
 import { reloadPhotos, usePhoto } from '../components/photos.js';
 import { useAuth } from '../App.jsx';
 import { Avatar, ConfirmModal, PromptModal, useToast } from '../components/ui.jsx';
-import { duePeopleWords } from './duepeople.js';
+import { duePeopleWords, dueFilesWords } from './duepeople.js';
 import DrivePicker from '../components/DrivePicker.jsx';
 import Icon from '../components/Icon.jsx';
 import { allZones, zoneName, cityOf } from '../components/zones.js';
@@ -476,7 +476,7 @@ function ShareReminders() {
       }}>Also switch it on for the {already === 1 ? 'file' : `${already} files`} I already share</button>
     </span>}
     {asking && <ConfirmModal title={asking.files === 1 ? 'Switch it on for the file you already share?' : `Switch it on for the ${asking.files} files you already share?`} confirm="Switch it on" danger={false}
-      message={asking.due_now ? `${duePeopleWords(asking.due_people, asking.due_now)} had one for more than ${days === 1 ? 'a day' : `${days} days`} without opening it, and will be reminded within the hour, in your name. Everyone else is reminded once they have had theirs that long.` : `Nobody is reminded right away: each person is reminded once they have had a file for ${days === 1 ? 'a day' : `${days} days`} without opening it.`}
+      message={asking.due_now ? `${duePeopleWords(asking.due_people, asking.due_now)} had one for more than ${days === 1 ? 'a day' : `${days} days`} without opening it, and will be reminded within the hour, in your name${asking.due_files ? `, about ${dueFilesWords(asking.due_file_names, asking.due_files)}` : ''}. Everyone else is reminded once they have had theirs that long.` : `Nobody is reminded right away: each person is reminded once they have had a file for ${days === 1 ? 'a day' : `${days} days`} without opening it.`}
       onClose={() => setAsking(null)}
       onConfirm={async () => {
         const r = await post('/users/me/share-reminders/apply', {});

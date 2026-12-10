@@ -1689,6 +1689,7 @@ test('list_files says what a colleague added to a folder since the person last l
       assert.equal(dated.among_them.length, Math.min(5, dated.people_reminded_within_the_hour_if_included));
       assert.ok(dated.among_them.every((n) => typeof n === 'string' && n), JSON.stringify(dated.among_them));
       assert.ok(dated.among_them.includes('Ava Assignee'), JSON.stringify(dated.among_them));
+      assert.ok(dated.about_files_count >= 1 && dated.about_files.length === Math.min(3, dated.about_files_count), JSON.stringify(dated));
       assert.equal((await owner('DELETE', `/api/files/${fresh.id}`)).status < 300, true);
     }
     const done = (await call(rw, 'remind_automatically', { everything_i_share: true, including_already_shared: true })).structuredContent;

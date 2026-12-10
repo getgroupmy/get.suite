@@ -2,6 +2,16 @@
 // already shared: the names the server gives (up to five) and how many people in all.
 
 /** "Lee Later has", "Lee Later and Nia Next have", "A, B and C have", "A, B and 3 more have"; "2 people have" with no names. */
+// “A”, “B” and 2 more files — the files a reminder would be about (names: the few the server gave; total: how many in all).
+export function dueFilesWords(names, total) {
+  const f = (Array.isArray(names) ? names : []).filter((n) => typeof n === 'string' && n.trim()).map((n) => `“${n}”`);
+  const n = Math.max(Number(total) || 0, f.length);
+  if (!f.length) return n === 1 ? '1 file' : `${n} files`;
+  const more = n - f.length;
+  if (more > 0) return `${f.join(', ')} and ${more} more ${more === 1 ? 'file' : 'files'}`;
+  return f.length > 1 ? `${f.slice(0, -1).join(', ')} and ${f[f.length - 1]}` : f[0];
+}
+
 export function duePeopleWords(names, total) {
   const p = [...new Set((Array.isArray(names) ? names : []).filter((n) => typeof n === 'string' && n.trim()))];
   const n = Math.max(Number(total) || 0, p.length);
