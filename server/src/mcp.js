@@ -1483,7 +1483,7 @@ export const TOOLS = [
   },
   {
     name: 'who_has_seen', title: 'Who has opened a file', readOnly: true,
-    description: 'For a file the person owns or can edit: which colleagues have opened it (when they last did, and how many times), and which of the people it’s shared with by name haven’t yet (with when it was shared with them, and whether they were reminded today). People can hide their own openings, and a company can turn this off; then nobody is listed.',
+    description: 'For a file the person owns or can edit: which colleagues have opened it (when they last did, and how many times), and which of the people it’s shared with by name haven’t yet (with when it was shared with them, when they were last reminded (reminded_at; reminded_today within a day; reminded_automatically when it was the file’s automatic reminder rather than one sent by hand)). People can hide their own openings, and a company can turn this off; then nobody is listed.',
     inputSchema: { type: 'object', required: ['file'], properties: { file: { type: 'string', description: 'file:… from list_files or search' } } },
     async run(api, a) {
       const id = String(a.file || '').replace(/^file:/, '');
@@ -1495,6 +1495,7 @@ export const TOOLS = [
         ...(r.auto_remind_pending && { will_remind_automatically_once_shared: true, after_days: r.auto_remind_days }),
         opened_by: (r.viewers || []).map((v) => ({ name: v.name, last_opened: iso(v.last_at), times: v.times })),
         not_opened_by: (r.not_yet || []).map((v) => ({ name: v.name, ...(v.shared_at && { shared_at: iso(v.shared_at) }), ...(v.reminded_at > Date.now() - 864e5 && { reminded_today: true }),
+          ...(v.reminded_at && { reminded_at: iso(v.reminded_at), ...(v.reminded_auto && { reminded_automatically: true }) }),
           ...(r.auto_remind && !v.reminded_at && v.shared_at && { automatic_reminder_at: iso(v.shared_at + r.auto_remind_days * 864e5) }) })), // (sent within the hour after)
         ...(r.everyone && { shared_with_whole_company: { opened: r.everyone.opened, of: r.everyone.counted } }),
         ...(r.not_yet_groups?.length && { not_opened_in_groups: r.not_yet_groups.map((v) => ({ name: v.name, group: v.via })) }),

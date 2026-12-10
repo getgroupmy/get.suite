@@ -351,6 +351,8 @@ await step('an assistant lists what you shared and who hasn’t opened it yet, a
   if (JSON.stringify(sent) !== JSON.stringify({ reminded: ['Kim Park'] })) throw new Error(JSON.stringify(sent));
   const waitingFor = (await rpc('tools/call', { name: 'who_has_seen', arguments: { file: got.id } })).result.structuredContent;
   if (waitingFor.opened_by.length || waitingFor.not_opened_by.length !== 1 || waitingFor.not_opened_by[0].name !== 'Kim Park' || waitingFor.not_opened_by[0].reminded_today !== true) throw new Error(JSON.stringify(waitingFor));
+  // … with when (just now), and not as an automatic reminder: it was asked for.
+  if (!(Math.abs(Date.parse(waitingFor.not_opened_by[0].reminded_at) - Date.now()) < 120000) || waitingFor.not_opened_by[0].reminded_automatically) throw new Error(JSON.stringify(waitingFor.not_opened_by[0]));
   const kim = await mk('kim-asked');
   await signIn(kim, 'kim@acme.com');
   await kim.goto(`${B}/drive/shared`);

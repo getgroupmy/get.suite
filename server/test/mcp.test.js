@@ -1549,6 +1549,15 @@ test('list_files says what a colleague added to a folder since the person last l
   const sent = (await call(rw, 'remind_unopened', { file: `file:${out.id}`, note: 'the codes changed' })).structuredContent;
   assert.deepEqual(sent, { reminded: ['Ava Assignee'] });
   assert.deepEqual((await call(rw, 'remind_unopened', { file: `file:${out.id}` })).structuredContent, { reminded: [], already_reminded_today: 1 });
+  // who_has_seen says when she was reminded; and that it was the automatic reminder, when it was.
+  {
+    const { q } = await import('../src/db.js');
+    const row = async () => (await seenBy()).not_opened_by[0];
+    assert.deepEqual([(await row()).reminded_today, Math.abs(Date.parse((await row()).reminded_at) - Date.now()) < 60000, (await row()).reminded_automatically], [true, true, undefined]);
+    q('UPDATE shares SET reminded_at = reminded_at - ?, reminded_auto = 1 WHERE file_id = ?').run(3 * 864e5, out.id);
+    assert.deepEqual([(await row()).reminded_today, Math.abs(Date.parse((await row()).reminded_at) - (Date.now() - 3 * 864e5)) < 60000, (await row()).reminded_automatically], [undefined, true, true]);
+    q('UPDATE shares SET reminded_at = reminded_at + ?, reminded_auto = NULL WHERE file_id = ?').run(3 * 864e5, out.id);
+  }
   // The automatic reminder: on and off, and who_has_seen says which.
   assert.equal((await call(ro, 'remind_automatically', { file: `file:${out.id}` })).isError, true, 'not with a read-only token');
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}` })).structuredContent, { reminding_automatically: true, after_days: 3 });
