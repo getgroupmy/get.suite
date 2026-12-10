@@ -1575,6 +1575,7 @@ test('list_files says what a colleague added to a folder since the person last l
   // With words to send along; who_has_seen says them; "" takes them away.
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, note: 'the codes changed' })).structuredContent, { reminding_automatically: true, after_days: 7, note: 'the codes changed' });
   assert.equal((await mine()).reminder_note, 'the codes changed', 'the list of what she shared gives the note');
+  assert.equal((await mine()).next_reminder_at, undefined, 'she was reminded by hand already: nothing more goes out by itself');
   assert.equal((await seenBy()).reminder_note, 'the codes changed');
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, note: '' })).structuredContent, { reminding_automatically: true, after_days: 7 });
   assert.equal((await seenBy()).reminder_note, undefined);
@@ -1591,6 +1592,8 @@ test('list_files says what a colleague added to a folder since the person last l
     const was = q('SELECT user_id, shared_at, reminded_at FROM shares WHERE file_id = ?').all(out.id);
     q('UPDATE shares SET shared_at = ?, reminded_at = NULL WHERE file_id = ?').run(Date.now() - 10 * 864e5, out.id);
     const one = (await call(rw, 'remind_automatically', { file: `file:${out.id}` })).structuredContent;
+    // The list of what she shared says when the next one goes out: three days ago by now (ten days back, on seven days).
+    assert.ok(Math.abs(Date.parse((await mine()).next_reminder_at) - (Date.now() - 3 * 864e5)) < 60000, JSON.stringify(await mine()));
     assert.deepEqual([one.reminding_automatically, one.after_days, one.reminded_within_the_hour_count, one.reminded_within_the_hour.length], [true, 7, 1, 1], JSON.stringify(one));
     assert.equal((await call(rw, 'remind_automatically', { file: `file:${out.id}`, on: false })).structuredContent.reminded_within_the_hour, undefined);
     const many = (await call(rw, 'remind_automatically', { files: [`file:${out.id}`] })).structuredContent;

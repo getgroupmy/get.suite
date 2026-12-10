@@ -1089,6 +1089,8 @@ textarea.slide-text.editing { resize: none; border: 0; padding: 0; margin: 0; ba
 
 /* ---------- search inside files ---------- */
 .files td.name > .name-text { display: inline-flex; flex-direction: column; vertical-align: middle; max-width: calc(100% - 40px); overflow: hidden; text-overflow: ellipsis; }
+/* Shared by me: the notes under a name wrap on a narrow screen instead of being cut off */
+@media (max-width: 700px) { .files td.name .name-text > :is(.shared-note, .not-opened-by, .telling-note, .auto-note, .auto-next) { white-space: normal; overflow-wrap: anywhere; } }
 td.name .match { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 td.name .match mark { background: var(--accent-soft); color: var(--accent-text); border-radius: 3px; padding: 0 2px; }
 

@@ -395,6 +395,30 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
   if (JSON.stringify(manyOn) !== JSON.stringify({ reminding_automatically: true, files_changed: 1 })) throw new Error(JSON.stringify(manyOn));
   const kept = (await rpc('tools/call', { name: 'who_has_seen', arguments: { file: got.id } })).result.structuredContent;
   if (kept.after_days !== 5) throw new Error(`days after switching several: ${kept.after_days}`);
+  // The assistant's list of what the person shared says when the next reminder goes out, as the row in Shared by me does.
+  // (Kim opened it earlier; her openings and any reminder are set aside for this check and put back after.)
+  const { DatabaseSync: Dbn } = await import('node:sqlite');
+  const dbn = new Dbn(`${SP}/data/workspace.db`);
+  const fidn = got.id.replace(/^file:/, '');
+  dbn.exec('CREATE TEMP TABLE keep_views AS SELECT * FROM file_views WHERE 0');
+  dbn.prepare('INSERT INTO keep_views SELECT * FROM file_views WHERE file_id = ?').run(fidn);
+  const wasRem = dbn.prepare('SELECT user_id, reminded_at FROM shares WHERE file_id = ?').all(fidn);
+  dbn.prepare('DELETE FROM file_views WHERE file_id = ?').run(fidn);
+  dbn.prepare('UPDATE shares SET reminded_at = NULL WHERE file_id = ?').run(fidn);
+  const putBack = () => { dbn.exec('INSERT INTO file_views SELECT * FROM keep_views'); for (const x of wasRem) dbn.prepare('UPDATE shares SET reminded_at = ? WHERE file_id = ? AND user_id = ?').run(x.reminded_at, fidn, x.user_id); dbn.close(); };
+  try {
+    const mineRow = (await rpc('tools/call', { name: 'list_files', arguments: { shared_by_me: true } })).result.structuredContent.files.find((f) => f.id === got.id);
+    if (!mineRow.next_reminder_at) throw new Error(JSON.stringify(mineRow));
+    if (Math.abs(Date.parse(mineRow.next_reminder_at) - (Date.now() + 5 * 864e5)) > 10 * 60000) throw new Error(mineRow.next_reminder_at);
+    const day = new Date(mineRow.next_reminder_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    await page.goto(`${B}/drive/sharedbyme`);
+    const nx = page.locator('.files tbody tr', { hasText: 'alarm-codes.txt' }).locator('.auto-next');
+    await nx.waitFor({ timeout: 15000 });
+    if ((await nx.textContent()) !== ` · next reminder ${day}`) throw new Error(`${await nx.textContent()} (assistant: ${mineRow.next_reminder_at})`);
+    // On this narrow screen the words wrap rather than being cut off.
+    if (await nx.evaluate((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > el.closest('td').getBoundingClientRect().right + 1)) throw new Error('the next reminder is cut off');
+    await page.screenshot({ path: `${SP}/shots/mcp-next-reminder.png` });
+  } finally { putBack(); }
   await page.goto(`${B}/drive`);
   await page.getByRole('button', { name: 'Actions for alarm-codes.txt' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
