@@ -1483,7 +1483,7 @@ export const TOOLS = [
   },
   {
     name: 'who_has_seen', title: 'Who has opened a file', readOnly: true,
-    description: 'For a file the person owns or can edit: which colleagues have opened it (when they last did, and how many times), and which of the people it’s shared with by name haven’t yet (with when it was shared with them, when they were last reminded (reminded_at; reminded_today within a day; reminded_automatically when it was the file’s automatic reminder rather than one sent by hand)). People can hide their own openings, and a company can turn this off; then nobody is listed.',
+    description: 'For a file the person owns or can edit: which colleagues have opened it (when they last did, and how many times), and which of the people it’s shared with by name haven’t yet (with when it was shared with them, when they were last reminded (reminded_at; reminded_today within a day; reminded_automatically when it was the file’s automatic reminder rather than one sent by hand)), and who has it only through a group and hasn’t opened it (not_opened_in_groups, with reminded_at once reminded). People can hide their own openings, and a company can turn this off; then nobody is listed.',
     inputSchema: { type: 'object', required: ['file'], properties: { file: { type: 'string', description: 'file:… from list_files or search' } } },
     async run(api, a) {
       const id = String(a.file || '').replace(/^file:/, '');
@@ -1498,7 +1498,7 @@ export const TOOLS = [
           ...(v.reminded_at && { reminded_at: iso(v.reminded_at), ...(v.reminded_auto && { reminded_automatically: true }) }),
           ...(r.auto_remind && !v.reminded_at && v.shared_at && { automatic_reminder_at: iso(v.shared_at + r.auto_remind_days * 864e5) }) })), // (sent within the hour after)
         ...(r.everyone && { shared_with_whole_company: { opened: r.everyone.opened, of: r.everyone.counted } }),
-        ...(r.not_yet_groups?.length && { not_opened_in_groups: r.not_yet_groups.map((v) => ({ name: v.name, group: v.via })) }),
+        ...(r.not_yet_groups?.length && { not_opened_in_groups: r.not_yet_groups.map((v) => ({ name: v.name, group: v.via, ...(v.reminded_at && { reminded_at: iso(v.reminded_at) }) })) }),
       };
     },
   },

@@ -314,6 +314,10 @@ await step('Home → Waiting to be opened: Remind all reminds about each file st
   await card.getByRole('button', { name: 'Remind all' }).click();
   await page.getByText('Reminded 1 person about 2 files', { exact: true }).waitFor({ timeout: 15000 }); // the two from before were reminded today already
   for (const n of ['Menu.txt', 'Prices.txt']) await card.locator('li', { hasText: n }).getByText('reminded today').waitFor({ timeout: 15000 });
+  // “reminded today” sits under the name too, so who hasn't opened it shows in full.
+  const today = await card.locator('li', { hasText: 'Prices.txt' }).evaluate((li) => { const a = li.querySelector('a'), s = li.querySelector('.home-reminded-today'); return { whole: a.scrollWidth <= a.clientWidth + 1, under: s.getBoundingClientRect().top >= a.getBoundingClientRect().bottom - 2 }; });
+  if (!today.whole || !today.under) throw new Error(`reminded today: ${JSON.stringify(today)}`);
+  await page.screenshot({ path: `${SP}/shots/home-reminded-today.png` });
   if (await card.getByRole('button', { name: 'Remind all' }).count()) throw new Error('still offered with nothing due');
   if (await card.locator('.home-remind-at').count()) throw new Error('reminded by hand now: nothing more goes out by itself');
   // Days later the card still says when they were reminded (and that the file did it by itself, when it did), and offers Remind again.
