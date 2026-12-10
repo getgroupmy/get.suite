@@ -174,6 +174,12 @@ await step('Kim’s Home and Shared with me at phone width', async () => {
   await kim.goto(`${B}/home`);
   await kim.getByText('Quarterly supplier').first().waitFor({ timeout: 15000 });
   await pageFits('phone-kim-home', kim.getByText('Quarterly supplier').first(), kim);
+  // “Asked of you”: who asks, and their words, sit under the long name rather than being pushed out by it.
+  const asked = kim.getByRole('region', { name: 'Asked of you' });
+  await asked.scrollIntoViewIfNeeded();
+  await kim.screenshot({ path: `${SP}/shots/phone-kim-asked.png` });
+  const aw = await asked.locator('li', { hasText: 'Quarterly supplier' }).locator('.home-waiting-who').evaluate((el) => { const n = el.parentElement.querySelector('.home-waiting-name').getBoundingClientRect(), r = el.getBoundingClientRect(); return { words: el.innerText, under: r.top >= n.bottom - 2, width: Math.round(r.width), name: Math.round(n.width), whole: el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1 }; });
+  if (!aw.words.startsWith('Olivia Owner asks you to look at it: “Could you look') || !aw.under || aw.width < 150 || aw.name < 150 || !aw.whole) throw new Error(JSON.stringify(aw));
   await kim.goto(`${B}/drive/shared`);
   await kim.locator('.files tbody tr').first().waitFor({ timeout: 15000 });
   await pageFits('phone-kim-shared', null, kim);

@@ -377,7 +377,7 @@ export default function Home() {
               <ul className="home-list">
                 {askedOfMe.slice(0, 6).map((f) => (
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
-                    <Link className="grow home-item ellipsis" title={`${f.asked_by} asks you to look at it${f.asked_note ? `: “${f.asked_note}”` : ''}`} to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · {f.asked_by} asks you to look at it{f.asked_note ? `: “${f.asked_note}”` : ''}</span></Link>
+                    <Link className="grow home-item home-waiting-item" title={`${f.name} · ${f.asked_by} asks you to look at it${f.asked_note ? `: “${f.asked_note}”` : ''}`} to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}><span className="ellipsis home-waiting-name">{f.name}</span><span className="muted small home-waiting-who home-asked-who"><span className="home-waiting-dot"> · </span>{f.asked_by} asks you to look at it{f.asked_note ? `: “${f.asked_note}”` : ''}</span></Link>
                     <span className="muted small nowrap">{formatDate(f.asked_at)}</span>
                     <button type="button" className="icon-btn" title="Not now: take it off this list (they aren’t told)" aria-label={`Not now: ${f.name}`} onClick={async () => {
                       try { await del(`/files/${f.id}/asked`); loadAsked(); } catch (e) { toast(e.message, 'error'); }
