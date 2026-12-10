@@ -245,6 +245,24 @@ await step('Shared by me → ⋮ → Tell me when someone opens it: the row says
   await page.getByRole('button', { name: 'Actions for Rota.txt' }).click();
   await page.getByRole('menuitem', { name: 'Stop the automatic reminder' }).click();
   await until(async () => (await row.locator('.auto-note').count()) === 0);
+  // A file Kim has had four days without opening: switching it on says she hears within the hour.
+  {
+    const { DatabaseSync } = await import('node:sqlite');
+    const dbs = new DatabaseSync(`${SP}/data/workspace.db`);
+    const pid = (await api(page, 'GET', '/files?view=sharedbyme')).body.find((f) => f.name === 'Roadmap.txt').id;
+    const was = dbs.prepare('SELECT user_id, shared_at, reminded_at FROM shares WHERE file_id = ?').all(pid);
+    dbs.prepare('UPDATE shares SET shared_at = ?, reminded_at = NULL WHERE file_id = ?').run(Date.now() - 4 * 864e5, pid);
+    const back = () => { for (const x of was) dbs.prepare('UPDATE shares SET shared_at = ?, reminded_at = ? WHERE file_id = ? AND user_id = ?').run(x.shared_at, x.reminded_at, pid, x.user_id); dbs.close(); };
+    try {
+      await page.getByRole('button', { name: 'Actions for Roadmap.txt' }).click();
+      await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it automatically' }).click();
+      await page.getByText('People who haven’t opened it 3 days after you shared it will be reminded once · Kim Park is reminded within the hour', { exact: true }).waitFor({ timeout: 15000 });
+      await page.screenshot({ path: `${SP}/shots/remind-one-soon.png` });
+      await api(page, 'PUT', '/files/auto-remind', { ids: [pid], on: false, undo: true });
+    } finally { back(); }
+    await page.reload();
+    await row.waitFor({ timeout: 15000 });
+  }
   // A week was chosen for it once (in Details, say): switched back on from the menu, it is still a week.
   const rotaId = (await api(page, 'GET', '/files?view=sharedbyme')).body.find((f) => f.name === 'Rota.txt').id;
   await api(page, 'PUT', `/files/${rotaId}/auto-remind`, { on: true, days: 7 });

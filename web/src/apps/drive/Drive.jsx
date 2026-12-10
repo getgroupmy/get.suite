@@ -606,7 +606,7 @@ export default function Drive() {
       route.view === 'sharedbyme' && f.not_opened_by?.length > 0 && { label: 'Remind who hasn’t opened it…', icon: 'bell', onClick: () => setDialog({ type: 'remind', file: f }) },
       route.view === 'sharedbyme' && (f.can_tell || f.auto_days) && { label: f.auto_days ? 'Stop the automatic reminder' : 'Remind who hasn’t opened it automatically', icon: 'bell', onClick: async () => {
         // No days sent: the file keeps what was chosen for it before (three to begin with).
-        try { const r = await put(`/files/${f.id}/auto-remind`, { on: !f.auto_days }); toast(f.auto_days ? 'Nobody will be reminded automatically' : `People who haven’t opened it ${r.days === 1 ? 'a day' : `${r.days} days`} after you shared it will be reminded once${r.note ? `, with your note “${r.note}”` : ''}`); load(); } catch (e) { toast(e.message, 'error'); }
+        try { const r = await put(`/files/${f.id}/auto-remind`, { on: !f.auto_days }); toast(f.auto_days ? 'Nobody will be reminded automatically' : `People who haven’t opened it ${r.days === 1 ? 'a day' : `${r.days} days`} after you shared it will be reminded once${r.note ? `, with your note “${r.note}”` : ''}${r.due_now ? ` · ${dueSoonWords(r.due_people, r.due_now)}` : ''}`); load(); } catch (e) { toast(e.message, 'error'); }
       } },
       route.view === 'sharedbyme' && (f.can_tell || f.telling) && { label: f.telling ? 'Stop telling me when it’s opened' : 'Tell me when someone opens it', icon: 'bell', onClick: async () => {
         try { await put(`/files/${f.id}/tell-opened`, { on: !f.telling }); toast(f.telling ? 'You won’t be told when it’s opened' : 'You’ll be told the first time each person opens it'); load(); } catch (e) { toast(e.message, 'error'); }
@@ -1862,7 +1862,7 @@ function AutoRemind({ fileId, on, days, note = '', onChange }) {
     try {
       const r = await put(`/files/${fileId}/auto-remind`, { on: nextOn, days: nextDays });
       if (nextOn) { setWords(r.note || ''); setKept(r.note || ''); } // switched on again: the note it had before goes with it, so show it
-      toast(nextOn ? `People who haven’t opened it ${nextDays === 1 ? 'a day' : `${nextDays} days`} after you shared it will be reminded once` : 'Nobody will be reminded automatically');
+      toast(nextOn ? `People who haven’t opened it ${nextDays === 1 ? 'a day' : `${nextDays} days`} after you shared it will be reminded once${r.due_now ? ` · ${dueSoonWords(r.due_people, r.due_now)}` : ''}` : 'Nobody will be reminded automatically');
     } catch (err) { onChange(on, days); toast(err.message, 'error'); }
   };
   // The words that go with it: kept as you leave the box (or press Enter), when they changed.

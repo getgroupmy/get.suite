@@ -1928,6 +1928,18 @@ export default function fileRoutes({ maxUploadBytes }) {
   // Remind them after three days by itself: { on } (one asker per file, whoever manages its sharing).
   // The same for several files at once ({ ids, on }): each keeps its own number of days and note. Folders, files you
   // don't manage and files in a company with who-has-seen turned off are passed over. → { files (how many changed) }
+  // Who has had one of these (reminding) files longer than its days, unopened and never reminded: they hear within the hour.
+  // → {} or { due_now: how many people, due_people: up to five names }
+  const dueSoon = (fileIds, userId) => {
+    const due = new Map(), t = Date.now();
+    for (const fid of fileIds) {
+      for (const x of q(`SELECT s.user_id, p.name, p.username FROM shares s JOIN users p ON p.id = s.user_id JOIN files f ON f.id = s.file_id
+                           WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND p.disabled = 0 AND p.hide_views = 0 AND (s.expires_at IS NULL OR s.expires_at > ?)
+                             AND s.reminded_at IS NULL AND s.shared_at IS NOT NULL AND s.shared_at <= ? - COALESCE(f.auto_remind_days, ?) * 86400000
+                             AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)`).all(fid, userId, t, t, AUTO_REMIND_DAYS)) due.set(x.user_id, x.name || x.username);
+    }
+    return due.size ? { due_now: due.size, due_people: [...due.values()].sort((a, b) => a.localeCompare(b)).slice(0, 5) } : {};
+  };
   r.put('/auto-remind', (req, res) => {
     const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids)].slice(0, 1000) : null;
     if (!ids?.length || ids.some((i) => typeof i !== 'string')) throw bad('ids: the files');
@@ -1945,17 +1957,7 @@ export default function fileRoutes({ maxUploadBytes }) {
         : q(`UPDATE files SET auto_remind = NULL${undo ? '' : ', auto_remind_off = 1'} WHERE id = ? AND auto_remind = ?`).run(f.id, req.user.id).changes) changed.push(f.id);
     }
     // Switched on: who has had one of them longer than its days, unopened and never reminded, hears within the hour.
-    const due = new Map();
-    if (on) {
-      const t = Date.now();
-      for (const fid of changed) {
-        for (const x of q(`SELECT s.user_id, p.name, p.username FROM shares s JOIN users p ON p.id = s.user_id JOIN files f ON f.id = s.file_id
-                           WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND p.disabled = 0 AND p.hide_views = 0 AND (s.expires_at IS NULL OR s.expires_at > ?)
-                             AND s.reminded_at IS NULL AND s.shared_at IS NOT NULL AND s.shared_at <= ? - COALESCE(f.auto_remind_days, ?) * 86400000
-                             AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)`).all(fid, req.user.id, t, t, AUTO_REMIND_DAYS)) due.set(x.user_id, x.name || x.username);
-      }
-    }
-    res.json({ files: changed.length, ...(changed.length && { ids: changed }), ...(due.size && { due_now: due.size, due_people: [...due.values()].sort((a, b) => a.localeCompare(b)).slice(0, 5) }) });
+    res.json({ files: changed.length, ...(changed.length && { ids: changed }), ...(on && dueSoon(changed, req.user.id)) });
   });
   r.put('/:id/auto-remind', (req, res) => {
     const f = loadManaged(req.params.id, req.user);
@@ -1970,7 +1972,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     // note (optional): words sent along with it, as with a reminder by hand; '' takes them away; left out, they stay.
     if (on && typeof req.body?.note === 'string') q('UPDATE files SET auto_remind_note = ? WHERE id = ?').run(noteOf(req.body) || null, f.id);
     const note = on ? q('SELECT auto_remind_note FROM files WHERE id = ?').get(f.id).auto_remind_note : null;
-    res.json({ auto_remind: on, days, ...(note && { note }) });
+    res.json({ auto_remind: on, days, ...(note && { note }), ...(on && dueSoon([f.id], req.user.id)) });
   });
 
   // Remind the people a file is shared with by name who haven't opened it (a notification each; the same person at most once a

@@ -642,6 +642,16 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   assert.equal(await row(), undefined);
   assert.deepEqual((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).body, { auto_remind: true, days: 3 });
   assert.equal(await row(), 3, 'Shared by me says so');
+  // Had it four days already: the answer says who hears within the hour (and no longer once the days are more than that).
+  q('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(4 * 864e5, f.id);
+  {
+    const r = (await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).body;
+    assert.deepEqual([r.due_now, r.due_people], [2, ['Ana Admin', 'Zed Reader']]);
+    assert.equal((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true, days: 7 })).body.due_now, undefined);
+    assert.equal((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: false })).body.due_now, undefined);
+  }
+  q('UPDATE shares SET shared_at = shared_at + ? WHERE file_id = ?').run(4 * 864e5, f.id);
+  assert.deepEqual((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true, days: 3 })).body, { auto_remind: true, days: 3 });
   // The Share dialog's list says when each person's goes out: three days after it was shared; not to the editor looking.
   const due = async (c = kim) => (await c('GET', `/api/files/${f.id}/shares`)).body.map((s) => [s.name, s.remind_at ? Math.round((s.remind_at - Date.now()) / 864e5) : null]);
   assert.deepEqual(await due(), [['Ana Admin', 3], ['Zed Reader', 3]]);
