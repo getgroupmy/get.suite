@@ -44,7 +44,7 @@ test('whoever asked for an approval can remind the reviewers still to decide, on
   const got = await bells(lee);
   assert.equal(got.length, 1);
   assert.equal(got[0].title, 'Ana Admin is waiting for your approval of “contract.txt”');
-  assert.equal(got[0].body, 'Needed by 2030-03-01 · “clause 4”');
+  assert.equal(got[0].body, 'Needed by Fri 1 Mar 2030 · “clause 4”');
   // The list says when; a second go the same day reminds nobody.
   const mine = (await ana('GET', '/api/approvals')).body.requested.find((x) => x.id === a.id);
   const leeRow = mine.reviewers.find((r) => r.name === 'Lee Later');
@@ -101,7 +101,7 @@ test('whoever asked can move the day a waiting request is needed by; those still
   assert.deepEqual((await ana('POST', `/api/approvals/${a.id}/due`, { due: '2030-04-01' })).body, { due: '2030-04-01', told: ['Lee Later'] });
   const told = await bells(lee);
   assert.equal(told.length, before + 1);
-  assert.ok(told.some((n) => n.title === 'Ana Admin now needs your approval of “dated.txt” by 2030-04-01' && n.body === 'It was 2030-03-01'), JSON.stringify(told.map((n) => n.title)));
+  assert.ok(told.some((n) => n.title === 'Ana Admin now needs your approval of “dated.txt” by Mon 1 Apr 2030' && n.body === 'It was Fri 1 Mar 2030'), JSON.stringify(told.map((n) => n.title)));
   assert.equal((await lee('GET', '/api/approvals')).body.waiting.find((x) => x.id === a.id).due, '2030-04-01');
   // The same day again tells nobody; none at all is allowed.
   assert.deepEqual((await ana('POST', `/api/approvals/${a.id}/due`, { due: '2030-04-01' })).body, { due: '2030-04-01', told: [] });
@@ -110,4 +110,54 @@ test('whoever asked can move the day a waiting request is needed by; those still
   // Decided, it can't move.
   await lee('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' });
   assert.equal((await ana('POST', `/api/approvals/${a.id}/due`, { due: '2030-05-01' })).status, 400);
+});
+
+test('when the needed-by day comes, the reviewers still to decide and whoever asked are told once, by itself', async () => {
+  const { nudgeDueApprovals, dayWords } = await import('../src/routes/approvals.js');
+  assert.equal(dayWords('2030-04-01', Date.UTC(2030, 0, 1)), 'Mon 1 Apr');
+  const items = async (c) => (await c('GET', '/api/notifications')).body.items;
+  const f = (await ana('POST', '/api/files/upload?name=today.txt', 'x', true)).body;
+  const both = [id('kim@acme.com'), id('lee@acme.com')];
+  await ana('PUT', `/api/files/${f.id}/shares`, { shares: both.map((user_id) => ({ user_id, role: 'viewer' })) });
+  const a = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: both, message: 'before the call', due: '2031-06-10' })).body;
+  await kim('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' });
+  // The day before: nothing.
+  const dayBefore = Date.UTC(2031, 5, 9, 12), theDay = Date.UTC(2031, 5, 10, 0, 1);
+  const count = async (c, re) => (await items(c)).filter((n) => re.test(n.title)).length;
+  nudgeDueApprovals(dayBefore);
+  assert.equal(await count(lee, /today\.txt” needs your approval today/), 0);
+  // On the day: Lee (still to decide) and Ana are told; Kim, who approved, isn't. Only once.
+  nudgeDueApprovals(theDay); nudgeDueApprovals(theDay + 3600e3);
+  const forLee = (await items(lee)).filter((n) => n.title === '“today.txt” needs your approval today');
+  assert.equal(forLee.length, 1);
+  assert.equal(forLee[0].body, 'Ana Admin asked · “before the call”');
+  assert.equal(await count(kim, /today\.txt” needs your approval/), 0);
+  const forAna = (await items(ana)).filter((n) => n.title === '“today.txt” is still waiting for approval, needed today');
+  assert.equal(forAna.length, 1);
+  assert.match(forAna[0].body, /^Waiting for Lee Later\./);
+  // It counts as today's reminder, so Ana's Remind leaves Lee alone until tomorrow.
+  q('UPDATE approval_reviewers SET reminded_at = ? WHERE approval_id = ? AND reminded_at IS NOT NULL').run(Date.now(), a.id);
+  assert.deepEqual((await ana('POST', `/api/approvals/${a.id}/remind`)).body, { reminded: [], already_today: 1 });
+  // Moved to a later day, that day tells again; an overdue one found late says which day it was.
+  await ana('POST', `/api/approvals/${a.id}/due`, { due: '2031-06-20' });
+  nudgeDueApprovals(theDay + 2 * 864e5);
+  assert.equal(await count(lee, /today\.txt” need(s|ed) your approval/), 1);
+  q('UPDATE approval_reviewers SET reminded_at = NULL WHERE approval_id = ?').run(a.id);
+  nudgeDueApprovals(Date.UTC(2031, 5, 23, 9));
+  assert.equal(await count(lee, /^“today\.txt” needed your approval by Fri 20 Jun$/), 1);
+  // Decided, nothing more.
+  await lee('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' });
+  // Asked today for today, or moved to today: they were just told, so the day's own notice stays away.
+  const now = new Date().toISOString().slice(0, 10);
+  const b = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: both, due: now })).body;
+  nudgeDueApprovals();
+  await ana('POST', `/api/approvals/${b.id}/due`, { due: '2031-08-01' });
+  await ana('POST', `/api/approvals/${b.id}/due`, { due: now });
+  nudgeDueApprovals();
+  assert.equal(await count(lee, /today\.txt” need(s|ed) your approval/), 2);
+  assert.equal(await count(ana, /today\.txt” is still waiting/), 2);
+  await ana('POST', '/api/approvals', { file_id: f.id, reviewers: both, due: '2031-07-01' });
+  await kim('POST', `/api/approvals/${(await kim('GET', '/api/approvals')).body.waiting.find((x) => x.file.name === 'today.txt').id}/decide`, { decision: 'rejected' });
+  nudgeDueApprovals(Date.UTC(2031, 6, 2));
+  assert.equal(await count(lee, /today\.txt” need(s|ed) your approval/), 2);
 });

@@ -50,6 +50,44 @@ export function describe(a) {
 }
 /** The latest approval of a file (any status but cancelled). */
 export const latestFor = (fileId) => describe(q("SELECT * FROM approvals WHERE file_id = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 1").get(fileId));
+// due_nudged: the needed-by day the reviewers were told about by themselves when it came (a moved day tells again).
+if (!q('PRAGMA table_info(approvals)').all().some((c) => c.name === 'due_nudged')) q('ALTER TABLE approvals ADD COLUMN due_nudged TEXT').run();
+
+/** "Fri 12 Feb" (with the year when it isn't this one) for a YYYY-MM-DD day, as notifications say it. */
+export function dayWords(day, at = Date.now()) {
+  const d = new Date(`${day}T00:00:00Z`);
+  return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC', ...(d.getUTCFullYear() !== new Date(at).getUTCFullYear() && { year: 'numeric' }) }).replace(',', '');
+}
+
+/**
+ * The day a waiting request is needed by has come: the reviewers still to decide are told once (unless whoever asked
+ * reminded them in the last day), and so is whoever asked. Returns how many requests were told about.
+ */
+export function nudgeDueApprovals(at = Date.now()) {
+  const today = new Date(at).toISOString().slice(0, 10);
+  const rows = q(`SELECT a.*, f.name, f.kind, u.name AS asker FROM approvals a JOIN files f ON f.id = a.file_id LEFT JOIN users u ON u.id = a.requested_by
+                  WHERE a.status = 'pending' AND a.due IS NOT NULL AND a.due <= ? AND (a.due_nudged IS NULL OR a.due_nudged != a.due) AND f.trashed = 0`).all(today);
+  for (const a of rows) {
+    q('UPDATE approvals SET due_nudged = due WHERE id = ?').run(a.id);
+    const waiting = q(`SELECT r.user_id, r.reminded_at, u.name FROM approval_reviewers r JOIN users u ON u.id = r.user_id
+                       WHERE r.approval_id = ? AND r.decision IS NULL AND u.disabled = 0 ORDER BY u.name`).all(a.id);
+    const fresh = waiting.filter((w) => !w.reminded_at || w.reminded_at <= at - 864e5);
+    const when = a.due === today ? 'today' : `by ${dayWords(a.due, at)}`;
+    const file = { id: a.file_id, kind: a.kind };
+    if (fresh.length) {
+      q(`UPDATE approval_reviewers SET reminded_at = ? WHERE approval_id = ? AND user_id IN (${fresh.map(() => '?').join(', ')})`).run(at, a.id, ...fresh.map((w) => w.user_id));
+      bell(fresh.map((w) => w.user_id), { kind: 'share', title: a.due === today ? `“${a.name}” needs your approval today` : `“${a.name}” needed your approval ${when}`,
+        body: [a.asker && `${a.asker} asked`, a.message && `“${String(a.message).slice(0, 200)}”`].filter(Boolean).join(' · ') || null, link: linkOf(file), actor: a.asker || undefined });
+    }
+    if (a.requested_by && waiting.length) bell([a.requested_by], { kind: 'share', title: a.due === today ? `“${a.name}” is still waiting for approval, needed today` : `“${a.name}” is still waiting for approval, needed ${when}`,
+      body: `Waiting for ${waiting.map((w) => w.name).join(', ')}. Move the day or cancel it in Drive → Approvals.`, link: '/drive/approvals' });
+    sendTo(everyone(a), { type: 'approvals-changed', file_id: a.file_id });
+  }
+  return rows.length;
+}
+export function startApprovalNudges() {
+  setInterval(() => { try { nudgeDueApprovals(); } catch (e) { console.error('[approval nudges]', e.message); } }, 60e3).unref();
+}
 
 function loadFile(id, user) {
   const f = q('SELECT * FROM files WHERE id = ? AND trashed = 0').get(String(id));
@@ -103,12 +141,13 @@ export default function approvalRoutes() {
     tx(() => {
       // A new request replaces one still waiting.
       q("UPDATE approvals SET status = 'cancelled' WHERE file_id = ? AND status = 'pending'").run(f.id);
-      q('INSERT INTO approvals (id, file_id, requested_by, message, due, status, created_at, version_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(id, f.id, req.user.id, str(req.body?.message ?? '', { max: 1000 }) || '', due, 'pending', t, f.updated_at);
+      // Asked for today (or a day already gone): they're being told now, so the day's own notice is skipped.
+      q('INSERT INTO approvals (id, file_id, requested_by, message, due, status, created_at, version_at, due_nudged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, f.id, req.user.id, str(req.body?.message ?? '', { max: 1000 }) || '', due, 'pending', t, f.updated_at, due && due <= new Date(t).toISOString().slice(0, 10) ? due : null);
       for (const u of ids) q('INSERT INTO approval_reviewers (approval_id, user_id) VALUES (?, ?)').run(id, u);
     });
     recordActivity(f.id, req.user.id, 'approval', { asked: ids.map((x) => q('SELECT name FROM users WHERE id = ?').get(x)?.name) });
-    bell(ids, { kind: 'share', title: `${req.user.name} asked you to approve “${f.name}”`, body: req.body?.message ? String(req.body.message).slice(0, 200) : (due ? `By ${due}` : null), link: linkOf(f), actor: req.user.name });
+    bell(ids, { kind: 'share', title: `${req.user.name} asked you to approve “${f.name}”`, body: req.body?.message ? String(req.body.message).slice(0, 200) : (due ? `By ${dayWords(due)}` : null), link: linkOf(f), actor: req.user.name });
     const a = q('SELECT * FROM approvals WHERE id = ?').get(id);
     tell(a);
     res.status(201).json(describe(a));
@@ -157,7 +196,7 @@ export default function approvalRoutes() {
     if (due.length) {
       q(`UPDATE approval_reviewers SET reminded_at = ? WHERE approval_id = ? AND user_id IN (${due.map(() => '?').join(', ')})`).run(t, a.id, ...due.map((w) => w.user_id));
       bell(due.map((w) => w.user_id), { kind: 'share', title: `${req.user.name} is waiting for your approval of “${f.name}”`,
-        body: [a.due && `Needed by ${a.due}`, a.message && `“${String(a.message).slice(0, 200)}”`].filter(Boolean).join(' · ') || null, link: linkOf(f), actor: req.user.name });
+        body: [a.due && `Needed by ${dayWords(a.due)}`, a.message && `“${String(a.message).slice(0, 200)}”`].filter(Boolean).join(' · ') || null, link: linkOf(f), actor: req.user.name });
       recordActivity(f.id, req.user.id, 'approval', { reminded: due.map((w) => w.name) });
       tell(a);
     }
@@ -174,13 +213,13 @@ export default function approvalRoutes() {
     if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) throw bad('Bad due date');
     let told = [];
     if (due !== (a.due || null)) {
-      q('UPDATE approvals SET due = ? WHERE id = ?').run(due, a.id);
+      q('UPDATE approvals SET due = ?, due_nudged = ? WHERE id = ?').run(due, due && due <= new Date().toISOString().slice(0, 10) ? due : null, a.id); // moved to today: this tells them
       const f = q('SELECT * FROM files WHERE id = ?').get(a.file_id);
       const waiting = q(`SELECT r.user_id, u.name FROM approval_reviewers r JOIN users u ON u.id = r.user_id
                          WHERE r.approval_id = ? AND r.decision IS NULL AND u.disabled = 0 ORDER BY u.name`).all(a.id);
       told = waiting.map((w) => w.name);
-      if (waiting.length) bell(waiting.map((w) => w.user_id), { kind: 'share', title: due ? `${req.user.name} now needs your approval of “${f.name}” by ${due}` : `${req.user.name} no longer needs your approval of “${f.name}” by a set day`,
-        body: a.due ? `It was ${a.due}` : null, link: linkOf(f), actor: req.user.name });
+      if (waiting.length) bell(waiting.map((w) => w.user_id), { kind: 'share', title: due ? `${req.user.name} now needs your approval of “${f.name}” by ${dayWords(due)}` : `${req.user.name} no longer needs your approval of “${f.name}” by a set day`,
+        body: a.due ? `It was ${dayWords(a.due)}` : null, link: linkOf(f), actor: req.user.name });
       recordActivity(f.id, req.user.id, 'approval', { due, was: a.due || null });
       tell(a);
     }

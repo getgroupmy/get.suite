@@ -100,7 +100,12 @@ await step('whoever asked reminds the reviewer from Drive → Approvals: she is 
   await page.getByText('Needed-by day changed · Kim Park told', { exact: true }).waitFor({ timeout: 15000 });
   await mineRow.getByText('needed by tomorrow').waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/approval-due-moved.png` });
-  if (!(await api(kim, 'GET', '/notifications')).body.items.some((n) => n.title === `Olivia Owner now needs your approval of “Supplier contract” by ${tomorrow}`)) throw new Error('Kim was not told about the new day');
+  if (!(await api(kim, 'GET', '/notifications')).body.items.some((n) => /^Olivia Owner now needs your approval of “Supplier contract” by [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}( \d{4})?$/.test(n.title))) throw new Error('Kim was not told about the new day');
+  // The bell says days in words.
+  await kim.goto(`${B}/drive/approvals`);
+  await kim.getByRole('button', { name: /Notifications/ }).first().click();
+  await kim.getByText(/now needs your approval of “Supplier contract” by [A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}/).first().waitFor({ timeout: 15000 });
+  await kim.keyboard.press('Escape');
   // Not offered again today.
   if (await mineRow.getByRole('button', { name: 'Remind the reviewers of Supplier contract' }).count()) throw new Error('Remind is still offered');
   // Kim's bell has it.

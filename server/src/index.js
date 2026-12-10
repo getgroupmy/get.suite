@@ -25,6 +25,7 @@ import { startScheduledSending } from './routes/webmail.js';
 import { startChatScheduler } from './routes/chat.js';
 import { startNotesScheduler } from './routes/notes.js';
 import { startShareExpiry } from './shareexpiry.js';
+import { startApprovalNudges } from './routes/approvals.js';
 import { purgeAudit } from './audit.js';
 import { emptyOldTrash, sendAutoReminders } from './routes/files.js';
 import { purgeOldChat } from './routes/chat.js';
@@ -82,6 +83,7 @@ startScheduledSending(); // mail scheduled for later
 startChatScheduler(); // chat messages scheduled for later
 startNotesScheduler(); // note reminders
 startShareExpiry(); // shares that end by themselves
+startApprovalNudges(); // approvals whose needed-by day has come
 server.listen(port, () => console.log(`NAS Workspace listening on :${port} (data: ${DATA_DIR})`));
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
