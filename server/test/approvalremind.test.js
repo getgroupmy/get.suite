@@ -71,3 +71,18 @@ test('whoever asked for an approval can remind the reviewers still to decide, on
   assert.equal((await lee('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' })).status, 200);
   assert.equal((await ana('POST', `/api/approvals/${a.id}/remind`)).status, 400);
 });
+
+test('before asking, the check says which reviewers cannot open the file yet and whether the asker could share it', async () => {
+  const f = (await ana('POST', '/api/files/upload?name=unshared.txt', 'x', true)).body;
+  await ana('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('kim@acme.com'), role: 'editor' }] });
+  const both = [id('kim@acme.com'), id('lee@acme.com')];
+  assert.deepEqual((await ana('POST', '/api/approvals/check', { file_id: f.id, reviewers: both })).body, { cant_open: [{ id: id('lee@acme.com'), name: 'Lee Later' }], can_share: true });
+  // Kim can edit, so she may ask too, but the file isn't hers to share.
+  assert.deepEqual((await kim('POST', '/api/approvals/check', { file_id: f.id, reviewers: [id('lee@acme.com'), id('ana@acme.com')] })).body, { cant_open: [{ id: id('lee@acme.com'), name: 'Lee Later' }], can_share: false });
+  // Lee can't open it at all; nothing is created by checking.
+  assert.equal((await lee('POST', '/api/approvals/check', { file_id: f.id, reviewers: both })).status, 404);
+  assert.equal((await ana('GET', `/api/approvals/file/${f.id}`)).body.current, null);
+  // Shared, the check comes back clear.
+  await ana('PUT', `/api/files/${f.id}/shares`, { shares: both.map((user_id) => ({ user_id, role: 'viewer' })) });
+  assert.deepEqual((await ana('POST', '/api/approvals/check', { file_id: f.id, reviewers: both })).body.cant_open, []);
+});

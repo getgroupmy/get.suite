@@ -77,6 +77,15 @@ export default function approvalRoutes() {
     res.json({ waiting: forMe.map(describe).filter((a) => a.file), requested: mine.map(describe).filter((a) => a.file) });
   });
 
+  // Before asking: which of these reviewers can't open the file yet, and whether whoever asks could share it with them.
+  r.post('/check', (req, res) => {
+    const { f, role } = loadFile(req.body?.file_id, req.user);
+    if (!atLeast(role, 'editor')) throw forbidden('Only people who can edit the file can ask for approval');
+    const ids = Array.isArray(req.body?.reviewers) ? [...new Set(req.body.reviewers.map(String))].filter((x) => x !== req.user.id).slice(0, MAX_REVIEWERS) : [];
+    const cant = ids.filter((id) => canReach(req.user, id) && !roleFor(f.id, id)).map((id) => ({ id, name: q('SELECT name FROM users WHERE id = ?').get(id)?.name }));
+    res.json({ cant_open: cant, can_share: f.owner_id === req.user.id });
+  });
+
   // Ask for approval: { file_id, reviewers: [user ids], message, due }.
   r.post('/', (req, res) => {
     const { f, role } = loadFile(req.body?.file_id, req.user);

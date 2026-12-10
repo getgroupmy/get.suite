@@ -4,7 +4,7 @@
 import PeopleTicks from '../../components/PeopleTicks.jsx';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { get, post, onLive, refreshOn, formatDate } from '../../api.js';
+import { get, post, put, onLive, refreshOn, formatDate } from '../../api.js';
 import Icon, { fileIcon } from '../../components/Icon.jsx';
 import { Avatar, Empty, Modal, useToast } from '../../components/ui.jsx';
 import { useAuth } from '../../App.jsx';
@@ -31,20 +31,37 @@ export function RequestApproval({ file, onClose, onDone }) {
   const [message, setMessage] = useState('');
   const [due, setDue] = useState('');
   useEffect(() => { get('/users/directory').then((l) => setPeople(l.filter((p) => p.id !== user.id))).catch(() => {}); }, [user.id]);
-  const send = async () => {
-    try { await post('/approvals', { file_id: file.id, reviewers: [...chosen], message, due: due || null }); toast(`Asked ${chosen.size === 1 ? '1 person' : `${chosen.size} people`} to approve “${file.name}”`); onDone?.(); onClose(); }
-    catch (e) { toast(e.message, 'error'); }
+  const [blocked, setBlocked] = useState(null); // reviewers who can't open the file yet: { cant_open, can_share }
+  const names = (l) => (l.length < 3 ? l.join(' and ') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`);
+  const send = async (share) => {
+    try {
+      const check = await post('/approvals/check', { file_id: file.id, reviewers: [...chosen] });
+      if (check.cant_open.length && !(share && check.can_share)) { setBlocked(check); return; }
+      if (check.cant_open.length) {
+        // Share it with them to view, keeping everyone it is already shared with.
+        const current = await get(`/files/${file.id}/shares`);
+        await put(`/files/${file.id}/shares`, { shares: [...current.filter((s) => s.direct !== false).map((s) => ({ user_id: s.user_id, role: s.role, ...(s.expires_at && { expires_at: s.expires_at }) })), ...check.cant_open.map((u) => ({ user_id: u.id, role: 'viewer' }))] });
+      }
+      await post('/approvals', { file_id: file.id, reviewers: [...chosen], message, due: due || null });
+      toast(`Asked ${chosen.size === 1 ? '1 person' : `${chosen.size} people`} to approve “${file.name}”${check.cant_open.length ? ` · shared with ${names(check.cant_open.map((u) => u.name))} to view` : ''}`); onDone?.(); onClose();
+    } catch (e) { toast(e.message, 'error'); }
   };
   return (
     <Modal title={`Request approval: ${file.name}`} onClose={onClose}
-      footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="button" className="btn primary" disabled={!chosen.size} onClick={send}>Send request</button></>}>
+      footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="button" className="btn primary" disabled={!chosen.size} onClick={() => send(false)}>Send request</button></>}>
       <div className="stack">
         <p className="muted small" style={{ margin: 0 }}>Each reviewer approves or rejects it. It's approved when everyone has approved, and rejected if anyone rejects it. They need to be able to open the file (share it with them first).</p>
         <fieldset className="stack-tight" style={{ border: 0, padding: 0, margin: 0 }}>
           <legend className="small"><strong>Reviewers</strong></legend>
-          <PeopleTicks people={people} chosen={chosen} label="Reviewers" onToggle={(id, on) => { const n = new Set(chosen); on ? n.add(id) : n.delete(id); setChosen(n); }} />
+          <PeopleTicks people={people} chosen={chosen} label="Reviewers" onToggle={(id, on) => { const n = new Set(chosen); on ? n.add(id) : n.delete(id); setChosen(n); setBlocked(null); }} />
         </fieldset>
         <label className="field"><span>Message (optional)</span><textarea rows={2} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="What should they look at?" /></label>
+        {blocked && (
+          <div className="banner approval-cant-open" role="alert">
+            <span className="grow">{names(blocked.cant_open.map((u) => u.name))} can’t open this file yet.{!blocked.can_share && ' Ask its owner to share it with them first.'}</span>
+            {blocked.can_share && <button type="button" className="btn small" onClick={() => send(true)}>Share to view and send</button>}
+          </div>
+        )}
         <label className="field" style={{ maxWidth: 220 }}><span>Needed by (optional)</span><input type="date" value={due} onChange={(e) => setDue(e.target.value)} /></label>
       </div>
     </Modal>

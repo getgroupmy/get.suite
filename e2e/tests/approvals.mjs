@@ -144,6 +144,25 @@ await step('one needed by a day that has passed is marked overdue and comes firs
   // Decided, they leave the list for the next step.
   for (const a of (await api(kim, 'GET', '/approvals')).body.waiting.filter((x) => /rota/.test(x.file.name))) await api(kim, 'POST', `/approvals/${a.id}/decide`, { decision: 'approved' });
 });
+await step('asking someone who cannot open the file yet: the window says so and offers to share it to view and send', async () => {
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Unshared plan' })).body;
+  await page.goto(`${B}/docs/${f.id}`);
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Request approval…' }).click();
+  const d = page.getByRole('dialog', { name: /Request approval/ });
+  await d.getByRole('list', { name: 'Reviewers' }).getByLabel(/Kim Park/).check();
+  await d.getByRole('button', { name: 'Send request' }).click();
+  await d.getByRole('alert').getByText('Kim Park can’t open this file yet.').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/approval-cant-open.png` });
+  if ((await api(page, 'GET', `/approvals/file/${f.id}`)).body.current) throw new Error('asked before she could open it');
+  await d.getByRole('button', { name: 'Share to view and send' }).click();
+  await page.getByText('Asked 1 person to approve “Unshared plan” · shared with Kim Park to view', { exact: true }).waitFor({ timeout: 15000 });
+  const shares = (await api(page, 'GET', `/files/${f.id}/shares`)).body;
+  if (shares.length !== 1 || shares[0].name !== 'Kim Park' || shares[0].role !== 'viewer') throw new Error(JSON.stringify(shares));
+  const mine = (await api(kim, 'GET', '/approvals')).body.waiting.find((x) => x.file.name === 'Unshared plan');
+  if (!mine) throw new Error('not waiting for Kim');
+  await api(kim, 'POST', `/approvals/${mine.id}/decide`, { decision: 'approved' });
+});
 await step('a rejection from Drive → Approvals', async () => {
   await kim.goto(`${B}/drive/approvals`);
   const row = kim.getByRole('listitem', { name: 'Approval: Supplier contract' });
