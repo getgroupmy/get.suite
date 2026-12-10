@@ -3309,7 +3309,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     const ROLE = { viewer: 'Can view', commenter: 'Can comment', editor: 'Can edit' };
     const KIND = { folder: 'Folder', doc: 'Document', sheet: 'Spreadsheet', slides: 'Presentation' };
     const orgName = q('SELECT name FROM orgs WHERE id = ?').get(req.user.org_id)?.name || 'the company';
-    const mine = q('SELECT id, name, kind, org_role FROM files WHERE owner_id = ? AND trashed = 0 AND is_drive = 0 ORDER BY name COLLATE NOCASE').all(me);
+    const mine = q('SELECT id, name, kind, org_role, auto_remind, auto_remind_days FROM files WHERE owner_id = ? AND trashed = 0 AND is_drive = 0 ORDER BY name COLLATE NOCASE').all(me);
     const rows = [];
     for (const f of mine) {
       const kind = KIND[f.kind] || 'File';
@@ -3317,16 +3317,21 @@ export default function fileRoutes({ maxUploadBytes }) {
       for (const g of q('SELECT gr.name, g.role FROM group_shares g JOIN groups gr ON gr.id = g.group_id WHERE g.file_id = ? ORDER BY gr.name COLLATE NOCASE').all(f.id)) rows.push([f.name, kind, g.name, '', 'Group', ROLE[g.role] || g.role, '']);
       // Opened: for a file, the day each person last opened it, or "Not yet" (blank for someone who hides their openings, or with that turned off).
       const shown = f.kind !== 'folder' && historyOn(f.id);
-      for (const p of q(`SELECT u.name, u.username, u.org_id, u.disabled, u.hide_views, s.direct_role, s.expires_at,
+      // Reminded: the day they were last reminded about it. Reminder due: with your automatic reminder on, the day it goes
+      // to someone who hasn't opened it and was never reminded.
+      const autoDays = shown && f.auto_remind === me ? f.auto_remind_days || AUTO_REMIND_DAYS : 0;
+      for (const p of q(`SELECT u.name, u.username, u.org_id, u.disabled, u.hide_views, s.direct_role, s.expires_at, s.shared_at, s.reminded_at,
                            (SELECT v.last_at FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id) AS opened_at
                          FROM shares s JOIN users u ON u.id = s.user_id
                          WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND (s.expires_at IS NULL OR s.expires_at > ?) ORDER BY u.name COLLATE NOCASE`).all(f.id, at)) {
         const opened = !shown || p.hide_views || p.disabled ? '' : p.opened_at ? new Date(p.opened_at).toISOString().slice(0, 10) : 'Not yet';
-        rows.push([f.name, kind, p.name || p.username, p.username, p.org_id !== req.user.org_id ? 'Person (outside)' : 'Person', ROLE[p.direct_role] || p.direct_role, p.expires_at ? new Date(p.expires_at).toISOString().slice(0, 10) : '', opened]);
+        rows.push([f.name, kind, p.name || p.username, p.username, p.org_id !== req.user.org_id ? 'Person (outside)' : 'Person', ROLE[p.direct_role] || p.direct_role, p.expires_at ? new Date(p.expires_at).toISOString().slice(0, 10) : '', opened,
+          shown && p.reminded_at ? new Date(p.reminded_at).toISOString().slice(0, 10) : '',
+          autoDays && opened === 'Not yet' && !p.reminded_at && p.shared_at ? new Date(p.shared_at + autoDays * 864e5).toISOString().slice(0, 10) : '']);
       }
     }
     if (!rows.length) throw bad('You haven’t shared anything yet');
-    const json = JSON.stringify(sheetFromRows([['File or folder', 'Kind', 'Shared with', 'Email', 'Who', 'Access', 'Until', 'Opened'], ...rows], { header: true, name: 'Shared by me' }));
+    const json = JSON.stringify(sheetFromRows([['File or folder', 'Kind', 'Shared with', 'Email', 'Who', 'Access', 'Until', 'Opened', 'Reminded', 'Reminder due'], ...rows], { header: true, name: 'Shared by me' }));
     const id = insertFile({ owner: me, parentId: null, name: `Shared by me ${new Date(at).toISOString().slice(0, 10)}`, kind: 'sheet', content: json, size: Buffer.byteLength(json) });
     res.status(201).json({ id, name: q('SELECT name FROM files WHERE id = ?').get(id).name, shares: rows.length });
   });

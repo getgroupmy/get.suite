@@ -141,6 +141,8 @@ await step('Shared by me → Open in Sheets: a row per file and who it’s share
   await page.locator('[data-k="C2"]', { hasText: 'Everyone at Acme Trading' }).waitFor();
   await page.locator('[data-k="F2"]', { hasText: 'Can view' }).waitFor();
   await page.locator('[data-k="H1"]', { hasText: 'Opened' }).waitFor();
+  await page.locator('[data-k="I1"]', { hasText: 'Reminded' }).waitFor();
+  await page.locator('[data-k="J1"]', { hasText: 'Reminder due' }).waitFor();
 });
 
 await step('select and Stop sharing: gone from Shared by me, and Kim can no longer open it', async () => {
@@ -389,6 +391,21 @@ await step('tick several → Remind automatically: all of them at once; all remi
   // Tile plan was on five days before it was switched off: it kept them.
   await until(async () => ((await page.locator('.files tbody tr', { hasText: 'Tile plan' }).locator('.auto-note').textContent().catch(() => '')) || '').includes('after 5 days'));
   await page.screenshot({ path: `${SP}/shots/remind-many.png` });
+  // Open in Sheets now says, for each person who hasn't opened a file, the day its reminder goes to them.
+  await page.getByRole('button', { name: 'Open in Sheets' }).click();
+  await page.getByText(/^Made “Shared by me \d{4}-\d{2}-\d{2}.*” in your Drive$/).waitFor();
+  await page.getByRole('button', { name: 'Open', exact: true }).click();
+  await page.waitForURL(/\/sheets\//);
+  await page.locator('[data-k="J1"]', { hasText: 'Reminder due' }).waitFor();
+  const due = page.locator('[data-k^="J"]', { hasText: /^\d{4}-\d{2}-\d{2}$/ });
+  await until(async () => (await due.count()) > 0, 15000);
+  const tileRow = await page.locator('[data-k^="A"]', { hasText: /^Tile plan$/ }).first().getAttribute('data-k');
+  const dueDay = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10);
+  const dueGot = (await page.locator(`[data-k="J${tileRow.slice(1)}"]`).textContent()).trim();
+  if (dueGot !== dueDay) throw new Error(`Tile plan’s reminder due ${dueGot}, dueDayed ${dueDay}`);
+  await page.screenshot({ path: `${SP}/shots/sheet-reminder-due.png` });
+  await page.goto(`${B}/drive/sharedbyme`);
+  await rows.first().waitFor({ timeout: 15000 });
   await page.getByRole('checkbox', { name: 'Select all' }).check();
   if (await bar.getByRole('button', { name: 'Remind automatically', exact: true }).count()) throw new Error('offers to switch on what is on');
   await axe(page, 'remind many');

@@ -176,6 +176,23 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
     ['deck.txt', 'File', 'Gil', 'gil@globex.com', 'Person (outside)', 'Can view']]);
   // The last column: whether each person has opened the file (blank for the company and groups).
   assert.deepEqual([1, 2, 3, 4].map((n) => cells[`H${n}`] || ''), ['Opened', '', '', 'Not yet']);
+  // Reminded: the day of the last reminder. Reminder due: when the automatic one goes to someone never reminded.
+  const day = (t) => new Date(t).toISOString().slice(0, 10);
+  const gilShare = () => q('SELECT shared_at, reminded_at FROM shares WHERE file_id = ? AND user_id = ?').get(deck.id, id('gil@globex.com'));
+  assert.deepEqual([cells.I1, cells.J1], ['Reminded', 'Reminder due']);
+  assert.equal(String(cells.I4 || ''), gilShare().reminded_at ? day(gilShare().reminded_at) : '');
+  assert.equal(cells.J4, undefined, 'no automatic reminder yet');
+  const sheetCells = async () => { const s = await kim('POST', '/api/files/shared-by-me/sheet', {}); const c = (await kim('GET', `/api/files/${s.body.id}/content`)).body.content.sheets[0].cells; await kim('DELETE', `/api/files/${s.body.id}`); return c; };
+  const wasReminded = gilShare().reminded_at;
+  q('UPDATE shares SET reminded_at = NULL WHERE file_id = ? AND user_id = ?').run(deck.id, id('gil@globex.com'));
+  assert.equal((await kim('PUT', `/api/files/${deck.id}/auto-remind`, { on: true, days: 7 })).status, 200);
+  let c2 = await sheetCells();
+  assert.deepEqual([String(c2.I4 || ''), String(c2.J4)], ['', day(gilShare().shared_at + 7 * 864e5)]);
+  q('UPDATE shares SET reminded_at = ? WHERE file_id = ? AND user_id = ?').run(Date.now(), deck.id, id('gil@globex.com'));
+  c2 = await sheetCells();
+  assert.deepEqual([String(c2.I4), String(c2.J4 || '')], [day(Date.now()), ''], 'reminded: nothing more is due');
+  q('UPDATE shares SET reminded_at = ? WHERE file_id = ? AND user_id = ?').run(wasReminded, deck.id, id('gil@globex.com'));
+  assert.equal((await kim('PUT', `/api/files/${deck.id}/auto-remind`, { on: false })).status, 200);
   sawFile(deck.id, id('gil@globex.com'), Date.now());
   const again = await kim('POST', '/api/files/shared-by-me/sheet', {});
   assert.equal(String((await kim('GET', `/api/files/${again.body.id}/content`)).body.content.sheets[0].cells.H4), new Date().toISOString().slice(0, 10));
