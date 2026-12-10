@@ -378,6 +378,11 @@ await step('an assistant lists what you shared and who hasn’t opened it yet, a
   if (stoppedAll.stopped_for_everyone !== true || stoppedAll.people !== 1 || stoppedAll.links_stopped !== 1) throw new Error(JSON.stringify(stoppedAll));
   await page.locator('tr', { hasText: 'old-rota.txt' }).waitFor({ state: 'detached', timeout: 15000 }); // (the list follows by itself)
   if (await page.evaluate(async (t) => (await fetch(`/api/public/links/${t}`)).status, tmpLink.body.token) === 200) throw new Error('the link still works');
+  // …and puts it all back with the code it was given: the row and the same link return.
+  const putBack = (await rpc('tools/call', { name: 'stop_sharing', arguments: { undo: stoppedAll.undo } })).result.structuredContent;
+  if (putBack.put_back !== true || putBack.files !== 1) throw new Error(JSON.stringify(putBack));
+  await page.locator('tr', { hasText: 'old-rota.txt' }).getByText('· with Kim Park, Anyone with the link').waitFor({ timeout: 15000 });
+  if (await page.evaluate(async (t) => (await fetch(`/api/public/links/${t}`)).status, tmpLink.body.token) !== 200) throw new Error('the link did not come back');
   await api(page, 'PATCH', `/files/${tmp.id}`, { trashed: true });
   // Once she opens it, who_has_seen says so, as Details does.
   await kim.goto(`${B}/drive?preview=${f.id}`);

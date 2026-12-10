@@ -1322,12 +1322,18 @@ export const TOOLS = [
   },
   {
     name: 'stop_sharing', title: 'Stop sharing a file', readOnly: false,
-    description: 'Take access to a Drive file or folder of the person’s away. With `with` (a colleague’s email address): just that person, the others keep theirs. Without it: everyone at once (people, groups and the whole company), as Stop sharing does in Drive; and_links: true also stops its links for people without an account, which otherwise stay. Says what was stopped; nothing_to_stop when it wasn’t shared that way. who_has_access shows who has it first. Ask the person before taking access away on their behalf.',
+    description: 'Take access to a Drive file or folder of the person’s away. With `with` (a colleague’s email address): just that person, the others keep theirs. Without it: everyone at once (people, groups and the whole company), as Stop sharing does in Drive; and_links: true also stops its links for people without an account, which otherwise stay. Says what was stopped; nothing_to_stop when it wasn’t shared that way. Stopping everyone answers with undo: a code that, passed back as undo within ten minutes (with nothing else), puts the sharing and any stopped links back as they were; one person’s access is given back with share_file. who_has_access shows who has it first. Ask the person before taking access away on their behalf.',
     inputSchema: {
-      type: 'object', required: ['file'],
-      properties: { file: { type: 'string', description: 'file:… from search or list_files' }, with: { type: 'string', description: 'One colleague’s email address: only their access ends' }, and_links: { type: 'boolean', description: 'Also stop the links for people without an account (only when stopping everyone)' } },
+      type: 'object',
+      properties: { file: { type: 'string', description: 'file:… from search or list_files (not needed with undo)' }, undo: { type: 'string', description: 'The undo code from an earlier stop_sharing, to put it all back (within ten minutes, once)' }, with: { type: 'string', description: 'One colleague’s email address: only their access ends' }, and_links: { type: 'boolean', description: 'Also stop the links for people without an account (only when stopping everyone)' } },
     },
     async run(api, a) {
+      if (a.undo) {
+        if (a.file || a.with || a.and_links) throw new ToolError('undo goes alone: leave out file, with and and_links');
+        const back = await api('POST', '/files/unshare/undo', { undo: String(a.undo) });
+        return { put_back: true, files: back.files };
+      }
+      if (!a.file) throw new ToolError('Say which file (file:… from search or list_files)');
       const id = encodeURIComponent(String(a.file || '').replace(/^file:/, ''));
       const f = await api('GET', `/files/${id}`);
       if (f.role !== 'owner') throw new ToolError('Only the owner of a file can stop sharing it this way');
@@ -1341,7 +1347,7 @@ export const TOOLS = [
       }
       const r = await api('POST', '/files/unshare', { ids: [f.id], ...(a.and_links === true && { links: true }) });
       if (!r.files) return { file: f.name, nothing_to_stop: true };
-      return { file: f.name, stopped_for_everyone: true, people: r.people, ...(r.links && { links_stopped: r.links }), url: fileUrl(f) };
+      return { file: f.name, stopped_for_everyone: true, people: r.people, ...(r.links && { links_stopped: r.links }), ...(r.undo && { undo: r.undo, undo_within_minutes: 10 }), url: fileUrl(f) };
     },
   },
   {

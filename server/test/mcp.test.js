@@ -1696,8 +1696,16 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.equal((await call(rw, 'stop_sharing', { file: `file:${lone.id}` })).structuredContent.nothing_to_stop, true);
   assert.equal((await owner('PUT', `/api/files/${lone.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }] })).status, 200);
   const allGone = (await call(rw, 'stop_sharing', { file: `file:${lone.id}`, and_links: true })).structuredContent;
-  assert.deepEqual({ ...allGone, url: undefined }, { file: 'lone.txt', stopped_for_everyone: true, people: 1, links_stopped: 1, url: undefined });
+  assert.deepEqual({ ...allGone, url: undefined, undo: undefined }, { file: 'lone.txt', stopped_for_everyone: true, people: 1, links_stopped: 1, undo: undefined, undo_within_minutes: 10, url: undefined });
   assert.deepEqual((await owner('GET', `/api/links?file=${lone.id}`)).body, []);
+  // The undo code puts both back, once; it goes alone.
+  assert.equal((await call(rw, 'stop_sharing', { undo: allGone.undo, file: `file:${lone.id}` })).isError, true);
+  assert.equal((await call(rw, 'stop_sharing', {})).isError, true);
+  assert.deepEqual((await call(rw, 'stop_sharing', { undo: allGone.undo })).structuredContent, { put_back: true, files: 1 });
+  assert.equal((await owner('GET', `/api/links?file=${lone.id}`)).body.length, 1);
+  assert.deepEqual((await owner('GET', `/api/files/${lone.id}/shares`)).body.map((x) => [x.name, x.role]), [['Ava Assignee', 'viewer']]);
+  assert.equal((await call(rw, 'stop_sharing', { undo: allGone.undo })).isError, true, 'only once');
+  assert.equal((await call(rw, 'stop_sharing', { file: `file:${lone.id}`, and_links: true })).structuredContent.links_stopped, 1);
   assert.equal((await call(ro, 'who_has_access', { file: `file:${lone.id}` })).structuredContent.only_the_owner, true);
   // Not for a file that is someone else's.
   const avaWrites = (await ava('POST', '/api/tokens', { password: 'password123', name: 'Ava’s writer', scope: 'write', days: 30 })).body.token;
