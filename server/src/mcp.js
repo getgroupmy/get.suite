@@ -1316,11 +1316,11 @@ export const TOOLS = [
   },
   {
     name: 'request_approval', title: 'Ask colleagues to approve a file', readOnly: false,
-    description: 'Ask one or more colleagues (by email address) to approve a Drive file the person can edit, with an optional message and due day; they’re told, as with Request approval in Drive. Each must already be able to open the file (share_file first if not; the answer names who can’t). A new request replaces one still waiting on the same file. With cancel: true (and an approval from list_approvals → i_asked) it withdraws a request of the person’s that is still waiting instead; with remind: true (and an approval) it nudges the reviewers who haven’t decided yet, each at most once a day (already_today counts those left alone). Ask the person before asking on their behalf.',
+    description: 'Ask one or more colleagues (by email address) to approve a Drive file the person can edit, with an optional message and due day; they’re told, as with Request approval in Drive. Each must already be able to open the file (share_file first if not; the answer names who can’t). A new request replaces one still waiting on the same file. With cancel: true (and an approval from list_approvals → i_asked) it withdraws a request of the person’s that is still waiting instead; with remind: true (and an approval) it nudges the reviewers who haven’t decided yet, each at most once a day (already_today counts those left alone); with an approval and due alone (a day, or an empty string for none) it moves the day a waiting request is needed by, and those still to decide are told. Ask the person before asking on their behalf.',
     inputSchema: {
       type: 'object',
       properties: { file: { type: 'string', description: 'file:… from search or list_files' }, reviewers: { type: 'array', items: { type: 'string' }, description: 'Colleagues’ email addresses' }, message: { type: 'string', description: 'A short note to them' }, due: { type: 'string', description: 'A day, YYYY-MM-DD (optional)' },
-        cancel: { type: 'boolean', description: 'Withdraw a waiting request instead' }, remind: { type: 'boolean', description: 'Remind the reviewers still to decide instead' }, approval: { type: 'string', description: 'approval:… from list_approvals (with cancel or remind)' } },
+        cancel: { type: 'boolean', description: 'Withdraw a waiting request instead' }, remind: { type: 'boolean', description: 'Remind the reviewers still to decide instead' }, approval: { type: 'string', description: 'approval:… from list_approvals (with cancel, remind, or due alone)' } },
     },
     async run(api, a) {
       if (a.cancel) {
@@ -1338,6 +1338,15 @@ export const TOOLS = [
         if (mine.status !== 'pending') throw new ToolError(`That request is already ${mine.status}: there is nobody to remind`);
         const r = await api('POST', `/approvals/${encodeURIComponent(id)}/remind`);
         return { name: mine.file.name, reminded: r.reminded, ...(r.already_today && { already_today: r.already_today }) };
+      }
+      if (a.approval && !a.file && a.due !== undefined) {
+        const id = String(a.approval).replace(/^approval:/, '');
+        const mine = (await api('GET', '/approvals')).requested.find((x) => x.id === id);
+        if (!mine) throw new ToolError('That isn’t an approval the person asked for (list_approvals → i_asked shows them)');
+        if (mine.status !== 'pending') throw new ToolError(`That request is already ${mine.status}: its day can’t change now`);
+        if (a.due && !/^\d{4}-\d{2}-\d{2}$/.test(String(a.due))) throw new ToolError('due is a day, YYYY-MM-DD (or empty for none)');
+        const r = await api('POST', `/approvals/${encodeURIComponent(id)}/due`, { due: a.due ? String(a.due) : null });
+        return { name: mine.file.name, due: r.due, ...(mine.due && mine.due !== r.due && { was: mine.due }), told: r.told };
       }
       const id = String(a.file || '').replace(/^file:/, '');
       if (!id) throw new ToolError('Say which file (file:… from search or list_files)');

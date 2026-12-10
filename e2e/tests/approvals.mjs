@@ -94,6 +94,13 @@ await step('whoever asked reminds the reviewer from Drive → Approvals: she is 
   await page.getByText('Reminded Kim Park', { exact: true }).waitFor({ timeout: 15000 });
   await mineRow.getByText('· reminded today').waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/approval-reminded.png` });
+  // She moves the day it's needed by from the same row: the row says so, and Kim is told.
+  const day = new Date(Date.now() + 864e5); const tomorrow = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+  await mineRow.getByLabel('Needed by, for Supplier contract').fill(tomorrow);
+  await page.getByText('Needed-by day changed · Kim Park told', { exact: true }).waitFor({ timeout: 15000 });
+  await mineRow.getByText('needed by tomorrow').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/approval-due-moved.png` });
+  if (!(await api(kim, 'GET', '/notifications')).body.items.some((n) => n.title === `Olivia Owner now needs your approval of “Supplier contract” by ${tomorrow}`)) throw new Error('Kim was not told about the new day');
   // Not offered again today.
   if (await mineRow.getByRole('button', { name: 'Remind the reviewers of Supplier contract' }).count()) throw new Error('Remind is still offered');
   // Kim's bell has it.
@@ -132,7 +139,7 @@ await step('one needed by a day that has passed is marked overdue and comes firs
   await kim.goto(`${B}/home`);
   const card = kim.getByRole('region', { name: 'Waiting for your approval' });
   await card.locator('.approval-late', { hasText: /^overdue: / }).waitFor({ timeout: 15000 });
-  await card.getByText('by tomorrow').waitFor();
+  await card.getByText('by tomorrow').first().waitFor();
   await card.screenshot({ path: `${SP}/shots/approval-overdue-home.png` });
   // The banner at the top of the file says it too.
   await card.getByRole('link', { name: 'Late rota' }).click();

@@ -150,11 +150,22 @@ export function ApprovalsView() {
       <Reviewers approval={a} />
       {!mine && <Decide approval={a} onDone={load} />}
       {/* Whoever asked can remind those still to decide, once a day each. */}
-      {mine && a.status === 'pending' && a.reviewers.some((r) => !r.decision && !(r.reminded_at > Date.now() - 864e5)) && (
-        <div className="row"><button type="button" className="btn small" aria-label={`Remind the reviewers of ${a.file.name}`} onClick={async () => {
-          try { const r = await post(`/approvals/${a.id}/remind`); toast(r.reminded.length ? `Reminded ${r.reminded.join(', ')}` : 'Everyone still to decide was reminded today'); load(); }
-          catch (e) { toast(e.message, 'error'); }
-        }}><Icon name="bell" size={16} /> Remind</button></div>
+      {mine && a.status === 'pending' && (
+        <div className="row wrap approval-mine">
+          {a.reviewers.some((r) => !r.decision && !(r.reminded_at > Date.now() - 864e5)) && (
+            <button type="button" className="btn small" aria-label={`Remind the reviewers of ${a.file.name}`} onClick={async () => {
+              try { const r = await post(`/approvals/${a.id}/remind`); toast(r.reminded.length ? `Reminded ${r.reminded.join(', ')}` : 'Everyone still to decide was reminded today'); load(); }
+              catch (e) { toast(e.message, 'error'); }
+            }}><Icon name="bell" size={16} /> Remind</button>
+          )}
+          {/* …and move the day it's needed by; those still to decide are told. */}
+          <label className="row small muted approval-due">Needed by
+            <input type="date" aria-label={`Needed by, for ${a.file.name}`} value={a.due || ''} onChange={async (e) => {
+              try { const r = await post(`/approvals/${a.id}/due`, { due: e.target.value || null }); toast(`${r.due ? 'Needed-by day changed' : 'No needed-by day now'}${r.told.length ? ` · ${r.told.join(', ')} told` : ''}`); load(); }
+              catch (err) { toast(err.message, 'error'); }
+            }} />
+          </label>
+        </div>
       )}
     </li>
   );

@@ -86,3 +86,28 @@ test('before asking, the check says which reviewers cannot open the file yet and
   await ana('PUT', `/api/files/${f.id}/shares`, { shares: both.map((user_id) => ({ user_id, role: 'viewer' })) });
   assert.deepEqual((await ana('POST', '/api/approvals/check', { file_id: f.id, reviewers: both })).body.cant_open, []);
 });
+
+test('whoever asked can move the day a waiting request is needed by; those still to decide are told', async () => {
+  const f = (await ana('POST', '/api/files/upload?name=dated.txt', 'x', true)).body;
+  const both = [id('kim@acme.com'), id('lee@acme.com')];
+  await ana('PUT', `/api/files/${f.id}/shares`, { shares: both.map((user_id) => ({ user_id, role: 'viewer' })) });
+  const a = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: both, due: '2030-03-01' })).body;
+  await kim('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' });
+  const bells = async (c) => (await c('GET', '/api/notifications')).body.items;
+  const before = (await bells(lee)).length;
+  assert.equal((await kim('POST', `/api/approvals/${a.id}/due`, { due: '2030-04-01' })).status, 403);
+  assert.equal((await ana('POST', `/api/approvals/${a.id}/due`, { due: 'April' })).status, 400);
+  // Only Lee, who hasn't decided, is told.
+  assert.deepEqual((await ana('POST', `/api/approvals/${a.id}/due`, { due: '2030-04-01' })).body, { due: '2030-04-01', told: ['Lee Later'] });
+  const told = await bells(lee);
+  assert.equal(told.length, before + 1);
+  assert.ok(told.some((n) => n.title === 'Ana Admin now needs your approval of “dated.txt” by 2030-04-01' && n.body === 'It was 2030-03-01'), JSON.stringify(told.map((n) => n.title)));
+  assert.equal((await lee('GET', '/api/approvals')).body.waiting.find((x) => x.id === a.id).due, '2030-04-01');
+  // The same day again tells nobody; none at all is allowed.
+  assert.deepEqual((await ana('POST', `/api/approvals/${a.id}/due`, { due: '2030-04-01' })).body, { due: '2030-04-01', told: [] });
+  assert.equal((await bells(lee)).length, before + 1);
+  assert.deepEqual((await ana('POST', `/api/approvals/${a.id}/due`, { due: null })).body, { due: null, told: ['Lee Later'] });
+  // Decided, it can't move.
+  await lee('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' });
+  assert.equal((await ana('POST', `/api/approvals/${a.id}/due`, { due: '2030-05-01' })).status, 400);
+});

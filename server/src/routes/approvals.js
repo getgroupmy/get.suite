@@ -164,6 +164,29 @@ export default function approvalRoutes() {
     res.json({ reminded: due.map((w) => w.name), already_today: waiting.length - due.length });
   });
 
+  // Whoever asked moves (or drops) the day it's needed by while it waits; those still to decide are told.
+  r.post('/:id/due', (req, res) => {
+    const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);
+    if (!a) throw notFound('Approval not found');
+    if (a.requested_by !== req.user.id) throw forbidden('Only the person who asked can change when it is needed');
+    if (a.status !== 'pending') throw bad('This approval is already finished');
+    const due = req.body?.due ? String(req.body.due) : null;
+    if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) throw bad('Bad due date');
+    let told = [];
+    if (due !== (a.due || null)) {
+      q('UPDATE approvals SET due = ? WHERE id = ?').run(due, a.id);
+      const f = q('SELECT * FROM files WHERE id = ?').get(a.file_id);
+      const waiting = q(`SELECT r.user_id, u.name FROM approval_reviewers r JOIN users u ON u.id = r.user_id
+                         WHERE r.approval_id = ? AND r.decision IS NULL AND u.disabled = 0 ORDER BY u.name`).all(a.id);
+      told = waiting.map((w) => w.name);
+      if (waiting.length) bell(waiting.map((w) => w.user_id), { kind: 'share', title: due ? `${req.user.name} now needs your approval of “${f.name}” by ${due}` : `${req.user.name} no longer needs your approval of “${f.name}” by a set day`,
+        body: a.due ? `It was ${a.due}` : null, link: linkOf(f), actor: req.user.name });
+      recordActivity(f.id, req.user.id, 'approval', { due, was: a.due || null });
+      tell(a);
+    }
+    res.json({ due, told });
+  });
+
   r.post('/:id/cancel', (req, res) => {
     const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);
     if (!a) throw notFound('Approval not found');
