@@ -1575,6 +1575,16 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.deepEqual([(await mine()).reminding_automatically, (await mine()).after_days], [undefined, undefined]);
   assert.equal((await seenBy()).reminding_automatically, undefined);
   assert.equal((await seenBy()).after_days, undefined);
+  // Several at once: each keeps its days; what is already so isn't counted; days and a note aren't taken here.
+  assert.deepEqual((await call(rw, 'remind_automatically', { files: [`file:${out.id}`, 'file:nope'] })).structuredContent, { reminding_automatically: true, files_changed: 1 });
+  assert.equal((await seenBy()).after_days, 7, 'its seven days stayed');
+  assert.deepEqual((await call(rw, 'remind_automatically', { files: [`file:${out.id}`] })).structuredContent, { reminding_automatically: true, files_changed: 0 });
+  assert.equal((await call(rw, 'remind_automatically', { files: [`file:${out.id}`], after_days: 5 })).isError, true);
+  assert.equal((await call(rw, 'remind_automatically', { files: [`file:${out.id}`], file: `file:${out.id}` })).isError, true);
+  assert.equal((await call(rw, 'remind_automatically', { files: [] })).isError, true);
+  assert.equal((await call(ro, 'remind_automatically', { files: [`file:${out.id}`] })).isError, true, 'not with a read-only token');
+  assert.deepEqual((await call(rw, 'remind_automatically', { files: [`file:${out.id}`], on: false })).structuredContent, { reminding_automatically: false, files_changed: 1 });
+  assert.equal((await seenBy()).reminding_automatically, undefined);
   // The same for everything she shares from now on: her setting, on (three days unless said), changed, off.
   assert.equal((await call(ro, 'remind_automatically', { everything_i_share: true })).isError, true, 'not with a read-only token');
   assert.equal((await call(rw, 'remind_automatically', {})).isError, true, 'a file, or everything');

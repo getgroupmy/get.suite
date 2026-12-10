@@ -386,6 +386,13 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
   // The automatic reminder the same way: on through the assistant, ticked in Details.
   const auto = (await rpc('tools/call', { name: 'remind_automatically', arguments: { file: got.id, after_days: 5 } })).result.structuredContent;
   if (JSON.stringify(auto) !== JSON.stringify({ reminding_automatically: true, after_days: 5 })) throw new Error(JSON.stringify(auto));
+  // Several at once (files): off and on again in one call each; the file keeps its five days.
+  const manyOff = (await rpc('tools/call', { name: 'remind_automatically', arguments: { files: [got.id], on: false } })).result.structuredContent;
+  if (JSON.stringify(manyOff) !== JSON.stringify({ reminding_automatically: false, files_changed: 1 })) throw new Error(JSON.stringify(manyOff));
+  const manyOn = (await rpc('tools/call', { name: 'remind_automatically', arguments: { files: [got.id] } })).result.structuredContent;
+  if (JSON.stringify(manyOn) !== JSON.stringify({ reminding_automatically: true, files_changed: 1 })) throw new Error(JSON.stringify(manyOn));
+  const kept = (await rpc('tools/call', { name: 'who_has_seen', arguments: { file: got.id } })).result.structuredContent;
+  if (kept.after_days !== 5) throw new Error(`days after switching several: ${kept.after_days}`);
   await page.goto(`${B}/drive`);
   await page.getByRole('button', { name: 'Actions for alarm-codes.txt' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
