@@ -56,7 +56,7 @@ test('the handshake: initialize, the initialized notification, ping, tools/list'
   assert.equal((await rpc(rw, 'notifications/initialized', undefined, null)).status, 202);
   assert.deepEqual((await rpc(rw, 'ping')).body.result, {});
   const tools = (await rpc(rw, 'tools/list')).body.result.tools;
-  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'share_file', 'stop_sharing', 'remind_unopened', 'dismiss_ask', 'remind_automatically', 'tell_when_opened', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'who_has_seen', 'who_has_access', 'asked_of_me', 'find_files', 'compare_file_versions', 'read_text_lines', 'who_changed_line', 'replace_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
+  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'list_approvals', 'decide_approval', 'share_file', 'stop_sharing', 'remind_unopened', 'dismiss_ask', 'remind_automatically', 'tell_when_opened', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'who_has_seen', 'who_has_access', 'asked_of_me', 'find_files', 'compare_file_versions', 'read_text_lines', 'who_changed_line', 'replace_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
   assert.equal(tools.find((t) => t.name === 'search').annotations.readOnlyHint, true);
   assert.equal(tools.find((t) => t.name === 'create_event').annotations.readOnlyHint, false);
   assert.equal((await rpc(rw, 'nonsense/method')).body.error.code, -32601);
@@ -1837,4 +1837,46 @@ test('read_text_lines says what colleagues changed since the person last opened 
   assert.equal((await ava('PUT', `/api/files/${gid}/source-text`, { text: 'x = 2\n', version: (await ava('GET', `/api/files/${gid}/source-text`)).body.version })).status, 200);
   await wait();
   assert.equal((await owner('GET', `/api/files/${gid}/source-text`)).body.since, undefined);
+});
+
+test('list_approvals and decide_approval: what waits for the person and what they asked for; a decision on their say-so', async () => {
+  const ava = client(); assert.equal((await ava('POST', '/api/auth/login', { username: 'ava@acme.com', password: 'password123' })).status, 200);
+  const avaId = (await owner('GET', '/api/users/directory')).body.find((u) => u.username === 'ava@acme.com').id;
+  const ownerName = (await owner('GET', '/api/auth/me')).body.user.name;
+  const ownerId = (await owner('GET', '/api/auth/me')).body.user.id;
+  const avaRead = (await ava('POST', '/api/tokens', { password: 'password123', name: 'Ava reads approvals', scope: 'read', days: 30 })).body.token;
+  const avaWrite = (await ava('POST', '/api/tokens', { password: 'password123', name: 'Ava decides', scope: 'write', days: 30 })).body.token;
+  // The owner asks Ava to approve a file; Ava asks the owner to approve one of hers.
+  const plan = (await owner('POST', '/api/files/upload?name=plan-to-approve.txt', null, Buffer.from('v1\n'))).body;
+  assert.equal((await owner('PUT', `/api/files/${plan.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }] })).status, 200);
+  const asked = await owner('POST', '/api/approvals', { file_id: plan.id, reviewers: [avaId], message: 'ok to send?', due: '2030-01-31' });
+  assert.ok([200, 201].includes(asked.status), JSON.stringify(asked.body));
+  const hers = (await ava('POST', '/api/files/upload?name=avas-budget.txt', null, Buffer.from('b\n'))).body;
+  assert.equal((await ava('PUT', `/api/files/${hers.id}/shares`, { shares: [{ user_id: ownerId, role: 'viewer' }] })).status, 200);
+  assert.ok([200, 201].includes((await ava('POST', '/api/approvals', { file_id: hers.id, reviewers: [ownerId], message: 'budget', due: null })).status));
+  // The owner's assistant: one waiting for them (Ava's), one they asked for (waiting on Ava).
+  const mine = (await call(ro, 'list_approvals', {})).structuredContent;
+  const w = mine.waiting_for_me.find((x) => x.name === 'avas-budget.txt');
+  assert.deepEqual({ ...w, approval: undefined, asked_at: undefined, url: undefined }, { approval: undefined, file: `file:${hers.id}`, name: 'avas-budget.txt', asked_by: 'Ava Assignee', message: 'budget', asked_at: undefined, url: undefined });
+  assert.match(w.approval, /^approval:/);
+  const i = mine.i_asked.find((x) => x.name === 'plan-to-approve.txt');
+  assert.deepEqual([i.status, i.message, i.due, i.reviewers], ['waiting', 'ok to send?', '2030-01-31', [{ name: 'Ava Assignee', decision: 'waiting' }]]);
+  // Ava's assistant: read-only can list but not decide; a wrong id or decision is refused; then she rejects with a comment.
+  const forAva = (await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.name === 'plan-to-approve.txt');
+  assert.deepEqual([forAva.asked_by, forAva.message, forAva.due], [(await owner('GET', '/api/auth/me')).body.user.name, 'ok to send?', '2030-01-31']);
+  assert.equal((await call(avaRead, 'decide_approval', { approval: forAva.approval, decision: 'approved' })).isError, true, 'read-only');
+  assert.equal((await call(avaWrite, 'decide_approval', { approval: 'approval:nope', decision: 'approved' })).isError, true);
+  assert.equal((await call(avaWrite, 'decide_approval', { approval: forAva.approval, decision: 'maybe' })).isError, true);
+  assert.equal((await call(avaWrite, 'decide_approval', { approval: w.approval, decision: 'approved' })).isError, true, 'not hers to decide');
+  const done = (await call(avaWrite, 'decide_approval', { approval: forAva.approval, decision: 'rejected', comment: 'the total is off' })).structuredContent;
+  assert.deepEqual({ ...done, url: undefined }, { name: 'plan-to-approve.txt', decision: 'rejected', asked_by: ownerName, request_now: 'rejected', url: undefined });
+  assert.equal((await call(avaWrite, 'decide_approval', { approval: forAva.approval, decision: 'approved' })).isError, true, 'already decided');
+  assert.equal((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.some((x) => x.name === 'plan-to-approve.txt'), false);
+  // The owner's assistant now says how it went, with her comment.
+  const after = (await call(ro, 'list_approvals', {})).structuredContent.i_asked.find((x) => x.name === 'plan-to-approve.txt');
+  assert.equal(after.status, 'rejected');
+  assert.deepEqual(after.reviewers.map(({ decided_at: at, ...x }) => [x, !!at]), [[{ name: 'Ava Assignee', decision: 'rejected', comment: 'the total is off' }, true]]);
+  // The owner approves Ava's through theirs: approved, as the only reviewer.
+  const ok = (await call(rw, 'decide_approval', { approval: w.approval, decision: 'approved' })).structuredContent;
+  assert.deepEqual([ok.decision, ok.request_now, ok.asked_by], ['approved', 'approved', 'Ava Assignee']);
 });

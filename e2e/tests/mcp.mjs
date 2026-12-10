@@ -557,6 +557,32 @@ await step('asked to chase everything, an assistant reminds about every file sti
   if (JSON.stringify(again) !== JSON.stringify({ files: 0, people: 0 })) throw new Error(JSON.stringify(again));
   await kim.context().close();
 });
+await step('an assistant lists the approval waiting for you and, asked to, approves it: Drive → Approvals follows', async () => {
+  const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
+  const me = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Olivia Owner').id;
+  const kim = await mk('kim-approval');
+  await signIn(kim, 'kim@acme.com');
+  const f = await kim.evaluate(async () => (await fetch('/api/files/upload?name=price-rise.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: '4%\n' })).json());
+  await api(kim, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: me, role: 'viewer' }] });
+  const asked = await api(kim, 'POST', '/approvals', { file_id: f.id, reviewers: [me], message: 'fine to announce?', due: null });
+  if (![200, 201].includes(asked.status)) throw new Error(`approval: ${asked.status} ${JSON.stringify(asked.body)}`);
+  await page.goto(`${B}/drive/approvals`);
+  await page.locator('.approval-row', { hasText: 'price-rise.txt' }).waitFor({ timeout: 15000 });
+  const list = (await rpc('tools/call', { name: 'list_approvals', arguments: {} })).result.structuredContent;
+  const w = list.waiting_for_me.find((x) => x.name === 'price-rise.txt');
+  if (!w || w.asked_by !== 'Kim Park' || w.message !== 'fine to announce?') throw new Error(JSON.stringify(list));
+  const done = (await rpc('tools/call', { name: 'decide_approval', arguments: { approval: w.approval, decision: 'approved', comment: 'go ahead' } })).result.structuredContent;
+  if (done.decision !== 'approved' || done.request_now !== 'approved' || done.asked_by !== 'Kim Park') throw new Error(JSON.stringify(done));
+  // Olivia's page no longer has it waiting; Kim's says Approved, with the comment.
+  await page.reload();
+  await page.getByText('Nothing to approve.').waitFor({ timeout: 15000 });
+  await kim.goto(`${B}/drive/approvals`);
+  const row = kim.locator('.approval-row', { hasText: 'price-rise.txt' });
+  await row.getByText('Approved').first().waitFor({ timeout: 15000 });
+  await row.getByText('go ahead').waitFor({ timeout: 15000 });
+  await kim.screenshot({ path: `${SP}/shots/approval-by-assistant.png` });
+  await kim.context().close();
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();

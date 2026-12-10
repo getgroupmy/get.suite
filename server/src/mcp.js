@@ -1300,6 +1300,37 @@ export const TOOLS = [
     },
   },
   {
+    name: 'list_approvals', title: 'Approvals waiting and asked for', readOnly: true,
+    description: 'Drive → Approvals: the files colleagues asked the person to approve and they haven’t decided on yet (waiting_for_me: who asked, their message, the due day if one was set), and the approvals the person asked for (i_asked: where each stands, each reviewer’s decision and comment, and changed_since_approved when the file was edited after it was approved). Read a file with fetch before advising on it.',
+    inputSchema: { type: 'object', properties: {} },
+    async run(api) {
+      const r = await api('GET', '/approvals');
+      const reviewers = (a) => a.reviewers.map((v) => ({ name: v.name, decision: v.decision || 'waiting', ...(v.comment && { comment: v.comment }), ...(v.decided_at && { decided_at: iso(v.decided_at) }) }));
+      return {
+        waiting_for_me: r.waiting.map((a) => ({ approval: `approval:${a.id}`, file: `file:${a.file.id}`, name: a.file.name, asked_by: a.requested_by?.name, ...(a.message && { message: a.message }), ...(a.due && { due: a.due }), asked_at: iso(a.created_at), url: fileUrl(a.file) })),
+        i_asked: r.requested.map((a) => ({ approval: `approval:${a.id}`, file: `file:${a.file.id}`, name: a.file.name, status: a.status === 'pending' ? 'waiting' : a.status, ...(a.message && { message: a.message }), ...(a.due && { due: a.due }), asked_at: iso(a.created_at),
+          ...(a.decided_at && { decided_at: iso(a.decided_at) }), ...(a.changed_since && { changed_since_approved: true }), reviewers: reviewers(a), url: fileUrl(a.file) })),
+      };
+    },
+  },
+  {
+    name: 'decide_approval', title: 'Approve or reject a file', readOnly: false,
+    description: 'Record the person’s decision on an approval that is waiting for them (from list_approvals): approved or rejected, with an optional comment the colleague who asked sees. The colleague is told, as when deciding in Drive; one rejection ends the request, and it is approved once every reviewer has approved. Only on the person’s say-so: never decide for them unasked.',
+    inputSchema: {
+      type: 'object', required: ['approval', 'decision'],
+      properties: { approval: { type: 'string', description: 'approval:… from list_approvals' }, decision: { type: 'string', enum: ['approved', 'rejected'] }, comment: { type: 'string', description: 'A short comment for whoever asked (optional)' } },
+    },
+    async run(api, a) {
+      const id = String(a.approval || '').replace(/^approval:/, '');
+      if (!['approved', 'rejected'].includes(a.decision)) throw new ToolError('decision is approved or rejected');
+      const waiting = (await api('GET', '/approvals')).waiting.find((x) => x.id === id);
+      if (!waiting) throw new ToolError('That approval isn’t waiting for the person (list_approvals shows what is)');
+      await api('POST', `/approvals/${encodeURIComponent(id)}/decide`, { decision: a.decision, ...(a.comment && { comment: String(a.comment).slice(0, 1000) }) });
+      const now = (await api('GET', `/approvals/file/${encodeURIComponent(waiting.file.id)}`)).current;
+      return { name: waiting.file.name, decision: a.decision, asked_by: waiting.requested_by?.name, request_now: now?.status === 'pending' ? 'waiting for the other reviewers' : now?.status || a.decision, url: fileUrl(waiting.file) };
+    },
+  },
+  {
     name: 'share_file', title: 'Share a file with a colleague', readOnly: false,
     description: 'Share a Drive file or folder the person owns (or manages) with a colleague in their company, by email address: as viewer, commenter or editor. They’re told, as when sharing in Drive. Only colleagues: sharing outside the company is left to Workspace itself. Ask the person before sharing on their behalf.',
     inputSchema: {
