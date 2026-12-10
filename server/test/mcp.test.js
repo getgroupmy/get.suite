@@ -1692,7 +1692,18 @@ test('list_files says what a colleague added to a folder since the person last l
       assert.equal((await owner('DELETE', `/api/files/${fresh.id}`)).status < 300, true);
     }
     const done = (await call(rw, 'remind_automatically', { everything_i_share: true, including_already_shared: true })).structuredContent;
-    assert.deepEqual(done, { reminding_about_everything_shared: true, after_days: 5, already_shared_files_switched_on: first.already_shared_files_not_reminding - 1 });
+    const { switched_on_files: on, ...doneRest } = done;
+    assert.deepEqual(doneRest, { reminding_about_everything_shared: true, after_days: 5, already_shared_files_switched_on: first.already_shared_files_not_reminding - 1 });
+    assert.equal(on.length, doneRest.already_shared_files_switched_on);
+    assert.ok(on.every((f) => /^file:/.test(f)));
+    // Taken back: they stop reminding and are offered again; then switched on once more.
+    assert.equal((await call(rw, 'remind_automatically', { everything_i_share: true, take_back: [] })).isError, true);
+    assert.equal((await call(rw, 'remind_automatically', { everything_i_share: true, take_back: on, including_already_shared: true })).isError, true);
+    assert.equal((await call(ro, 'remind_automatically', { everything_i_share: true, take_back: on })).isError, true, 'not with a read-only token');
+    assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, take_back: [...on, 'file:nope'] })).structuredContent, { reminding_about_everything_shared: true, after_days: 5, files_taken_back: on.length });
+    assert.equal((await call(rw, 'remind_automatically', { everything_i_share: true })).structuredContent.already_shared_files_not_reminding, on.length);
+    assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, take_back: on })).structuredContent.files_taken_back, 0);
+    assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, including_already_shared: true })).structuredContent.switched_on_files.sort(), [...on].sort());
     assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, including_already_shared: true })).structuredContent, { reminding_about_everything_shared: true, after_days: 5, already_shared_files_switched_on: 0 });
     assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, on: false })).structuredContent, { reminding_about_everything_shared: false });
   }

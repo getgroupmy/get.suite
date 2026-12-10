@@ -422,6 +422,14 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
   // Told to include them, the assistant switches them on; Settings no longer offers it.
   const incl = (await rpc('tools/call', { name: 'remind_automatically', arguments: { everything_i_share: true, including_already_shared: true } })).result.structuredContent;
   if (incl.already_shared_files_switched_on !== waitingFiles || incl.already_shared_files_not_reminding !== undefined) throw new Error(JSON.stringify(incl));
+  // The person changes their mind: taken back, Settings offers them again; then switched on once more.
+  const back = (await rpc('tools/call', { name: 'remind_automatically', arguments: { everything_i_share: true, take_back: incl.switched_on_files } })).result.structuredContent;
+  if (back.files_taken_back !== waitingFiles) throw new Error(JSON.stringify(back));
+  await page.reload();
+  await page.getByRole('button', { name: waitingFiles === 1 ? 'Also switch it on for the file I already share' : `Also switch it on for the ${waitingFiles} files I already share` }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/mcp-took-back.png` });
+  const again = (await rpc('tools/call', { name: 'remind_automatically', arguments: { everything_i_share: true, including_already_shared: true } })).result.structuredContent;
+  if (again.already_shared_files_switched_on !== waitingFiles) throw new Error(JSON.stringify(again));
   await page.reload();
   await until(async () => page.getByLabel('Remind people automatically about files I share, after').isChecked().catch(() => false), 15000);
   await page.waitForTimeout(800); // (the count has arrived)
