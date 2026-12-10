@@ -279,15 +279,23 @@ await step('Home → Waiting to be opened: Remind all reminds about each file st
   for (const n of ['Menu.txt', 'Prices.txt']) {
     const f = await page.evaluate(async (name) => (await fetch(`/api/files/upload?name=${name}`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'x' })).json(), n);
     await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+    if (n === 'Menu.txt') await api(page, 'PUT', `/files/${f.id}/auto-remind`, { on: true, days: 2 }); // (off again as Kim is reminded below)
   }
   await page.goto(`${B}/home`);
   const card = page.getByRole('region', { name: 'Waiting to be opened' });
   await card.locator('li', { hasText: 'Menu.txt' }).getByRole('button', { name: /Remind who/ }).waitFor({ timeout: 15000 });
+  // The one that reminds by itself says when; the other doesn't.
+  const soon = await card.locator('li', { hasText: 'Menu.txt' }).locator('.home-remind-at').textContent();
+  if (!/^ · reminds (?!within)\S/.test(soon)) throw new Error(soon);
+  if (await card.locator('li', { hasText: 'Prices.txt' }).locator('.home-remind-at').count()) throw new Error('Prices.txt does not remind by itself');
   await page.screenshot({ path: `${SP}/shots/home-remind-all.png` });
   await card.getByRole('button', { name: 'Remind all' }).click();
   await page.getByText('Reminded 1 person about 2 files', { exact: true }).waitFor({ timeout: 15000 }); // the two from before were reminded today already
   for (const n of ['Menu.txt', 'Prices.txt']) await card.locator('li', { hasText: n }).getByText('reminded today').waitFor({ timeout: 15000 });
   if (await card.getByRole('button', { name: 'Remind all' }).count()) throw new Error('still offered with nothing due');
+  if (await card.locator('.home-remind-at').count()) throw new Error('reminded by hand now: nothing more goes out by itself');
+  const menu = (await api(page, 'GET', '/files?view=sharedbyme')).body.find((f) => f.name === 'Menu.txt');
+  await api(page, 'PUT', `/files/${menu.id}/auto-remind`, { on: false });
   const kim = await mk('kim-home-all');
   await signIn(kim, 'kim@acme.com');
   const got = (await api(kim, 'GET', '/notifications')).body.items.filter((n) => /asks you to look at/.test(n.title) && (n.items || []).some((i) => i.label === 'Menu.txt'));

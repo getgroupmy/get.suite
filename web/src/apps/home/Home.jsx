@@ -347,7 +347,7 @@ export default function Home() {
               <ul className="home-list">
                 {waitingOpen.slice(0, 6).map((f) => (
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
-                    <Link className="grow home-item ellipsis" to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · not opened by {f.not_opened_by.length === 1 ? f.not_opened_by[0] : `${f.not_opened_by.length} people`}</span></Link>
+                    <Link className="grow home-item ellipsis" to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · not opened by {f.not_opened_by.length === 1 ? f.not_opened_by[0] : `${f.not_opened_by.length} people`}{f.remind_at && <span className="home-remind-at"> · {f.remind_at <= Date.now() ? 'reminds within the hour' : `reminds ${new Date(f.remind_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</span>}</span></Link>
                     {f.reminded_today ? <span className="muted small nowrap">reminded today</span> : (
                       <button type="button" className="link-btn small" aria-label={`Remind who hasn’t opened ${f.name}`} onClick={async () => {
                         try {
