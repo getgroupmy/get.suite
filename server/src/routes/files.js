@@ -471,6 +471,7 @@ q(`CREATE TABLE IF NOT EXISTS folder_visits (
 if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_at')) q('ALTER TABLE shares ADD COLUMN reminded_at INTEGER').run();
 if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_by')) q('ALTER TABLE shares ADD COLUMN reminded_by TEXT').run();
 if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_note')) q('ALTER TABLE shares ADD COLUMN reminded_note TEXT').run();
+if (!q('PRAGMA table_info(shares)').all().some((c) => c.name === 'reminded_auto')) q('ALTER TABLE shares ADD COLUMN reminded_auto INTEGER').run(); // 1: that reminder was the automatic one
 if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'tell_opened')) q('ALTER TABLE files ADD COLUMN tell_opened TEXT').run(); // the user to tell of each person's first opening
 /** Note a look into a folder; → since when things count as new to this person (null: their first look). */
 function visitFolder(userId, folderId, t = now()) {
@@ -863,7 +864,7 @@ function remindUnopened(f, user, note, batch = null, groups = false, auto = null
   const due = rows.filter((x) => (auto ? !x.reminded_at && x.shared_at && x.shared_at <= t - (auto.days || AUTO_REMIND_DAYS) * 864e5 : !(x.reminded_at > t - 864e5)));
   const who = user.name || user.username;
   for (const x of due) {
-    q('UPDATE shares SET reminded_at = ?, reminded_by = ?, reminded_note = ? WHERE file_id = ? AND user_id = ?').run(t, user.id, note || null, f.id, x.id);
+    q('UPDATE shares SET reminded_at = ?, reminded_by = ?, reminded_note = ?, reminded_auto = ? WHERE file_id = ? AND user_id = ?').run(t, user.id, note || null, auto ? 1 : null, f.id, x.id);
     bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: note ? `“${note}”` : 'You haven’t opened it yet.', link: openLink(f), actor: user.name,
       // Several at once: one notification listing them. By hand they share one note, which it says; automatic ones
       // each have their own, said beside the file it belongs to.
@@ -1894,11 +1895,12 @@ export default function fileRoutes({ maxUploadBytes }) {
       ...(f.kind !== 'folder' && q('SELECT org_role FROM files WHERE id = ?').get(f.id).org_role && { everyone: q(`SELECT COUNT(*) AS counted,
           COALESCE(SUM(EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = ? AND v.user_id = u.id)), 0) AS opened
           FROM users u WHERE u.org_id = (SELECT org_id FROM users WHERE id = ?) AND u.disabled = 0 AND u.hide_views = 0 AND u.id != ?`).get(f.id, f.owner_id, f.owner_id) }),
-      not_yet: f.kind === 'folder' ? [] : q(`SELECT s.user_id AS id, u.name, u.username, s.shared_at, s.reminded_at FROM shares s JOIN users u ON u.id = s.user_id
+      // (reminded_auto: their reminder was the automatic one)
+      not_yet: f.kind === 'folder' ? [] : q(`SELECT s.user_id AS id, u.name, u.username, s.shared_at, s.reminded_at, s.reminded_auto FROM shares s JOIN users u ON u.id = s.user_id
                 WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND u.disabled = 0 AND u.hide_views = 0
                   AND (s.expires_at IS NULL OR s.expires_at > ?)
                   AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)
-                ORDER BY s.shared_at IS NULL, s.shared_at, u.name LIMIT 200`).all(f.id, req.user.id, Date.now()),
+                ORDER BY s.shared_at IS NULL, s.shared_at, u.name LIMIT 200`).all(f.id, req.user.id, Date.now()).map(({ reminded_auto: a, ...x }) => ({ ...x, ...(a && x.reminded_at && { reminded_auto: true }) })),
       // not_yet_groups: the same for people who have it only through a group ({ id, name, via: the group's name }); they aren't reminded.
       not_yet_groups: f.kind === 'folder' ? [] : q(`SELECT s.user_id AS id, u.name, u.username, s.reminded_at,
                   (SELECT g.name FROM group_shares gs JOIN group_members m ON m.group_id = gs.group_id JOIN groups g ON g.id = gs.group_id

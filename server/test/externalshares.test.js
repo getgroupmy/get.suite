@@ -643,6 +643,9 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   assert.deepEqual([await told(ana), await told(zed)], [1, 0]);
   assert.deepEqual(await heard(), ['To Ana Admin, who hasn’t opened it 3 days after you shared it.'], 'Kim hears it went out in her name');
   assert.equal(sendAutoReminders(later + 864e5 * 5), 0, 'only once');
+  // Details can say that reminder was the automatic one; one sent by hand afterwards is not.
+  const notYet = async () => (await kim('GET', `/api/files/${f.id}/viewers`)).body.not_yet.map((x) => [x.name, x.reminded_auto]);
+  assert.deepEqual((await notYet()).filter((x) => x[1]), [['Ana Admin', true]], 'Ana’s was automatic');
   assert.deepEqual((await kim('GET', `/api/files/${f.id}/shares`)).body.map((s) => s.remind_at), [undefined, undefined], 'reminded, or opened: nothing more is due');
   assert.equal(await homeAt(), null);
   assert.equal(before, 0);
@@ -670,6 +673,11 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   assert.equal(sendAutoReminders(later), 0);
   assert.equal(sendAutoReminders(Date.now() + 7 * 864e5 + 60000), 1);
   assert.deepEqual((await kim('GET', `/api/files/${h.id}/activity`)).body.filter((x) => x.action === 'remind').map((x) => x.details), [{ to: ['Ana Admin'], auto: true, days: 7 }]);
+  // Reminded by hand later (here: as if a day after), it is no longer marked automatic.
+  q('UPDATE shares SET reminded_at = ?, reminded_auto = 1 WHERE file_id = ? AND user_id = ?').run(Date.now() - 2 * 864e5, f.id, id('ana@acme.com'));
+  assert.deepEqual((await notYet()).filter((x) => x[1]), [['Ana Admin', true]]);
+  assert.ok((await kim('POST', `/api/files/${f.id}/remind-unopened`, {})).body.reminded.includes('Ana Admin'));
+  assert.deepEqual((await notYet()).filter((x) => x[1]), [], 'by hand since: not marked automatic');
 });
 
 test('your own default: files you share by name remind by themselves from the start', async () => {

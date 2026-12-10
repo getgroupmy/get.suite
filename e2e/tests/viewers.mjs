@@ -326,6 +326,24 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   await page.getByText('To the people who hadn’t opened them, in your name.').first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/auto-reminder-sent.png` });
   await page.keyboard.press('Escape');
+  // Details says each was reminded, and that the file did it by itself; days later it still says so, with the day.
+  await page.getByRole('button', { name: 'Actions for Rollout plan' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const still = page.getByRole('region', { name: 'Who has seen it' }).getByRole('group', { name: 'Not opened yet', exact: true });
+  await still.locator('li', { hasText: 'Lee Later' }).getByText('reminded today, by itself').waitFor({ timeout: 15000 });
+  await still.locator('li', { hasText: 'Nia Next' }).getByText('reminded today, by itself').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/reminded-by-itself.png` });
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Details' }).waitFor({ state: 'detached' });
+  const db2 = new DatabaseSync(`${SP}/data/workspace.db`);
+  db2.prepare('UPDATE shares SET reminded_at = reminded_at - ? WHERE file_id = ?').run(3 * 864e5, plan.id);
+  db2.close();
+  await page.getByRole('button', { name: 'Actions for Rollout plan' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const lee2 = still.locator('li', { hasText: 'Lee Later' });
+  await until(async () => /reminded (?!today).+, by itself/.test((await lee2.textContent().catch(() => '')) || ''), 15000);
+  await page.screenshot({ path: `${SP}/shots/reminded-days-ago.png` });
+  await page.keyboard.press('Escape');
 });
 await step('Settings → Remind people automatically about files I share: the next file shared has it on from the start', async () => {
   await page.goto(`${B}/settings`);
