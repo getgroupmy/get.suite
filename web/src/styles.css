@@ -220,7 +220,8 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible { outline: 2px s
 .crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 2px; font-size: 20px; }
 .crumbs.small { font-size: 14px; margin-bottom: 8px; }
 .crumb-wrap { display: inline-flex; align-items: center; color: var(--muted); }
-.crumb { border: 0; background: none; padding: 4px 10px; border-radius: 18px; cursor: pointer; color: var(--text); }
+.crumb { border: 0; background: none; padding: 4px 10px; border-radius: 18px; cursor: pointer; color: var(--text); text-align: left; overflow-wrap: anywhere; }
+.crumb-wrap { min-width: 0; } .crumb-wrap > svg { flex: none; }
 .crumb:hover { background: var(--hover); }
 .files { width: 100%; border-collapse: collapse; }
 .files th { text-align: left; font-weight: 500; color: var(--muted); font-size: 13px; padding: 8px; border-bottom: 1px solid var(--border); }
@@ -1759,7 +1760,7 @@ img.avatar.photo { object-fit: cover; border-radius: 50%; display: inline-block;
 /* Mail: importing from another account */
 .import-status { padding: 10px 12px; border-radius: 8px; background: var(--surface-2); }
 .import-status progress { display: block; width: 100%; margin-top: 6px; }
-.share-company .company-avatar { width: 28px; height: 28px; background: var(--accent); }
+.share-list .company-avatar { width: 28px; height: 28px; background: var(--accent); } /* the company's row and each group's: the same round badge */
 /* Admin: rooms */
 .room-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .room-list li { display: grid; grid-template-columns: 1fr 90px auto auto auto; gap: 6px 8px; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--border, #e0e0e0); }
@@ -3312,6 +3313,12 @@ tr[data-contact]:focus { outline: 2px solid var(--accent); outline-offset: -2px;
 /* Share window on a narrow screen: names keep their room; access, until-date and remove wrap below. */
 .share-list li { flex-wrap: wrap; row-gap: 4px; }
 .share-list li > .grow { flex: 1 1 150px; min-width: 0; }
+/* On a phone each person or group has a line for the name and one below it for the controls; what follows the name (address, "group · 2 people") goes under it rather than off the edge. */
+@media (max-width: 500px) {
+  .share-list li:not(:first-child) > .grow { flex-basis: calc(100% - 40px); } /* (the owner's row has no controls: "Owner" stays beside the name) */
+  .share-list li > .grow.ellipsis > .muted.small { display: block; overflow: hidden; text-overflow: ellipsis; }
+  .share-list li > .grow.ellipsis > .muted.small .share-sep { display: none; }
+}
 .share-add { flex-wrap: wrap; }
 .share-add input.grow { flex: 1 1 180px; min-width: 0; }
 /* on a phone the box for adding people gets a line to itself, so its hint and a long address fit */

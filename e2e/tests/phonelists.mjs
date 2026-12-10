@@ -102,7 +102,7 @@ const dialogFits = async (dlg, shot) => {
   await page.screenshot({ path: `${SP}/shots/${shot}.png` });
   const d = await dlg.evaluate((el) => {
     const box = el.getBoundingClientRect();
-    const out = [...el.querySelectorAll('*')].filter((c) => { const r = c.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.right > box.right + 1 || r.left < box.left - 1) && !c.closest('.sr-only'); }).slice(0, 3).map((c) => `${c.tagName.toLowerCase()}.${String(c.className?.baseVal ?? c.className).split(' ')[0]} ${Math.round(c.getBoundingClientRect().left)}–${Math.round(c.getBoundingClientRect().right)}`);
+    const out = [...el.querySelectorAll('*')].filter((c) => { const r = c.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.right > box.right + 1 || r.left < box.left - 1) && !c.closest('.sr-only') && !(() => { for (let p = c.parentElement; p && p !== el; p = p.parentElement) { const pr = p.getBoundingClientRect(); if (/auto|scroll|hidden/.test(getComputedStyle(p).overflowX) && pr.right <= box.right + 1 && pr.left >= box.left - 1) return true; } return false; })(); }).slice(0, 3).map((c) => `${c.tagName.toLowerCase()}.${String(c.className?.baseVal ?? c.className).split(' ')[0]} ${Math.round(c.getBoundingClientRect().left)}–${Math.round(c.getBoundingClientRect().right)}`);
     return { left: Math.round(box.left), right: Math.round(box.right), out, side: el.scrollWidth - el.clientWidth };
   });
   if (d.left < 0 || d.right > 391) throw new Error(`the dialog spans ${d.left}–${d.right}px`);
@@ -223,6 +223,49 @@ await step('Home → Waiting to be opened → “and N more”', async () => {
   await page.locator('.files tbody tr').first().waitFor({ timeout: 15000 });
   const rows = await page.locator('.files tbody tr .not-opened-by').count();
   if (rows !== waiting) throw new Error(`${rows} waiting rows listed, ${waiting} on the card`);
+});
+
+// A shared drive on the phone: its list, the drive itself with its Members button, and the Members dialog.
+const DRIVE = 'Northern region supplier contracts and renegotiation archive';
+await step('A shared drive at phone width: the list, the drive and its Members dialog', async () => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const users = (await api('GET', '/users')).body;
+  const kim = (users.users || users).find((u) => u.name === 'Kim Park').id;
+  const ava = (await api('POST', '/users', { local: 'ava.montgomery-fitzwilliam', domain: 'acme.com', name: 'Ava Montgomery-Fitzwilliam', password: 'password123' })).body.id;
+  const g = (await api('POST', '/groups', { name: 'Northern region purchasing and contracts team' })).body;
+  await api('PUT', `/groups/${g.id}/members`, { user_ids: [kim, ava] });
+  const d = await api('POST', '/files/drives', { name: DRIVE });
+  if (d.status !== 200 && d.status !== 201) throw new Error(`drive: ${d.status} ${JSON.stringify(d.body)}`);
+  const sh = await api('PUT', `/files/${d.body.id}/shares`, { shares: [{ user_id: kim, role: 'editor' }, { user_id: ava, role: 'viewer' }] });
+  if (sh.status !== 200) throw new Error(`members: ${sh.status} ${JSON.stringify(sh.body)}`);
+  await api('PUT', `/files/${d.body.id}/groups`, { groups: [{ group_id: g.id, role: 'viewer' }] });
+  await api('POST', '/files/new', { kind: 'doc', name: 'Framework agreement with the northern hauliers, signed copy', parent_id: d.body.id });
+  await page.goto(`${B}/drive/drives`);
+  await page.getByText(DRIVE).first().waitFor({ timeout: 15000 });
+  await pageFits('phone-drives', null);
+  await page.goto(`${B}/drive/folder/${d.body.id}`);
+  const members = page.getByRole('button', { name: 'Members', exact: true });
+  await members.waitFor({ timeout: 15000 });
+  await pageFits('phone-drive-inside', null);
+  const mb = await members.boundingBox();
+  if (mb.x < 0 || mb.x + mb.width > 391) throw new Error(`the Members button spans ${Math.round(mb.x)}–${Math.round(mb.x + mb.width)}px`);
+  const crumbAlign = await page.locator('.crumbs .crumb').last().evaluate((el) => getComputedStyle(el).textAlign);
+  if (!/left|start/.test(crumbAlign)) throw new Error(`the drive's name is aligned ${crumbAlign}`);
+  await members.click();
+  const dlg = page.getByRole('dialog').first();
+  await dialogFits(dlg, 'phone-members');
+  // The group's row: its round badge shows (it used to be white on nothing), its name has a line to itself with "group · 2 people" under it, and its controls share one line.
+  const grp = await dlg.locator('li.share-group').evaluate((li) => { const b = li.querySelector('.company-avatar'); const sel = li.querySelector('select').getBoundingClientRect(); const x = li.querySelector('button').getBoundingClientRect(); const kind = li.querySelector('.grow > .muted.small'); const k = kind.getBoundingClientRect(); return { bg: getComputedStyle(b).backgroundColor, w: b.getBoundingClientRect().width, sameLine: Math.abs((sel.top + sel.bottom) / 2 - (x.top + x.bottom) / 2) < 6, kindCut: kind.scrollWidth > kind.clientWidth + 1, kindRight: k.right, right: li.getBoundingClientRect().right }; });
+  if (grp.w < 20 || /rgba\(0, 0, 0, 0\)|transparent/.test(grp.bg)) throw new Error(`the group's badge: ${grp.w}px wide, ${grp.bg}`);
+  if (!grp.sameLine) throw new Error('the group’s remove button is on a line of its own');
+  if (grp.kindCut || grp.kindRight > grp.right + 1) throw new Error('“group · 2 people” is cut short');
+  const own = await dlg.locator('.share-list li').first().evaluate((li) => { const [a, b] = [li.querySelector('.grow'), li.lastElementChild].map((x) => x.getBoundingClientRect()); return Math.abs((a.top + a.bottom) / 2 - (b.top + b.bottom) / 2); });
+  if (own > 6) throw new Error('“Owner” is on a line under the owner’s name');
+  for (const who of ['Kim Park', 'Ava Montgomery-Fitzwilliam']) if (!(await dlg.getByText(who).first().isVisible())) throw new Error(`${who} is not listed`);
+  await dlg.evaluate((el) => { const sc = [el, ...el.querySelectorAll('*')].find((c) => c.scrollHeight > c.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(c).overflowY)); if (sc) sc.scrollTop = sc.scrollHeight; });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: `${SP}/shots/phone-members-lower.png` });
+  await page.keyboard.press('Escape');
 });
 
 // Home on wider screens, for both people: nothing cut short that has room, nothing past the edge.
