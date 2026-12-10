@@ -684,6 +684,12 @@ test('your own default: files you share by name remind by themselves from the st
   const d = await mk('default-d');
   await kim('PUT', `/api/files/${d.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }] });
   assert.equal((await kim('GET', `/api/files/${d.id}/viewers`)).body.auto_remind_note, 'a quick look, please');
+  // The settings export has the words too; and when the reminder goes out, Ana reads them.
+  assert.equal(JSON.parse(prefsJson(id('kim@acme.com'))).settings.share_remind_note, 'a quick look, please');
+  const { sendAutoReminders } = await import('../src/routes/files.js');
+  await ana('POST', '/api/notifications/read', { all: true });
+  assert.ok(sendAutoReminders(Date.now() + 3 * 864e5 + 60000) >= 1);
+  assert.equal((await ana('GET', '/api/files/asked-of-me')).body.find((x) => x.id === d.id).asked_note, 'a quick look, please');
   const e = await mk('default-e');
   await kim('PUT', `/api/files/${e.id}/auto-remind`, { on: true, note: 'page 3 only' });
   await kim('PUT', `/api/files/${e.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }] });

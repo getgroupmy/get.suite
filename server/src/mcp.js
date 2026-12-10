@@ -1354,14 +1354,14 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: { file: { type: 'string', description: 'file:… from list_files or search' }, everything_i_share: { type: 'boolean', description: 'true: instead of one file, the person’s setting for everything they share from now on' }, on: { type: 'boolean', description: 'false turns it off (default true)' }, after_days: { type: 'integer', enum: [1, 2, 3, 5, 7, 14], description: 'how many days after sharing (left out: what the file had, three to begin with)' },
-        note: { type: 'string', description: 'for one file: the person’s words to send along with the reminder (up to 200 characters; "" takes them away; left out, they stay)' } },
+        note: { type: 'string', description: 'the person’s words to send along with the reminder (up to 200 characters; "" takes them away; left out, they stay). With everything_i_share: the words for files shared from now on' } },
     },
     async run(api, a) {
       if (a.everything_i_share === true) {
         if (a.file) throw new ToolError('Give a file or everything_i_share, not both');
         const now = (await api('GET', '/users/me/share-reminders')).days;
-        const r = await api('PUT', '/users/me/share-reminders', { days: a.on === false ? null : a.after_days ?? now ?? 3 });
-        return { reminding_about_everything_shared: !!r.days, ...(r.days && { after_days: r.days }) };
+        const r = await api('PUT', '/users/me/share-reminders', { days: a.on === false ? null : a.after_days ?? now ?? 3, ...(typeof a.note === 'string' && a.on !== false && { note: a.note }) });
+        return { reminding_about_everything_shared: !!r.days, ...(r.days && { after_days: r.days }), ...(r.note && { note: r.note }) };
       }
       if (!a.file) throw new ToolError('Which file? (or everything_i_share: true)');
       const id = String(a.file || '').replace(/^file:/, '');
@@ -1466,8 +1466,8 @@ export const TOOLS = [
       if (a.shared_by_me && (a.folder || a.shared_with_me || a.changed_only)) throw new ToolError('shared_by_me lists what the person shared: leave out folder, shared_with_me and changed_only');
       const rows = await api('GET', a.shared_by_me ? '/files?view=sharedbyme' : a.changed_only ? '/files?view=recent' : a.shared_with_me ? '/files?view=shared' : id ? `/files?parent=${encodeURIComponent(id)}` : '/files');
       // With shared_by_me: the person's own setting too, when everything they share reminds by itself.
-      const everything = a.shared_by_me ? (await api('GET', '/users/me/share-reminders')).days : null;
-      return { ...(everything && { reminding_about_everything_shared: { after_days: everything } }), files: (Array.isArray(rows) ? rows : rows.files || []).filter((f) => !a.changed_only || f.changed_since_seen).slice(0, 200).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), ...(f.role && { your_access: ACCESS[f.role] || f.role }),
+      const everything = a.shared_by_me ? await api('GET', '/users/me/share-reminders') : null;
+      return { ...(everything?.days && { reminding_about_everything_shared: { after_days: everything.days, ...(everything.note && { note: everything.note }) } }), files: (Array.isArray(rows) ? rows : rows.files || []).filter((f) => !a.changed_only || f.changed_since_seen).slice(0, 200).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), ...(f.role && { your_access: ACCESS[f.role] || f.role }),
         ...(f.changed_since_seen && { changed_since_last_opened: true, changed_by: f.changed_by_names?.[0] || f.updated_by_name || null, ...(f.changed_by_names?.length > 1 && { also_changed_by: f.changed_by_names.slice(1) }) }), ...(a.changed_only && f.parent_name && { folder: f.parent_name }),
         ...(f.new_since_visit && { new_since_last_visit: true, added_by: f.new_by_name || f.owner_name || null, ...(f.new_moved && { moved_here: true }) }), ...(f.changed_inside && { changed_inside: f.changed_inside }), ...(f.new_inside && { new_inside: f.new_inside }),
         ...(a.shared_by_me && { shared_with: f.shared_with || [], ...(f.not_opened_by && { not_opened_by: f.not_opened_by }), ...(f.telling && { telling_when_opened: true }), ...(f.auto_days && { reminding_automatically: true, after_days: f.auto_days }) }),

@@ -1585,6 +1585,10 @@ test('list_files says what a colleague added to a folder since the person last l
   // Readable without changing it: the list of what she shared says so, and a file not shared yet says it will remind.
   const shared = async () => (await call(ro, 'list_files', { shared_by_me: true })).structuredContent;
   assert.deepEqual((await shared()).reminding_about_everything_shared, { after_days: 7 });
+  // With words for them; "" takes them away again.
+  assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, note: 'a quick look, please' })).structuredContent, { reminding_about_everything_shared: true, after_days: 7, note: 'a quick look, please' });
+  assert.deepEqual((await shared()).reminding_about_everything_shared, { after_days: 7, note: 'a quick look, please' });
+  assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, note: '' })).structuredContent, { reminding_about_everything_shared: true, after_days: 7 });
   const unshared = (await call(rw, 'create_document', { name: 'Not shared yet', text: 'x' })).structuredContent;
   const early = (await call(ro, 'who_has_seen', { file: unshared.id })).structuredContent;
   assert.deepEqual([early.will_remind_automatically_once_shared, early.after_days, early.reminding_automatically], [true, 7, undefined]);
