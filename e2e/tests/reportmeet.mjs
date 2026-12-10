@@ -51,7 +51,7 @@ await step('Olivia and Max are in a video meeting together, then leave', async (
   await page.waitForTimeout(500);
   // Make Olivia's time there 65 minutes (the test can't wait an hour).
   const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  const db = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   db.prepare("UPDATE meeting_attendance SET joined_at = left_at - 65 * 60000 WHERE email = 'olivia@acme.com'").run();
   db.close();
 });

@@ -155,7 +155,7 @@ await step('Details shows who has seen it (not you)', async () => {
   await page.getByRole('group', { name: 'Not opened yet', exact: true }).locator('li', { hasText: 'Lee Later' }).waitFor({ timeout: 15000 });
   if (await due.count()) throw new Error('someone already reminded is not reminded again');
   const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  const db = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   const was = db.prepare('SELECT reminded_at FROM shares WHERE file_id = ? AND user_id = ?').get(doc.id, lee).reminded_at;
   db.prepare('UPDATE shares SET reminded_at = NULL WHERE file_id = ? AND user_id = ?').run(doc.id, lee);
   await page.keyboard.press('Escape');
@@ -297,7 +297,7 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   await api(page, 'PUT', `/files/${notes2.id}/auto-remind`, { on: true, days: 2 });
   // Two days pass (the sharing is dated back): the server's own timer sends it.
   const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  const db = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   db.prepare('UPDATE shares SET shared_at = shared_at - ? WHERE file_id IN (?, ?)').run(2 * 864e5 + 60000, plan.id, notes2.id);
   db.close();
   const mine = async () => (await api(page, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Reminders went out about 2 files');
@@ -335,7 +335,7 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   await page.screenshot({ path: `${SP}/shots/reminded-by-itself.png` });
   await page.keyboard.press('Escape');
   await page.getByRole('dialog', { name: 'Details' }).waitFor({ state: 'detached' });
-  const db2 = new DatabaseSync(`${SP}/data/workspace.db`);
+  const db2 = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   db2.prepare('UPDATE shares SET reminded_at = reminded_at - ? WHERE file_id = ?').run(3 * 864e5, plan.id);
   db2.close();
   await page.getByRole('button', { name: 'Actions for Rollout plan' }).click();
@@ -401,7 +401,7 @@ await step('Settings → Remind people automatically about files I share: the ne
   // Lee has had the older file four days: the question now says one person hears within the hour.
   {
     const { DatabaseSync } = await import('node:sqlite');
-    const dbs = new DatabaseSync(`${SP}/data/workspace.db`);
+    const dbs = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
     dbs.prepare('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(4 * 864e5, older.id);
     await also.click();
     await sure.getByText('Lee Later has had one for more than 3 days without opening it, and will be reminded within the hour, in your name, about “Older plan”. Everyone else is reminded once they have had theirs that long.').waitFor({ timeout: 15000 });

@@ -53,7 +53,7 @@ await step('Admin → Activity says newer actions in words: recovery email, pass
   }
   const me = (await api(page, 'GET', '/auth/me')).body.user;
   // Ones that need a security key or a mail server: recorded straight into the log.
-  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  const db = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   const add = db.prepare('INSERT INTO audit_log (org_id, at, actor_id, actor_name, action, target, details, ip) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)');
   add.run(me.org_id, Date.now(), me.id, me.name, 'passkey.added', 'Work laptop', '127.0.0.1');
   add.run(me.org_id, Date.now(), me.id, me.name, 'mail.phishing', 'payroll@evilpay.com', '127.0.0.1');

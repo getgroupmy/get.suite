@@ -63,7 +63,7 @@ await step('Home: Waiting for a reply lists them with when the reminder is', asy
   await card().getByText(/^Reminder .* · to kim@acme\.com$/).first().waitFor();
 });
 await step('the reminder comes due with no reply: "no reply yet", live; Done takes it off', async () => {
-  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  const db = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   db.prepare("UPDATE mail_followups SET due_at = ? WHERE subject = 'Quote for the fit-out'").run(Date.now() - 1000);
   db.close();
   const item = card().getByRole('listitem').filter({ hasText: 'Quote for the fit-out' });

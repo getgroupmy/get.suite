@@ -398,7 +398,7 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
   // The assistant's list of what the person shared says when the next reminder goes out, as the row in Shared by me does.
   // (Kim opened it earlier; her openings and any reminder are set aside for this check and put back after.)
   const { DatabaseSync: Dbn } = await import('node:sqlite');
-  const dbn = new Dbn(`${SP}/data/workspace.db`);
+  const dbn = new Dbn(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   const fidn = got.id.replace(/^file:/, '');
   dbn.exec('CREATE TEMP TABLE keep_views AS SELECT * FROM file_views WHERE 0');
   dbn.prepare('INSERT INTO keep_views SELECT * FROM file_views WHERE file_id = ?').run(fidn);
@@ -439,7 +439,7 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
   await api(page, 'PUT', `/files/${got.id.replace(/^file:/, '')}/auto-remind`, { on: false });
   {
     const { DatabaseSync } = await import('node:sqlite');
-    const dbm = new DatabaseSync(`${SP}/data/workspace.db`);
+    const dbm = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
     dbm.prepare('UPDATE files SET auto_remind_off = NULL WHERE id = ?').run(got.id.replace(/^file:/, ''));
     dbm.close();
   }

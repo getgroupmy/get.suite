@@ -94,7 +94,7 @@ await step('several at once, with a picked time; Unsnooze brings one back now', 
   await row('Parking permit').waitFor();
 });
 await step('when the time comes it is back in the Inbox, unread, by itself', async () => {
-  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  const db = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   db.prepare('UPDATE snoozed_mail SET until = ?').run(Date.now() - 1000);
   db.close();
   await row('Quarterly numbers').waitFor({ timeout: 40000 });

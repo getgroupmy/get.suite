@@ -248,7 +248,7 @@ await step('Shared by me → ⋮ → Tell me when someone opens it: the row says
   // A file Kim has had four days without opening: switching it on says she hears within the hour.
   {
     const { DatabaseSync } = await import('node:sqlite');
-    const dbs = new DatabaseSync(`${SP}/data/workspace.db`);
+    const dbs = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
     const pid = (await api(page, 'GET', '/files?view=sharedbyme')).body.find((f) => f.name === 'Roadmap.txt').id;
     const was = dbs.prepare('SELECT user_id, shared_at, reminded_at FROM shares WHERE file_id = ?').all(pid);
     dbs.prepare('UPDATE shares SET shared_at = ?, reminded_at = NULL WHERE file_id = ?').run(Date.now() - 4 * 864e5, pid);
@@ -329,7 +329,7 @@ await step('Home → Waiting to be opened: Remind all reminds about each file st
   if (await card.locator('li', { hasText: 'Menu.txt' }).getByRole('link').getAttribute('title') !== 'Menu.txt · not opened by Kim Park') throw new Error('no full names on hover');
   // Two days on (the sharing dated back in the database), it is due: the server's hourly look sends it.
   const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  const db = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   const menuId = (await api(page, 'GET', '/files?view=sharedbyme')).body.find((f) => f.name === 'Menu.txt').id;
   db.prepare('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(2 * 864e5 + 60000, menuId);
   await page.reload();
@@ -366,7 +366,7 @@ await step('Home → Waiting to be opened: Remind all reminds about each file st
   if (await card.getByRole('button', { name: 'Remind all' }).count()) throw new Error('still offered with nothing due');
   if (await card.locator('.home-remind-at').count()) throw new Error('reminded by hand now: nothing more goes out by itself');
   // Days later the card still says when they were reminded (and that the file did it by itself, when it did), and offers Remind again.
-  const db3 = new DatabaseSync(`${SP}/data/workspace.db`);
+  const db3 = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   db3.prepare('UPDATE shares SET reminded_at = reminded_at - ?, reminded_auto = 1 WHERE file_id = ?').run(3 * 864e5, menuId);
   await page.reload();
   const mrow = card.locator('li', { hasText: 'Menu.txt' });
@@ -483,7 +483,7 @@ await step('tick several → Remind automatically: all of them at once; all remi
   // With the sharing dated eight days back, people have had these longer than their days: the message says who hears within the hour.
   {
     const { DatabaseSync } = await import('node:sqlite');
-    const dbs = new DatabaseSync(`${SP}/data/workspace.db`);
+    const dbs = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
     dbs.prepare('UPDATE shares SET shared_at = shared_at - ? WHERE shared_at IS NOT NULL').run(8 * 864e5);
     await page.getByRole('checkbox', { name: 'Select all' }).check();
     await bar.getByRole('button', { name: 'Remind automatically', exact: true }).click();

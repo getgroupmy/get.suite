@@ -77,7 +77,7 @@ await step('accounts unused for 90 days: suspended from the checkup', async () =
   const oldId = (await api(page, 'POST', '/users', { local: 'old', domain: 'acme.com', name: 'Old Timer', password: 'password123' })).body.id;
   // Nobody can be 90 days old in a test: set it in the database, as the server keeps it.
   const { DatabaseSync } = await import('node:sqlite');
-  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  const db = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   db.prepare('UPDATE users SET created_at = ?, last_active = ? WHERE id = ?').run(Date.now() - 200 * 864e5, Date.now() - 120 * 864e5, oldId);
   db.close();
   await page.goto(`${B}/admin?tab=checkup`);

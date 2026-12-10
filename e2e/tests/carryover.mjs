@@ -48,7 +48,7 @@ const { DatabaseSync } = await import('node:sqlite');
 const y = new Date().getFullYear();
 await step('an admin sets 20 days a year, and up to 5 unused carrying over', async () => {
   // Olivia's account from two years back, with 12 vacation days taken last year (8 of her own left).
-  const db = new DatabaseSync(`${SP}/data/workspace.db`);
+  const db = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 }); // (waits while the server is writing, rather than failing with "database is locked")
   const me = (await api(page, 'GET', '/auth/me')).body.user;
   db.prepare('UPDATE users SET created_at = ? WHERE id = ?').run(Date.UTC(y - 2, 0, 1), me.id);
   // Twelve weekdays last year: Mon 1 June … Tue 16 June doesn't matter exactly; count weekdays from a Monday.
