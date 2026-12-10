@@ -343,6 +343,31 @@ await step('Share and Details of a long-named file at desktop width', async () =
   await page.setViewportSize({ width: 390, height: 800 });
 });
 
+// The lower half of Details (who hasn't opened it, through a long-named group) on both widths.
+await step('Details → Who has seen it, with a long-named group, at desktop and phone width', async () => {
+  for (const [w, shot] of [[1100, 'desktop-details-seen'], [390, 'phone-details-seen']]) {
+    await page.setViewportSize({ width: w, height: 800 });
+    await page.goto(`${B}/drive/sharedbyme`);
+    await page.getByRole('button', { name: `Actions for ${LONG}` }).click();
+    await page.getByRole('menuitem', { name: 'Details' }).click();
+    const dlg = page.getByRole('dialog', { name: 'Details' });
+    const via = dlg.getByRole('group', { name: 'Not opened yet, through a group' });
+    await via.waitFor({ timeout: 15000 });
+    await via.scrollIntoViewIfNeeded();
+    await dlg.evaluate((el) => { const sc = [el, ...el.querySelectorAll('*')].find((c) => c.scrollHeight > c.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(c).overflowY)); const g = el.querySelector('[role=group][aria-label^="Not opened yet, through"]'); if (sc && g) sc.scrollTop += g.getBoundingClientRect().top - sc.getBoundingClientRect().top - 40; });
+    await dialogFits(dlg, shot);
+    // Each person's name is whole on one line; the group's name beside or under it gives way first.
+    const rows = await via.locator('li').evaluateAll((lis) => lis.map((li) => { const n = li.querySelector('.grow, span:not(.avatar)'); return { text: li.textContent.slice(0, 40), h: Math.round(li.getBoundingClientRect().height), lines: Math.round(n.getBoundingClientRect().height / parseFloat(getComputedStyle(n).lineHeight)) }; }));
+    for (const r of rows) if (r.lines > 1) throw new Error(`at ${w}px a name takes ${r.lines} lines: ${r.text}`);
+    // …and nothing is written over anything else.
+    const over = await via.locator('li').evaluateAll((lis) => lis.flatMap((li) => { const [a, b] = [li.querySelector('.grow'), li.querySelector('.grow + .muted')].map((x) => x?.getBoundingClientRect()); return a && b && a.right > b.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1 ? [li.textContent.slice(0, 30)] : []; }));
+    if (over.length) throw new Error(`at ${w}px written over each other: ${over.join(' | ')}`);
+    const cut = await via.locator('li .grow').evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+    if (cut.length) throw new Error(`at ${w}px a name is cut short: ${cut.join(' | ')}`);
+    await page.keyboard.press('Escape');
+  }
+});
+
 // Home on wider screens, for both people: nothing cut short that has room, nothing past the edge.
 await step('Home at desktop widths, for the sharer and the person shared with', async () => {
   const cutShort = (pg) => pg.evaluate(() => [...document.querySelectorAll('.home-waiting-who')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));

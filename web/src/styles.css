@@ -2166,7 +2166,10 @@ a.home-item:hover, button.home-item:hover { text-decoration: underline; }
 .comment-pin.new { background: #188038; pointer-events: none; }
 @media (max-width: 760px) { .preview-with-comments.open { grid-template-columns: 1fr; } }
 .viewers-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
-.viewers-list li { gap: 8px; }
+.viewers-list li { gap: 2px 8px; flex-wrap: wrap; }
+/* A name is whole on one line; what is said beside it (when shared, which group, reminded) gives way first and, with no room beside the name, goes on a line under it. (They used to be written over each other on a phone.) */
+.viewers-list li > .grow { flex: 0 1 auto; min-width: 0; max-width: calc(100% - 30px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.viewers-list li > .grow + .muted.small { flex: 1 1 9em; min-width: 0; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Calendar → Print or save as PDF: the agenda alone on the page. */
 @page agenda { size: portrait; margin: 15mm; }
 .print-agenda-root { display: none; }
