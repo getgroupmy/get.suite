@@ -349,7 +349,8 @@ export default function Home() {
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
                     <Link className="grow home-item ellipsis" title={`${f.name} · not opened by ${f.not_opened_by.join(', ')}`} to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{f.name}<span className="muted small"> · not opened by {f.not_opened_by.length === 1 ? f.not_opened_by[0] : `${f.not_opened_by.length} people`}</span></Link>
                     {f.remind_at && <span className="muted small nowrap home-remind-at" title="The automatic reminder goes out then">{f.remind_at <= Date.now() ? 'reminds within the hour' : `reminds ${new Date(f.remind_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`}</span>}
-                    {f.reminded_today ? <span className="muted small nowrap">reminded today</span> : (
+                    {!f.reminded_today && f.reminded_at && <span className="muted small nowrap home-reminded" title={f.reminded_auto ? 'The file’s automatic reminder went out then' : 'You last reminded them then'}>reminded {new Date(f.reminded_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}{f.reminded_auto ? ', by itself' : ''}</span>}
+                    {f.reminded_today ? <span className="muted small nowrap">reminded today{f.reminded_auto ? ', by itself' : ''}</span> : (
                       <button type="button" className="link-btn small" aria-label={`Remind who hasn’t opened ${f.name}`} onClick={async () => {
                         try {
                           const r = await post(`/files/${f.id}/remind-unopened`, {});

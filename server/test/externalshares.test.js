@@ -652,6 +652,9 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   assert.deepEqual((await kim('GET', `/api/files/${f.id}/shares`)).body.find((s) => s.name !== 'Ana Admin').reminded_at, undefined, 'the other was never reminded');
   assert.deepEqual((await kim('GET', `/api/files/${f.id}/shares`)).body.map((s) => s.remind_at), [undefined, undefined], 'reminded, or opened: nothing more is due');
   assert.equal(await homeAt(), null);
+  // … and that the file reminded by itself, and when.
+  const homeRow = (await kim('GET', '/api/files/waiting-open')).body.find((x) => x.id === f.id);
+  assert.deepEqual([homeRow.reminded_at, homeRow.reminded_auto], [later, true]);
   assert.equal(before, 0);
   const acts = (await kim('GET', `/api/files/${f.id}/activity`)).body.filter((x) => x.action === 'remind');
   assert.deepEqual(acts.map((x) => [x.user_name, x.details]), [['Kim Park', { to: ['Ana Admin'], auto: true, days: 3 }]]);

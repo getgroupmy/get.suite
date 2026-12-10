@@ -316,6 +316,21 @@ await step('Home → Waiting to be opened: Remind all reminds about each file st
   for (const n of ['Menu.txt', 'Prices.txt']) await card.locator('li', { hasText: n }).getByText('reminded today').waitFor({ timeout: 15000 });
   if (await card.getByRole('button', { name: 'Remind all' }).count()) throw new Error('still offered with nothing due');
   if (await card.locator('.home-remind-at').count()) throw new Error('reminded by hand now: nothing more goes out by itself');
+  // Days later the card still says when they were reminded (and that the file did it by itself, when it did), and offers Remind again.
+  const db3 = new DatabaseSync(`${SP}/data/workspace.db`);
+  db3.prepare('UPDATE shares SET reminded_at = reminded_at - ?, reminded_auto = 1 WHERE file_id = ?').run(3 * 864e5, menuId);
+  await page.reload();
+  const mrow = card.locator('li', { hasText: 'Menu.txt' });
+  await until(async () => /^reminded (?!today).+, by itself$/.test((await mrow.locator('.home-reminded').textContent().catch(() => '')) || ''), 15000);
+  await mrow.getByRole('button', { name: /Remind who/ }).waitFor({ timeout: 15000 });
+  const shows = await mrow.evaluate((li) => { const el = li.querySelector('.home-reminded'), a = el.getBoundingClientRect(), b = li.getBoundingClientRect(); return a.left >= b.left && a.right <= b.right + 1 && el.scrollWidth <= el.clientWidth + 1; });
+  if (!shows) throw new Error('“reminded …” is cut off');
+  if (await card.locator('li', { hasText: 'Prices.txt' }).locator('.home-reminded').count()) throw new Error('Prices.txt was reminded today: no date beside it');
+  await page.screenshot({ path: `${SP}/shots/home-reminded-earlier.png` });
+  db3.prepare('UPDATE shares SET reminded_at = reminded_at + ?, reminded_auto = NULL WHERE file_id = ?').run(3 * 864e5, menuId);
+  db3.close();
+  await page.reload();
+  await card.locator('li', { hasText: 'Menu.txt' }).getByText('reminded today').waitFor({ timeout: 15000 });
   const menu = (await api(page, 'GET', '/files?view=sharedbyme')).body.find((f) => f.name === 'Menu.txt');
   await api(page, 'PUT', `/files/${menu.id}/auto-remind`, { on: false });
   const kim = await mk('kim-home-all');
