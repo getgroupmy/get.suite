@@ -286,7 +286,13 @@ await step('Home → Waiting to be opened: Remind all reminds about each file st
   await card.locator('li', { hasText: 'Menu.txt' }).getByRole('button', { name: /Remind who/ }).waitFor({ timeout: 15000 });
   // The one that reminds by itself says when; the other doesn't.
   const soon = await card.locator('li', { hasText: 'Menu.txt' }).locator('.home-remind-at').textContent();
-  if (!/^ · reminds (?!within)\S/.test(soon)) throw new Error(soon);
+  if (!/^reminds (?!within)\S/.test(soon)) throw new Error(soon);
+  // Readable in full on the card (it was cut off behind the names once): inside its row, and not clipped.
+  const fits = await card.locator('li', { hasText: 'Menu.txt' }).evaluate((li) => {
+    const el = li.querySelector('.home-remind-at'), a = el.getBoundingClientRect(), b = li.getBoundingClientRect();
+    return a.width > 40 && a.left >= b.left && a.right <= b.right + 1 && el.scrollWidth <= el.clientWidth + 1;
+  });
+  if (!fits) throw new Error('the date is cut off');
   if (await card.locator('li', { hasText: 'Prices.txt' }).locator('.home-remind-at').count()) throw new Error('Prices.txt does not remind by itself');
   await page.screenshot({ path: `${SP}/shots/home-remind-all.png` });
   await card.getByRole('button', { name: 'Remind all' }).click();
