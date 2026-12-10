@@ -1518,6 +1518,26 @@ export const TOOLS = [
     },
   },
   {
+    name: 'who_has_access', title: 'Who can open a file', readOnly: true,
+    description: 'Everyone who can open a Drive file or folder the person owns or manages, as its Details say under Access: the whole company (when it is shared with everyone), each group, and each person added by name, with what they can do (view, comment, edit), people outside the company marked, and the day a person’s access ends when one is set. only_the_owner is true when nobody else has it. For a file someone else owns it says only who owns it and what the person can do. It does not list links for people without an account.',
+    inputSchema: { type: 'object', required: ['file'], properties: { file: { type: 'string', description: 'file:… from list_files or search' } } },
+    async run(api, a) {
+      const id = encodeURIComponent(String(a.file || '').replace(/^file:/, ''));
+      const f = await api('GET', `/files/${id}`);
+      const base = { file: f.name, owner: f.owner_name };
+      if (f.role !== 'owner' && !(f.is_drive && !f.parent_id && f.role === 'editor')) return { ...base, your_access: f.role };
+      const [people, groups] = [await api('GET', `/files/${id}/shares`), await api('GET', `/files/${id}/groups`)];
+      return {
+        ...base,
+        ...(f.org_role && { whole_company: f.org_role }),
+        ...(groups.length && { groups: groups.map((g) => ({ name: g.name, role: g.role, people: g.members })) }),
+        ...(people.length && { people: people.map((p) => ({ name: p.name, email: p.username, role: p.role, ...(p.external && { outside_the_company: p.org_name || true }), ...(p.expires_at && { until: iso(p.expires_at) }) })) }),
+        ...(!f.org_role && !groups.length && !people.length && { only_the_owner: true }),
+        url: fileUrl(f),
+      };
+    },
+  },
+  {
     name: 'asked_of_me', title: 'What colleagues asked the person to look at', readOnly: true,
     description: 'The files colleagues have reminded the person to look at and they haven’t opened yet (Home’s “Asked of you”), latest ask first: who asked, their note if any, and when. Reading a file with fetch does not count as the person opening it.',
     inputSchema: { type: 'object', properties: {} },

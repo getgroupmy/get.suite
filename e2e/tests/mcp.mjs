@@ -359,6 +359,9 @@ await step('an assistant lists what you shared and who hasn’t opened it yet, a
   const pill = kim.locator('tr', { hasText: 'alarm-codes.txt' }).locator('.asked-pill');
   await pill.waitFor({ timeout: 15000 });
   if (await pill.getAttribute('title') !== 'Olivia Owner asks you to look at this: “the codes changed”') throw new Error(await pill.getAttribute('title'));
+  // who_has_access says who can open it, as Details says under Access.
+  const access = (await rpc('tools/call', { name: 'who_has_access', arguments: { file: got.id } })).result.structuredContent;
+  if (access.file !== 'alarm-codes.txt' || access.people?.length !== 1 || access.people[0].name !== 'Kim Park' || access.people[0].email !== 'kim@acme.com' || !['viewer', 'commenter', 'editor'].includes(access.people[0].role) || access.only_the_owner) throw new Error(JSON.stringify(access));
   // Once she opens it, who_has_seen says so, as Details does.
   await kim.goto(`${B}/drive?preview=${f.id}`);
   await kim.getByRole('dialog', { name: 'alarm-codes.txt' }).waitFor({ timeout: 15000 });
