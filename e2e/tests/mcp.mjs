@@ -591,6 +591,14 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   const waitingRow = kim.locator('.approval-row', { hasText: 'new-terms.txt' });
   await waitingRow.getByText('new terms ok?').waitFor({ timeout: 15000 });
   await waitingRow.getByRole('button', { name: '✓ Approve' }).waitFor();
+  // Asked to chase it, the assistant reminds her: a second notification about the file reaches her bell.
+  const nudged = (await rpc('tools/call', { name: 'request_approval', arguments: { remind: true, approval: req.approval } })).result.structuredContent;
+  if (JSON.stringify(nudged.reminded) !== '["Kim Park"]') throw new Error(JSON.stringify(nudged));
+  await kim.reload();
+  await kim.getByRole("button", { name: /Notifications/ }).first().click();
+  await kim.getByText('Olivia Owner is waiting for your approval of “new-terms.txt”').first().waitFor({ timeout: 15000 });
+  await kim.screenshot({ path: `${SP}/shots/approval-reminded-by-assistant.png` });
+  await kim.keyboard.press('Escape');
   const gone = (await rpc('tools/call', { name: 'request_approval', arguments: { cancel: true, approval: req.approval } })).result.structuredContent;
   if (gone.withdrawn !== true) throw new Error(JSON.stringify(gone));
   await kim.reload();

@@ -1889,11 +1889,19 @@ test('list_approvals and decide_approval: what waits for the person and what the
   assert.deepEqual({ ...again, approval: undefined, url: undefined }, { approval: undefined, name: 'plan-to-approve.txt', asked: ['Ava Assignee'], due: '2030-02-15', url: undefined });
   const againForAva = (await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.name === 'plan-to-approve.txt');
   assert.deepEqual([againForAva.approval, againForAva.message, againForAva.due], [again.approval, 'fixed the total', '2030-02-15']);
+  // …reminds her, once a day; her assistant can't, and the list says when.
+  assert.equal((await call(avaWrite, 'request_approval', { remind: true, approval: again.approval })).isError, true, 'not hers to remind');
+  assert.equal((await call(ro, 'request_approval', { remind: true, approval: again.approval })).isError, true, 'read-only');
+  assert.deepEqual((await call(rw, 'request_approval', { remind: true, approval: again.approval })).structuredContent, { name: 'plan-to-approve.txt', reminded: ['Ava Assignee'] });
+  assert.deepEqual((await call(rw, 'request_approval', { remind: true, approval: again.approval })).structuredContent, { name: 'plan-to-approve.txt', reminded: [], already_today: 1 });
+  const remindedRow = (await call(rw, 'list_approvals', {})).structuredContent.i_asked.find((x) => x.approval === again.approval).reviewers[0];
+  assert.ok(Math.abs(new Date(remindedRow.reminded_at) - Date.now()) < 60000, JSON.stringify(remindedRow));
   // …and withdraws it: gone from Ava's list; not twice, and not someone else's.
   assert.equal((await call(avaWrite, 'request_approval', { cancel: true, approval: again.approval })).isError, true, 'not hers');
   assert.deepEqual((await call(rw, 'request_approval', { cancel: true, approval: again.approval })).structuredContent, { name: 'plan-to-approve.txt', withdrawn: true });
   assert.equal((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.some((x) => x.name === 'plan-to-approve.txt'), false);
   assert.equal((await call(rw, 'request_approval', { cancel: true, approval: again.approval })).isError, true);
+  assert.equal((await call(rw, 'request_approval', { remind: true, approval: again.approval })).isError, true, 'withdrawn: nobody to remind');
   // The owner approves Ava's through theirs: approved, as the only reviewer.
   const ok = (await call(rw, 'decide_approval', { approval: w.approval, decision: 'approved' })).structuredContent;
   assert.deepEqual([ok.decision, ok.request_now, ok.asked_by], ['approved', 'approved', 'Ava Assignee']);
