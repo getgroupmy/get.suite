@@ -1063,7 +1063,9 @@ export default function fileRoutes({ maxUploadBytes }) {
           // (the earliest of the people who haven't opened it and were never reminded; absent when nobody is left to remind)
           const autoDays = asked.auto_remind === me && historyOn(f.id) ? asked.auto_remind_days || AUTO_REMIND_DAYS : 0;
           const nexts = autoDays ? people.filter((p) => !p.opened && !p.disabled && !p.hide_views && !p.reminded_at && p.shared_at).map((p) => p.shared_at + autoDays * 864e5) : [];
-          return { ...publicFile(f, 'owner'), shared_with, ...(waiting.length && { not_opened_by: waiting }), ...(f.kind !== 'folder' && historyOn(f.id) && { can_tell: true }), ...(asked.tell_opened === me && { telling: true }), ...(asked.auto_remind === me && { auto_days: asked.auto_remind_days || AUTO_REMIND_DAYS, ...(asked.auto_remind_note && { auto_note: asked.auto_remind_note }), ...(nexts.length && { auto_next: Math.min(...nexts) }) }) }; // telling: you asked to be told when it's opened
+          // links: how many links for people without an account still work on it, of either kind (Stop sharing offers to stop them too).
+          const liveLinks = q('SELECT COUNT(*) AS n FROM share_links WHERE file_id = ? AND (expires_at IS NULL OR expires_at > ?)').get(f.id, Date.now()).n;
+          return { ...publicFile(f, 'owner'), shared_with, ...(liveLinks && { links: liveLinks }), ...(waiting.length && { not_opened_by: waiting }), ...(f.kind !== 'folder' && historyOn(f.id) && { can_tell: true }), ...(asked.tell_opened === me && { telling: true }), ...(asked.auto_remind === me && { auto_days: asked.auto_remind_days || AUTO_REMIND_DAYS, ...(asked.auto_remind_note && { auto_note: asked.auto_remind_note }), ...(nexts.length && { auto_next: Math.min(...nexts) }) }) }; // telling: you asked to be told when it's opened
         });
     } else if (view === 'drives') {
       // The shared drives you're a member of (or own), by name, with how many people are in each.

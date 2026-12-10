@@ -111,6 +111,18 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
   assert.equal(link.status, 200, JSON.stringify(link.body));
   assert.deepEqual((await mine())[0], ['deck.txt', ['Everyone at Acme', 'Design (group)', 'Gil (outside)', 'Anyone with the link']]);
   assert.deepEqual((await mine())[1], ['memo.txt', ['Ana Admin']]);
+  // The row counts its working links of either kind: a file request link on a folder counts, without being named as access.
+  assert.equal((await kim('GET', '/api/files?view=sharedbyme')).body.find((f) => f.name === 'deck.txt').links, 1);
+  assert.equal((await kim('GET', '/api/files?view=sharedbyme')).body.find((f) => f.name === 'memo.txt').links, undefined);
+  const inbox = (await kim('POST', '/api/files/folder', { name: 'Inbox for suppliers' })).body;
+  assert.equal((await kim('PUT', `/api/files/${inbox.id}/company`, { role: 'viewer' })).status, 200);
+  const ask = await kim('POST', '/api/links', { file_id: inbox.id, mode: 'upload' });
+  assert.equal(ask.status, 200, JSON.stringify(ask.body));
+  const inboxRow = (await kim('GET', '/api/files?view=sharedbyme')).body.find((f) => f.name === 'Inbox for suppliers');
+  assert.deepEqual([inboxRow.shared_with, inboxRow.links], [['Everyone at Acme'], 1]);
+  const inboxGone = (await kim('POST', '/api/files/unshare', { ids: [inbox.id], links: true })).body;
+  assert.deepEqual([inboxGone.files, inboxGone.links], [1, 1]);
+  assert.deepEqual((await kim('GET', `/api/links?file=${inbox.id}`)).body, []);
   // Stop sharing with links: true takes the link away too (said in the answer); Undo brings sharing and the same link back.
   const stopped = (await kim('POST', '/api/files/unshare', { ids: [deck.id], links: true })).body;
   assert.equal(stopped.files, 1);

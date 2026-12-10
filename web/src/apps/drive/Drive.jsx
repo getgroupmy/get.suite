@@ -1059,7 +1059,7 @@ export default function Drive() {
       }} />}
       {dialog?.type === 'unshare' && (
         <ConfirmModal title={`Stop sharing ${dialog.files.length === 1 ? `“${dialog.files[0].name}”` : `${dialog.files.length} items`}?`} confirm="Stop sharing" danger
-          message={dialog.files.some((f) => f.shared_with?.includes('Anyone with the link'))
+          message={dialog.files.some((f) => f.links > 0)
             ? 'Everyone you shared it with (people, groups and your whole company) loses access now. Links for people without an account stay, unless you tick the box.'
             : 'Everyone you shared it with (people, groups and your whole company) loses access now. Links for people without an account stay: stop those under Shared by link.'}
           onClose={() => setDialog(null)}
@@ -1071,7 +1071,7 @@ export default function Drive() {
               setChecked(new Set()); load();
             } catch (e) { toast(e.message, 'error'); }
           }}>
-          {dialog.files.some((f) => f.shared_with?.includes('Anyone with the link')) && (
+          {dialog.files.some((f) => f.links > 0) && (
             <label className="check" style={{ marginBottom: 16 }}><input type="checkbox" checked={!!dialog.links} onChange={(e) => setDialog({ ...dialog, links: e.target.checked })} /> Stop {dialog.files.length === 1 ? 'its' : 'their'} links for people without an account too</label>
           )}
         </ConfirmModal>
