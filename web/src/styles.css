@@ -1106,6 +1106,8 @@ input.auto-remind-note { width: 100%; box-sizing: border-box; }
 .files td.name:has(> .name-text) { text-overflow: clip; }
 /* …and a name followed by a star or badge leaves room for it */
 .files td.name > .name-text:has(~ :not(.sr-only)) { max-width: calc(100% - 68px); }
+.files td.name > .name-text:has(~ .changed-pill) { max-width: calc(100% - 116px); }
+.files td.name > .name-text:has(~ .changed-pill ~ :not(.sr-only)), .files td.name > .name-text:has(~ :not(.sr-only) ~ .changed-pill) { max-width: calc(100% - 144px); }
 .files td.name > .name-text > .name-main, .files td.name > .name-text > span.small { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: none; }
 td.name .match { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
 td.name .match mark { background: var(--accent-soft); color: var(--accent-text); border-radius: 3px; padding: 0 2px; }

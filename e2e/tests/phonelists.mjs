@@ -133,11 +133,11 @@ await step('Share dialog of a long-named file at phone width', async () => {
   await page.keyboard.press('Escape');
 });
 // Home and Settings on the phone, with the long-named shared file and the reminder setting on: nothing past the screen's edge.
-const pageFits = async (shot, scrollTo) => {
-  await page.waitForTimeout(500);
+const pageFits = async (shot, scrollTo, pg = page) => {
+  await pg.waitForTimeout(500);
   if (scrollTo) await scrollTo.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: `${SP}/shots/${shot}.png` });
-  const m = await page.evaluate(() => ({ side: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  await pg.screenshot({ path: `${SP}/shots/${shot}.png` });
+  const m = await pg.evaluate(() => ({ side: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     out: [...document.querySelectorAll('main *')].filter((c) => { const r = c.getBoundingClientRect(); if (!(r.width > 0 && r.height > 0 && r.right > innerWidth + 1)) return false; for (let p = c.parentElement; p; p = p.parentElement) { if (/auto|scroll|hidden/.test(getComputedStyle(p).overflowX) && p.getBoundingClientRect().right <= innerWidth + 1) return false; } return true; }).slice(0, 3).map((c) => `${c.tagName.toLowerCase()}.${String(c.className?.baseVal ?? c.className).split(' ')[0]} ends at ${Math.round(c.getBoundingClientRect().right)}`) }));
   if (m.side > 1) throw new Error(`the page scrolls sideways by ${m.side}px`);
   if (m.out.length) throw new Error(`past the screen's edge: ${m.out.join('; ')}`);
@@ -162,6 +162,28 @@ await step('Settings at phone width: reminders about files I share', async () =>
   await box.waitFor({ timeout: 15000 });
   await pageFits('phone-settings-reminders', box);
   await api('PUT', '/users/me/share-reminders', { days: null });
+});
+// Kim's side on a phone: what was shared with her and what she was asked to look at, with the long name.
+await step('Kim’s Home and Shared with me at phone width', async () => {
+  const long = (await api('GET', '/files?view=sharedbyme')).body.find((f) => f.name === LONG);
+  await api('POST', `/files/${long.id}/remind-unopened`, { note: 'Could you look at this before the Friday supplier call? It matters for the renewal.' });
+  const kim = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage();
+  kim.on('pageerror', (e) => errors.push(`kim: ${e.message}`));
+  await kim.goto(B);
+  await kim.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  await kim.goto(`${B}/home`);
+  await kim.getByText('Quarterly supplier').first().waitFor({ timeout: 15000 });
+  await pageFits('phone-kim-home', kim.getByText('Quarterly supplier').first(), kim);
+  await kim.goto(`${B}/drive/shared`);
+  await kim.locator('.files tbody tr').first().waitFor({ timeout: 15000 });
+  await pageFits('phone-kim-shared', null, kim);
+  // “Asked” after the long name is shown whole.
+  const pill = await kim.locator('.files tbody tr', { hasText: 'Quarterly supplier' }).locator('.asked-pill').evaluate((el) => [Math.round(el.getBoundingClientRect().right), Math.round(el.closest('td').getBoundingClientRect().right)]);
+  if (pill[0] > pill[1] + 1) throw new Error(`“Asked” ends at ${pill[0]}px of ${pill[1]}px`);
+  await kim.getByRole('button', { name: 'Notifications' }).first().click();
+  await kim.waitForTimeout(600);
+  await kim.screenshot({ path: `${SP}/shots/phone-kim-notifications.png` });
+  await kim.context().close();
 });
 // The same lists on a desktop screen (a narrower window than most, so the long name still has to give way).
 W = 1100;
