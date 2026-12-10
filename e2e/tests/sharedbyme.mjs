@@ -435,8 +435,20 @@ await step('tick several → Remind automatically: all of them at once; all remi
   const offered = (await api(page, 'GET', '/users/me/share-reminders/already-shared')).body.files;
   await api(page, 'PUT', '/users/me/share-reminders', { days: null });
   if (!(offered >= 1) || offered > never) throw new Error(`Settings would offer ${offered} of the ${never} that don’t remind`);
-  await page.getByRole('checkbox', { name: 'Select all' }).check();
-  await bar.getByRole('button', { name: 'Remind automatically', exact: true }).click();
+  // With the sharing dated eight days back, people have had these longer than their days: the message says who hears within the hour.
+  {
+    const { DatabaseSync } = await import('node:sqlite');
+    const dbs = new DatabaseSync(`${SP}/data/workspace.db`);
+    dbs.prepare('UPDATE shares SET shared_at = shared_at - ? WHERE shared_at IS NOT NULL').run(8 * 864e5);
+    await page.getByRole('checkbox', { name: 'Select all' }).check();
+    await bar.getByRole('button', { name: 'Remind automatically', exact: true }).click();
+    const soon = page.getByText(/more files? reminds? by (itself|themselves) · .+ (is|are) reminded within the hour$/);
+    await soon.waitFor({ timeout: 15000 }).catch(async (e) => { dbs.prepare('UPDATE shares SET shared_at = shared_at + ? WHERE shared_at IS NOT NULL').run(8 * 864e5); dbs.close(); throw e; });
+    console.log('toast:', await soon.textContent());
+    await page.screenshot({ path: `${SP}/shots/remind-many-soon.png` });
+    dbs.prepare('UPDATE shares SET shared_at = shared_at + ? WHERE shared_at IS NOT NULL').run(8 * 864e5);
+    dbs.close();
+  }
   await until(async () => (await page.locator('.files .auto-note').count()) === n);
   // Tile plan was on five days before it was switched off: it kept them.
   await until(async () => ((await page.locator('.files tbody tr', { hasText: 'Tile plan' }).locator('.auto-note').textContent().catch(() => '')) || '').includes('after 5 days'));

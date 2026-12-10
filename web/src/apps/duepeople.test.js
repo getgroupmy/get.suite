@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { duePeopleWords, dueFilesWords } from './duepeople.js';
+import { duePeopleWords, dueFilesWords, dueSoonWords } from './duepeople.js';
+
+test('dueSoonWords: who is reminded within the hour', () => {
+  assert.equal(dueSoonWords(['Lee Later'], 1), 'Lee Later is reminded within the hour');
+  assert.equal(dueSoonWords(['A', 'B'], 2), 'A and B are reminded within the hour');
+  assert.equal(dueSoonWords(['A', 'B'], 5), 'A, B and 3 more are reminded within the hour');
+  assert.equal(dueSoonWords(undefined, 1), '1 person is reminded within the hour');
+  assert.equal(dueSoonWords([], 3), '3 people are reminded within the hour');
+});
 
 test('dueFilesWords: the file names in quotes, then how many more; a count alone when no names came', () => {
   assert.equal(dueFilesWords(['Older plan'], 1), '“Older plan”');

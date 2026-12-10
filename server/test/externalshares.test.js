@@ -614,6 +614,17 @@ test('the automatic reminder for several files at once: each keeps its days; fol
   assert.deepEqual([{ ...mark(fresh) }, mark(a).auto_remind_off], [{ auto_remind: null, auto_remind_off: null }, 1]);
   assert.equal((await kim('PUT', '/api/files/auto-remind', { ids: [fresh.id, a.id], on: true })).body.files, 2);
   assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids: [fresh.id, a.id], on: false, undo: true })).body, { files: 2, ids: [fresh.id, a.id] });
+  // Switched on when someone has already had one longer than its days: the answer says who hears within the hour.
+  {
+    q('UPDATE shares SET shared_at = shared_at - ?, reminded_at = NULL WHERE file_id = ?').run(4 * 864e5, b.id);
+    q('DELETE FROM file_views WHERE file_id = ?').run(b.id);
+    await kim('PUT', '/api/files/auto-remind', { ids: [a.id, b.id], on: false, undo: true });
+    const r = (await kim('PUT', '/api/files/auto-remind', { ids: [a.id, b.id], on: true })).body;
+    assert.deepEqual([r.files, r.due_now, r.due_people], [2, 1, ['Ana Admin']], 'b is on three days and four days old; a is on seven');
+    assert.equal((await kim('PUT', '/api/files/auto-remind', { ids: [a.id, b.id], on: true })).body.due_now, undefined, 'nothing changed, nobody named');
+    assert.equal((await kim('PUT', '/api/files/auto-remind', { ids: [a.id, b.id], on: false, undo: true })).body.due_now, undefined);
+    q('UPDATE shares SET shared_at = shared_at + ? WHERE file_id = ?').run(4 * 864e5, b.id);
+  }
   assert.deepEqual([{ ...mark(fresh) }, { ...mark(a) }], [{ auto_remind: null, auto_remind_off: null }, { auto_remind: null, auto_remind_off: 1 }]);
   assert.equal((await v(b))[0], false);
 });

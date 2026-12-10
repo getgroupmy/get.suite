@@ -61,6 +61,7 @@ function useDriveRoute() {
 /** "Viewers can't download, print or copy" is on and you can only view or comment. */
 export { viewOnly } from './viewonly.js';
 import { viewOnly } from './viewonly.js';
+import { dueSoonWords } from '../duepeople.js';
 
 export function openPath(f) {
   if (f.kind === 'folder') return `/drive/folder/${f.id}`;
@@ -871,7 +872,7 @@ export default function Drive() {
                 return <button className="btn small" title={stop ? 'None of these will remind people by itself any more' : 'People who haven’t opened one of these some days after you shared it are reminded once, in your name'} onClick={async () => {
                   try {
                     const r = await put('/files/auto-remind', { ids: picked.map((f) => f.id), on: !stop });
-                    toast(stop ? (r.files === 1 ? '1 file no longer reminds by itself' : `${r.files} files no longer remind by themselves`) : (r.files === 1 ? '1 more file reminds by itself' : `${r.files} more files remind by themselves`), undefined,
+                    toast(stop ? (r.files === 1 ? '1 file no longer reminds by itself' : `${r.files} files no longer remind by themselves`) : `${r.files === 1 ? '1 more file reminds by itself' : `${r.files} more files remind by themselves`}${r.due_now ? ` · ${dueSoonWords(r.due_people, r.due_now)}` : ''}`, undefined,
                       r.ids?.length ? { action: { label: 'Undo', onClick: async () => { try { const u = await put('/files/auto-remind', { ids: r.ids, on: stop, undo: true }); toast(u.files === 1 ? 'Back as it was on 1 file' : `Back as it was on ${u.files} files`); load(); } catch (e) { toast(e.message, 'error'); } } } } : undefined);
                     setChecked(new Set()); load();
                   } catch (e) { toast(e.message, 'error'); }

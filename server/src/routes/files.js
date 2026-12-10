@@ -1944,7 +1944,18 @@ export default function fileRoutes({ maxUploadBytes }) {
         ? q('UPDATE files SET auto_remind = ?, auto_remind_days = COALESCE(auto_remind_days, ?) WHERE id = ? AND auto_remind IS NOT ?').run(req.user.id, AUTO_REMIND_DAYS, f.id, req.user.id).changes
         : q(`UPDATE files SET auto_remind = NULL${undo ? '' : ', auto_remind_off = 1'} WHERE id = ? AND auto_remind = ?`).run(f.id, req.user.id).changes) changed.push(f.id);
     }
-    res.json({ files: changed.length, ...(changed.length && { ids: changed }) });
+    // Switched on: who has had one of them longer than its days, unopened and never reminded, hears within the hour.
+    const due = new Map();
+    if (on) {
+      const t = Date.now();
+      for (const fid of changed) {
+        for (const x of q(`SELECT s.user_id, p.name, p.username FROM shares s JOIN users p ON p.id = s.user_id JOIN files f ON f.id = s.file_id
+                           WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND s.user_id != ? AND p.disabled = 0 AND p.hide_views = 0 AND (s.expires_at IS NULL OR s.expires_at > ?)
+                             AND s.reminded_at IS NULL AND s.shared_at IS NOT NULL AND s.shared_at <= ? - COALESCE(f.auto_remind_days, ?) * 86400000
+                             AND NOT EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id)`).all(fid, req.user.id, t, t, AUTO_REMIND_DAYS)) due.set(x.user_id, x.name || x.username);
+      }
+    }
+    res.json({ files: changed.length, ...(changed.length && { ids: changed }), ...(due.size && { due_now: due.size, due_people: [...due.values()].sort((a, b) => a.localeCompare(b)).slice(0, 5) }) });
   });
   r.put('/:id/auto-remind', (req, res) => {
     const f = loadManaged(req.params.id, req.user);

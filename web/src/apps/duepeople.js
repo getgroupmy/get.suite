@@ -12,6 +12,12 @@ export function dueFilesWords(names, total) {
   return f.length > 1 ? `${f.slice(0, -1).join(', ')} and ${f[f.length - 1]}` : f[0];
 }
 
+// “Lee Later is reminded within the hour” — after switching reminders on for files someone has had a while.
+export function dueSoonWords(names, total) {
+  const w = duePeopleWords(names, total);
+  return `${w.replace(/ has$/, ' is').replace(/ have$/, ' are')} reminded within the hour`;
+}
+
 export function duePeopleWords(names, total) {
   const p = [...new Set((Array.isArray(names) ? names : []).filter((n) => typeof n === 'string' && n.trim()))];
   const n = Math.max(Number(total) || 0, p.length);
