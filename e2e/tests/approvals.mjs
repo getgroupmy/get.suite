@@ -86,8 +86,23 @@ await step('an edit afterwards is flagged', async () => {
   await page.reload();
   await banner(page).getByText(/changed since it was approved/).waitFor();
 });
+await step('whoever asked reminds the reviewer from Drive → Approvals: she is told, and the row says so until tomorrow', async () => {
+  await api(page, 'POST', '/approvals', { file_id: doc.id, reviewers: [(await api(kim, 'GET', '/auth/me')).body.user.id], message: 'second look' });
+  await page.goto(`${B}/drive/approvals`);
+  const mineRow = page.getByRole('listitem', { name: 'Approval: Supplier contract' }).first();
+  await mineRow.getByRole('button', { name: 'Remind the reviewers of Supplier contract' }).click();
+  await page.getByText('Reminded Kim Park', { exact: true }).waitFor({ timeout: 15000 });
+  await mineRow.getByText('· reminded today').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/approval-reminded.png` });
+  // Not offered again today.
+  if (await mineRow.getByRole('button', { name: 'Remind the reviewers of Supplier contract' }).count()) throw new Error('Remind is still offered');
+  // Kim's bell has it.
+  await kim.goto(`${B}/drive/approvals`);
+  await kim.getByRole('button', { name: /Notifications/ }).first().click();
+  await kim.getByText('is waiting for your approval of “Supplier contract”').first().waitFor({ timeout: 15000 });
+  await kim.keyboard.press('Escape');
+});
 await step('a rejection from Drive → Approvals', async () => {
-  await api(page, 'POST', '/approvals', { file_id: doc.id, reviewers: [(await api(kim, 'GET', '/auth/me')).body.user.id] });
   await kim.goto(`${B}/drive/approvals`);
   const row = kim.getByRole('listitem', { name: 'Approval: Supplier contract' });
   await row.getByLabel('Comment (optional)').fill('Clause 5 is wrong');

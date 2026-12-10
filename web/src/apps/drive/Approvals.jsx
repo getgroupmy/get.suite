@@ -64,7 +64,7 @@ function Reviewers({ approval }) {
       {approval.reviewers.map((r) => (
         <li key={r.id} className="row">
           <Avatar name={r.name} size={20} userId={r.id} />
-          <span className="grow">{r.name}{r.comment && <span className="muted small"> · “{r.comment}”</span>}</span>
+          <span className="grow">{r.name}{r.comment && <span className="muted small"> · “{r.comment}”</span>}{!r.decision && r.reminded_at > Date.now() - 864e5 && <span className="muted small approval-reminded"> · reminded today</span>}</span>
           <span className={`pill approval-${r.decision || 'waiting'}`}>{r.decision === 'approved' ? 'Approved' : r.decision === 'rejected' ? 'Rejected' : 'Waiting'}</span>
         </li>
       ))}
@@ -104,6 +104,7 @@ export function ApprovalBanner({ fileId }) {
 /** Drive → Approvals: waiting for you, and what you asked for. */
 export function ApprovalsView() {
   const navigate = useNavigate();
+  const toast = useToast();
   const [data, setData] = useState(null);
   const load = useCallback(() => get('/approvals').then(setData).catch(() => setData({ waiting: [], requested: [] })), []);
   useEffect(() => { load(); }, [load]);
@@ -119,6 +120,13 @@ export function ApprovalsView() {
       <p className="muted small" style={{ margin: 0 }}>{mine ? 'You asked' : `${a.requested_by?.name} asked`} {formatDate(a.created_at)}{a.due ? ` · needed by ${a.due}` : ''}{a.message ? ` · “${a.message}”` : ''}{a.changed_since ? ' · changed since it was approved' : ''}</p>
       <Reviewers approval={a} />
       {!mine && <Decide approval={a} onDone={load} />}
+      {/* Whoever asked can remind those still to decide, once a day each. */}
+      {mine && a.status === 'pending' && a.reviewers.some((r) => !r.decision && !(r.reminded_at > Date.now() - 864e5)) && (
+        <div className="row"><button type="button" className="btn small" aria-label={`Remind the reviewers of ${a.file.name}`} onClick={async () => {
+          try { const r = await post(`/approvals/${a.id}/remind`); toast(r.reminded.length ? `Reminded ${r.reminded.join(', ')}` : 'Everyone still to decide was reminded today'); load(); }
+          catch (e) { toast(e.message, 'error'); }
+        }}><Icon name="bell" size={16} /> Remind</button></div>
+      )}
     </li>
   );
   return (

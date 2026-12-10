@@ -31,6 +31,8 @@ q(`CREATE TABLE IF NOT EXISTS approval_reviewers (
   PRIMARY KEY (approval_id, user_id)
 )`).run();
 q('CREATE INDEX IF NOT EXISTS approvals_file ON approvals(file_id, created_at)').run();
+// reminded_at: when whoever asked last reminded this reviewer (at most once a day each).
+if (!q('PRAGMA table_info(approval_reviewers)').all().some((c) => c.name === 'reminded_at')) q('ALTER TABLE approval_reviewers ADD COLUMN reminded_at INTEGER').run();
 
 const MAX_REVIEWERS = 20;
 const LINK = { doc: (f) => `/docs/${f.id}`, sheet: (f) => `/sheets/${f.id}`, slides: (f) => `/slides/${f.id}` };
@@ -40,7 +42,7 @@ const linkOf = (f) => (LINK[f.kind] ? LINK[f.kind](f) : `/drive/approvals`);
 export function describe(a) {
   if (!a) return null;
   const f = q('SELECT id, name, kind, updated_at FROM files WHERE id = ?').get(a.file_id);
-  const reviewers = q(`SELECT r.user_id AS id, u.name, u.username, r.decision, r.comment, r.decided_at FROM approval_reviewers r JOIN users u ON u.id = r.user_id
+  const reviewers = q(`SELECT r.user_id AS id, u.name, u.username, r.decision, r.comment, r.decided_at, r.reminded_at FROM approval_reviewers r JOIN users u ON u.id = r.user_id
                        WHERE r.approval_id = ? ORDER BY u.name`).all(a.id);
   const by = q('SELECT id, name FROM users WHERE id = ?').get(a.requested_by);
   return { id: a.id, file: f, message: a.message, due: a.due, status: a.status, created_at: a.created_at, decided_at: a.decided_at,
@@ -131,6 +133,28 @@ export default function approvalRoutes() {
   });
 
   // The person who asked can cancel it while it's waiting.
+  // Remind the reviewers who haven't decided yet: only whoever asked, and each reviewer at most once a day.
+  // → { reminded: [names], already_today: n }
+  r.post('/:id/remind', (req, res) => {
+    const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);
+    if (!a) throw notFound('Approval not found');
+    if (a.requested_by !== req.user.id) throw forbidden('Only the person who asked can remind the reviewers');
+    if (a.status !== 'pending') throw bad('This approval is already finished');
+    const f = q('SELECT * FROM files WHERE id = ?').get(a.file_id);
+    const waiting = q(`SELECT r.user_id, r.reminded_at, u.name FROM approval_reviewers r JOIN users u ON u.id = r.user_id
+                       WHERE r.approval_id = ? AND r.decision IS NULL AND u.disabled = 0 ORDER BY u.name`).all(a.id);
+    const t = now();
+    const due = waiting.filter((w) => !w.reminded_at || w.reminded_at <= t - 864e5);
+    if (due.length) {
+      q(`UPDATE approval_reviewers SET reminded_at = ? WHERE approval_id = ? AND user_id IN (${due.map(() => '?').join(', ')})`).run(t, a.id, ...due.map((w) => w.user_id));
+      bell(due.map((w) => w.user_id), { kind: 'share', title: `${req.user.name} is waiting for your approval of “${f.name}”`,
+        body: [a.due && `Needed by ${a.due}`, a.message && `“${String(a.message).slice(0, 200)}”`].filter(Boolean).join(' · ') || null, link: linkOf(f), actor: req.user.name });
+      recordActivity(f.id, req.user.id, 'approval', { reminded: due.map((w) => w.name) });
+      tell(a);
+    }
+    res.json({ reminded: due.map((w) => w.name), already_today: waiting.length - due.length });
+  });
+
   r.post('/:id/cancel', (req, res) => {
     const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);
     if (!a) throw notFound('Approval not found');

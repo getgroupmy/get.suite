@@ -1,0 +1,62 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-approvalremind-'));
+const { createApp } = await import('../src/app.js');
+const { q } = await import('../src/db.js');
+
+let server, base;
+test.before(async () => { server = createApp().listen(0); await new Promise((r) => server.once('listening', r)); base = `http://127.0.0.1:${server.address().port}`; });
+test.after(() => server.close());
+function client() {
+  let cookie = '';
+  return async (method, url, body, raw) => {
+    const r = await fetch(base + url, { method, headers: { 'x-requested-with': 'nas-workspace', ...(!raw && { 'content-type': 'application/json' }), ...(cookie && { cookie }) }, body: body === undefined ? undefined : raw ? body : JSON.stringify(body) });
+    const set = r.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    const text = await r.text();
+    let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
+    return { status: r.status, body: json };
+  };
+}
+const ana = client(), kim = client(), lee = client();
+const id = (u) => q('SELECT id FROM users WHERE username = ?').get(u).id;
+
+test('whoever asked for an approval can remind the reviewers still to decide, once a day each', async () => {
+  await ana('POST', '/api/auth/setup', { org_name: 'Acme', domain: 'acme.com', name: 'Ana Admin', local: 'ana', password: 'password123' });
+  await ana('POST', '/api/users', { local: 'kim', domain: 'acme.com', name: 'Kim Park', password: 'password123' });
+  await ana('POST', '/api/users', { local: 'lee', domain: 'acme.com', name: 'Lee Later', password: 'password123' });
+  for (const [c, u] of [[kim, 'kim@acme.com'], [lee, 'lee@acme.com']]) await c('POST', '/api/auth/login', { username: u, password: 'password123' });
+  const f = (await ana('POST', '/api/files/upload?name=contract.txt', 'terms', true)).body;
+  assert.equal((await ana('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('kim@acme.com'), role: 'viewer' }, { user_id: id('lee@acme.com'), role: 'viewer' }] })).status, 200);
+  const a = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [id('kim@acme.com'), id('lee@acme.com')], message: 'clause 4', due: '2030-03-01' })).body;
+  const bells = async (c) => (await c('GET', '/api/notifications')).body.items.filter((n) => /is waiting for your approval/.test(n.title));
+  // Not a reviewer's to send, nor an unknown one.
+  assert.equal((await kim('POST', `/api/approvals/${a.id}/remind`)).status, 403);
+  assert.equal((await ana('POST', '/api/approvals/nope/remind')).status, 404);
+  // Kim approves first: only Lee is still to decide, so only Lee is reminded.
+  assert.equal((await kim('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' })).status, 200);
+  const first = (await ana('POST', `/api/approvals/${a.id}/remind`)).body;
+  assert.deepEqual(first, { reminded: ['Lee Later'], already_today: 0 });
+  assert.equal((await bells(kim)).length, 0);
+  const got = await bells(lee);
+  assert.equal(got.length, 1);
+  assert.equal(got[0].title, 'Ana Admin is waiting for your approval of “contract.txt”');
+  assert.equal(got[0].body, 'Needed by 2030-03-01 · “clause 4”');
+  // The list says when; a second go the same day reminds nobody.
+  const mine = (await ana('GET', '/api/approvals')).body.requested.find((x) => x.id === a.id);
+  const leeRow = mine.reviewers.find((r) => r.name === 'Lee Later');
+  assert.ok(Math.abs(leeRow.reminded_at - Date.now()) < 60000);
+  assert.equal(mine.reviewers.find((r) => r.name === 'Kim Park').reminded_at, null);
+  assert.deepEqual((await ana('POST', `/api/approvals/${a.id}/remind`)).body, { reminded: [], already_today: 1 });
+  assert.equal((await bells(lee)).length, 1);
+  // A day later it goes again.
+  q('UPDATE approval_reviewers SET reminded_at = ? WHERE approval_id = ?').run(Date.now() - 25 * 3600e3, a.id);
+  assert.deepEqual((await ana('POST', `/api/approvals/${a.id}/remind`)).body, { reminded: ['Lee Later'], already_today: 0 });
+  assert.equal((await bells(lee)).length, 2);
+  // Once it is decided there is nothing to remind about.
+  assert.equal((await lee('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' })).status, 200);
+  assert.equal((await ana('POST', `/api/approvals/${a.id}/remind`)).status, 400);
+});
