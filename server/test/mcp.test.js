@@ -1596,24 +1596,26 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.deepEqual((await call(rw, 'remind_automatically', { files: [`file:${out.id}`], on: false })).structuredContent, { reminding_automatically: false, files_changed: 1 });
   assert.equal((await seenBy()).reminding_automatically, undefined);
   // The same for everything she shares from now on: her setting, on (three days unless said), changed, off.
+  // (what it says about files shared before the setting is looked at on its own, below)
+  const every = async (args) => { const { already_shared_files_not_reminding: _n, people_reminded_within_the_hour_if_included: _p, ...rest } = (await call(rw, 'remind_automatically', { everything_i_share: true, ...args })).structuredContent; return rest; };
   assert.equal((await call(ro, 'remind_automatically', { everything_i_share: true })).isError, true, 'not with a read-only token');
   assert.equal((await call(rw, 'remind_automatically', {})).isError, true, 'a file, or everything');
   assert.equal((await call(rw, 'remind_automatically', { everything_i_share: true, file: `file:${out.id}` })).isError, true);
-  assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true })).structuredContent, { reminding_about_everything_shared: true, after_days: 3 });
-  assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, after_days: 7 })).structuredContent, { reminding_about_everything_shared: true, after_days: 7 });
-  assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true })).structuredContent, { reminding_about_everything_shared: true, after_days: 7 }, 'the days stay');
+  assert.deepEqual((await every({})), { reminding_about_everything_shared: true, after_days: 3 });
+  assert.deepEqual((await every({ after_days: 7 })), { reminding_about_everything_shared: true, after_days: 7 });
+  assert.deepEqual((await every({})), { reminding_about_everything_shared: true, after_days: 7 }, 'the days stay');
   // Readable without changing it: the list of what she shared says so, and a file not shared yet says it will remind.
   const shared = async () => (await call(ro, 'list_files', { shared_by_me: true })).structuredContent;
   assert.deepEqual((await shared()).reminding_about_everything_shared, { after_days: 7 });
   // With words for them; "" takes them away again.
-  assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, note: 'a quick look, please' })).structuredContent, { reminding_about_everything_shared: true, after_days: 7, note: 'a quick look, please' });
+  assert.deepEqual((await every({ note: 'a quick look, please' })), { reminding_about_everything_shared: true, after_days: 7, note: 'a quick look, please' });
   assert.deepEqual((await shared()).reminding_about_everything_shared, { after_days: 7, note: 'a quick look, please' });
-  assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, note: '' })).structuredContent, { reminding_about_everything_shared: true, after_days: 7 });
+  assert.deepEqual((await every({ note: '' })), { reminding_about_everything_shared: true, after_days: 7 });
   const unshared = (await call(rw, 'create_document', { name: 'Not shared yet', text: 'x' })).structuredContent;
   const early = (await call(ro, 'who_has_seen', { file: unshared.id })).structuredContent;
   assert.deepEqual([early.will_remind_automatically_once_shared, early.after_days, early.reminding_automatically], [true, 7, undefined]);
   assert.equal((await call(rw, 'remind_automatically', { everything_i_share: true, after_days: 4 })).isError, true);
-  assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, on: false })).structuredContent, { reminding_about_everything_shared: false });
+  assert.deepEqual((await every({ on: false })), { reminding_about_everything_shared: false });
   assert.equal((await shared()).reminding_about_everything_shared, undefined);
   assert.equal((await call(ro, 'who_has_seen', { file: unshared.id })).structuredContent.will_remind_automatically_once_shared, undefined);
   // Tell me when it's opened: on and off, and who_has_seen says which.
@@ -1668,6 +1670,17 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.deepEqual([after.opened_by.map((x) => [x.name, x.times, !!x.last_opened]), after.not_opened_by], [[['Ava Assignee', 1, true]], []]);
   assert.equal((await call(avaToken, 'who_has_seen', { file: `file:${out.id}` })).isError, true, 'not for a viewer');
   assert.ok((await call(ro, 'list_files', { shared_by_me: true, shared_with_me: true })).isError);
+  // Files shared before the setting: the answer counts them and who would hear right away; including_already_shared switches them on.
+  {
+    const first = (await call(rw, 'remind_automatically', { everything_i_share: true, after_days: 5 })).structuredContent;
+    assert.ok(first.already_shared_files_not_reminding >= 1, JSON.stringify(first));
+    assert.equal(first.people_reminded_within_the_hour_if_included, 0);
+    assert.equal(first.already_shared_files_switched_on, undefined);
+    const done = (await call(rw, 'remind_automatically', { everything_i_share: true, including_already_shared: true })).structuredContent;
+    assert.deepEqual(done, { reminding_about_everything_shared: true, after_days: 5, already_shared_files_switched_on: first.already_shared_files_not_reminding });
+    assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, including_already_shared: true })).structuredContent, { reminding_about_everything_shared: true, after_days: 5, already_shared_files_switched_on: 0 });
+    assert.deepEqual((await call(rw, 'remind_automatically', { everything_i_share: true, on: false })).structuredContent, { reminding_about_everything_shared: false });
+  }
 });
 
 test('read_text_lines says what colleagues changed since the person last opened the file, without using that up', async () => {

@@ -1353,7 +1353,7 @@ export const TOOLS = [
     description: 'Turn on (or, with on: false, off) the automatic reminder for a file of the person’s: each colleague named on it who has had it three days (or after_days: 1, 2, 3, 5, 7 or 14) without opening it, and was never reminded, gets one reminder in the person’s name. The same as “Remind people who haven’t opened it after 3 days” in the file’s Details. who_has_seen says whether it is on (reminding_automatically) and after how many days (after_days), as does list_files with shared_by_me. who_has_seen also gives, for each person still waiting, when theirs goes out (automatic_reminder_at). Or, with everything_i_share: true and no file, the person’s own setting (list_files with shared_by_me says whether it is on: reminding_about_everything_shared): every file of theirs gets this reminder from the moment they share it with someone by name (files already shared are left as they are; on: false turns the setting off). Ask the person first.',
     inputSchema: {
       type: 'object',
-      properties: { file: { type: 'string', description: 'file:… from list_files or search' }, files: { type: 'array', items: { type: 'string' }, description: 'instead of file: several file:… ids switched on (or off) at once. Each keeps its own days and note (three days when it never had any), so after_days and note are not taken here; folders and files the person doesn’t manage are passed over. Answers files_changed: how many were switched' }, everything_i_share: { type: 'boolean', description: 'true: instead of one file, the person’s setting for everything they share from now on' }, on: { type: 'boolean', description: 'false turns it off (default true)' }, after_days: { type: 'integer', enum: [1, 2, 3, 5, 7, 14], description: 'how many days after sharing (left out: what the file had, three to begin with)' },
+      properties: { file: { type: 'string', description: 'file:… from list_files or search' }, files: { type: 'array', items: { type: 'string' }, description: 'instead of file: several file:… ids switched on (or off) at once. Each keeps its own days and note (three days when it never had any), so after_days and note are not taken here; folders and files the person doesn’t manage are passed over. Answers files_changed: how many were switched' }, including_already_shared: { type: 'boolean', description: 'with everything_i_share: also switch the reminder on for the files the person already shares (those they switched off by hand, or that have their own settings, are left). People who have had one longer than after_days are then reminded within the hour, so first tell the person how many that is (people_reminded_within_the_hour_if_included, in the answer without this) and do it only when they say so' }, everything_i_share: { type: 'boolean', description: 'true: instead of one file, the person’s setting for everything they share from now on' }, on: { type: 'boolean', description: 'false turns it off (default true)' }, after_days: { type: 'integer', enum: [1, 2, 3, 5, 7, 14], description: 'how many days after sharing (left out: what the file had, three to begin with)' },
         note: { type: 'string', description: 'the person’s words to send along with the reminder (up to 200 characters; "" takes them away; left out, they stay). With everything_i_share: the words for files shared from now on' } },
     },
     async run(api, a) {
@@ -1361,7 +1361,14 @@ export const TOOLS = [
         if (a.file) throw new ToolError('Give a file or everything_i_share, not both');
         const now = (await api('GET', '/users/me/share-reminders')).days;
         const r = await api('PUT', '/users/me/share-reminders', { days: a.on === false ? null : a.after_days ?? now ?? 3, ...(typeof a.note === 'string' && a.on !== false && { note: a.note }) });
-        return { reminding_about_everything_shared: !!r.days, ...(r.days && { after_days: r.days }), ...(r.note && { note: r.note }) };
+        if (!r.days) return { reminding_about_everything_shared: false };
+        // Files shared before the setting are left alone unless asked: the answer says how many wait, and how many people would hear within the hour.
+        let switched;
+        if (a.including_already_shared === true) switched = (await api('POST', '/users/me/share-reminders/apply', {})).files;
+        const left = await api('GET', '/users/me/share-reminders/already-shared');
+        return { reminding_about_everything_shared: true, after_days: r.days, ...(r.note && { note: r.note }),
+          ...(switched !== undefined && { already_shared_files_switched_on: switched }),
+          ...(left.files > 0 && { already_shared_files_not_reminding: left.files, people_reminded_within_the_hour_if_included: left.due_now || 0 }) };
       }
       if (Array.isArray(a.files)) {
         if (a.file) throw new ToolError('Give file or files, not both');

@@ -405,10 +405,27 @@ await step('an assistant turns on “Tell me when someone opens it”; Details s
   const off = (await rpc('tools/call', { name: 'tell_when_opened', arguments: { file: got.id, on: false } })).result.structuredContent;
   if (off.telling_when_opened !== false) throw new Error(JSON.stringify(off));
   // For everything the person shares from now on: the assistant switches their setting, and Settings shows it.
-  const all = (await rpc('tools/call', { name: 'remind_automatically', arguments: { everything_i_share: true, after_days: 5, note: 'A quick look, please' } })).result.structuredContent;
+  // (alarm-codes.txt was shared before the setting; its reminder is switched off here so that it counts as “already shared”)
+  await api(page, 'PUT', `/files/${got.id.replace(/^file:/, '')}/auto-remind`, { on: false });
+  {
+    const { DatabaseSync } = await import('node:sqlite');
+    const dbm = new DatabaseSync(`${SP}/data/workspace.db`);
+    dbm.prepare('UPDATE files SET auto_remind_off = NULL WHERE id = ?').run(got.id.replace(/^file:/, ''));
+    dbm.close();
+  }
+  const { already_shared_files_not_reminding: waitingFiles, people_reminded_within_the_hour_if_included: dueNow, ...all } = (await rpc('tools/call', { name: 'remind_automatically', arguments: { everything_i_share: true, after_days: 5, note: 'A quick look, please' } })).result.structuredContent;
   if (JSON.stringify(all) !== JSON.stringify({ reminding_about_everything_shared: true, after_days: 5, note: 'A quick look, please' })) throw new Error(JSON.stringify(all));
+  // It says what was shared before and is left alone, and that nobody would hear right away; Settings offers the same.
+  if (!(waitingFiles >= 1) || dueNow !== 0) throw new Error(JSON.stringify({ waitingFiles, dueNow }));
   await page.goto(`${B}/settings`);
+  await page.getByRole('button', { name: waitingFiles === 1 ? 'Also switch it on for the file I already share' : `Also switch it on for the ${waitingFiles} files I already share` }).waitFor({ timeout: 15000 });
+  // Told to include them, the assistant switches them on; Settings no longer offers it.
+  const incl = (await rpc('tools/call', { name: 'remind_automatically', arguments: { everything_i_share: true, including_already_shared: true } })).result.structuredContent;
+  if (incl.already_shared_files_switched_on !== waitingFiles || incl.already_shared_files_not_reminding !== undefined) throw new Error(JSON.stringify(incl));
+  await page.reload();
   await until(async () => page.getByLabel('Remind people automatically about files I share, after').isChecked().catch(() => false), 15000);
+  await page.waitForTimeout(800); // (the count has arrived)
+  if (await page.getByRole('button', { name: /Also switch it on for/ }).count()) throw new Error('Settings still offers it after the assistant did it');
   if (await page.getByLabel('Days before files I share remind people').inputValue() !== '5') throw new Error('Settings does not show the five days');
   if (await page.getByLabel('Note for reminders about files I share (optional)').inputValue() !== 'A quick look, please') throw new Error('Settings does not show the assistant’s note');
   // Changed in Settings by the person: the assistant reads the new number without touching it.
