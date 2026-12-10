@@ -697,3 +697,24 @@ test('automatic reminders for several files at once: one notification each for t
   assert.deepEqual(await of(kim, /went out/), [['Reminders went out about 2 files', ['batch-a.txt', 'batch-b.txt']]]);
   assert.deepEqual((await of(lia, /asks you to look/)), [['Kim Park asks you to look at 2 files', ['batch-a.txt', 'batch-b.txt']]]);
 });
+
+test('the automatic reminder can carry a note, as one sent by hand does', async () => {
+  const { sendAutoReminders } = await import('../src/routes/files.js');
+  const lia = client();
+  await lia('POST', '/api/auth/login', { username: 'lia@acme.com', password: 'password123' });
+  const f = (await kim('POST', '/api/files/upload?name=noted.txt', 'a', true)).body;
+  await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('lia@acme.com'), role: 'viewer' }] });
+  assert.deepEqual((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true, days: 1, note: '  before   Friday, please ' })).body, { auto_remind: true, days: 1, note: 'before Friday, please' });
+  assert.equal((await kim('GET', `/api/files/${f.id}/viewers`)).body.auto_remind_note, 'before Friday, please');
+  // Changing the days leaves the words; '' takes them away; back again for the sending.
+  assert.equal((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true, days: 2 })).body.note, 'before Friday, please');
+  assert.equal((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true, days: 1, note: '' })).body.note, undefined);
+  assert.equal((await kim('GET', `/api/files/${f.id}/viewers`)).body.auto_remind_note, undefined);
+  await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true, note: 'before Friday, please' });
+  for (const c of [kim, lia]) await c('POST', '/api/notifications/read', { all: true });
+  assert.equal(sendAutoReminders(Date.now() + 864e5 + 60000), 1);
+  const got = (await lia('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Kim Park asks you to look at “noted.txt”').map((n) => n.body);
+  assert.deepEqual(got, ['“before Friday, please”']);
+  assert.deepEqual((await kim('GET', `/api/files/${f.id}/activity`)).body.filter((x) => x.action === 'remind').map((x) => x.details), [{ to: ['Lia Late'], note: 'before Friday, please', auto: true, days: 1 }]);
+  assert.equal((await lia('GET', '/api/files/asked-of-me')).body.find((x) => x.id === f.id).asked_note, 'before Friday, please', 'Asked of you shows it');
+});

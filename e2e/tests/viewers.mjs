@@ -171,6 +171,17 @@ await step('Details shows who has seen it (not you)', async () => {
   await until(async () => (await due.textContent()) === dueWords);
   db.prepare('UPDATE shares SET reminded_at = ? WHERE file_id = ? AND user_id = ?').run(was, doc.id, lee);
   db.close();
+  // A note to go with it: typed under the switch, kept as the box is left, and still there when Details is opened again.
+  const noteBox = seenNow.getByLabel('Note for the automatic reminder (optional)');
+  await noteBox.fill('Prices change Monday');
+  await noteBox.press('Enter');
+  await page.getByText('The reminder will say that', { exact: true }).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/auto-note.png` });
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Details' }).waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  await until(async () => (await noteBox.inputValue().catch(() => '')) === 'Prices change Monday', 15000);
 });
 await step('Details lists apart who has it only through a group and hasn’t opened it', async () => {
   const oli = (await api(page, 'POST', '/users', { local: 'oli', domain: 'acme.com', name: 'Oli Other', password: 'password123' })).body.id;
@@ -265,7 +276,7 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   const people = (await api(page, 'GET', '/users/directory')).body;
   const plan = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Rollout plan' })).body;
   await api(page, 'PUT', `/files/${plan.id}/shares`, { shares: ['Lee Later', 'Nia Next'].map((n) => ({ user_id: people.find((u) => u.name === n).id, role: 'viewer' })) });
-  const on = await api(page, 'PUT', `/files/${plan.id}/auto-remind`, { on: true, days: 2 });
+  const on = await api(page, 'PUT', `/files/${plan.id}/auto-remind`, { on: true, days: 2, note: 'Before Friday, please' });
   if (on.status !== 200) throw new Error(JSON.stringify(on));
   // A second file due at the same time, for Lee alone: each of them hears once about both.
   const notes2 = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Rollout notes' })).body;
@@ -286,7 +297,7 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   if (lees.length !== 1) throw new Error(JSON.stringify(lees));
   const np2 = await mk('nia-reminded'); await signIn(np2, 'nia@acme.com');
   const nias = (await api(np2, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at “Rollout plan”');
-  if (nias.length !== 1) throw new Error(JSON.stringify(nias));
+  if (nias.length !== 1 || nias[0].body !== '“Before Friday, please”') throw new Error(JSON.stringify(nias));
   await np2.context().close();
   await lp.context().close();
   await page.goto(`${B}/drive`);

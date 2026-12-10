@@ -1563,6 +1563,11 @@ test('list_files says what a colleague added to a folder since the person last l
   q('UPDATE shares SET reminded_at = ? WHERE file_id = ? AND user_id = ?').run(kept.reminded_at, out.id, kept.user_id);
   // After a week instead; a number that isn't on the list is refused, and what was set stays.
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, after_days: 7 })).structuredContent, { reminding_automatically: true, after_days: 7 });
+  // With words to send along; who_has_seen says them; "" takes them away.
+  assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, note: 'the codes changed' })).structuredContent, { reminding_automatically: true, after_days: 7, note: 'the codes changed' });
+  assert.equal((await seenBy()).reminder_note, 'the codes changed');
+  assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, note: '' })).structuredContent, { reminding_automatically: true, after_days: 7 });
+  assert.equal((await seenBy()).reminder_note, undefined);
   assert.equal((await call(rw, 'remind_automatically', { file: `file:${out.id}`, after_days: 4 })).isError, true);
   assert.equal((await seenBy()).after_days, 7);
   assert.deepEqual([(await mine()).reminding_automatically, (await mine()).after_days], [true, 7], 'the list of what she shared says so too');

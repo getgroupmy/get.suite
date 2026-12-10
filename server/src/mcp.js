@@ -1353,7 +1353,8 @@ export const TOOLS = [
     description: 'Turn on (or, with on: false, off) the automatic reminder for a file of the person’s: each colleague named on it who has had it three days (or after_days: 1, 2, 3, 5, 7 or 14) without opening it, and was never reminded, gets one reminder in the person’s name. The same as “Remind people who haven’t opened it after 3 days” in the file’s Details. who_has_seen says whether it is on (reminding_automatically) and after how many days (after_days), as does list_files with shared_by_me. who_has_seen also gives, for each person still waiting, when theirs goes out (automatic_reminder_at). Or, with everything_i_share: true and no file, the person’s own setting (list_files with shared_by_me says whether it is on: reminding_about_everything_shared): every file of theirs gets this reminder from the moment they share it with someone by name (files already shared are left as they are; on: false turns the setting off). Ask the person first.',
     inputSchema: {
       type: 'object',
-      properties: { file: { type: 'string', description: 'file:… from list_files or search' }, everything_i_share: { type: 'boolean', description: 'true: instead of one file, the person’s setting for everything they share from now on' }, on: { type: 'boolean', description: 'false turns it off (default true)' }, after_days: { type: 'integer', enum: [1, 2, 3, 5, 7, 14], description: 'how many days after sharing (left out: what the file had, three to begin with)' } },
+      properties: { file: { type: 'string', description: 'file:… from list_files or search' }, everything_i_share: { type: 'boolean', description: 'true: instead of one file, the person’s setting for everything they share from now on' }, on: { type: 'boolean', description: 'false turns it off (default true)' }, after_days: { type: 'integer', enum: [1, 2, 3, 5, 7, 14], description: 'how many days after sharing (left out: what the file had, three to begin with)' },
+        note: { type: 'string', description: 'for one file: the person’s words to send along with the reminder (up to 200 characters; "" takes them away; left out, they stay)' } },
     },
     async run(api, a) {
       if (a.everything_i_share === true) {
@@ -1364,8 +1365,8 @@ export const TOOLS = [
       }
       if (!a.file) throw new ToolError('Which file? (or everything_i_share: true)');
       const id = String(a.file || '').replace(/^file:/, '');
-      const r = await api('PUT', `/files/${encodeURIComponent(id)}/auto-remind`, { on: a.on !== false, ...(a.after_days !== undefined && { days: a.after_days }) });
-      return { reminding_automatically: r.auto_remind, ...(r.auto_remind && { after_days: r.days }) };
+      const r = await api('PUT', `/files/${encodeURIComponent(id)}/auto-remind`, { on: a.on !== false, ...(a.after_days !== undefined && { days: a.after_days }), ...(typeof a.note === 'string' && { note: a.note }) });
+      return { reminding_automatically: r.auto_remind, ...(r.auto_remind && { after_days: r.days }), ...(r.note && { note: r.note }) };
     },
   },
   {
@@ -1483,7 +1484,7 @@ export const TOOLS = [
       if (r.off) return { turned_off: true, opened_by: [], not_opened_by: [] };
       return {
         ...(r.tell_opened && { telling_when_opened: true }),
-        ...(r.auto_remind && { reminding_automatically: true, after_days: r.auto_remind_days }),
+        ...(r.auto_remind && { reminding_automatically: true, after_days: r.auto_remind_days, ...(r.auto_remind_note && { reminder_note: r.auto_remind_note }) }),
         ...(r.auto_remind_pending && { will_remind_automatically_once_shared: true, after_days: r.auto_remind_days }),
         opened_by: (r.viewers || []).map((v) => ({ name: v.name, last_opened: iso(v.last_at), times: v.times })),
         not_opened_by: (r.not_yet || []).map((v) => ({ name: v.name, ...(v.shared_at && { shared_at: iso(v.shared_at) }), ...(v.reminded_at > Date.now() - 864e5 && { reminded_today: true }),

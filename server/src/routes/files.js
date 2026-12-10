@@ -878,15 +878,16 @@ if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind')) 
 if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind_days')) q('ALTER TABLE files ADD COLUMN auto_remind_days INTEGER').run(); // after how many days (empty: three)
 export const AUTO_REMIND_CHOICES = [1, 2, 3, 5, 7, 14];
 // Someone's own default (Settings → Who has seen it): every file they share with people by name gets the automatic reminder, after this many days.
+if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind_note')) q('ALTER TABLE files ADD COLUMN auto_remind_note TEXT').run(); // words sent along with it (optional)
 if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind_off')) q('ALTER TABLE files ADD COLUMN auto_remind_off INTEGER').run(); // switched off by hand: the owner's default leaves it be
 if (!q('PRAGMA table_info(users)').all().some((c) => c.name === 'share_remind_days')) q('ALTER TABLE users ADD COLUMN share_remind_days INTEGER').run();
 export function sendAutoReminders(at = Date.now()) {
   let sent = 0;
-  for (const f of q("SELECT id, name, kind, owner_id, auto_remind, auto_remind_days FROM files WHERE auto_remind IS NOT NULL AND trashed = 0 AND kind != 'folder'").all()) {
+  for (const f of q("SELECT id, name, kind, owner_id, auto_remind, auto_remind_days, auto_remind_note FROM files WHERE auto_remind IS NOT NULL AND trashed = 0 AND kind != 'folder'").all()) {
     const u = q('SELECT id, name, username, disabled FROM users WHERE id = ?').get(f.auto_remind);
     if (!u || u.disabled || !historyOn(f.id)) continue;
     const days = f.auto_remind_days || AUTO_REMIND_DAYS;
-    const to = remindUnopened(f, u, '', `auto:${at}`, false, { at, days }).reminded; // (several files in one run: each person hears once)
+    const to = remindUnopened(f, u, f.auto_remind_note || '', `auto:${at}`, false, { at, days }).reminded; // (several files in one run: each person hears once)
     sent += to.length;
     // Whoever asked for it hears that it went out in their name, and to whom.
     if (to.length) bell([u.id], { kind: 'share', title: `A reminder went out about “${f.name}”`, link: openLink(f),
@@ -1871,7 +1872,7 @@ export default function fileRoutes({ maxUploadBytes }) {
     if (!historyOn(f.id)) return res.json({ off: true, viewers: [], not_yet: [], not_yet_groups: [] });
     // auto_remind_pending: not on yet, but it will be the moment the owner shares it by name (their own default in Settings,
     // and nobody has it by name yet, and it wasn't switched off for this file); auto_remind_days is then the default's.
-    const ar = q('SELECT auto_remind, auto_remind_days, auto_remind_off FROM files WHERE id = ?').get(f.id);
+    const ar = q('SELECT auto_remind, auto_remind_days, auto_remind_off, auto_remind_note FROM files WHERE id = ?').get(f.id);
     const pending = !ar.auto_remind && !ar.auto_remind_off && f.kind !== 'folder' && f.owner_id === req.user.id
       && !q('SELECT 1 FROM shares WHERE file_id = ? AND direct_role IS NOT NULL').get(f.id)
       ? q('SELECT share_remind_days FROM users WHERE id = ?').get(req.user.id)?.share_remind_days || null : null;
@@ -1883,6 +1884,7 @@ export default function fileRoutes({ maxUploadBytes }) {
       auto_remind: ar.auto_remind === req.user.id,
       auto_remind_days: pending || ar.auto_remind_days || AUTO_REMIND_DAYS,
       ...(pending && { auto_remind_pending: true }),
+      ...(ar.auto_remind === req.user.id && ar.auto_remind_note && { auto_remind_note: ar.auto_remind_note }),
       // everyone: for a file shared with the whole company, how many of its people have opened it ({ opened, counted }: the
       // company's active people other than the owner who let their openings be shown).
       ...(f.kind !== 'folder' && q('SELECT org_role FROM files WHERE id = ?').get(f.id).org_role && { everyone: q(`SELECT COUNT(*) AS counted,
@@ -1926,7 +1928,10 @@ export default function fileRoutes({ maxUploadBytes }) {
     const days = req.body?.days ?? (q('SELECT auto_remind_days FROM files WHERE id = ?').get(f.id).auto_remind_days || AUTO_REMIND_DAYS);
     if (on) q('UPDATE files SET auto_remind = ?, auto_remind_days = ?, auto_remind_off = NULL WHERE id = ?').run(req.user.id, days, f.id);
     else q('UPDATE files SET auto_remind = NULL, auto_remind_off = 1 WHERE id = ? AND (auto_remind = ? OR auto_remind IS NULL)').run(f.id, req.user.id);
-    res.json({ auto_remind: on, days });
+    // note (optional): words sent along with it, as with a reminder by hand; '' takes them away; left out, they stay.
+    if (on && typeof req.body?.note === 'string') q('UPDATE files SET auto_remind_note = ? WHERE id = ?').run(noteOf(req.body) || null, f.id);
+    const note = on ? q('SELECT auto_remind_note FROM files WHERE id = ?').get(f.id).auto_remind_note : null;
+    res.json({ auto_remind: on, days, ...(note && { note }) });
   });
 
   // Remind the people a file is shared with by name who haven't opened it (a notification each; the same person at most once a

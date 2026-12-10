@@ -1840,8 +1840,11 @@ function SharedByMeNote({ f }) {
 }
 
 /** "Remind people who haven't opened it after N days": the switch and how many days (Details and the Share dialog). */
-function AutoRemind({ fileId, on, days, onChange }) {
+function AutoRemind({ fileId, on, days, note = '', onChange }) {
   const toast = useToast();
+  const [words, setWords] = useState(note);
+  const [kept, setKept] = useState(note);
+  useEffect(() => { setWords(note); setKept(note); }, [note]);
   const save = async (nextOn, nextDays) => {
     onChange(nextOn, nextDays);
     try {
@@ -1849,13 +1852,24 @@ function AutoRemind({ fileId, on, days, onChange }) {
       toast(nextOn ? `People who haven’t opened it ${nextDays === 1 ? 'a day' : `${nextDays} days`} after you shared it will be reminded once` : 'Nobody will be reminded automatically');
     } catch (err) { onChange(on, days); toast(err.message, 'error'); }
   };
+  // The words that go with it: kept as you leave the box (or press Enter), when they changed.
+  const saveNote = async () => {
+    const next = words.replace(/\s+/g, ' ').trim();
+    if (next === kept) return;
+    try { await put(`/files/${fileId}/auto-remind`, { on: true, days, note: next }); setKept(next); setWords(next); toast(next ? 'The reminder will say that' : 'The reminder goes without a note'); }
+    catch (err) { toast(err.message, 'error'); }
+  };
   return (
-    <span className="row small auto-remind" style={{ gap: 6 }}>
-      <label className="row" style={{ gap: 6 }}><input type="checkbox" aria-label="Remind people who haven’t opened it automatically" checked={on} onChange={(e) => save(e.target.checked, days)} /> Remind people who haven’t opened it after</label>
-      <select aria-label="Days before the automatic reminder" value={days} onChange={(e) => save(on, Number(e.target.value))} disabled={!on}>
-        {[1, 2, 3, 5, 7, 14].map((d) => <option key={d} value={d}>{d === 1 ? '1 day' : `${d} days`}</option>)}
-      </select>
-    </span>
+    <>
+      <span className="row small auto-remind" style={{ gap: 6 }}>
+        <label className="row" style={{ gap: 6 }}><input type="checkbox" aria-label="Remind people who haven’t opened it automatically" checked={on} onChange={(e) => save(e.target.checked, days)} /> Remind people who haven’t opened it after</label>
+        <select aria-label="Days before the automatic reminder" value={days} onChange={(e) => save(on, Number(e.target.value))} disabled={!on}>
+          {[1, 2, 3, 5, 7, 14].map((d) => <option key={d} value={d}>{d === 1 ? '1 day' : `${d} days`}</option>)}
+        </select>
+      </span>
+      {on && <input className="small auto-remind-note" aria-label="Note for the automatic reminder (optional)" placeholder="A note to send with it (optional)" maxLength={200} value={words}
+        onChange={(e) => setWords(e.target.value)} onBlur={saveNote} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} />}
+    </>
   );
 }
 
@@ -1865,7 +1879,8 @@ function TellOpened({ fileId }) {
   const [tell, setTell] = useState(null); // null: not offered
   const [auto, setAuto] = useState(false);
   const [autoDays, setAutoDays] = useState(3);
-  useEffect(() => { get(`/files/${fileId}/viewers`).then((r) => { setTell(!r.off && r.can_remind ? !!r.tell_opened : null); setAuto(!!r.auto_remind || !!r.auto_remind_pending); setAutoDays(r.auto_remind_days || 3); }).catch(() => {}); }, [fileId]);
+  const [autoNote, setAutoNote] = useState('');
+  useEffect(() => { get(`/files/${fileId}/viewers`).then((r) => { setAutoNote(r.auto_remind_note || ''); setTell(!r.off && r.can_remind ? !!r.tell_opened : null); setAuto(!!r.auto_remind || !!r.auto_remind_pending); setAutoDays(r.auto_remind_days || 3); }).catch(() => {}); }, [fileId]);
   if (tell === null) return null;
   return (
     <>
@@ -1877,7 +1892,7 @@ function TellOpened({ fileId }) {
           catch (err) { setTell(!on); toast(err.message, 'error'); }
         }} /> Tell me when someone opens it
       </label>
-      <AutoRemind fileId={fileId} on={auto} days={autoDays} onChange={(on, days) => { setAuto(on); setAutoDays(days); }} />
+      <AutoRemind fileId={fileId} on={auto} days={autoDays} note={autoNote} onChange={(on, days) => { setAuto(on); setAutoDays(days); }} />
     </>
   );
 }
@@ -1892,9 +1907,10 @@ function Viewers({ fileId }) {
   const [everyone, setEveryone] = useState(null); // shared with the whole company: { opened, counted }
   const [tell, setTell] = useState(false);
   const [autoRemind, setAutoRemind] = useState(false);
+  const [autoNote, setAutoNote] = useState('');
   const [autoDays, setAutoDays] = useState(3);
   const toast = useToast();
-  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setInGroups(r.off ? [] : r.not_yet_groups || []); setEveryone(r.off ? null : r.everyone || null); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); setAutoRemind(!!r.auto_remind || !!r.auto_remind_pending); setAutoDays(r.auto_remind_days || 3); }).catch(() => setList(null)), [fileId]);
+  const load = useCallback(() => get(`/files/${fileId}/viewers`).then((r) => { setList(r.off ? null : r.viewers); setNotYet(r.off ? [] : r.not_yet || []); setInGroups(r.off ? [] : r.not_yet_groups || []); setEveryone(r.off ? null : r.everyone || null); setCanRemind(!!r.can_remind); setTell(!!r.tell_opened); setAutoNote(r.auto_remind_note || ''); setAutoRemind(!!r.auto_remind || !!r.auto_remind_pending); setAutoDays(r.auto_remind_days || 3); }).catch(() => setList(null)), [fileId]);
   useEffect(() => { load(); }, [load]);
   const today = (v) => v.reminded_at > Date.now() - 864e5;
   // With the automatic reminder on: when it goes to someone never reminded (the server looks every hour).
@@ -1944,7 +1960,7 @@ function Viewers({ fileId }) {
           }} /> Tell me when someone opens it
         </label>
       )}
-      {canRemind && <AutoRemind fileId={fileId} on={autoRemind} days={autoDays} onChange={(on, days) => { setAutoRemind(on); setAutoDays(days); }} />}
+      {canRemind && <AutoRemind fileId={fileId} on={autoRemind} days={autoDays} note={autoNote} onChange={(on, days) => { setAutoRemind(on); setAutoDays(days); }} />}
       {notYet.length > 0 && (others.length > 0 || autoRemind) && ( // nobody opened it yet: listed all the same once it reminds by itself, to show when
         <div className="stack-tight not-opened" role="group" aria-label="Not opened yet">
           <span className="row" style={{ gap: 8 }}><span className="muted small grow">Not opened yet</span>
