@@ -718,3 +718,19 @@ test('the automatic reminder can carry a note, as one sent by hand does', async 
   assert.deepEqual((await kim('GET', `/api/files/${f.id}/activity`)).body.filter((x) => x.action === 'remind').map((x) => x.details), [{ to: ['Lia Late'], note: 'before Friday, please', auto: true, days: 1 }]);
   assert.equal((await lia('GET', '/api/files/asked-of-me')).body.find((x) => x.id === f.id).asked_note, 'before Friday, please', 'Asked of you shows it');
 });
+
+test('automatic reminders about several files at once: each file’s own note beside it', async () => {
+  const { sendAutoReminders } = await import('../src/routes/files.js');
+  const lia = client();
+  await lia('POST', '/api/auth/login', { username: 'lia@acme.com', password: 'password123' });
+  for (const [name, note] of [['two-a.txt', 'sign page 2'], ['two-b.txt', ''], ['two-c.txt', 'figures only']]) {
+    const f = (await kim('POST', `/api/files/upload?name=${name}`, 'a', true)).body;
+    await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('lia@acme.com'), role: 'viewer' }] });
+    await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true, days: 1, note });
+  }
+  for (const c of [kim, lia]) await c('POST', '/api/notifications/read', { all: true });
+  assert.equal(sendAutoReminders(Date.now() + 864e5 + 60000), 3);
+  const got = (await lia('GET', '/api/notifications')).body.items.filter((n) => /asks you to look/.test(n.title) && (n.items || []).some((i) => i.label.startsWith('two-a.txt')));
+  assert.deepEqual(got.map((n) => [n.title, n.body, n.items.map((i) => i.label).sort()]),
+    [['Kim Park asks you to look at 3 files', 'You haven’t opened them yet.', ['two-a.txt: “sign page 2”', 'two-b.txt', 'two-c.txt: “figures only”']]]);
+});

@@ -294,7 +294,14 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   if (got.length !== 1 || got[0].body !== 'To the people who hadn’t opened them, in your name.' || (got[0].items || []).map((i) => i.label).sort().join('|') !== 'Rollout notes|Rollout plan') throw new Error(JSON.stringify(got));
   const lp = await mk('lee-reminded'); await signIn(lp, 'lee@acme.com');
   const lees = (await api(lp, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at 2 files');
-  if (lees.length !== 1) throw new Error(JSON.stringify(lees));
+  // (each file's own note beside it: the plan has one, the notes don't)
+  if (lees.length !== 1 || lees[0].body !== 'You haven’t opened them yet.' || (lees[0].items || []).map((i) => i.label).sort().join('|') !== 'Rollout notes|Rollout plan: “Before Friday, please”') throw new Error(JSON.stringify(lees));
+  await lp.goto(`${B}/drive`);
+  await lp.getByRole('button', { name: /Notifications/ }).first().click();
+  await lp.getByText('Olivia Owner asks you to look at 2 files').first().waitFor({ timeout: 15000 });
+  await lp.getByText('Show all 2').first().click(); // (the newest: this one)
+  await lp.getByText('Rollout plan: “Before Friday, please”').first().waitFor({ timeout: 15000 });
+  await lp.screenshot({ path: `${SP}/shots/auto-notes-grouped.png` });
   const np2 = await mk('nia-reminded'); await signIn(np2, 'nia@acme.com');
   const nias = (await api(np2, 'GET', '/notifications')).body.items.filter((n) => n.title === 'Olivia Owner asks you to look at “Rollout plan”');
   if (nias.length !== 1 || nias[0].body !== '“Before Friday, please”') throw new Error(JSON.stringify(nias));

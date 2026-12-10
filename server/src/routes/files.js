@@ -865,7 +865,10 @@ function remindUnopened(f, user, note, batch = null, groups = false, auto = null
   for (const x of due) {
     q('UPDATE shares SET reminded_at = ?, reminded_by = ?, reminded_note = ? WHERE file_id = ? AND user_id = ?').run(t, user.id, note || null, f.id, x.id);
     bell([x.id], { kind: 'share', title: `${who} asks you to look at “${f.name}”`, body: note ? `“${note}”` : 'You haven’t opened it yet.', link: openLink(f), actor: user.name,
-      ...(batch && { group: { key: `remind:${user.id}:${batch}`, item: f.name, many: (n) => ({ title: `${who} asks you to look at ${n} files`, body: note ? `“${note}”` : 'You haven’t opened them yet.', link: '/drive/shared' }) } }) });
+      // Several at once: one notification listing them. By hand they share one note, which it says; automatic ones
+      // each have their own, said beside the file it belongs to.
+      ...(batch && { group: { key: `remind:${user.id}:${batch}`, item: auto && note ? `${f.name}: “${note}”` : f.name,
+        many: (n) => ({ title: `${who} asks you to look at ${n} files`, body: note && !auto ? `“${note}”` : 'You haven’t opened them yet.', link: '/drive/shared' }) } }) });
   }
   if (due.length) recordActivity(f.id, user.id, 'remind', { to: due.map((x) => x.name || x.username), ...(note && { note }), ...(auto && { auto: true, days: auto.days || AUTO_REMIND_DAYS }) });
   return { reminded: due.map((x) => x.name || x.username), ids: due.map((x) => x.id), waiting: rows.length - due.length };
