@@ -1097,6 +1097,8 @@ textarea.slide-text.editing { resize: none; border: 0; padding: 0; margin: 0; ba
 .home-waiting-item { display: flex; min-width: 0; align-items: baseline; gap: 0; }
 .home-waiting-name { flex: 0 1 auto; min-width: 0; }
 .home-waiting-who { flex: none; white-space: pre; overflow: hidden; text-overflow: ellipsis; max-width: 65%; }
+/* …and on a phone who hasn't opened it goes under the name, so both have the row's width */
+@media (max-width: 500px) { .home-waiting-item { flex-direction: column; align-items: stretch; } .home-waiting-who { max-width: 100%; } .home-waiting-dot { display: none; } }
 /* the automatic reminder's note takes the dialog's width, in Details and in the Share dialog alike */
 input.auto-remind-note { width: 100%; box-sizing: border-box; }
 /* a long name ends in … rather than being cut mid-letter */

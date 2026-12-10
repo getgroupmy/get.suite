@@ -150,8 +150,10 @@ await step('Home at phone width: Waiting to be opened', async () => {
   // The long-named file still says who hasn't opened it: its name gives way, not the person's.
   const who = card.locator('li', { hasText: 'Quarterly supplier' }).locator('.home-waiting-who');
   if ((await who.textContent()) !== ' · not opened by Kim Park') throw new Error(await who.textContent());
-  const seen = await who.evaluate((el) => ({ whole: el.scrollWidth <= el.clientWidth + 1, right: Math.round(el.getBoundingClientRect().right), row: Math.round(el.closest('li').getBoundingClientRect().right) }));
+  const seen = await who.evaluate((el) => { const n = el.parentElement.querySelector('.home-waiting-name').getBoundingClientRect(); return { whole: el.scrollWidth <= el.clientWidth + 1, right: Math.round(el.getBoundingClientRect().right), row: Math.round(el.closest('li').getBoundingClientRect().right), under: el.getBoundingClientRect().top >= n.bottom - 2, name: Math.round(n.width), words: el.innerText }; });
   if (!seen.whole || seen.right > seen.row) throw new Error(`who hasn’t opened it: ${JSON.stringify(seen)}`);
+  // On the phone it sits under the name, which so keeps most of the row.
+  if (!seen.under || seen.name < 200 || seen.words !== 'not opened by Kim Park') throw new Error(`under the name: ${JSON.stringify(seen)}`);
 });
 await step('Settings at phone width: reminders about files I share', async () => {
   await api('PUT', '/users/me/share-reminders', { days: 5, note: 'A quick look before the Friday supplier call would be a great help, thank you' });
