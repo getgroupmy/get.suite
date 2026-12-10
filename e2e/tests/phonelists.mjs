@@ -205,6 +205,26 @@ await check('Shared by me', '/drive/sharedbyme');
 await check('Starred', '/drive/starred');
 await check('Search', `/drive/search?q=${encodeURIComponent('supplier')}`);
 
+// More waiting than the card lists: “and N more” leads to the whole of it in Shared by me.
+await step('Home → Waiting to be opened → “and N more”', async () => {
+  const kim = (await api('GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  for (let i = 1; i <= 6; i++) { const f = (await api('POST', '/files/new', { kind: 'doc', name: `Extra ${i}` })).body; await api('PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kim, role: 'viewer' }] }); }
+  const waiting = (await api('GET', '/files/waiting-open')).body.length;
+  if (waiting <= 6) throw new Error(`only ${waiting} waiting`);
+  await page.goto(`${B}/home`);
+  const card = page.getByRole('region', { name: 'Waiting to be opened' });
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/desktop-home-more.png` });
+  // On this wider screen each row says in full who hasn't opened it (it used to be cut short with room to spare).
+  const cutWho = await card.locator('.home-waiting-who').evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+  if (cutWho.length) throw new Error(`cut short: ${cutWho.join(' | ')}`);
+  await card.getByRole('link', { name: `and ${waiting - 6} more` }).click();
+  await page.waitForURL(/\/drive\/sharedbyme\?waiting=1$/);
+  await page.locator('.files tbody tr').first().waitFor({ timeout: 15000 });
+  const rows = await page.locator('.files tbody tr .not-opened-by').count();
+  if (rows !== waiting) throw new Error(`${rows} waiting rows listed, ${waiting} on the card`);
+});
+
 if (errors.length) { console.log('PAGE ERRORS', errors.slice(0, 5)); failed++; }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

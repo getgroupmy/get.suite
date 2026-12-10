@@ -348,7 +348,7 @@ export default function Home() {
                 {waitingOpen.slice(0, 6).map((f) => (
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
                     {/* the name and who; under it, when they were last reminded and when the file reminds by itself (a line of its own, so neither squeezes the names) */}
-                    <span className="grow" style={{ minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+                    <span className="grow home-waiting-col">
                       <Link className="home-item home-waiting-item" title={`${f.name} · not opened by ${f.not_opened_by.join(', ')}`} to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}>{/* a long name gives way first, so who hasn't opened it stays in view */}<span className="ellipsis home-waiting-name">{f.name}</span><span className="muted small home-waiting-who"><span className="home-waiting-dot"> · </span>not opened by {f.not_opened_by.length === 1 ? f.not_opened_by[0] : `${f.not_opened_by.length} people`}</span></Link>
                       {(f.remind_at || f.reminded_today || f.reminded_at) && <span className="muted small ellipsis home-status">
                         {f.reminded_today && <span className="nowrap home-reminded-today">reminded today{f.reminded_auto ? ', by itself' : ''}</span>}
@@ -377,7 +377,7 @@ export default function Home() {
               <ul className="home-list">
                 {askedOfMe.slice(0, 6).map((f) => (
                   <li key={f.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[f.kind] || 'file'} size={16} />
-                    <Link className="grow home-item home-waiting-item" title={`${f.name} · ${f.asked_by} asks you to look at it${f.asked_note ? `: “${f.asked_note}”` : ''}`} to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}><span className="ellipsis home-waiting-name">{f.name}</span><span className="muted small home-waiting-who home-asked-who"><span className="home-waiting-dot"> · </span>{f.asked_by} asks you to look at it{f.asked_note ? `: “${f.asked_note}”` : ''}</span></Link>
+                    <span className="grow home-waiting-col"><Link className="home-item home-waiting-item" title={`${f.name} · ${f.asked_by} asks you to look at it${f.asked_note ? `: “${f.asked_note}”` : ''}`} to={FILE_LINK[f.kind]?.(f) || `/drive?preview=${f.id}`}><span className="ellipsis home-waiting-name">{f.name}</span><span className="muted small home-waiting-who home-asked-who"><span className="home-waiting-dot"> · </span>{f.asked_by} asks you to look at it{f.asked_note ? `: “${f.asked_note}”` : ''}</span></Link></span>
                     <span className="muted small nowrap">{formatDate(f.asked_at)}</span>
                     <button type="button" className="icon-btn" title="Not now: take it off this list (they aren’t told)" aria-label={`Not now: ${f.name}`} onClick={async () => {
                       try { await del(`/files/${f.id}/asked`); loadAsked(); } catch (e) { toast(e.message, 'error'); }
