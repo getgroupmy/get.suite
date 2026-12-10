@@ -7,9 +7,10 @@ const errors = [];
 let failed = 0;
 const page = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage();
 page.on('pageerror', (e) => errors.push(e.message));
+const others = async (name, main) => { let i = 0; for (const c of browser.contexts()) for (const pg of c.pages()) if (pg !== main) await pg.screenshot({ path: `${SP}/shots/fail-${name.replace(/\W+/g, '_')}-other${++i}.png` }).catch(() => {}); };
 const step = async (name, fn) => {
   try { await fn(); console.log('PASS', name); }
-  catch (e) { failed++; console.log('FAIL', name, e.message.split('\n')[0]); await page.screenshot({ path: `${SP}/shots/fail-${name.replace(/\W+/g, '_')}.png` }); }
+  catch (e) { failed++; console.log('FAIL', name, e.message.split('\n')[0]); await page.screenshot({ path: `${SP}/shots/fail-${name.replace(/\W+/g, '_')}.png` }); await others(name, page); }
 };
 const api = (method, url, body) => page.evaluate(async ([m, u, b]) => {
   const r = await fetch('/api' + u, { method: m, headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });

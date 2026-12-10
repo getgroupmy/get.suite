@@ -14,9 +14,10 @@ const mk = async (who) => {
   return p;
 };
 const page = await mk('olivia');
+const others = async (name, main) => { let i = 0; for (const c of browser.contexts()) for (const pg of c.pages()) if (pg !== main) await pg.screenshot({ path: `${SP}/shots/fail-${name.replace(/\W+/g, '_')}-other${++i}.png` }).catch(() => {}); };
 const step = async (name, fn, p = page) => {
   try { await fn(); console.log('PASS', name); }
-  catch (e) { failed++; console.log('FAIL', name, e.message.split('\n')[0], (String(e.stack).match(/e2e[\w-]*\.mjs:\d+/g) || []).slice(0, 2).join(' ')); await p.screenshot({ path: `${SP}/shots/fail-${name.replace(/\W+/g, '_')}.png` }); }
+  catch (e) { failed++; console.log('FAIL', name, e.message.split('\n')[0], (String(e.stack).match(/e2e[\w-]*\.mjs:\d+/g) || []).slice(0, 2).join(' ')); await p.screenshot({ path: `${SP}/shots/fail-${name.replace(/\W+/g, '_')}.png` }); await others(name, p); }
 };
 const api = (p, method, url, body) => p.evaluate(async ([m, u, b]) => {
   const r = await fetch('/api' + u, { method: m, headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
