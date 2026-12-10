@@ -257,6 +257,8 @@ await step('Shared by me → ⋮ → Tell me when someone opens it: the row says
       await page.getByRole('button', { name: 'Actions for Roadmap.txt' }).click();
       await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it automatically' }).click();
       await page.getByText('People who haven’t opened it 3 days after you shared it will be reminded once · Kim Park is reminded within the hour', { exact: true }).waitFor({ timeout: 15000 });
+      // The row says when the next one goes out.
+      await until(async () => ((await page.locator('.files tbody tr', { hasText: 'Roadmap.txt' }).locator('.auto-next').textContent().catch(() => '')) || '') === ' · next reminder within the hour', 15000);
       await page.screenshot({ path: `${SP}/shots/remind-one-soon.png` });
       await api(page, 'PUT', '/files/auto-remind', { ids: [pid], on: false, undo: true });
       // The same from the file's Details.
@@ -400,7 +402,8 @@ await step('Shared by me as a grid: each tile says who it’s with, who hasn’t
   const tile = page.locator('.file-grid li', { hasText: 'Tile plan' });
   await tile.waitFor({ timeout: 15000 });
   const words = await tile.locator('.tile-shared').textContent();
-  if (words !== 'with Kim Park · Kim Park hasn’t opened it yet · you’ll be told when it’s opened · reminds by itself after 5 days') throw new Error(words);
+  const nextDay = new Date(Date.now() + 5 * 864e5).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  if (words !== `with Kim Park · Kim Park hasn’t opened it yet · you’ll be told when it’s opened · reminds by itself after 5 days · next reminder ${nextDay}`) throw new Error(words);
   await page.screenshot({ path: `${SP}/shots/grid.png` });
   // “Reminding by itself · 1” narrows the list to it, and widens it again.
   const before = await page.locator('.file-grid li').count();
@@ -419,7 +422,7 @@ await step('Shared by me as a grid: each tile says who it’s with, who hasn’t
   // With a note on the reminder, the tile and the row say what it will say; switched on from the menu, so does the toast.
   await api(page, 'PUT', `/files/${plan.id}/auto-remind`, { on: true, days: 5, note: 'Needed by Friday' });
   await page.reload();
-  await until(async () => ((await page.locator('.file-grid li', { hasText: 'Tile plan' }).locator('.tile-shared').textContent().catch(() => '')) || '').endsWith('reminds by itself after 5 days, saying “Needed by Friday”'), 15000);
+  await until(async () => ((await page.locator('.file-grid li', { hasText: 'Tile plan' }).locator('.tile-shared').textContent().catch(() => '')) || '').includes('reminds by itself after 5 days, saying “Needed by Friday” · next reminder '), 15000);
   await page.getByRole('button', { name: 'List', exact: true }).click();
   const noted = page.locator('.files tbody tr', { hasText: 'Tile plan' }).locator('.auto-note');
   await until(async () => ((await noted.textContent().catch(() => '')) || '').includes('after 5 days, saying “Needed by Friday”'), 15000);

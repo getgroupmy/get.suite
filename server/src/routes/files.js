@@ -1047,7 +1047,7 @@ export default function fileRoutes({ maxUploadBytes }) {
                   OR EXISTS (SELECT 1 FROM shares s WHERE s.file_id = f.id AND s.direct_role IS NOT NULL AND (s.expires_at IS NULL OR s.expires_at > ?))
                   OR EXISTS (SELECT 1 FROM group_shares g WHERE g.file_id = f.id)) ${ORDER}`).all(me, Date.now())
         .map((f) => {
-          const people = q(`SELECT u.name, u.username, u.org_id, u.disabled, u.hide_views,
+          const people = q(`SELECT u.name, u.username, u.org_id, u.disabled, u.hide_views, s.shared_at, s.reminded_at,
                               EXISTS (SELECT 1 FROM file_views v WHERE v.file_id = s.file_id AND v.user_id = s.user_id) AS opened
                             FROM shares s JOIN users u ON u.id = s.user_id
                             WHERE s.file_id = ? AND s.direct_role IS NOT NULL AND (s.expires_at IS NULL OR s.expires_at > ?) ORDER BY u.name COLLATE NOCASE`).all(f.id, Date.now());
@@ -1057,8 +1057,11 @@ export default function fileRoutes({ maxUploadBytes }) {
           const orgName = f.org_role ? q('SELECT name FROM orgs WHERE id = ?').get(org)?.name : null;
           const shared_with = [...(orgName ? [`Everyone at ${orgName}`] : []), ...groups.map((g) => `${g.name} (group)`), ...people.map((p) => `${p.name || p.username}${p.org_id !== org ? ' (outside)' : ''}`)];
           const asked = f.kind !== 'folder' ? q('SELECT tell_opened, auto_remind, auto_remind_days, auto_remind_note FROM files WHERE id = ?').get(f.id) : {};
-          // auto_days: you asked for the automatic reminder, after this many days
-          return { ...publicFile(f, 'owner'), shared_with, ...(waiting.length && { not_opened_by: waiting }), ...(f.kind !== 'folder' && historyOn(f.id) && { can_tell: true }), ...(asked.tell_opened === me && { telling: true }), ...(asked.auto_remind === me && { auto_days: asked.auto_remind_days || AUTO_REMIND_DAYS, ...(asked.auto_remind_note && { auto_note: asked.auto_remind_note }) }) }; // telling: you asked to be told when it's opened
+          // auto_days: you asked for the automatic reminder, after this many days; auto_next: when the next one goes out
+          // (the earliest of the people who haven't opened it and were never reminded; absent when nobody is left to remind)
+          const autoDays = asked.auto_remind === me && historyOn(f.id) ? asked.auto_remind_days || AUTO_REMIND_DAYS : 0;
+          const nexts = autoDays ? people.filter((p) => !p.opened && !p.disabled && !p.hide_views && !p.reminded_at && p.shared_at).map((p) => p.shared_at + autoDays * 864e5) : [];
+          return { ...publicFile(f, 'owner'), shared_with, ...(waiting.length && { not_opened_by: waiting }), ...(f.kind !== 'folder' && historyOn(f.id) && { can_tell: true }), ...(asked.tell_opened === me && { telling: true }), ...(asked.auto_remind === me && { auto_days: asked.auto_remind_days || AUTO_REMIND_DAYS, ...(asked.auto_remind_note && { auto_note: asked.auto_remind_note }), ...(nexts.length && { auto_next: Math.min(...nexts) }) }) }; // telling: you asked to be told when it's opened
         });
     } else if (view === 'drives') {
       // The shared drives you're a member of (or own), by name, with how many people are in each.

@@ -642,6 +642,17 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   assert.equal(await row(), undefined);
   assert.deepEqual((await kim('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).body, { auto_remind: true, days: 3 });
   assert.equal(await row(), 3, 'Shared by me says so');
+  {
+    // …and when the next one goes out: three days after it was shared; a day sooner once Ana's share is dated a day back.
+    const next = async () => (await kim('GET', '/api/files?view=sharedbyme')).body.find((x) => x.id === f.id).auto_next;
+    assert.equal(Math.round((await next() - Date.now()) / 864e5), 3);
+    q('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ? AND user_id = ?').run(864e5, f.id, id('ana@acme.com'));
+    assert.equal(Math.round((await next() - Date.now()) / 864e5), 2, 'the earliest');
+    q('UPDATE shares SET shared_at = shared_at + ? WHERE file_id = ? AND user_id = ?').run(864e5, f.id, id('ana@acme.com'));
+    q('UPDATE shares SET reminded_at = ? WHERE file_id = ?').run(Date.now(), f.id);
+    assert.equal(await next(), undefined, 'everyone reminded already: nothing more goes out');
+    q('UPDATE shares SET reminded_at = NULL WHERE file_id = ?').run(f.id);
+  }
   // Had it four days already: the answer says who hears within the hour (and no longer once the days are more than that).
   q('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(4 * 864e5, f.id);
   {
