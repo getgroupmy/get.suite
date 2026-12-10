@@ -91,6 +91,7 @@ await step('deleting someone, their files can go to a colleague', async () => {
   await box.check();
   const note = kim.getByLabel('Note for the automatic reminder (optional)');
   await note.waitFor({ timeout: 15000 });
+  await kim.getByText(/People who haven’t opened it .* will be reminded once/).waitFor({ timeout: 15000 }); // (the server has answered)
   if ((await note.inputValue()) !== '') throw new Error(`Lee’s note came along: ${await note.inputValue()}`);
   await kim.screenshot({ path: `${SP}/shots/heir-reminder.png` });
   void lee;

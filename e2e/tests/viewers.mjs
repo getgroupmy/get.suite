@@ -182,6 +182,19 @@ await step('Details shows who has seen it (not you)', async () => {
   await page.getByRole('button', { name: 'Actions for Price list' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
   await until(async () => (await noteBox.inputValue().catch(() => '')) === 'Prices change Monday', 15000);
+  // Switched off elsewhere, the note waits on the file; ticked again here, the box shows it (it will be sent).
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Details' }).waitFor({ state: 'detached' });
+  await api(page, 'PUT', `/files/${doc.id}/auto-remind`, { on: false });
+  await page.getByRole('button', { name: 'Actions for Price list' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const again = page.getByRole('region', { name: 'Who has seen it' }).getByLabel('Remind people who haven’t opened it automatically');
+  await again.waitFor({ timeout: 15000 });
+  await page.waitForTimeout(600); // (what the server says has arrived)
+  if (await again.isChecked()) throw new Error('still ticked after switching off');
+  await again.check();
+  await until(async () => (await noteBox.inputValue().catch(() => '')) === 'Prices change Monday', 15000);
+  await page.keyboard.press('Escape');
 });
 await step('Details lists apart who has it only through a group and hasn’t opened it', async () => {
   const oli = (await api(page, 'POST', '/users', { local: 'oli', domain: 'acme.com', name: 'Oli Other', password: 'password123' })).body.id;

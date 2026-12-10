@@ -1858,7 +1858,8 @@ function AutoRemind({ fileId, on, days, note = '', onChange }) {
   const save = async (nextOn, nextDays) => {
     onChange(nextOn, nextDays);
     try {
-      await put(`/files/${fileId}/auto-remind`, { on: nextOn, days: nextDays });
+      const r = await put(`/files/${fileId}/auto-remind`, { on: nextOn, days: nextDays });
+      if (nextOn) { setWords(r.note || ''); setKept(r.note || ''); } // switched on again: the note it had before goes with it, so show it
       toast(nextOn ? `People who haven’t opened it ${nextDays === 1 ? 'a day' : `${nextDays} days`} after you shared it will be reminded once` : 'Nobody will be reminded automatically');
     } catch (err) { onChange(on, days); toast(err.message, 'error'); }
   };
