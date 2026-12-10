@@ -306,6 +306,43 @@ await step('Members dialog: the add-a-group row on the phone, the whole dialog a
   await page.keyboard.press('Escape');
 });
 
+// A file's Share dialog and its Details at desktop width, with the reminder set and a group on it.
+await step('Share and Details of a long-named file at desktop width', async () => {
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.goto(`${B}/drive/sharedbyme`);
+  const id = (await api('GET', '/files?view=sharedbyme')).body.find((f) => f.name === LONG).id;
+  const g = (await api('GET', '/groups')).body.find((x) => x.name.startsWith('Northern'));
+  await api('PUT', `/files/${id}/groups`, { groups: [{ group_id: g.id, role: 'commenter' }] });
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.getByRole('button', { name: `Actions for ${LONG}` }).click();
+  await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
+  const dlg = page.getByRole('dialog').first();
+  await dlg.getByLabel('Access for Kim Park ends').waitFor({ timeout: 15000 });
+  await dialogFits(dlg, 'desktop-share');
+  const line = await dlg.locator('li', { has: page.getByLabel('Access for Kim Park ends') }).evaluate((li) => [...li.querySelectorAll('select, input, button')].map((c) => { const r = c.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2); }));
+  if (Math.max(...line) - Math.min(...line) > 6) throw new Error(`Kim's controls are on different lines: ${line.join(', ')}`);
+  await dlg.evaluate((el) => { const sc = [el, ...el.querySelectorAll('*')].find((c) => c.scrollHeight > c.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(c).overflowY)); if (sc) sc.scrollTop = sc.scrollHeight; });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: `${SP}/shots/desktop-share-lower.png` });
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: `Actions for ${LONG}` }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  await dialogFits(page.getByRole('dialog', { name: 'Details' }), 'desktop-details');
+  // Access names the group too, not only the people added one by one.
+  const access = await page.getByRole('dialog', { name: 'Details' }).locator('dt', { hasText: /^Access$/ }).evaluate((dt) => dt.nextElementSibling.textContent);
+  if (access !== 'Northern region purchasing and contracts team (group, can comment), Kim Park (can view)') throw new Error(`Access reads: ${access}`);
+  await page.keyboard.press('Escape');
+  // …and the whole company, when it has the file.
+  if ((await api('PUT', `/files/${id}/company`, { role: 'viewer' })).status !== 200) throw new Error('company access');
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.getByRole('button', { name: `Actions for ${LONG}` }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  await page.getByRole('dialog', { name: 'Details' }).getByText('Everyone at Acme Trading (can view), Northern region').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/desktop-details-company.png` });
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 800 });
+});
+
 // Home on wider screens, for both people: nothing cut short that has room, nothing past the edge.
 await step('Home at desktop widths, for the sharer and the person shared with', async () => {
   const cutShort = (pg) => pg.evaluate(() => [...document.querySelectorAll('.home-waiting-who')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));

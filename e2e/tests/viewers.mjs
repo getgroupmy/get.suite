@@ -230,7 +230,9 @@ await step('Details lists apart who has it only through a group and hasn’t ope
   const pp = await mk('pat'); await signIn(pp, 'pat@acme.com');
   await pp.goto(`${B}/home`);
   const pcard = pp.getByRole('region', { name: 'Asked of you' });
-  await pcard.getByRole('button', { name: 'Not now: Price list' }).click();
+  // (a picture of Pat's page when this fails: the step's own picture is of Olivia's, which says nothing about it)
+  try { await pcard.getByRole('button', { name: 'Not now: Price list' }).click({ timeout: 20000 }); }
+  catch (e) { await pp.screenshot({ path: `${SP}/shots/fail-pat-not-now.png` }); throw e; }
   await pcard.waitFor({ state: 'detached', timeout: 15000 });
   await pp.goto(`${B}/drive/shared`);
   await pp.locator('tr', { hasText: 'Price list' }).waitFor({ timeout: 15000 });

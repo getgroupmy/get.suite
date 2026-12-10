@@ -1777,6 +1777,10 @@ function DetailsDialog({ file, onClose, onChanged }) {
   const [shares, setShares] = useState(null);
   const canEdit = f.role === 'owner' || f.role === 'editor';
   useEffect(() => { if (f.role === 'owner') get(`/files/${f.id}/shares`).then(setShares).catch(() => setShares([])); }, [f.id, f.role]);
+  // The groups it is shared with count as access too (and the whole company, when it has it).
+  const [accessGroups, setAccessGroups] = useState([]);
+  useEffect(() => { if (f.role === 'owner') get(`/files/${f.id}/groups`).then(setAccessGroups).catch(() => {}); }, [f.id, f.role]);
+  const can = (role) => (role === 'editor' ? 'can edit' : role === 'commenter' ? 'can comment' : 'can view');
   // Shared with you: who shared it, and their message (from wherever Details was opened).
   useEffect(() => { if (f.role !== 'owner') get(`/files/${f.id}`).then((x) => setF((cur) => ({ ...cur, shared_by_name: x.shared_by_name, shared_note: x.shared_note }))).catch(() => {}); }, [f.id, f.role]);
   const save = async (body, msg) => { try { const next = await patch(`/files/${f.id}`, body); setF({ ...f, ...next }); onChanged(); if (msg) toast(msg); } catch (e) { toast(e.message, 'error'); } };
@@ -1793,7 +1797,7 @@ function DetailsDialog({ file, onClose, onChanged }) {
           <dt>Modified</dt><dd>{when(f.updated_at)}{f.updated_by_name ? ` by ${f.updated_by_name}` : ''}</dd>
           <dt>Created</dt><dd>{when(f.created_at)}</dd>
           {f.kind === 'doc' && <><dt>Length</dt><dd><DocLength fileId={f.id} /></dd></>}
-          <dt>Access</dt><dd>{f.role === 'owner' ? (shares === null ? '…' : shares.length ? shares.map((s) => `${s.name} (${s.role === 'editor' ? 'can edit' : s.role === 'commenter' ? 'can comment' : 'can view'})`).join(', ') : 'Only you') : <>{f.shared_by_name && `${f.shared_by_name} shared it with you${f.shared_note ? `: “${f.shared_note}”` : ''}. `}You can {f.role === 'editor' ? 'edit it' : f.role === 'commenter' ? 'comment on it' : 'view it'}{['viewer', 'commenter'].includes(f.role) && !f.locked_at && <> <button type="button" className="btn small" onClick={async () => {
+          <dt>Access</dt><dd>{f.role === 'owner' ? (shares === null ? '…' : [...(f.org_role ? [`Everyone at ${user.org_name} (${can(f.org_role)})`] : []), ...accessGroups.map((g) => `${g.name} (group, ${can(g.role)})`), ...shares.map((s) => `${s.name} (${can(s.role)})`)].join(', ') || 'Only you') : <>{f.shared_by_name && `${f.shared_by_name} shared it with you${f.shared_note ? `: “${f.shared_note}”` : ''}. `}You can {f.role === 'editor' ? 'edit it' : f.role === 'commenter' ? 'comment on it' : 'view it'}{['viewer', 'commenter'].includes(f.role) && !f.locked_at && <> <button type="button" className="btn small" onClick={async () => {
             try { await post(`/files/${f.id}/request-access`, { role: 'editor' }); toast(`Asked ${f.owner_name || 'its owner'} for edit access`); } catch (e) { toast(e.message, 'error'); }
           }}>Request edit access</button></>}</>}</dd>
         </dl>
