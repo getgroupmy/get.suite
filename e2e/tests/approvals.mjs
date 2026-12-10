@@ -102,6 +102,32 @@ await step('whoever asked reminds the reviewer from Drive → Approvals: she is 
   await kim.getByText('is waiting for your approval of “Supplier contract”').first().waitFor({ timeout: 15000 });
   await kim.keyboard.press('Escape');
 });
+await step('one needed by a day that has passed is marked overdue and comes first, in Drive → Approvals and on Home; the reviewer is not told about her own reminder', async () => {
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const day = (n) => { const d = new Date(Date.now() + n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  for (const [name, due] of [['Late rota', day(-3)], ['Next rota', day(1)]]) {
+    const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name })).body;
+    await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+    const r = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId], due });
+    if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  }
+  await kim.goto(`${B}/drive/approvals`);
+  const rows = kim.locator('.approval-row');
+  await rows.first().locator('.approval-late').waitFor({ timeout: 15000 });
+  const firstText = await rows.first().innerText();
+  if (!/Late rota/.test(firstText) || !/overdue: was needed by /.test(firstText)) throw new Error(firstText);
+  await rows.nth(1).getByText('needed by tomorrow').waitFor();
+  if (await kim.getByText('reminded today').count()) throw new Error('the reviewer is shown her own reminder');
+  if (await rows.nth(1).locator('.approval-late').count()) throw new Error('tomorrow is marked late');
+  await kim.screenshot({ path: `${SP}/shots/approval-overdue.png` });
+  await kim.goto(`${B}/home`);
+  const card = kim.getByRole('region', { name: 'Waiting for your approval' });
+  await card.locator('.approval-late', { hasText: /^overdue: / }).waitFor({ timeout: 15000 });
+  await card.getByText('by tomorrow').waitFor();
+  await card.screenshot({ path: `${SP}/shots/approval-overdue-home.png` });
+  // Decided, they leave the list for the next step.
+  for (const a of (await api(kim, 'GET', '/approvals')).body.waiting.filter((x) => /rota/.test(x.file.name))) await api(kim, 'POST', `/approvals/${a.id}/decide`, { decision: 'approved' });
+});
 await step('a rejection from Drive → Approvals', async () => {
   await kim.goto(`${B}/drive/approvals`);
   const row = kim.getByRole('listitem', { name: 'Approval: Supplier contract' });

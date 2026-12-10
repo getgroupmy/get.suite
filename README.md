@@ -1031,6 +1031,7 @@ Ask colleagues to sign off a file (a contract, a press release, a budget): **Req
 
 - Reviewers get a notification. At the top of the file a banner says who asked and what for, with **✓ Approve** and **✕ Reject** (and a comment). They can also decide from **Drive → Approvals** (with a count of what's waiting beside it), which lists what's **waiting for you** and what **you asked** for. **Home** shows what's waiting for your approval too.
 - It's **Approved** when every reviewer approves, and **Rejected** as soon as anyone rejects it. Everyone involved is told, and the banner shows the outcome (with each reviewer's decision and comment under **Details**). If the file is changed after it was approved, the banner says so.
+- A request with a **Needed by** day says so in words (*needed by tomorrow*), and once that day has passed while it's still waiting it's marked **overdue** in red — in the banner, in **Drive → Approvals** and on **Home**. What's waiting for you is listed soonest-needed first.
 - Whoever asked can **Remind** the reviewers who haven't decided yet from **Drive → Approvals**: each gets a fresh notification, at most once a day, and the row says *reminded today* beside their name.
 - Whoever asked can **Cancel request** while it's waiting; asking again starts a new request. Requests and decisions also appear in the file's activity (**Details**).
 

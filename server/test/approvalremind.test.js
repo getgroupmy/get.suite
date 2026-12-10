@@ -56,6 +56,17 @@ test('whoever asked for an approval can remind the reviewers still to decide, on
   q('UPDATE approval_reviewers SET reminded_at = ? WHERE approval_id = ?').run(Date.now() - 25 * 3600e3, a.id);
   assert.deepEqual((await ana('POST', `/api/approvals/${a.id}/remind`)).body, { reminded: ['Lee Later'], already_today: 0 });
   assert.equal((await bells(lee)).length, 2);
+  // What is waiting for Lee comes soonest-needed first: an overdue one, then a later one, then those with no day.
+  for (const [name, due] of [['later.txt', '2099-01-01'], ['overdue.txt', '2020-01-01']]) {
+    const f = (await ana('POST', `/api/files/upload?name=${name}`, 'x', true)).body;
+    await ana('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('lee@acme.com'), role: 'viewer' }] });
+    assert.equal((await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [id('lee@acme.com')], due })).status, 201);
+  }
+  const order = (await lee('GET', '/api/approvals')).body.waiting;
+  assert.equal(order.length, 3);
+  assert.deepEqual(order.map((x) => x.due), [...order.map((x) => x.due)].sort());
+  assert.equal(order[0].file.name, 'overdue.txt');
+  assert.ok(order.findIndex((x) => x.file.name === 'later.txt') > 0);
   // Once it is decided there is nothing to remind about.
   assert.equal((await lee('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' })).status, 200);
   assert.equal((await ana('POST', `/api/approvals/${a.id}/remind`)).status, 400);

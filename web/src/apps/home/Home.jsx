@@ -11,6 +11,7 @@ import { whenText as remindWhen } from '../../components/schedule.jsx';
 import Icon from '../../components/Icon.jsx';
 import { Avatar, Menu, Modal, useToast } from '../../components/ui.jsx';
 import { useAuth } from '../../App.jsx';
+import { NeededBy } from '../drive/Approvals.jsx';
 import { useMailStatus } from '../../mailStatus.js';
 import { expandAll } from '../calendar/calmath.js';
 import { dueLabel, localToday } from '../tasks/taskmath.js';
@@ -227,7 +228,7 @@ export default function Home() {
                 {data.approvals.slice(0, 6).map((a) => (
                   <li key={a.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[a.file.kind] || 'file'} size={16} />
                     <Link className="grow home-item" to={FILE_LINK[a.file.kind]?.(a.file) || '/drive/approvals'}>{a.file.name}</Link>
-                    <span className="muted small nowrap">{a.requested_by?.name}{a.due ? ` · by ${a.due}` : ''}</span></li>
+                    <span className="muted small nowrap">{a.requested_by?.name}<NeededBy approval={{ ...a, status: 'pending' }} short /></span></li>
                 ))}
               </ul>
             </section>

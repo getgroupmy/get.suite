@@ -72,7 +72,7 @@ export default function approvalRoutes() {
   // Waiting for you, and what you asked for.
   r.get('/', (req, res) => {
     const forMe = q(`SELECT a.* FROM approvals a JOIN approval_reviewers r ON r.approval_id = a.id
-                     WHERE r.user_id = ? AND a.status = 'pending' AND r.decision IS NULL ORDER BY a.created_at DESC`).all(req.user.id);
+                     WHERE r.user_id = ? AND a.status = 'pending' AND r.decision IS NULL ORDER BY a.due IS NULL, a.due, a.created_at DESC`).all(req.user.id);
     const mine = q("SELECT * FROM approvals WHERE requested_by = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 50").all(req.user.id);
     res.json({ waiting: forMe.map(describe).filter((a) => a.file), requested: mine.map(describe).filter((a) => a.file) });
   });

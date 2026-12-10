@@ -8,6 +8,16 @@ import { get, post, onLive, refreshOn, formatDate } from '../../api.js';
 import Icon, { fileIcon } from '../../components/Icon.jsx';
 import { Avatar, Empty, Modal, useToast } from '../../components/ui.jsx';
 import { useAuth } from '../../App.jsx';
+import { dueLabel } from '../tasks/taskmath.js';
+
+/** "needed by Tomorrow", or in red "overdue: was needed by Mon 7 Dec" while it is still waiting. */
+export function NeededBy({ approval: a, short }) {
+  if (!a.due) return null;
+  const d = dueLabel(a.due);
+  const day = /^(Today|Tomorrow|Yesterday)/.test(d.text) ? d.text.toLowerCase() : d.text;
+  if (a.status === 'pending' && d.tone === 'late' && day !== 'today') return <> · <span className="approval-late">{short ? `overdue: ${day}` : `overdue: was needed by ${day}`}</span></>;
+  return <> · {short ? 'by' : 'needed by'} {day}</>;
+}
 
 const OPEN = { doc: (f) => `/docs/${f.id}`, sheet: (f) => `/sheets/${f.id}`, slides: (f) => `/slides/${f.id}` };
 export const STATUS_TEXT = { pending: 'Waiting for approval', approved: 'Approved', rejected: 'Rejected' };
@@ -59,12 +69,13 @@ function Decide({ approval, onDone }) {
 }
 
 function Reviewers({ approval }) {
+  const { user } = useAuth();
   return (
     <ul className="approval-reviewers">
       {approval.reviewers.map((r) => (
         <li key={r.id} className="row">
           <Avatar name={r.name} size={20} userId={r.id} />
-          <span className="grow">{r.name}{r.comment && <span className="muted small"> · “{r.comment}”</span>}{!r.decision && r.reminded_at > Date.now() - 864e5 && <span className="muted small approval-reminded"> · reminded today</span>}</span>
+          <span className="grow">{r.name}{r.comment && <span className="muted small"> · “{r.comment}”</span>}{!r.decision && r.id !== user.id && r.reminded_at > Date.now() - 864e5 && <span className="muted small approval-reminded"> · reminded today</span>}</span>
           <span className={`pill approval-${r.decision || 'waiting'}`}>{r.decision === 'approved' ? 'Approved' : r.decision === 'rejected' ? 'Rejected' : 'Waiting'}</span>
         </li>
       ))}
@@ -88,7 +99,8 @@ export function ApprovalBanner({ fileId }) {
       <div className="row wrap">
         <strong>{a.status === 'approved' ? '✓ Approved' : a.status === 'rejected' ? '✕ Rejected' : myTurn ? `${a.requested_by?.name} asked you to approve this` : 'Waiting for approval'}</strong>
         <span className="muted small grow">
-          {a.status === 'pending' ? `${a.reviewers.filter((r) => r.decision === 'approved').length} of ${a.reviewers.length} approved${a.due ? ` · needed by ${a.due}` : ''}` : `${formatDate(a.decided_at)}`}
+          {a.status === 'pending' ? `${a.reviewers.filter((r) => r.decision === 'approved').length} of ${a.reviewers.length} approved` : `${formatDate(a.decided_at)}`}
+          {a.status === 'pending' && <NeededBy approval={a} />}
           {a.changed_since && ' · changed since it was approved'}
         </span>
         <button type="button" className="link-btn small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide details' : 'Details'}</button>
@@ -117,7 +129,7 @@ export function ApprovalsView() {
         <button type="button" className="link-btn grow approval-file" onClick={() => navigate(OPEN[a.file.kind]?.(a.file) || '/drive/recent')}>{a.file.name}</button>
         <span className={`pill approval-${a.status}`}>{STATUS_TEXT[a.status]}</span>
       </div>
-      <p className="muted small" style={{ margin: 0 }}>{mine ? 'You asked' : `${a.requested_by?.name} asked`} {formatDate(a.created_at)}{a.due ? ` · needed by ${a.due}` : ''}{a.message ? ` · “${a.message}”` : ''}{a.changed_since ? ' · changed since it was approved' : ''}</p>
+      <p className="muted small" style={{ margin: 0 }}>{mine ? 'You asked' : `${a.requested_by?.name} asked`} {formatDate(a.created_at)}<NeededBy approval={a} />{a.message ? ` · “${a.message}”` : ''}{a.changed_since ? ' · changed since it was approved' : ''}</p>
       <Reviewers approval={a} />
       {!mine && <Decide approval={a} onDone={load} />}
       {/* Whoever asked can remind those still to decide, once a day each. */}
