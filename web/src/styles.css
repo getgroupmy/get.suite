@@ -3304,6 +3304,8 @@ tr[data-contact]:focus { outline: 2px solid var(--accent); outline-offset: -2px;
 .share-list li > .grow { flex: 1 1 150px; min-width: 0; }
 .share-add { flex-wrap: wrap; }
 .share-add input.grow { flex: 1 1 180px; min-width: 0; }
+/* on a phone the box for adding people gets a line to itself, so its hint and a long address fit */
+@media (max-width: 500px) { .share-add > .share-pick { flex-basis: 100%; } }
 /* On a narrow screen: page header buttons wrap under the title; a checkup item's buttons wrap below its
    text; a wide table scrolls sideways in its own box, not the whole page. */
 .page-head { flex-wrap: wrap; }

@@ -120,6 +120,13 @@ await step('Share dialog of a long-named file at phone width', async () => {
   await page.getByRole('button', { name: `Actions for ${LONG}` }).click();
   await page.getByRole('menuitem', { name: 'Share', exact: true }).click();
   await dialogFits(page.getByRole('dialog').first(), 'phone-share');
+  // (and the rest of it, further down)
+  await page.getByRole('dialog').first().evaluate((el) => { const sc = [el, ...el.querySelectorAll('*')].find((c) => c.scrollHeight > c.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(c).overflowY)); if (sc) sc.scrollTop = sc.scrollHeight; });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: `${SP}/shots/phone-share-lower.png` });
+  // The box for adding people has a line to itself, wide enough for its hint.
+  const addBox = await page.getByRole('combobox', { name: 'Email address' }).evaluate((el) => { const c = document.createElement('canvas').getContext('2d'); const st = getComputedStyle(el); c.font = `${st.fontSize} ${st.fontFamily}`; return { hint: c.measureText(el.placeholder).width, room: el.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight) }; });
+  if (addBox.hint > addBox.room) throw new Error(`the hint needs ${Math.round(addBox.hint)}px and has ${Math.round(addBox.room)}px`);
   // The reminder's note has the dialog's width to itself (it used to stop two-thirds across, hiding the end of the note).
   const noteShare = await page.getByLabel('Note for the automatic reminder (optional)').evaluate((el) => el.getBoundingClientRect().width / el.closest('[role=dialog]').getBoundingClientRect().width);
   if (noteShare < 0.8) throw new Error(`the note box is ${Math.round(noteShare * 100)}% of the dialog`);
