@@ -1382,7 +1382,7 @@ export function ShareDialog({ file, onClose }) {
             <Avatar name={s.name} size={28} userId={s.user_id} />
             <span className="grow ellipsis">{s.name} <span className="muted small">{s.username}</span>
               {s.external && <span className="pill ext">External · {s.org_name}</span>}
-              {s.opened_at !== undefined && !s.added && <span className="muted small share-opened"> · {s.opened_at ? `opened ${formatDate(s.opened_at)}` : 'not opened yet'}{s.remind_at && <span className="share-remind-at"> · {s.remind_at <= Date.now() ? 'reminder within the hour' : `reminder ${formatDate(s.remind_at)}`}</span>}</span>}</span>
+              {s.opened_at !== undefined && !s.added && <span className="muted small share-opened" title={/* in full, for when the row is too narrow to show it all */ [s.opened_at ? `Opened ${formatDate(s.opened_at)}` : 'Not opened yet', s.reminded_at && `reminded ${s.reminded_at > Date.now() - 864e5 ? 'today' : formatDate(s.reminded_at)}${s.reminded_auto ? ', by itself' : ''}`, s.remind_at && (s.remind_at <= Date.now() ? 'reminder within the hour' : `reminder ${formatDate(s.remind_at)}`)].filter(Boolean).join(' · ')}> · {s.opened_at ? `opened ${formatDate(s.opened_at)}` : 'not opened yet'}{s.reminded_at && <span className="share-reminded"> · reminded {s.reminded_at > Date.now() - 864e5 ? 'today' : formatDate(s.reminded_at)}{s.reminded_auto ? ', by itself' : ''}</span>}{s.remind_at && <span className="share-remind-at"> · {s.remind_at <= Date.now() ? 'reminder within the hour' : `reminder ${formatDate(s.remind_at)}`}</span>}</span>}</span>
             <select value={s.role} aria-label={`Access for ${s.name}`} onChange={(e) => setShares(shares.map((x) => (x.user_id === s.user_id ? { ...x, role: e.target.value } : x)))}>
               <option value="viewer">Viewer</option><option value="commenter">Commenter</option><option value="editor">Editor</option>
             </select>
@@ -1992,7 +1992,7 @@ function Viewers({ fileId }) {
           {asking === 'groups' && noteBox}
           <ul className="viewers-list">
             {inGroups.slice(0, 8).map((v) => <li key={v.id} className="row"><Avatar name={v.name} size={22} userId={v.id} /><span className="grow">{v.name}</span>
-              <span className="muted small">{[v.via, today(v) && 'reminded today'].filter(Boolean).join(' · ')}</span></li>)}
+              <span className="muted small">{[v.via, remindedWords(v)].filter(Boolean).join(' · ')}</span></li>)}
             {inGroups.length > 8 && <li className="muted small">and {inGroups.length - 8} more</li>}
           </ul>
         </div>

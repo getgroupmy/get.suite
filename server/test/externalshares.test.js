@@ -646,6 +646,10 @@ test('Remind them after three days: once, in the asker’s name, only who was ne
   // Details can say that reminder was the automatic one; one sent by hand afterwards is not.
   const notYet = async () => (await kim('GET', `/api/files/${f.id}/viewers`)).body.not_yet.map((x) => [x.name, x.reminded_auto]);
   assert.deepEqual((await notYet()).filter((x) => x[1]), [['Ana Admin', true]], 'Ana’s was automatic');
+  // The Share dialog's list says so too, for whoever still hasn't opened it; not to someone who can't see openings.
+  const anaRow = async (c) => { const r = (await c('GET', `/api/files/${f.id}/shares`)).body.find((s) => s.name === 'Ana Admin'); return [r.reminded_at > 0, r.reminded_auto]; };
+  assert.deepEqual(await anaRow(kim), [true, true]);
+  assert.deepEqual((await kim('GET', `/api/files/${f.id}/shares`)).body.find((s) => s.name !== 'Ana Admin').reminded_at, undefined, 'the other was never reminded');
   assert.deepEqual((await kim('GET', `/api/files/${f.id}/shares`)).body.map((s) => s.remind_at), [undefined, undefined], 'reminded, or opened: nothing more is due');
   assert.equal(await homeAt(), null);
   assert.equal(before, 0);

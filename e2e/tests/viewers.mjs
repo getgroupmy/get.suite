@@ -344,6 +344,17 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   await until(async () => /reminded (?!today).+, by itself/.test((await lee2.textContent().catch(() => '')) || ''), 15000);
   await page.screenshot({ path: `${SP}/shots/reminded-days-ago.png` });
   await page.keyboard.press('Escape');
+  await page.getByRole('dialog', { name: 'Details' }).waitFor({ state: 'detached' });
+  // The Share dialog says the same beside each of them.
+  await page.getByRole('button', { name: 'Actions for Rollout plan' }).click();
+  await page.getByRole('menuitem', { name: /^Share/ }).first().click();
+  const sd = page.getByRole('dialog', { name: /Share “Rollout plan”/ });
+  for (const n of ['Lee Later', 'Nia Next']) await until(async () => /^ · reminded (?!today).+, by itself$/.test((await sd.locator('li', { hasText: n }).locator('.share-reminded').textContent().catch(() => '')) || ''), 15000);
+  // (a narrow row cuts the words short: hovering gives them in full)
+  const full = await sd.locator('li', { hasText: 'Lee Later' }).locator('.share-opened').getAttribute('title');
+  if (!/^Not opened yet · reminded (?!today).+, by itself$/.test(full || '')) throw new Error(`title: ${full}`);
+  await page.screenshot({ path: `${SP}/shots/share-reminded.png` });
+  await page.keyboard.press('Escape');
 });
 await step('Settings → Remind people automatically about files I share: the next file shared has it on from the start', async () => {
   await page.goto(`${B}/settings`);
