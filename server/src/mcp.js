@@ -1321,6 +1321,30 @@ export const TOOLS = [
     },
   },
   {
+    name: 'stop_sharing', title: 'Stop sharing a file', readOnly: false,
+    description: 'Take access to a Drive file or folder of the person’s away. With `with` (a colleague’s email address): just that person, the others keep theirs. Without it: everyone at once (people, groups and the whole company), as Stop sharing does in Drive; and_links: true also stops its links for people without an account, which otherwise stay. Says what was stopped; nothing_to_stop when it wasn’t shared that way. who_has_access shows who has it first. Ask the person before taking access away on their behalf.',
+    inputSchema: {
+      type: 'object', required: ['file'],
+      properties: { file: { type: 'string', description: 'file:… from search or list_files' }, with: { type: 'string', description: 'One colleague’s email address: only their access ends' }, and_links: { type: 'boolean', description: 'Also stop the links for people without an account (only when stopping everyone)' } },
+    },
+    async run(api, a) {
+      const id = encodeURIComponent(String(a.file || '').replace(/^file:/, ''));
+      const f = await api('GET', `/files/${id}`);
+      if (f.role !== 'owner') throw new ToolError('Only the owner of a file can stop sharing it this way');
+      if (a.with) {
+        if (a.and_links) throw new ToolError('and_links goes with stopping everyone: leave out `with`');
+        const current = await api('GET', `/files/${id}/shares`);
+        const who = current.find((x) => x.username.toLowerCase() === String(a.with).trim().toLowerCase());
+        if (!who) return { file: f.name, nothing_to_stop: true, note: `${a.with} isn’t among the people it is shared with by name (who_has_access lists them; access through a group or the whole company isn’t taken away one person at a time)` };
+        await api('PUT', `/files/${id}/shares`, { shares: current.filter((x) => x.user_id !== who.user_id).map((x) => ({ user_id: x.user_id, role: x.role, ...(x.expires_at && { expires_at: x.expires_at }) })) });
+        return { file: f.name, stopped_for: who.name, was: who.role, still_shared_with_people: current.length - 1, url: fileUrl(f) };
+      }
+      const r = await api('POST', '/files/unshare', { ids: [f.id], ...(a.and_links === true && { links: true }) });
+      if (!r.files) return { file: f.name, nothing_to_stop: true };
+      return { file: f.name, stopped_for_everyone: true, people: r.people, ...(r.links && { links_stopped: r.links }), url: fileUrl(f) };
+    },
+  },
+  {
     name: 'remind_unopened', title: 'Remind who hasn’t opened a file', readOnly: false,
     description: 'Send a notification to the colleagues a file of the person’s is shared with by name who haven’t opened it yet (list_files with shared_by_me says who: not_opened_by), asking them to look at it, with a short note if given. With all: true instead of a file, it does so for every file of the person’s that someone hasn’t opened, and each colleague gets one notification for the lot. The same colleague is reminded at most once a day per file. Ask the person before reminding on their behalf.',
     inputSchema: {

@@ -368,6 +368,17 @@ await step('an assistant lists what you shared and who hasn’t opened it yet, a
   const withLink = (await rpc('tools/call', { name: 'who_has_access', arguments: { file: got.id } })).result.structuredContent;
   if (withLink.links?.length !== 1 || withLink.links[0].for !== 'viewing' || withLink.links[0].opened !== 0 || JSON.stringify(withLink).includes(link.body.token)) throw new Error(JSON.stringify(withLink));
   await api(page, 'DELETE', `/links/${link.body.id}`);
+  // stop_sharing: asked to, the assistant takes everyone's access to another file away, its link too; Shared by me no longer lists it.
+  const tmp = await page.evaluate(async () => (await fetch('/api/files/upload?name=old-rota.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'mon\n' })).json());
+  await api(page, 'PUT', `/files/${tmp.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const tmpLink = await api(page, 'POST', '/links', { file_id: tmp.id });
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.locator('tr', { hasText: 'old-rota.txt' }).getByText('· with Kim Park, Anyone with the link').waitFor({ timeout: 15000 });
+  const stoppedAll = (await rpc('tools/call', { name: 'stop_sharing', arguments: { file: `file:${tmp.id}`, and_links: true } })).result.structuredContent;
+  if (stoppedAll.stopped_for_everyone !== true || stoppedAll.people !== 1 || stoppedAll.links_stopped !== 1) throw new Error(JSON.stringify(stoppedAll));
+  await page.locator('tr', { hasText: 'old-rota.txt' }).waitFor({ state: 'detached', timeout: 15000 }); // (the list follows by itself)
+  if (await page.evaluate(async (t) => (await fetch(`/api/public/links/${t}`)).status, tmpLink.body.token) === 200) throw new Error('the link still works');
+  await api(page, 'PATCH', `/files/${tmp.id}`, { trashed: true });
   // Once she opens it, who_has_seen says so, as Details does.
   await kim.goto(`${B}/drive?preview=${f.id}`);
   await kim.getByRole('dialog', { name: 'alarm-codes.txt' }).waitFor({ timeout: 15000 });

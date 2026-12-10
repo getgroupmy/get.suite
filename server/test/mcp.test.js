@@ -56,7 +56,7 @@ test('the handshake: initialize, the initialized notification, ping, tools/list'
   assert.equal((await rpc(rw, 'notifications/initialized', undefined, null)).status, 202);
   assert.deepEqual((await rpc(rw, 'ping')).body.result, {});
   const tools = (await rpc(rw, 'tools/list')).body.result.tools;
-  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'share_file', 'remind_unopened', 'dismiss_ask', 'remind_automatically', 'tell_when_opened', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'who_has_seen', 'who_has_access', 'asked_of_me', 'find_files', 'compare_file_versions', 'read_text_lines', 'who_changed_line', 'replace_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
+  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'share_file', 'stop_sharing', 'remind_unopened', 'dismiss_ask', 'remind_automatically', 'tell_when_opened', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'who_has_seen', 'who_has_access', 'asked_of_me', 'find_files', 'compare_file_versions', 'read_text_lines', 'who_changed_line', 'replace_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
   assert.equal(tools.find((t) => t.name === 'search').annotations.readOnlyHint, true);
   assert.equal(tools.find((t) => t.name === 'create_event').annotations.readOnlyHint, false);
   assert.equal((await rpc(rw, 'nonsense/method')).body.error.code, -32601);
@@ -1682,6 +1682,26 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.equal(avaSees.your_access, 'commenter');
   assert.equal((await owner('PUT', `/api/files/${wide.id}/shares`, { shares: [] })).status, 200); // (as it was, for what follows)
   assert.equal((await call(ro, 'who_has_access', { file: 'file:nope' })).isError, true);
+  // stop_sharing: one person by address (the rest keep theirs), or everyone, with the links when asked; a read-only assistant can't.
+  assert.equal((await call(ro, 'stop_sharing', { file: `file:${lone.id}` })).isError, true, 'read-only');
+  assert.equal((await owner('PUT', `/api/files/${lone.id}/shares`, { shares: [{ user_id: avaId, role: 'editor' }] })).status, 200);
+  const notShared = (await call(rw, 'stop_sharing', { file: `file:${lone.id}`, with: 'nobody@acme.com' })).structuredContent;
+  assert.equal(notShared.nothing_to_stop, true);
+  assert.equal((await call(rw, 'stop_sharing', { file: `file:${lone.id}`, with: 'ava@acme.com', and_links: true })).isError, true);
+  const oneGone = (await call(rw, 'stop_sharing', { file: `file:${lone.id}`, with: 'AVA@acme.com' })).structuredContent;
+  assert.deepEqual({ ...oneGone, url: undefined }, { file: 'lone.txt', stopped_for: 'Ava Assignee', was: 'editor', still_shared_with_people: 0, url: undefined });
+  assert.deepEqual((await owner('GET', `/api/files/${lone.id}/shares`)).body, []);
+  assert.equal((await owner('GET', `/api/links?file=${lone.id}`)).body.length, 1, 'the link stays');
+  // Everyone: nothing by name is left, so without and_links there is nothing to stop; with it the link goes.
+  assert.equal((await call(rw, 'stop_sharing', { file: `file:${lone.id}` })).structuredContent.nothing_to_stop, true);
+  assert.equal((await owner('PUT', `/api/files/${lone.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }] })).status, 200);
+  const allGone = (await call(rw, 'stop_sharing', { file: `file:${lone.id}`, and_links: true })).structuredContent;
+  assert.deepEqual({ ...allGone, url: undefined }, { file: 'lone.txt', stopped_for_everyone: true, people: 1, links_stopped: 1, url: undefined });
+  assert.deepEqual((await owner('GET', `/api/links?file=${lone.id}`)).body, []);
+  assert.equal((await call(ro, 'who_has_access', { file: `file:${lone.id}` })).structuredContent.only_the_owner, true);
+  // Not for a file that is someone else's.
+  const avaWrites = (await ava('POST', '/api/tokens', { password: 'password123', name: 'Ava’s writer', scope: 'write', days: 30 })).body.token;
+  assert.equal((await call(avaWrites, 'stop_sharing', { file: `file:${wide.id}` })).isError, true);
   assert.deepEqual(wideSeen.not_opened_in_groups, [{ name: 'Ava Assignee', group: 'Seen readers' }]);
   // The ordinary reminder has nobody named to reach; through_groups reminds the group's people, once a day.
   assert.deepEqual((await call(rw, 'remind_unopened', { file: `file:${wide.id}` })).structuredContent, { reminded: [] });
