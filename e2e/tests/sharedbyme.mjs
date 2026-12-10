@@ -318,6 +318,21 @@ await step('Home → Waiting to be opened: Remind all reminds about each file st
   const today = await card.locator('li', { hasText: 'Prices.txt' }).evaluate((li) => { const a = li.querySelector('a'), s = li.querySelector('.home-reminded-today'); return { whole: a.scrollWidth <= a.clientWidth + 1, under: s.getBoundingClientRect().top >= a.getBoundingClientRect().bottom - 2 }; });
   if (!today.whole || !today.under) throw new Error(`reminded today: ${JSON.stringify(today)}`);
   await page.screenshot({ path: `${SP}/shots/home-reminded-today.png` });
+  // On a phone: the card fits the screen, with “reminded today” still under each name and in view.
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.reload();
+  await card.locator('li', { hasText: 'Prices.txt' }).locator('.home-reminded-today').waitFor({ timeout: 15000 });
+  await card.scrollIntoViewIfNeeded();
+  const phone = await card.locator('li', { hasText: 'Prices.txt' }).evaluate((li) => {
+    const a = li.querySelector('a').getBoundingClientRect(), s = li.querySelector('.home-reminded-today').getBoundingClientRect();
+    return { noSideScroll: document.documentElement.scrollWidth <= window.innerWidth + 1, inView: s.left >= 0 && s.right <= window.innerWidth + 1 && a.left >= 0 && a.right <= window.innerWidth + 1, under: s.top >= a.bottom - 2 };
+  });
+  await page.screenshot({ path: `${SP}/shots/home-reminded-phone.png` });
+  await page.setViewportSize(size);
+  if (!phone.noSideScroll || !phone.inView || !phone.under) throw new Error(`on a phone: ${JSON.stringify(phone)}`);
+  await page.reload();
+  for (const n of ['Menu.txt', 'Prices.txt']) await card.locator('li', { hasText: n }).getByText('reminded today').waitFor({ timeout: 15000 });
   if (await card.getByRole('button', { name: 'Remind all' }).count()) throw new Error('still offered with nothing due');
   if (await card.locator('.home-remind-at').count()) throw new Error('reminded by hand now: nothing more goes out by itself');
   // Days later the card still says when they were reminded (and that the file did it by itself, when it did), and offers Remind again.

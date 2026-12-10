@@ -360,6 +360,20 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   const full = await sd.locator('li', { hasText: 'Lee Later' }).locator('.share-opened').getAttribute('title');
   if (!/^Not opened yet · reminded (?!today).+, by itself$/.test(full || '')) throw new Error(`title: ${full}`);
   await page.screenshot({ path: `${SP}/shots/share-reminded.png` });
+  // On a phone the dialog still shows it under the name, inside the screen.
+  const wide = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.waitForTimeout(300);
+  const phone = await sd.locator('li', { hasText: 'Lee Later' }).locator('.share-opened').evaluate((el) => {
+    const r = el.querySelector('.share-reminded').getBoundingClientRect(), box = el.getBoundingClientRect();
+    return { inView: box.left >= 0 && r.right <= window.innerWidth + 1, whole: el.scrollWidth <= el.clientWidth + 1, noSideScroll: document.documentElement.scrollWidth <= window.innerWidth + 1 };
+  });
+  // (the list of days keeps its width there: it was squeezed until “2 days” was cut)
+  const daysWide = await sd.getByLabel('Days before the automatic reminder').evaluate((el) => el.getBoundingClientRect().width);
+  await page.screenshot({ path: `${SP}/shots/share-reminded-phone.png` });
+  if (daysWide < 90) { await page.setViewportSize(wide); throw new Error(`the days list is ${daysWide}px wide on a phone`); }
+  await page.setViewportSize(wide);
+  if (!phone.inView || !phone.whole || !phone.noSideScroll) throw new Error(`Share on a phone: ${JSON.stringify(phone)}`);
   await page.keyboard.press('Escape');
 });
 await step('Settings → Remind people automatically about files I share: the next file shared has it on from the start', async () => {

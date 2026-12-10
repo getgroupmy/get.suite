@@ -1874,7 +1874,7 @@ function AutoRemind({ fileId, on, days, note = '', onChange }) {
     <>
       <span className="row small auto-remind" style={{ gap: 6 }}>
         <label className="row" style={{ gap: 6 }}><input type="checkbox" aria-label="Remind people who haven’t opened it automatically" checked={on} onChange={(e) => save(e.target.checked, days)} /> Remind people who haven’t opened it after</label>
-        <select aria-label="Days before the automatic reminder" value={days} onChange={(e) => save(on, Number(e.target.value))} disabled={!on}>
+        <select aria-label="Days before the automatic reminder" style={{ flex: 'none', minWidth: 92 }} value={days} onChange={(e) => save(on, Number(e.target.value))} disabled={!on}>
           {[1, 2, 3, 5, 7, 14].map((d) => <option key={d} value={d}>{d === 1 ? '1 day' : `${d} days`}</option>)}
         </select>
       </span>
