@@ -362,6 +362,9 @@ await step('Details → Who has seen it, with a long-named group, at desktop and
     // …and nothing is written over anything else.
     const over = await via.locator('li').evaluateAll((lis) => lis.flatMap((li) => { const [a, b] = [li.querySelector('.grow'), li.querySelector('.grow + .muted')].map((x) => x?.getBoundingClientRect()); return a && b && a.right > b.left + 1 && a.bottom > b.top + 1 && b.bottom > a.top + 1 ? [li.textContent.slice(0, 30)] : []; }));
     if (over.length) throw new Error(`at ${w}px written over each other: ${over.join(' | ')}`);
+    // What is cut short beside a name can be read in full by pointing at it.
+    const tip = await via.locator('li .grow + .muted').first().getAttribute('title');
+    if (tip !== 'Northern region purchasing and contracts team') throw new Error(`the note's title: ${tip}`);
     const cut = await via.locator('li .grow').evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
     if (cut.length) throw new Error(`at ${w}px a name is cut short: ${cut.join(' | ')}`);
     await page.keyboard.press('Escape');

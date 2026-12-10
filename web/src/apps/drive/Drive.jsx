@@ -1988,7 +1988,7 @@ function Viewers({ fileId }) {
           {asking === 'named' && noteBox}
           <ul className="viewers-list">
             {notYet.map((v) => <li key={v.id} className="row"><Avatar name={v.name} size={22} userId={v.id} /><span className="grow">{v.name}</span>
-              <span className="muted small">{[v.shared_at && `shared ${formatDate(v.shared_at)}`, remindedWords(v)].filter(Boolean).join(' · ')}{autoDue(v) && <span className="auto-due">{v.shared_at ? ' · ' : ''}{autoDue(v)}</span>}</span></li>)}
+              <span className="muted small" title={[v.shared_at && `shared ${formatDate(v.shared_at)}`, remindedWords(v), autoDue(v)].filter(Boolean).join(' · ')}>{[v.shared_at && `shared ${formatDate(v.shared_at)}`, remindedWords(v)].filter(Boolean).join(' · ')}{autoDue(v) && <span className="auto-due">{v.shared_at ? ' · ' : ''}{autoDue(v)}</span>}</span></li>)}
           </ul>
         </div>
       )}
@@ -1999,7 +1999,7 @@ function Viewers({ fileId }) {
           {asking === 'groups' && noteBox}
           <ul className="viewers-list">
             {inGroups.slice(0, 8).map((v) => <li key={v.id} className="row"><Avatar name={v.name} size={22} userId={v.id} /><span className="grow">{v.name}</span>
-              <span className="muted small">{[v.via, remindedWords(v)].filter(Boolean).join(' · ')}</span></li>)}
+              <span className="muted small" title={/* in full, for when there is only room for its start */ [v.via, remindedWords(v)].filter(Boolean).join(' · ')}>{[v.via, remindedWords(v)].filter(Boolean).join(' · ')}</span></li>)}
             {inGroups.length > 8 && <li className="muted small">and {inGroups.length - 8} more</li>}
           </ul>
         </div>
