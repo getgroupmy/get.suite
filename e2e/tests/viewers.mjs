@@ -71,7 +71,7 @@ await step('Details shows who has seen it (not you)', async () => {
   await page.getByRole('menuitem', { name: 'Share' }).click();
   const sdlg = page.getByRole('dialog', { name: /Share “Price list”/ });
   await sdlg.locator('li', { hasText: 'Lee Later' }).locator('.share-opened', { hasText: 'not opened yet' }).waitFor({ timeout: 15000 });
-  await sdlg.locator('li', { hasText: 'Kim Park' }).locator('.share-opened', { hasText: /· opened / }).waitFor({ timeout: 15000 });
+  await sdlg.locator('li', { hasText: 'Kim Park' }).locator('.share-opened', { hasText: /^opened / }).waitFor({ timeout: 15000 });
   // The dialog has the “Tell me when someone opens it” switch too: on, then off again.
   const sbox = sdlg.getByLabel('Tell me when someone opens it');
   await sbox.check();
@@ -351,6 +351,12 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   const sd = page.getByRole('dialog', { name: /Share “Rollout plan”/ });
   for (const n of ['Lee Later', 'Nia Next']) await until(async () => /^ · reminded (?!today).+, by itself$/.test((await sd.locator('li', { hasText: n }).locator('.share-reminded').textContent().catch(() => '')) || ''), 15000);
   // (a narrow row cuts the words short: hovering gives them in full)
+  // On its own line under the name: all of it shows, not cut short.
+  const fits = await sd.locator('li', { hasText: 'Lee Later' }).locator('.share-opened').evaluate((el) => {
+    const end = el.querySelector('.share-reminded').getBoundingClientRect().right, box = el.getBoundingClientRect();
+    return { shown: end <= box.right + 1 && el.scrollWidth <= el.clientWidth + 1, under: box.top > el.parentElement.getBoundingClientRect().top + 4 };
+  });
+  if (!fits.shown || !fits.under) throw new Error(`the reminded words: ${JSON.stringify(fits)}`);
   const full = await sd.locator('li', { hasText: 'Lee Later' }).locator('.share-opened').getAttribute('title');
   if (!/^Not opened yet · reminded (?!today).+, by itself$/.test(full || '')) throw new Error(`title: ${full}`);
   await page.screenshot({ path: `${SP}/shots/share-reminded.png` });
