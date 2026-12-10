@@ -225,6 +225,24 @@ await step('Home → Waiting to be opened → “and N more”', async () => {
   if (rows !== waiting) throw new Error(`${rows} waiting rows listed, ${waiting} on the card`);
 });
 
+// Home on wider screens, for both people: nothing cut short that has room, nothing past the edge.
+await step('Home at desktop widths, for the sharer and the person shared with', async () => {
+  const cutShort = (pg) => pg.evaluate(() => [...document.querySelectorAll('.home-waiting-who')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
+  await page.setViewportSize({ width: 1700, height: 900 });
+  await page.goto(`${B}/home`);
+  await page.getByRole('region', { name: 'Waiting to be opened' }).waitFor({ timeout: 15000 });
+  await pageFits('wide-home', null);
+  if ((await cutShort(page)).length) throw new Error(`cut short at 1700px: ${(await cutShort(page)).join(' | ')}`);
+  const kim = await (await browser.newContext({ viewport: { width: 1100, height: 800 } })).newPage();
+  kim.on('pageerror', (e) => errors.push(`kim: ${e.message}`));
+  await kim.goto(B);
+  await kim.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  await kim.goto(`${B}/home`);
+  await kim.getByRole('region', { name: 'Asked of you' }).waitFor({ timeout: 15000 });
+  await pageFits('desktop-kim-home', null, kim);
+  await kim.context().close();
+});
+
 if (errors.length) { console.log('PAGE ERRORS', errors.slice(0, 5)); failed++; }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();
