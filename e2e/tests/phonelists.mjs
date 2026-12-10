@@ -105,7 +105,7 @@ const dialogFits = async (dlg, shot) => {
     const out = [...el.querySelectorAll('*')].filter((c) => { const r = c.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.right > box.right + 1 || r.left < box.left - 1) && !c.closest('.sr-only') && !(() => { for (let p = c.parentElement; p && p !== el; p = p.parentElement) { const pr = p.getBoundingClientRect(); if (/auto|scroll|hidden/.test(getComputedStyle(p).overflowX) && pr.right <= box.right + 1 && pr.left >= box.left - 1) return true; } return false; })(); }).slice(0, 3).map((c) => `${c.tagName.toLowerCase()}.${String(c.className?.baseVal ?? c.className).split(' ')[0]} ${Math.round(c.getBoundingClientRect().left)}–${Math.round(c.getBoundingClientRect().right)}`);
     return { left: Math.round(box.left), right: Math.round(box.right), out, side: el.scrollWidth - el.clientWidth };
   });
-  if (d.left < 0 || d.right > 391) throw new Error(`the dialog spans ${d.left}–${d.right}px`);
+  if (d.left < 0 || d.right > page.viewportSize().width + 1) throw new Error(`the dialog spans ${d.left}–${d.right}px`);
   if (d.out.length) throw new Error(`runs past the dialog (${d.left}–${d.right}): ${d.out.join('; ')}`);
 };
 await step('Details of a long-named shared file at phone width', async () => {
@@ -265,6 +265,44 @@ await step('A shared drive at phone width: the list, the drive and its Members d
   await dlg.evaluate((el) => { const sc = [el, ...el.querySelectorAll('*')].find((c) => c.scrollHeight > c.clientHeight + 20 && /auto|scroll/.test(getComputedStyle(c).overflowY)); if (sc) sc.scrollTop = sc.scrollHeight; });
   await page.waitForTimeout(200);
   await page.screenshot({ path: `${SP}/shots/phone-members-lower.png` });
+  await page.keyboard.press('Escape');
+});
+
+// The same dialog with a second group still to add (its own row with a picker), on the phone and at desktop width; and the dialog for making a drive.
+await step('Members dialog: the add-a-group row on the phone, the whole dialog at desktop width, and New shared drive', async () => {
+  await api('POST', '/groups', { name: 'Finance and accounts payable for the southern region' });
+  const open = async (shot) => {
+    await page.goto(`${B}/drive/drives`);
+    await page.getByRole('button', { name: `Actions for ${DRIVE}` }).click();
+    await page.getByRole('menuitem', { name: 'Manage members' }).click();
+    const dlg = page.getByRole('dialog').first();
+    await dlg.locator('li.share-group-add').waitFor({ timeout: 15000 });
+    await dlg.locator('li.share-group-add').scrollIntoViewIfNeeded();
+    await dialogFits(dlg, shot);
+    const add = await dlg.locator('li.share-group-add').evaluate((li) => { const r = li.getBoundingClientRect(); return { badge: getComputedStyle(li.querySelector('.company-avatar')).backgroundColor, out: [...li.querySelectorAll('select, button')].filter((c) => c.getBoundingClientRect().right > r.right + 1 || c.getBoundingClientRect().width < 60).map((c) => `${c.tagName} ${Math.round(c.getBoundingClientRect().width)}px`) }; });
+    if (/rgba\(0, 0, 0, 0\)|transparent/.test(add.badge)) throw new Error('the add-a-group badge has no colour');
+    if (add.out.length) throw new Error(`in the add-a-group row: ${add.out.join('; ')}`);
+    await page.keyboard.press('Escape');
+  };
+  await page.setViewportSize({ width: 390, height: 800 });
+  await open('phone-members-addgroup');
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await open('desktop-members');
+  // At desktop width too: a person's access, end date and remove button share one line, and the add-people box shows its whole hint.
+  await page.getByRole('button', { name: `Actions for ${DRIVE}` }).click();
+  await page.getByRole('menuitem', { name: 'Manage members' }).click();
+  const wide = page.getByRole('dialog').first();
+  await wide.getByLabel('Access for Kim Park ends').waitFor({ timeout: 15000 });
+  const line = await wide.locator('li', { has: page.getByLabel('Access for Kim Park ends') }).evaluate((li) => [...li.querySelectorAll('select, input, button')].map((c) => { const r = c.getBoundingClientRect(); return Math.round((r.top + r.bottom) / 2); }));
+  if (Math.max(...line) - Math.min(...line) > 6) throw new Error(`Kim's controls are on different lines: ${line.join(', ')}`);
+  const hint = await wide.getByRole('combobox', { name: 'Email address' }).evaluate((el) => { const c = document.createElement('canvas').getContext('2d'); const st = getComputedStyle(el); c.font = `${st.fontSize} ${st.fontFamily}`; return { hint: c.measureText(el.placeholder).width, room: el.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight) }; });
+  if (hint.hint > hint.room) throw new Error(`at desktop width the hint needs ${Math.round(hint.hint)}px and has ${Math.round(hint.room)}px`);
+  await page.screenshot({ path: `${SP}/shots/desktop-members-after.png` });
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`${B}/drive/drives`);
+  await page.getByRole('button', { name: 'New shared drive' }).click();
+  await dialogFits(page.getByRole('dialog').first(), 'phone-new-drive');
   await page.keyboard.press('Escape');
 });
 
