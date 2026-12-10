@@ -377,9 +377,25 @@ await step('The automatic reminder goes out by itself, and Olivia hears it did a
   await page.keyboard.press('Escape');
 });
 await step('Settings → Remind people automatically about files I share: the next file shared has it on from the start', async () => {
+  // A file shared before the setting, for “also what I already share” below.
+  const older = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Older plan' })).body;
+  const leeId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Lee Later').id;
+  await api(page, 'PUT', `/files/${older.id}/shares`, { shares: [{ user_id: leeId, role: 'viewer' }] });
   await page.goto(`${B}/settings`);
   await page.getByLabel('Remind people automatically about files I share, after').check();
   await page.getByText('Files you share from now on remind people who haven’t opened them after 3 days', { exact: true }).waitFor({ timeout: 15000 });
+  // What she shares already doesn't change by itself: one click switches it on there too.
+  const waitingN = (await api(page, 'GET', '/users/me/share-reminders/already-shared')).body.files;
+  if (!(waitingN >= 1)) throw new Error(`already shared: ${waitingN}`);
+  if ((await api(page, 'GET', `/files/${older.id}/viewers`)).body.auto_remind) throw new Error('the older file changed by itself');
+  const also = page.getByRole('button', { name: waitingN === 1 ? 'Also switch it on for the file I already share' : `Also switch it on for the ${waitingN} files I already share` });
+  await also.waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/share-reminders-already.png` });
+  await also.click();
+  await page.getByText(waitingN === 1 ? 'The file you already share reminds people too' : `The ${waitingN} files you already share remind people too`, { exact: true }).waitFor({ timeout: 15000 });
+  await also.waitFor({ state: 'detached', timeout: 15000 });
+  const olderNow = (await api(page, 'GET', `/files/${older.id}/viewers`)).body;
+  if (!olderNow.auto_remind || olderNow.auto_remind_days !== 3) throw new Error(JSON.stringify([olderNow.auto_remind, olderNow.auto_remind_days]));
   await page.getByLabel('Days before files I share remind people').selectOption('7');
   await page.getByText('Files you share from now on remind people who haven’t opened them after 7 days', { exact: true }).waitFor({ timeout: 15000 });
   // With a note of her own for them.

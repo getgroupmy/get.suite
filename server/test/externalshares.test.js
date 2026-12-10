@@ -829,3 +829,28 @@ test('given to another owner, a file stops reminding in the old owner’s name a
   const asked = (await lia('GET', '/api/files/asked-of-me')).body.find((x) => x.id === f.id);
   assert.deepEqual([asked.asked_by, asked.asked_note], ['Ana Admin', undefined]);
 });
+
+test('your own default, also for what you already share: counted, switched on in one go; not what you switched off by hand', async () => {
+  const anaId = id('ana@acme.com');
+  await kim('PUT', '/api/users/me/share-reminders', { days: null });
+  assert.equal((await kim('POST', '/api/users/me/share-reminders/apply', {})).status, 400, 'not with the setting off');
+  const mk = async (name) => { const f = (await kim('POST', '/api/files/new', { kind: 'doc', name })).body; await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }] }); return f; };
+  const a = await mk('already-a'), b = await mk('already-b'), off = await mk('already-off'), own = await mk('already-own');
+  await kim('PUT', `/api/files/${off.id}/auto-remind`, { on: true });
+  await kim('PUT', `/api/files/${off.id}/auto-remind`, { on: false });
+  await kim('PUT', `/api/files/${own.id}/auto-remind`, { on: true, days: 14, note: 'its own' });
+  const alone = (await kim('POST', '/api/files/new', { kind: 'doc', name: 'already-unshared' })).body;
+  await kim('PUT', '/api/users/me/share-reminders', { days: 5, note: 'a look, please' });
+  const n = (await kim('GET', '/api/users/me/share-reminders/already-shared')).body.files;
+  assert.ok(n >= 2, String(n));
+  assert.deepEqual((await kim('POST', '/api/users/me/share-reminders/apply', {})).body, { files: n });
+  const state = async (f) => { const v = (await kim('GET', `/api/files/${f.id}/viewers`)).body; return [v.auto_remind, v.auto_remind_days, v.auto_remind_note]; };
+  assert.deepEqual([await state(a), await state(b)], [[true, 5, 'a look, please'], [true, 5, 'a look, please']]);
+  assert.equal((await state(off))[0], false, 'switched off by hand: left alone');
+  assert.deepEqual(await state(own), [true, 14, 'its own'], 'one with its own days and note keeps them');
+  assert.equal((await state(alone))[0], false, 'not shared: nothing yet');
+  assert.deepEqual((await kim('GET', '/api/users/me/share-reminders/already-shared')).body, { files: 0 });
+  assert.deepEqual((await kim('POST', '/api/users/me/share-reminders/apply', {})).body, { files: 0 });
+  assert.deepEqual((await ana('GET', '/api/users/me/share-reminders/already-shared')).body.files >= 0, true);
+  await kim('PUT', '/api/users/me/share-reminders', { days: null });
+});

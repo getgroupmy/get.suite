@@ -526,6 +526,20 @@ export default function userRoutes() {
     if (typeof req.body?.note === 'string') q('UPDATE users SET share_remind_note = ? WHERE id = ?').run(req.body.note.replace(/\s+/g, ' ').trim().slice(0, 200) || null, req.user.id);
     res.json(shareReminders(req.user.id));
   });
+  // The files you already share with people by name that don't remind by themselves (and weren't switched off by hand):
+  // GET says how many; POST …/apply switches the reminder on for them, with your days and note. → { files }
+  const sharedUnreminded = (u) => (q('SELECT view_history FROM orgs WHERE id = ?').get(u.org_id)?.view_history
+    ? q(`SELECT f.id FROM files f WHERE f.owner_id = ? AND f.trashed = 0 AND f.is_drive = 0 AND f.kind != 'folder' AND f.auto_remind IS NULL AND f.auto_remind_off IS NULL
+           AND EXISTS (SELECT 1 FROM shares s JOIN users p ON p.id = s.user_id WHERE s.file_id = f.id AND s.direct_role IS NOT NULL AND s.user_id != ? AND p.disabled = 0 AND (s.expires_at IS NULL OR s.expires_at > ?))
+         LIMIT 5000`).all(u.id, u.id, Date.now()).map((x) => x.id) : []);
+  r.get('/me/share-reminders/already-shared', (req, res) => res.json({ files: sharedUnreminded(req.user).length }));
+  r.post('/me/share-reminders/apply', (req, res) => {
+    const mine = q('SELECT share_remind_days AS days, share_remind_note AS note FROM users WHERE id = ?').get(req.user.id);
+    if (!mine?.days) throw bad('Turn on reminders for files you share first');
+    const ids = sharedUnreminded(req.user);
+    tx(() => { for (const fid of ids) q('UPDATE files SET auto_remind = ?, auto_remind_days = ?, auto_remind_note = COALESCE(auto_remind_note, ?) WHERE id = ?').run(req.user.id, mine.days, mine.note || null, fid); });
+    res.json({ files: ids.length });
+  });
 
   r.put('/me/start-page', (req, res) => {
     const page = req.body?.page === 'home' ? 'home' : req.body?.page === 'drive' ? 'drive' : null;

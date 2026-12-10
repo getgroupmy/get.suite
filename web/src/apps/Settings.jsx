@@ -442,6 +442,9 @@ function ShareReminders() {
   const [pick, setPick] = useState(3);
   const [note, setNote] = useState('');
   const [kept, setKept] = useState('');
+  const [already, setAlready] = useState(0); // files shared before, that don't remind by themselves
+  const loadAlready = () => get('/users/me/share-reminders/already-shared').then((r) => setAlready(r.files)).catch(() => {});
+  useEffect(() => { loadAlready(); }, []);
   useEffect(() => { get('/users/me/share-reminders').then((r) => { setDays(r.days); if (r.days) setPick(r.days); setNote(r.note || ''); setKept(r.note || ''); }).catch(() => {}); }, []);
   // The words that go with them: kept as you leave the box (or press Enter), when they changed.
   const saveNote = async () => {
@@ -464,6 +467,12 @@ function ShareReminders() {
     </span>
     {!!days && <input aria-label="Note for reminders about files I share (optional)" placeholder="A note to send with them (optional)" maxLength={200} value={note}
       onChange={(e) => setNote(e.target.value)} onBlur={saveNote} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} />}
+    {!!days && already > 0 && <span className="row small" style={{ gap: 6, flexWrap: 'wrap' }}>
+      <span className="muted">That is for files you share from now on.</span>
+      <button type="button" className="link-btn small" title={`People who have had one for more than ${days === 1 ? 'a day' : `${days} days`} without opening it are reminded within the hour`} onClick={async () => {
+        try { const r = await post('/users/me/share-reminders/apply', {}); toast(r.files === 1 ? 'The file you already share reminds people too' : `The ${r.files} files you already share remind people too`); setAlready(0); } catch (err) { toast(err.message, 'error'); }
+      }}>Also switch it on for the {already === 1 ? 'file' : `${already} files`} I already share</button>
+    </span>}
     </>
   );
 }
