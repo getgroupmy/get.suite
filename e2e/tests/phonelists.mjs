@@ -340,6 +340,24 @@ await step('Share and Details of a long-named file at desktop width', async () =
   await page.getByRole('dialog', { name: 'Details' }).getByText('Everyone at Acme Trading (can view), Northern region').waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/desktop-details-company.png` });
   await page.keyboard.press('Escape');
+  // A link for people without an account is one more way in, and Access says so; an ended one is not.
+  const link = await api('POST', '/links', { file_id: id });
+  if (link.status !== 200) throw new Error(`link: ${link.status} ${JSON.stringify(link.body)}`);
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.getByRole('button', { name: `Actions for ${LONG}` }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  await page.getByRole('dialog', { name: 'Details' }).getByText('Kim Park (can view), anyone with its link').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/desktop-details-link.png` });
+  await page.keyboard.press('Escape');
+  await api('DELETE', `/links/${link.body.id}`);
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.getByRole('button', { name: `Actions for ${LONG}` }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const after = page.getByRole('dialog', { name: 'Details' }).locator('dt', { hasText: /^Access$/ }).locator('+ dd');
+  await after.getByText('Kim Park (can view)').waitFor({ timeout: 15000 });
+  await page.waitForTimeout(500);
+  if ((await after.textContent()).includes('link')) throw new Error(`after the link is removed: ${await after.textContent()}`);
+  await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 390, height: 800 });
 });
 
