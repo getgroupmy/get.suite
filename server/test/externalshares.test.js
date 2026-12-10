@@ -595,7 +595,7 @@ test('the automatic reminder for several files at once: each keeps its days; fol
   assert.equal((await kim('PUT', '/api/files/auto-remind', { on: true })).status, 400);
   assert.equal((await kim('PUT', '/api/files/auto-remind', { ids: [1], on: true })).status, 400);
   const ids = [a.id, b.id, folder.id, hers.id, 'nope'];
-  assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids, on: true })).body, { files: 2 });
+  assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids, on: true })).body, { files: 2, ids: [a.id, b.id] }, 'with which ones, for Undo');
   const v = async (f) => { const r = (await kim('GET', `/api/files/${f.id}/viewers`)).body; return [r.auto_remind, r.auto_remind_days, r.auto_remind_note]; };
   assert.deepEqual(await v(a), [true, 7, 'Please look'], 'its own days and note');
   const rows = (await kim('GET', '/api/files?view=sharedbyme')).body;
@@ -604,9 +604,9 @@ test('the automatic reminder for several files at once: each keeps its days; fol
   assert.deepEqual(await v(b), [true, 3, undefined]);
   assert.equal((await ana('GET', `/api/files/${hers.id}/viewers`)).body.auto_remind, false, 'not someone else’s file');
   assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids, on: true })).body, { files: 0 }, 'already on');
-  assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids: [a.id], on: false })).body, { files: 1 });
+  assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids: [a.id], on: false })).body, { files: 1, ids: [a.id] });
   assert.deepEqual((await v(a)).slice(0, 2), [false, 7]);
-  assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids, on: false })).body, { files: 1 });
+  assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids, on: false })).body, { files: 1, ids: [b.id] });
   assert.equal((await v(b))[0], false);
 });
 

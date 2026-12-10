@@ -449,6 +449,13 @@ await step('tick several → Remind automatically: all of them at once; all remi
   await bar.getByRole('button', { name: 'Stop reminding automatically' }).click();
   await page.getByText(`${n} files no longer remind by themselves`, { exact: true }).waitFor({ timeout: 15000 });
   await until(async () => (await page.locator('.files .auto-note').count()) === 0);
+  // Undo on the message puts them all back; stopped again, for good.
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByText(`Back as it was on ${n} files`, { exact: true }).waitFor({ timeout: 15000 });
+  await until(async () => (await page.locator('.files .auto-note').count()) === n);
+  await page.getByRole('checkbox', { name: 'Select all' }).check();
+  await bar.getByRole('button', { name: 'Stop reminding automatically' }).click();
+  await until(async () => (await page.locator('.files .auto-note').count()) === 0);
 });
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
