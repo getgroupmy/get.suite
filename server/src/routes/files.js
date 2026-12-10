@@ -1053,9 +1053,9 @@ export default function fileRoutes({ maxUploadBytes }) {
           const groups = q('SELECT gr.name FROM group_shares g JOIN groups gr ON gr.id = g.group_id WHERE g.file_id = ? ORDER BY gr.name COLLATE NOCASE').all(f.id);
           const orgName = f.org_role ? q('SELECT name FROM orgs WHERE id = ?').get(org)?.name : null;
           const shared_with = [...(orgName ? [`Everyone at ${orgName}`] : []), ...groups.map((g) => `${g.name} (group)`), ...people.map((p) => `${p.name || p.username}${p.org_id !== org ? ' (outside)' : ''}`)];
-          const asked = f.kind !== 'folder' ? q('SELECT tell_opened, auto_remind, auto_remind_days FROM files WHERE id = ?').get(f.id) : {};
+          const asked = f.kind !== 'folder' ? q('SELECT tell_opened, auto_remind, auto_remind_days, auto_remind_note FROM files WHERE id = ?').get(f.id) : {};
           // auto_days: you asked for the automatic reminder, after this many days
-          return { ...publicFile(f, 'owner'), shared_with, ...(waiting.length && { not_opened_by: waiting }), ...(f.kind !== 'folder' && historyOn(f.id) && { can_tell: true }), ...(asked.tell_opened === me && { telling: true }), ...(asked.auto_remind === me && { auto_days: asked.auto_remind_days || AUTO_REMIND_DAYS }) }; // telling: you asked to be told when it's opened
+          return { ...publicFile(f, 'owner'), shared_with, ...(waiting.length && { not_opened_by: waiting }), ...(f.kind !== 'folder' && historyOn(f.id) && { can_tell: true }), ...(asked.tell_opened === me && { telling: true }), ...(asked.auto_remind === me && { auto_days: asked.auto_remind_days || AUTO_REMIND_DAYS, ...(asked.auto_remind_note && { auto_note: asked.auto_remind_note }) }) }; // telling: you asked to be told when it's opened
         });
     } else if (view === 'drives') {
       // The shared drives you're a member of (or own), by name, with how many people are in each.

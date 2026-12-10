@@ -1565,6 +1565,7 @@ test('list_files says what a colleague added to a folder since the person last l
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, after_days: 7 })).structuredContent, { reminding_automatically: true, after_days: 7 });
   // With words to send along; who_has_seen says them; "" takes them away.
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, note: 'the codes changed' })).structuredContent, { reminding_automatically: true, after_days: 7, note: 'the codes changed' });
+  assert.equal((await mine()).reminder_note, 'the codes changed', 'the list of what she shared gives the note');
   assert.equal((await seenBy()).reminder_note, 'the codes changed');
   assert.deepEqual((await call(rw, 'remind_automatically', { file: `file:${out.id}`, note: '' })).structuredContent, { reminding_automatically: true, after_days: 7 });
   assert.equal((await seenBy()).reminder_note, undefined);

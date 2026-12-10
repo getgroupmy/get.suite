@@ -581,6 +581,9 @@ test('the automatic reminder for several files at once: each keeps its days; fol
   assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids, on: true })).body, { files: 2 });
   const v = async (f) => { const r = (await kim('GET', `/api/files/${f.id}/viewers`)).body; return [r.auto_remind, r.auto_remind_days, r.auto_remind_note]; };
   assert.deepEqual(await v(a), [true, 7, 'Please look'], 'its own days and note');
+  const rows = (await kim('GET', '/api/files?view=sharedbyme')).body;
+  assert.equal(rows.find((x) => x.id === a.id).auto_note, 'Please look', 'Shared by me says what the reminder will say');
+  assert.equal(rows.find((x) => x.id === b.id).auto_note, undefined);
   assert.deepEqual(await v(b), [true, 3, undefined]);
   assert.equal((await ana('GET', `/api/files/${hers.id}/viewers`)).body.auto_remind, false, 'not someone else’s file');
   assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids, on: true })).body, { files: 0 }, 'already on');

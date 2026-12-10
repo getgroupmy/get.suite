@@ -349,6 +349,25 @@ await step('Shared by me as a grid: each tile says who it’s with, who hasn’t
   await page.getByRole('menuitem', { name: 'Stop the automatic reminder' }).click();
   await until(async () => (await tile.locator('.tile-shared').textContent()) === 'with Kim Park · Kim Park hasn’t opened it yet · you’ll be told when it’s opened');
   if (await page.getByRole('button', { name: /Reminding by itself/ }).count()) throw new Error('the chip stays though nothing reminds');
+  // With a note on the reminder, the tile and the row say what it will say; switched on from the menu, so does the toast.
+  await api(page, 'PUT', `/files/${plan.id}/auto-remind`, { on: true, days: 5, note: 'Needed by Friday' });
+  await page.reload();
+  await until(async () => ((await page.locator('.file-grid li', { hasText: 'Tile plan' }).locator('.tile-shared').textContent().catch(() => '')) || '').endsWith('reminds by itself after 5 days, saying “Needed by Friday”'), 15000);
+  await page.getByRole('button', { name: 'List', exact: true }).click();
+  const noted = page.locator('.files tbody tr', { hasText: 'Tile plan' }).locator('.auto-note');
+  await until(async () => ((await noted.textContent().catch(() => '')) || '').includes('after 5 days, saying “Needed by Friday”'), 15000);
+  await page.screenshot({ path: `${SP}/shots/auto-note-row.png` });
+  await page.getByRole('button', { name: 'Actions for Tile plan' }).click();
+  await page.getByRole('menuitem', { name: 'Stop the automatic reminder' }).click();
+  await until(async () => (await noted.count()) === 0, 15000);
+  await page.getByRole('button', { name: 'Actions for Tile plan' }).click();
+  await page.getByRole('menuitem', { name: 'Remind who hasn’t opened it automatically' }).click();
+  await page.getByText('People who haven’t opened it 5 days after you shared it will be reminded once, with your note “Needed by Friday”', { exact: true }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Actions for Tile plan' }).click();
+  await page.getByRole('menuitem', { name: 'Stop the automatic reminder' }).click();
+  await until(async () => (await noted.count()) === 0, 15000);
+  await page.getByRole('button', { name: 'Grid', exact: true }).click();
+  await page.locator('.file-grid li', { hasText: 'Tile plan' }).waitFor({ timeout: 15000 });
   await page.getByRole('button', { name: 'List', exact: true }).click();
   await page.locator('.files tbody tr', { hasText: 'Tile plan' }).waitFor({ timeout: 15000 });
 });
