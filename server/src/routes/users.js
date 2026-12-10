@@ -927,7 +927,8 @@ export default function userRoutes() {
           for (const f of roots) q('UPDATE files SET parent_id = ?, name = ? WHERE id = ?').run(folder, uniqueName(folder, heir.id, f.name), f.id);
         }
         q('UPDATE files SET tell_opened = NULL WHERE tell_opened = ?').run(u.id);
-        q('UPDATE files SET auto_remind = NULL, auto_remind_note = NULL, auto_remind_off = NULL WHERE auto_remind = ?').run(u.id);
+        // Their automatic reminders stop, and their notes and "switched off" marks go too (also on files where it was off).
+        q('UPDATE files SET auto_remind = NULL, auto_remind_note = NULL, auto_remind_off = NULL WHERE auto_remind = ? OR owner_id = ?').run(u.id, u.id);
         moved = q('UPDATE files SET owner_id = ? WHERE owner_id = ?').run(heir.id, u.id).changes;
         q('DELETE FROM shares WHERE user_id = ? AND file_id IN (SELECT id FROM files WHERE owner_id = ?)').run(heir.id, heir.id);
       }

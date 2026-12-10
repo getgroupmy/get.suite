@@ -64,6 +64,11 @@ await step('deleting someone, their files can go to a colleague', async () => {
   const lee = (await api(page, 'POST', '/users', { local: 'lee', domain: 'acme.com', name: 'Lee Chan', password: 'password123' })).body;
   const lp = await mk('lee'); await signIn(lp, 'lee@acme.com');
   const notes = (await api(lp, 'POST', '/files/new', { kind: 'doc', name: 'Lee notes' })).body;
+  // Lee set an automatic reminder with a note on it, then switched it off: the note waits on the file.
+  const me = (await api(page, 'GET', '/auth/me')).body.user;
+  await api(lp, 'PUT', `/files/${notes.id}/shares`, { shares: [{ user_id: me.id, role: 'viewer' }] });
+  await api(lp, 'PUT', `/files/${notes.id}/auto-remind`, { on: true, note: 'Lee’s words' });
+  await api(lp, 'PUT', `/files/${notes.id}/auto-remind`, { on: false });
   await page.goto(`${B}/admin`);
   await page.getByRole('button', { name: 'Actions for Lee Chan' }).click();
   await page.getByRole('menuitem', { name: 'Delete user and their files' }).click();
@@ -76,6 +81,18 @@ await step('deleting someone, their files can go to a colleague', async () => {
   if (got.status !== 200 || got.body.role !== 'owner') throw new Error(JSON.stringify(got));
   await kim.goto(`${B}/drive`);
   await kim.getByText('Files from Lee Chan').waitFor();
+  // Now Kim's, the file reminds nobody, and switching it on in Details brings none of Lee's words back.
+  await kim.goto(`${B}/drive/folder/${got.body.parent_id}`);
+  await kim.getByRole('button', { name: 'Actions for Lee notes' }).click();
+  await kim.getByRole('menuitem', { name: 'Details' }).click();
+  const box = kim.getByRole('region', { name: 'Who has seen it' }).getByLabel('Remind people who haven’t opened it automatically');
+  await box.waitFor({ timeout: 15000 });
+  if (await box.isChecked()) throw new Error('still reminding in Lee’s name');
+  await box.check();
+  const note = kim.getByLabel('Note for the automatic reminder (optional)');
+  await note.waitFor({ timeout: 15000 });
+  if ((await note.inputValue()) !== '') throw new Error(`Lee’s note came along: ${await note.inputValue()}`);
+  await kim.screenshot({ path: `${SP}/shots/heir-reminder.png` });
   void lee;
 });
 await step('offboarding: their email and the meetings they organise go to a colleague', async () => {

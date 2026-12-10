@@ -135,6 +135,29 @@ test('links they made keep working when their files are given to a colleague (no
   assert.equal(q('SELECT created_by FROM share_links WHERE token = ?').get(link.token).created_by, people.dan.id, 'now Dan’s to manage');
 });
 
+test('files given to a colleague forget the leaver’s automatic reminder: its note and its “switched off” mark too', async () => {
+  const r0 = await admin('POST', '/api/users', { local: 'hal', domain: 'acme.com', name: 'Hal H', password: 'password123' });
+  const hal = await signIn('hal');
+  const { q } = await import('../src/db.js');
+  const mk = async (name) => {
+    const f = (await hal('POST', '/api/files/new', { kind: 'doc', name })).body;
+    assert.equal((await hal('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: people.carol.id, role: 'viewer' }] })).status, 200);
+    assert.equal((await hal('PUT', `/api/files/${f.id}/auto-remind`, { on: true, days: 7, note: 'Hal’s words' })).status, 200);
+    return f;
+  };
+  const on = await mk('hal reminding'), off = await mk('hal stopped');
+  assert.equal((await hal('PUT', `/api/files/${off.id}/auto-remind`, { on: false })).status, 200);
+  assert.equal(q('SELECT auto_remind_note FROM files WHERE id = ?').get(off.id).auto_remind_note, 'Hal’s words', 'switched off, the note waits');
+  const r = await admin('DELETE', `/api/users/${r0.body.id}?transfer_to=${people.dan.id}`);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  for (const f of [on, off]) {
+    const row = q('SELECT owner_id, auto_remind, auto_remind_note, auto_remind_off FROM files WHERE id = ?').get(f.id);
+    assert.deepEqual({ ...row }, { owner_id: people.dan.id, auto_remind: null, auto_remind_note: null, auto_remind_off: null }, f.name);
+    // Dan switches it on for himself: no words of Hal's come along.
+    assert.deepEqual((await people.dan.c('PUT', `/api/files/${f.id}/auto-remind`, { on: true })).body, { auto_remind: true, days: 7 });
+  }
+});
+
 test('what they had in Recently deleted goes to the colleague given their files, and can be put back', async () => {
   const r0 = await admin('POST', '/api/users', { local: 'gus', domain: 'acme.com', name: 'Gus G', password: 'password123' });
   people.gus = { id: r0.body.id };
