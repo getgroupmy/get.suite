@@ -420,6 +420,37 @@ await step('Shared by link, Activity, Approvals and Signatures at phone width', 
   await api('DELETE', `/links/${link.body.id}`);
 });
 
+// Approvals with something in it, for who asked and who is asked, on the phone.
+await step('Approvals at phone width: what you asked for, and what is asked of you', async () => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const id = (await api('GET', '/files?view=sharedbyme')).body.find((f) => f.name === LONG).id;
+  const kimId = (await api('GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  const asked = await api('POST', '/approvals', { file_id: id, reviewers: [kimId], message: 'Please check the renegotiated prices for the northern region before Friday’s supplier call, especially the haulage surcharge.', due: null });
+  if (asked.status !== 200 && asked.status !== 201) throw new Error(`approval: ${asked.status} ${JSON.stringify(asked.body)}`);
+  await page.goto(`${B}/drive/approvals`);
+  await page.getByText('Quarterly supplier').first().waitFor({ timeout: 15000 });
+  await pageFits('phone-approvals-asked', null);
+  const kim = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage();
+  kim.on('pageerror', (e) => errors.push(`kim: ${e.message}`));
+  await kim.goto(B);
+  await kim.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  await kim.goto(`${B}/drive/approvals`);
+  await kim.getByText('Quarterly supplier').first().waitFor({ timeout: 15000 });
+  await pageFits('phone-approvals-waiting', null, kim);
+  // Approve and Reject sit together, under the comment box.
+  const ys = await Promise.all(['✓ Approve', '✕ Reject'].map(async (n) => { const b = await kim.getByRole('button', { name: n }).boundingBox(); return b.y + b.height / 2; }));
+  const box = await kim.getByLabel('Comment (optional)').boundingBox();
+  if (Math.abs(ys[0] - ys[1]) > 6) throw new Error(`Approve at ${Math.round(ys[0])}px, Reject at ${Math.round(ys[1])}px`);
+  if (box.width < 250) throw new Error(`the comment box is ${Math.round(box.width)}px wide`);
+  // At desktop width all three share one line.
+  await kim.setViewportSize({ width: 1100, height: 800 });
+  await kim.waitForTimeout(300);
+  await kim.screenshot({ path: `${SP}/shots/desktop-approvals-waiting.png` });
+  const wide = await Promise.all([kim.getByLabel('Comment (optional)'), kim.getByRole('button', { name: '✓ Approve' }), kim.getByRole('button', { name: '✕ Reject' })].map(async (l) => { const b = await l.boundingBox(); return b.y + b.height / 2; }));
+  if (Math.max(...wide) - Math.min(...wide) > 6) throw new Error(`at desktop width they are on different lines: ${wide.map(Math.round).join(', ')}`);
+  await kim.context().close();
+});
+
 // Home on wider screens, for both people: nothing cut short that has room, nothing past the edge.
 await step('Home at desktop widths, for the sharer and the person shared with', async () => {
   const cutShort = (pg) => pg.evaluate(() => [...document.querySelectorAll('.home-waiting-who')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
