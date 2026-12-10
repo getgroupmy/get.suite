@@ -106,6 +106,13 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
   assert.equal((await kim('PUT', `/api/files/${deck.id}/company`, { role: 'viewer' })).status, 200);
   assert.equal((await kim('PUT', `/api/files/${deck.id}/shares`, { shares: [{ user_id: id('gil@globex.com'), role: 'viewer' }] })).status, 200);
   assert.deepEqual(await mine(), [['deck.txt', ['Everyone at Acme', 'Design (group)', 'Gil (outside)']], ['memo.txt', ['Ana Admin']]]);
+  // A link for people without an account that still works is named last; gone once the link is removed.
+  const link = await kim('POST', '/api/links', { file_id: deck.id });
+  assert.equal(link.status, 200, JSON.stringify(link.body));
+  assert.deepEqual((await mine())[0], ['deck.txt', ['Everyone at Acme', 'Design (group)', 'Gil (outside)', 'Anyone with the link']]);
+  assert.deepEqual((await mine())[1], ['memo.txt', ['Ana Admin']]);
+  assert.equal((await kim('DELETE', `/api/links/${link.body.id}`)).status, 200);
+  assert.deepEqual((await mine())[0], ['deck.txt', ['Everyone at Acme', 'Design (group)', 'Gil (outside)']]);
   // Who among the people named hasn't opened it yet, until they do.
   const waiting = async () => Object.fromEntries((await kim('GET', '/api/files?view=sharedbyme')).body.map((f) => [f.name, f.not_opened_by]));
   const memoId = (await kim('GET', '/api/files?view=sharedbyme')).body.find((f) => f.name === 'memo.txt').id;

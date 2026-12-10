@@ -61,6 +61,17 @@ await step('Drive → Shared by me: your files others can open, with whom', asyn
   await rows.filter({ hasText: 'Brief.txt' }).getByText('· with Kim Park').waitFor();
   await rows.filter({ hasText: 'Handbook.txt' }).getByText('· with Everyone at Acme Trading').waitFor();
   if (await rows.filter({ hasText: 'Private notes.txt' }).count()) throw new Error('an unshared file is listed');
+  // A link for people without an account counts as one more: the row says so while the link works.
+  const briefId = (await api(page, 'GET', '/files?view=sharedbyme')).body.find((f) => f.name === 'Brief.txt').id;
+  const link = await api(page, 'POST', '/links', { file_id: briefId });
+  if (link.status !== 200) throw new Error(`link: ${link.status} ${JSON.stringify(link.body)}`);
+  await page.reload();
+  await rows.filter({ hasText: 'Brief.txt' }).getByText('· with Kim Park, Anyone with the link').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/shared-by-me-link.png` });
+  await api(page, 'DELETE', `/links/${link.body.id}`);
+  await page.reload();
+  await rows.filter({ hasText: 'Brief.txt' }).getByText('· with Kim Park').waitFor({ timeout: 15000 });
+  if (await rows.filter({ hasText: 'Anyone with the link' }).count()) throw new Error('still says the link after it is removed');
   // Kim hasn't opened the brief yet: the row says so, until she does. (Nothing of the kind for a company-wide share.)
   const waits = rows.filter({ hasText: 'Brief.txt' }).locator('.not-opened-by');
   if ((await waits.textContent()).trim() !== '· Kim Park hasn’t opened it yet') throw new Error(await waits.textContent());

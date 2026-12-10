@@ -1041,7 +1041,7 @@ export default function fileRoutes({ maxUploadBytes }) {
       rows = [...rows, ...company];
     } else if (view === 'sharedbyme') {
       // Yours that other people can open: shared with people (until it ends), with groups, or with
-      // everyone in the company, with who, in words ("Kim Park", "Design (group)", "Everyone at Acme").
+      // everyone in the company, with who, in words ("Kim Park", "Design (group)", "Everyone at Acme", "Anyone with the link").
       rows = q(`SELECT ${COLS} ${FROM} WHERE f.owner_id = ? AND f.trashed = 0 AND f.is_drive = 0 AND (
                   f.org_role IS NOT NULL
                   OR EXISTS (SELECT 1 FROM shares s WHERE s.file_id = f.id AND s.direct_role IS NOT NULL AND (s.expires_at IS NULL OR s.expires_at > ?))
@@ -1055,7 +1055,9 @@ export default function fileRoutes({ maxUploadBytes }) {
           const waiting = f.kind !== 'folder' && historyOn(f.id) ? people.filter((p) => !p.opened && !p.disabled && !p.hide_views).map((p) => p.name || p.username) : [];
           const groups = q('SELECT gr.name FROM group_shares g JOIN groups gr ON gr.id = g.group_id WHERE g.file_id = ? ORDER BY gr.name COLLATE NOCASE').all(f.id);
           const orgName = f.org_role ? q('SELECT name FROM orgs WHERE id = ?').get(org)?.name : null;
-          const shared_with = [...(orgName ? [`Everyone at ${orgName}`] : []), ...groups.map((g) => `${g.name} (group)`), ...people.map((p) => `${p.name || p.username}${p.org_id !== org ? ' (outside)' : ''}`)];
+          const shared_with = [...(orgName ? [`Everyone at ${orgName}`] : []), ...groups.map((g) => `${g.name} (group)`), ...people.map((p) => `${p.name || p.username}${p.org_id !== org ? ' (outside)' : ''}`),
+            // …and anyone holding a link for people without an account that still works (not a file request: that only takes files in).
+            ...(q("SELECT 1 FROM share_links WHERE file_id = ? AND mode != 'upload' AND (expires_at IS NULL OR expires_at > ?) LIMIT 1").get(f.id, Date.now()) ? ['Anyone with the link'] : [])];
           const asked = f.kind !== 'folder' ? q('SELECT tell_opened, auto_remind, auto_remind_days, auto_remind_note FROM files WHERE id = ?').get(f.id) : {};
           // auto_days: you asked for the automatic reminder, after this many days; auto_next: when the next one goes out
           // (the earliest of the people who haven't opened it and were never reminded; absent when nobody is left to remind)
