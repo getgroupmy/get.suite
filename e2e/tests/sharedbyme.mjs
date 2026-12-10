@@ -352,6 +352,31 @@ await step('Shared by me as a grid: each tile says who it’s with, who hasn’t
   await page.getByRole('button', { name: 'List', exact: true }).click();
   await page.locator('.files tbody tr', { hasText: 'Tile plan' }).waitFor({ timeout: 15000 });
 });
+await step('tick several → Remind automatically: all of them at once; all reminding → Stop reminding automatically', async () => {
+  await page.goto(`${B}/drive/sharedbyme`);
+  const rows = page.locator('.files tbody tr');
+  await rows.first().waitFor({ timeout: 15000 });
+  const n = await rows.count();
+  if (n < 2) throw new Error(`only ${n} shared`);
+  const had = await page.locator('.files .auto-note').count();
+  await page.getByRole('checkbox', { name: 'Select all' }).check();
+  const bar = page.getByRole('toolbar', { name: 'Selected files' });
+  await bar.getByRole('button', { name: 'Remind automatically', exact: true }).click();
+  const said = page.getByText(/more files? reminds? by (itself|themselves)$/);
+  await said.waitFor({ timeout: 15000 }).catch(async () => { await page.screenshot({ path: `${SP}/shots/remind-many-fail.png` }); throw new Error(`no toast; buttons: ${await bar.getByRole('button').allTextContents()}`); });
+  const want = n - had === 1 ? '1 more file reminds by itself' : `${n - had} more files remind by themselves`;
+  if ((await said.textContent()) !== want) throw new Error(`${await said.textContent()} (wanted ${want})`);
+  await until(async () => (await page.locator('.files .auto-note').count()) === n);
+  // Tile plan was on five days before it was switched off: it kept them.
+  await until(async () => ((await page.locator('.files tbody tr', { hasText: 'Tile plan' }).locator('.auto-note').textContent().catch(() => '')) || '').includes('after 5 days'));
+  await page.screenshot({ path: `${SP}/shots/remind-many.png` });
+  await page.getByRole('checkbox', { name: 'Select all' }).check();
+  if (await bar.getByRole('button', { name: 'Remind automatically', exact: true }).count()) throw new Error('offers to switch on what is on');
+  await axe(page, 'remind many');
+  await bar.getByRole('button', { name: 'Stop reminding automatically' }).click();
+  await page.getByText(`${n} files no longer remind by themselves`, { exact: true }).waitFor({ timeout: 15000 });
+  await until(async () => (await page.locator('.files .auto-note').count()) === 0);
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

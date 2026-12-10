@@ -1922,6 +1922,23 @@ export default function fileRoutes({ maxUploadBytes }) {
   });
 
   // Remind them after three days by itself: { on } (one asker per file, whoever manages its sharing).
+  // The same for several files at once ({ ids, on }): each keeps its own number of days and note. Folders, files you
+  // don't manage and files in a company with who-has-seen turned off are passed over. → { files (how many changed) }
+  r.put('/auto-remind', (req, res) => {
+    const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids)].slice(0, 1000) : null;
+    if (!ids?.length || ids.some((i) => typeof i !== 'string')) throw bad('ids: the files');
+    const on = req.body?.on === true;
+    let files = 0;
+    for (const fid of ids) {
+      let f;
+      try { f = loadManaged(fid, req.user); } catch { continue; }
+      if (f.kind === 'folder' || !historyOn(f.id)) continue;
+      files += on
+        ? q('UPDATE files SET auto_remind = ?, auto_remind_days = COALESCE(auto_remind_days, ?), auto_remind_off = NULL WHERE id = ? AND auto_remind IS NOT ?').run(req.user.id, AUTO_REMIND_DAYS, f.id, req.user.id).changes
+        : q('UPDATE files SET auto_remind = NULL, auto_remind_off = 1 WHERE id = ? AND auto_remind = ?').run(f.id, req.user.id).changes;
+    }
+    res.json({ files });
+  });
   r.put('/:id/auto-remind', (req, res) => {
     const f = loadManaged(req.params.id, req.user);
     if (f.kind === 'folder') throw bad('This is for files');

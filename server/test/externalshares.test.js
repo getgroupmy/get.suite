@@ -567,6 +567,29 @@ test('Who has seen it: people who have the file only through a group and haven�
   q('UPDATE users SET hide_views = 0 WHERE username = ?').run('zed@acme.com');
 });
 
+test('the automatic reminder for several files at once: each keeps its days; folders and other people’s files passed over', async () => {
+  const mk = async (n) => (await kim('POST', `/api/files/upload?name=${n}`, 'a', true)).body;
+  const [a, b] = [await mk('many-a.txt'), await mk('many-b.txt')];
+  const folder = (await kim('POST', '/api/files/folder', { name: 'many-folder' })).body;
+  const hers = (await ana('POST', '/api/files/upload?name=many-ana.txt', 'a', true)).body;
+  for (const f of [a, b]) assert.equal((await kim('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('ana@acme.com'), role: 'viewer' }] })).status, 200);
+  assert.equal((await kim('PUT', `/api/files/${a.id}/auto-remind`, { on: true, days: 7, note: 'Please look' })).status, 200);
+  assert.equal((await kim('PUT', `/api/files/${a.id}/auto-remind`, { on: false })).status, 200);
+  assert.equal((await kim('PUT', '/api/files/auto-remind', { on: true })).status, 400);
+  assert.equal((await kim('PUT', '/api/files/auto-remind', { ids: [1], on: true })).status, 400);
+  const ids = [a.id, b.id, folder.id, hers.id, 'nope'];
+  assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids, on: true })).body, { files: 2 });
+  const v = async (f) => { const r = (await kim('GET', `/api/files/${f.id}/viewers`)).body; return [r.auto_remind, r.auto_remind_days, r.auto_remind_note]; };
+  assert.deepEqual(await v(a), [true, 7, 'Please look'], 'its own days and note');
+  assert.deepEqual(await v(b), [true, 3, undefined]);
+  assert.equal((await ana('GET', `/api/files/${hers.id}/viewers`)).body.auto_remind, false, 'not someone else’s file');
+  assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids, on: true })).body, { files: 0 }, 'already on');
+  assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids: [a.id], on: false })).body, { files: 1 });
+  assert.deepEqual((await v(a)).slice(0, 2), [false, 7]);
+  assert.deepEqual((await kim('PUT', '/api/files/auto-remind', { ids, on: false })).body, { files: 1 });
+  assert.equal((await v(b))[0], false);
+});
+
 test('Remind them after three days: once, in the asker’s name, only who was never reminded and has had it that long', async () => {
   const { sendAutoReminders } = await import('../src/routes/files.js');
   const zed = client();

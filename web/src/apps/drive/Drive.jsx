@@ -866,6 +866,16 @@ export default function Drive() {
               {picked.length === 2 && picked.every(comparableFile) && <button className="btn small" title="What's different between them, line by line" onClick={() => setDialog({ type: 'compare', files: picked })}><Icon name="copy" size={16} /> Compare</button>}
               {picked.length > 1 && picked.every((f) => !f.is_drive) && <button className="btn small" onClick={() => copyMany(picked)}><Icon name="copy" size={16} /> Make a copy</button>}
               {picked.length > 1 && picked.every((f) => !f.is_drive) && <button className="btn small" onClick={() => setDialog({ type: 'copyto', files: picked })}><Icon name="copy" size={16} /> Copy to</button>}
+              {route.view === 'sharedbyme' && picked.every((f) => f.can_tell || f.auto_days) && (() => {
+                const stop = picked.every((f) => f.auto_days);
+                return <button className="btn small" title={stop ? 'None of these will remind people by itself any more' : 'People who haven’t opened one of these some days after you shared it are reminded once, in your name'} onClick={async () => {
+                  try {
+                    const r = await put('/files/auto-remind', { ids: picked.map((f) => f.id), on: !stop });
+                    toast(stop ? (r.files === 1 ? '1 file no longer reminds by itself' : `${r.files} files no longer remind by themselves`) : (r.files === 1 ? '1 more file reminds by itself' : `${r.files} more files remind by themselves`));
+                    setChecked(new Set()); load();
+                  } catch (e) { toast(e.message, 'error'); }
+                }}><Icon name="bell" size={16} /> {stop ? 'Stop reminding automatically' : 'Remind automatically'}</button>;
+              })()}
               {picked.every((f) => f.owner_id === user.id && !f.is_drive && !f.shortcut_id) && <button className="btn small" title="Take away everyone's access: people, groups and your whole company" onClick={() => setDialog({ type: 'unshare', files: picked })}><Icon name="share" size={16} /> Stop sharing</button>}
               {picked.every((f) => f.role === 'owner' || f.role === 'editor') && <>
                 <button className="btn small" onClick={() => setDialog({ type: 'move', files: picked })}><Icon name="move" size={16} /> Move</button>
