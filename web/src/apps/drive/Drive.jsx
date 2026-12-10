@@ -1059,16 +1059,22 @@ export default function Drive() {
       }} />}
       {dialog?.type === 'unshare' && (
         <ConfirmModal title={`Stop sharing ${dialog.files.length === 1 ? `“${dialog.files[0].name}”` : `${dialog.files.length} items`}?`} confirm="Stop sharing" danger
-          message="Everyone you shared it with (people, groups and your whole company) loses access now. Links for people without an account stay: stop those under Shared by link."
+          message={dialog.files.some((f) => f.shared_with?.includes('Anyone with the link'))
+            ? 'Everyone you shared it with (people, groups and your whole company) loses access now. Links for people without an account stay, unless you tick the box.'
+            : 'Everyone you shared it with (people, groups and your whole company) loses access now. Links for people without an account stay: stop those under Shared by link.'}
           onClose={() => setDialog(null)}
           onConfirm={async () => {
             try {
-              const r = await post('/files/unshare', { ids: dialog.files.map((f) => f.id) });
-              toast(r.files ? `Stopped sharing ${r.files === 1 ? '1 item' : `${r.files} items`}${r.people ? ` with ${r.people} ${r.people === 1 ? 'person' : 'people'}` : ''}` : 'None of them was shared', 'info',
+              const r = await post('/files/unshare', { ids: dialog.files.map((f) => f.id), ...(dialog.links && { links: true }) });
+              toast(r.files ? `Stopped sharing ${r.files === 1 ? '1 item' : `${r.files} items`}${r.people ? ` with ${r.people} ${r.people === 1 ? 'person' : 'people'}` : ''}${r.links ? ` · ${r.links === 1 ? '1 link' : `${r.links} links`} stopped too` : ''}` : 'None of them was shared', 'info',
                 r.undo ? { action: { label: 'Undo', onClick: async () => { try { const u = await post('/files/unshare/undo', { undo: r.undo }); toast(`Sharing back as it was on ${u.files === 1 ? '1 item' : `${u.files} items`}`); load(); } catch (e) { toast(e.message, 'error'); } } } } : undefined);
               setChecked(new Set()); load();
             } catch (e) { toast(e.message, 'error'); }
-          }} />
+          }}>
+          {dialog.files.some((f) => f.shared_with?.includes('Anyone with the link')) && (
+            <label className="check" style={{ marginBottom: 16 }}><input type="checkbox" checked={!!dialog.links} onChange={(e) => setDialog({ ...dialog, links: e.target.checked })} /> Stop {dialog.files.length === 1 ? 'its' : 'their'} links for people without an account too</label>
+          )}
+        </ConfirmModal>
       )}
       {dialog?.type === 'rename-many' && <RenameMany files={dialog.files} onClose={() => setDialog(null)} onDone={(changed) => {
         setDialog(null); setChecked(new Set()); load();

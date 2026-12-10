@@ -156,6 +156,34 @@ await step('Shared by me → Open in Sheets: a row per file and who it’s share
   await page.locator('[data-k="J1"]', { hasText: 'Reminder due' }).waitFor();
 });
 
+await step('Stop sharing a file that also has a link: a box to stop the link too; Undo brings both back', async () => {
+  const hb = (await api(page, 'GET', '/files?view=sharedbyme')).body.find((f) => f.name === 'Handbook.txt').id;
+  const link = await api(page, 'POST', '/links', { file_id: hb });
+  if (link.status !== 200) throw new Error(`link: ${link.status} ${JSON.stringify(link.body)}`);
+  await page.goto(`${B}/drive/sharedbyme`);
+  await page.locator('.files tbody tr', { hasText: 'Handbook.txt' }).getByText('Anyone with the link').waitFor({ timeout: 15000 });
+  await page.getByRole('checkbox', { name: 'Select all' }).check();
+  await page.getByRole('toolbar', { name: 'Selected files' }).getByRole('button', { name: 'Stop sharing' }).click();
+  const d = page.getByRole('dialog', { name: 'Stop sharing “Handbook.txt”?' });
+  await d.getByText(/Links for people without an account stay, unless you tick the box/).waitFor();
+  const box = d.getByRole('checkbox', { name: 'Stop its links for people without an account too' });
+  if (await box.isChecked()) throw new Error('ticked from the start');
+  await box.check();
+  await page.screenshot({ path: `${SP}/shots/stop-sharing-links.png` });
+  await axe(page, 'stop sharing with links');
+  await d.getByRole('button', { name: 'Stop sharing' }).click();
+  await page.getByText('Stopped sharing 1 item · 1 link stopped too').waitFor({ timeout: 15000 });
+  if ((await api(page, 'GET', `/links?file=${hb}`)).body.length) throw new Error('the link is still there');
+  // The link's address no longer opens anything.
+  const gone = await page.evaluate(async (t) => (await fetch(`/api/public/links/${t}`)).status, link.body.token);
+  if (gone === 200) throw new Error('the link still works');
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByText('Sharing back as it was on 1 item').waitFor({ timeout: 15000 });
+  await page.locator('.files tbody tr', { hasText: 'Handbook.txt' }).getByText('· with Everyone at Acme Trading, Anyone with the link').waitFor({ timeout: 15000 });
+  const back = (await api(page, 'GET', `/links?file=${hb}`)).body;
+  if (back.length !== 1 || back[0].token !== link.body.token) throw new Error(`after Undo: ${JSON.stringify(back)}`);
+  await api(page, 'DELETE', `/links/${back[0].id}`);
+});
 await step('select and Stop sharing: gone from Shared by me, and Kim can no longer open it', async () => {
   await page.goto(`${B}/drive/sharedbyme`);
   const rows = page.locator('.files tbody tr');

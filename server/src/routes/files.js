@@ -3829,6 +3829,8 @@ export default function fileRoutes({ maxUploadBytes }) {
     const ids = Array.isArray(req.body?.ids) ? [...new Set(req.body.ids.map(String))].slice(0, 500) : [];
     if (!ids.length) throw bad('Pick something first');
     let files = 0;
+    let links = 0;
+    const withLinks = req.body?.links === true; // also the links for people without an account (all of them: view and file request)
     const people = new Set();
     const snapshot = []; // what it was, for Undo
     for (const id of ids) {
@@ -3840,24 +3842,27 @@ export default function fileRoutes({ maxUploadBytes }) {
       const before = audienceFor(f.id);
       const had = q('SELECT user_id FROM shares WHERE file_id = ? AND direct_role IS NOT NULL').all(f.id).map((x) => x.user_id);
       const groups = q('SELECT COUNT(*) AS n FROM group_shares WHERE file_id = ?').get(f.id).n;
-      if (!had.length && !groups && !f.org_role) continue;
-      snapshot.push({ file_id: f.id, org_role: f.org_role,
+      const fileLinks = withLinks ? q('SELECT * FROM share_links WHERE file_id = ?').all(f.id) : [];
+      if (!had.length && !groups && !f.org_role && !fileLinks.length) continue;
+      snapshot.push({ file_id: f.id, org_role: f.org_role, links: fileLinks,
         shares: q('SELECT user_id, direct_role, expires_at, shared_at, shared_by FROM shares WHERE file_id = ? AND direct_role IS NOT NULL').all(f.id),
         groups: q('SELECT group_id, role FROM group_shares WHERE file_id = ?').all(f.id) });
       tx(() => {
         q('UPDATE shares SET direct_role = NULL, expires_at = NULL WHERE file_id = ?').run(f.id);
         q('DELETE FROM group_shares WHERE file_id = ?').run(f.id);
         q('UPDATE files SET org_role = NULL WHERE id = ?').run(f.id);
+        if (fileLinks.length) q('DELETE FROM share_links WHERE file_id = ?').run(f.id);
         syncShares(f.id);
       });
       files++;
+      links += fileLinks.length;
       for (const u of had) people.add(u);
       sendTo(new Set([...before, req.user.id]), { type: 'files-changed', parent_id: f.parent_id });
-      audit(req, 'file.share', { target: f.name, details: { stopped: true, people: had.length, groups, company: !!f.org_role } });
+      audit(req, 'file.share', { target: f.name, details: { stopped: true, people: had.length, groups, company: !!f.org_role, ...(fileLinks.length && { links: fileLinks.length }) } });
     }
     const undo = snapshot.length ? uid() : null;
     if (undo) { unshareUndo.set(undo, { user: req.user.id, at: Date.now(), snapshot }); for (const [k, v] of unshareUndo) if (Date.now() - v.at > UNDO_MS) unshareUndo.delete(k); }
-    res.json({ files, people: people.size, undo });
+    res.json({ files, people: people.size, ...(links && { links }), undo });
   });
   // Undo it (within 10 minutes, by whoever did it, once): the sharing as it was.
   r.post('/unshare/undo', (req, res) => {
@@ -3879,6 +3884,12 @@ export default function fileRoutes({ maxUploadBytes }) {
         }
         for (const g of it.groups) if (q('SELECT 1 FROM groups WHERE id = ?').get(g.group_id)) q('INSERT OR REPLACE INTO group_shares (file_id, group_id, role) VALUES (?, ?, ?)').run(f.id, g.group_id, g.role);
         if (it.org_role) q('UPDATE files SET org_role = ? WHERE id = ?').run(it.org_role, f.id);
+        // The links come back as they were (the same addresses work again), unless their time ran out meanwhile.
+        for (const l of it.links || []) {
+          if (l.expires_at && l.expires_at <= Date.now()) continue;
+          const cols = Object.keys(l);
+          q(`INSERT OR IGNORE INTO share_links (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((c) => l[c]));
+        }
         syncShares(f.id);
       });
       files++;

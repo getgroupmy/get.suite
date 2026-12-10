@@ -111,6 +111,20 @@ test('Drive → Shared by me: your files others can open, and with whom, in word
   assert.equal(link.status, 200, JSON.stringify(link.body));
   assert.deepEqual((await mine())[0], ['deck.txt', ['Everyone at Acme', 'Design (group)', 'Gil (outside)', 'Anyone with the link']]);
   assert.deepEqual((await mine())[1], ['memo.txt', ['Ana Admin']]);
+  // Stop sharing with links: true takes the link away too (said in the answer); Undo brings sharing and the same link back.
+  const stopped = (await kim('POST', '/api/files/unshare', { ids: [deck.id], links: true })).body;
+  assert.equal(stopped.files, 1);
+  assert.equal(stopped.links, 1);
+  assert.deepEqual(await mine(), [['memo.txt', ['Ana Admin']]]);
+  assert.deepEqual((await kim('GET', `/api/links?file=${deck.id}`)).body, []);
+  assert.equal((await kim('POST', '/api/files/unshare/undo', { undo: stopped.undo })).status, 200);
+  assert.deepEqual((await kim('GET', `/api/links?file=${deck.id}`)).body.map((l) => l.token), [link.body.token]);
+  assert.deepEqual((await mine())[0], ['deck.txt', ['Everyone at Acme', 'Design (group)', 'Gil (outside)', 'Anyone with the link']]);
+  // Without it, the link stays (as before) and nothing is said about links.
+  const kept = (await kim('POST', '/api/files/unshare', { ids: [deck.id] })).body;
+  assert.equal(kept.links, undefined);
+  assert.equal((await kim('GET', `/api/links?file=${deck.id}`)).body.length, 1);
+  assert.equal((await kim('POST', '/api/files/unshare/undo', { undo: kept.undo })).status, 200);
   assert.equal((await kim('DELETE', `/api/links/${link.body.id}`)).status, 200);
   assert.deepEqual((await mine())[0], ['deck.txt', ['Everyone at Acme', 'Design (group)', 'Gil (outside)']]);
   // Who among the people named hasn't opened it yet, until they do.
