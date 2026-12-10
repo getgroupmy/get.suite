@@ -843,13 +843,23 @@ test('your own default, also for what you already share: counted, switched on in
   await kim('PUT', '/api/users/me/share-reminders', { days: 5, note: 'a look, please' });
   const n = (await kim('GET', '/api/users/me/share-reminders/already-shared')).body.files;
   assert.ok(n >= 2, String(n));
+  // How many people would hear within the hour: nobody yet for these new ones; Ana once one of them is five days old.
+  const dueNow = async () => (await kim('GET', '/api/users/me/share-reminders/already-shared')).body.due_now;
+  const dueBefore = await dueNow();
+  q('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(6 * 864e5, a.id);
+  assert.ok(await dueNow() >= 1 && await dueNow() >= dueBefore, 'Ana is due');
+  q('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(6 * 864e5, b.id);
+  const both = await dueNow();
+  q('UPDATE shares SET shared_at = shared_at + ? WHERE file_id IN (?, ?)').run(6 * 864e5, a.id, b.id);
+  assert.equal(await dueNow(), dueBefore, 'people are counted once, however many files');
+  assert.ok(both >= 1);
   assert.deepEqual((await kim('POST', '/api/users/me/share-reminders/apply', {})).body, { files: n });
   const state = async (f) => { const v = (await kim('GET', `/api/files/${f.id}/viewers`)).body; return [v.auto_remind, v.auto_remind_days, v.auto_remind_note]; };
   assert.deepEqual([await state(a), await state(b)], [[true, 5, 'a look, please'], [true, 5, 'a look, please']]);
   assert.equal((await state(off))[0], false, 'switched off by hand: left alone');
   assert.deepEqual(await state(own), [true, 14, 'its own'], 'one with its own days and note keeps them');
   assert.equal((await state(alone))[0], false, 'not shared: nothing yet');
-  assert.deepEqual((await kim('GET', '/api/users/me/share-reminders/already-shared')).body, { files: 0 });
+  assert.deepEqual((await kim('GET', '/api/users/me/share-reminders/already-shared')).body, { files: 0, due_now: 0 });
   assert.deepEqual((await kim('POST', '/api/users/me/share-reminders/apply', {})).body, { files: 0 });
   assert.deepEqual((await ana('GET', '/api/users/me/share-reminders/already-shared')).body.files >= 0, true);
   await kim('PUT', '/api/users/me/share-reminders', { days: null });

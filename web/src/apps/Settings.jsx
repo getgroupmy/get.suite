@@ -443,6 +443,7 @@ function ShareReminders() {
   const [note, setNote] = useState('');
   const [kept, setKept] = useState('');
   const [already, setAlready] = useState(0); // files shared before, that don't remind by themselves
+  const [asking, setAsking] = useState(null); // { files, due_now }: about to switch those on
   const loadAlready = () => get('/users/me/share-reminders/already-shared').then((r) => setAlready(r.files)).catch(() => {});
   useEffect(() => { loadAlready(); }, []);
   useEffect(() => { get('/users/me/share-reminders').then((r) => { setDays(r.days); if (r.days) setPick(r.days); setNote(r.note || ''); setKept(r.note || ''); }).catch(() => {}); }, []);
@@ -470,9 +471,13 @@ function ShareReminders() {
     {!!days && already > 0 && <span className="row small" style={{ gap: 6, flexWrap: 'wrap' }}>
       <span className="muted">That is for files you share from now on.</span>
       <button type="button" className="link-btn small" title={`People who have had one for more than ${days === 1 ? 'a day' : `${days} days`} without opening it are reminded within the hour`} onClick={async () => {
-        try { const r = await post('/users/me/share-reminders/apply', {}); toast(r.files === 1 ? 'The file you already share reminds people too' : `The ${r.files} files you already share remind people too`); setAlready(0); } catch (err) { toast(err.message, 'error'); }
+        try { setAsking(await get('/users/me/share-reminders/already-shared')); } catch (err) { toast(err.message, 'error'); }
       }}>Also switch it on for the {already === 1 ? 'file' : `${already} files`} I already share</button>
     </span>}
+    {asking && <ConfirmModal title={asking.files === 1 ? 'Switch it on for the file you already share?' : `Switch it on for the ${asking.files} files you already share?`} confirm="Switch it on" danger={false}
+      message={asking.due_now ? `${asking.due_now === 1 ? '1 person has' : `${asking.due_now} people have`} had one for more than ${days === 1 ? 'a day' : `${days} days`} without opening it, and will be reminded within the hour, in your name. Everyone else is reminded once they have had theirs that long.` : `Nobody is reminded right away: each person is reminded once they have had a file for ${days === 1 ? 'a day' : `${days} days`} without opening it.`}
+      onClose={() => setAsking(null)}
+      onConfirm={async () => { const r = await post('/users/me/share-reminders/apply', {}); toast(r.files === 1 ? 'The file you already share reminds people too' : `The ${r.files} files you already share remind people too`); setAlready(0); setAsking(null); }} />}
     </>
   );
 }

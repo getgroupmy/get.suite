@@ -392,6 +392,24 @@ await step('Settings → Remind people automatically about files I share: the ne
   await also.waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/share-reminders-already.png` });
   await also.click();
+  // It asks first, saying who would hear right away: nobody here (shared just now); cancelled, nothing changes.
+  const sure = page.getByRole('dialog', { name: waitingN === 1 ? 'Switch it on for the file you already share?' : `Switch it on for the ${waitingN} files you already share?` });
+  await sure.getByText('Nobody is reminded right away: each person is reminded once they have had a file for 3 days without opening it.').waitFor({ timeout: 15000 });
+  await sure.getByRole('button', { name: 'Cancel' }).click();
+  await sure.waitFor({ state: 'detached' });
+  if ((await api(page, 'GET', `/files/${older.id}/viewers`)).body.auto_remind) throw new Error('cancelled, yet switched on');
+  // Lee has had the older file four days: the question now says one person hears within the hour.
+  {
+    const { DatabaseSync } = await import('node:sqlite');
+    const dbs = new DatabaseSync(`${SP}/data/workspace.db`);
+    dbs.prepare('UPDATE shares SET shared_at = shared_at - ? WHERE file_id = ?').run(4 * 864e5, older.id);
+    await also.click();
+    await sure.getByText('1 person has had one for more than 3 days without opening it, and will be reminded within the hour, in your name. Everyone else is reminded once they have had theirs that long.').waitFor({ timeout: 15000 });
+    await page.screenshot({ path: `${SP}/shots/share-reminders-ask.png` });
+    dbs.prepare('UPDATE shares SET shared_at = shared_at + ? WHERE file_id = ?').run(4 * 864e5, older.id); // (not sent in this test: dated forward again)
+    dbs.close();
+  }
+  await sure.getByRole('button', { name: 'Switch it on' }).click();
   await page.getByText(waitingN === 1 ? 'The file you already share reminds people too' : `The ${waitingN} files you already share remind people too`, { exact: true }).waitFor({ timeout: 15000 });
   await also.waitFor({ state: 'detached', timeout: 15000 });
   const olderNow = (await api(page, 'GET', `/files/${older.id}/viewers`)).body;
