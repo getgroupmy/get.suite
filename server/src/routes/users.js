@@ -516,12 +516,15 @@ export default function userRoutes() {
 
   // Your default for what you share: { days } (one of 1, 2, 3, 5, 7, 14; null for off). Files you share with people by name
   // from then on get the automatic reminder after that many days (Drive → Details → Who has seen it shows it ticked).
-  r.get('/me/share-reminders', (req, res) => res.json({ days: q('SELECT share_remind_days FROM users WHERE id = ?').get(req.user.id)?.share_remind_days || null }));
+  // note (optional, up to 200 characters): words sent along with those reminders; '' takes them away; left out, they stay.
+  const shareReminders = (id) => { const u = q('SELECT share_remind_days AS days, share_remind_note AS note FROM users WHERE id = ?').get(id) || {}; return { days: u.days || null, ...(u.days && u.note && { note: u.note }) }; };
+  r.get('/me/share-reminders', (req, res) => res.json(shareReminders(req.user.id)));
   r.put('/me/share-reminders', (req, res) => {
     const days = req.body?.days ?? null;
     if (days !== null && !AUTO_REMIND_CHOICES.includes(days)) throw bad(`days: one of ${AUTO_REMIND_CHOICES.join(', ')}, or null`);
     q('UPDATE users SET share_remind_days = ? WHERE id = ?').run(days, req.user.id);
-    res.json({ days });
+    if (typeof req.body?.note === 'string') q('UPDATE users SET share_remind_note = ? WHERE id = ?').run(req.body.note.replace(/\s+/g, ' ').trim().slice(0, 200) || null, req.user.id);
+    res.json(shareReminders(req.user.id));
   });
 
   r.put('/me/start-page', (req, res) => {

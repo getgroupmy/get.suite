@@ -678,6 +678,17 @@ test('your own default: files you share by name remind by themselves from the st
   await kim('PUT', `/api/files/${c.id}/auto-remind`, { on: true, days: 14 });
   await kim('PUT', `/api/files/${c.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }, { user_id: zedId, role: 'viewer' }] });
   assert.deepEqual(await state(c.id), [true, 14]);
+  // With words of her own: files shared from then on carry them; one that has its own note keeps it.
+  assert.deepEqual((await kim('PUT', '/api/users/me/share-reminders', { days: 5, note: '  a quick  look, please ' })).body, { days: 5, note: 'a quick look, please' });
+  assert.deepEqual((await kim('PUT', '/api/users/me/share-reminders', { days: 3 })).body, { days: 3, note: 'a quick look, please' }, 'the words stay when the days change');
+  const d = await mk('default-d');
+  await kim('PUT', `/api/files/${d.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }] });
+  assert.equal((await kim('GET', `/api/files/${d.id}/viewers`)).body.auto_remind_note, 'a quick look, please');
+  const e = await mk('default-e');
+  await kim('PUT', `/api/files/${e.id}/auto-remind`, { on: true, note: 'page 3 only' });
+  await kim('PUT', `/api/files/${e.id}/shares`, { shares: [{ user_id: anaId, role: 'viewer' }] });
+  assert.equal((await kim('GET', `/api/files/${e.id}/viewers`)).body.auto_remind_note, 'page 3 only');
+  assert.deepEqual((await kim('PUT', '/api/users/me/share-reminders', { days: 3, note: '' })).body, { days: 3 });
   assert.deepEqual((await kim('PUT', '/api/users/me/share-reminders', { days: null })).body, { days: null });
 });
 

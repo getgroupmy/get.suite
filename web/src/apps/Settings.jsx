@@ -440,19 +440,31 @@ function ShareReminders() {
   const toast = useToast();
   const [days, setDays] = useState(undefined); // null: off
   const [pick, setPick] = useState(3);
-  useEffect(() => { get('/users/me/share-reminders').then((r) => { setDays(r.days); if (r.days) setPick(r.days); }).catch(() => {}); }, []);
+  const [note, setNote] = useState('');
+  const [kept, setKept] = useState('');
+  useEffect(() => { get('/users/me/share-reminders').then((r) => { setDays(r.days); if (r.days) setPick(r.days); setNote(r.note || ''); setKept(r.note || ''); }).catch(() => {}); }, []);
+  // The words that go with them: kept as you leave the box (or press Enter), when they changed.
+  const saveNote = async () => {
+    const next = note.replace(/\s+/g, ' ').trim();
+    if (next === kept) return;
+    try { await put('/users/me/share-reminders', { days, note: next }); setKept(next); setNote(next); toast(next ? 'Those reminders will say that' : 'Those reminders go without a note'); } catch (err) { toast(err.message, 'error'); }
+  };
   if (days === undefined) return null;
   const save = async (next) => {
     const was = days; setDays(next);
     try { await put('/users/me/share-reminders', { days: next }); toast(next ? `Files you share from now on remind people who haven’t opened them after ${next === 1 ? 'a day' : `${next} days`}` : 'Files you share won’t remind people by themselves'); } catch (err) { setDays(was); toast(err.message, 'error'); }
   };
   return (
+    <>
     <span className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
       <label className="check"><input type="checkbox" checked={!!days} onChange={(e) => save(e.target.checked ? pick : null)} /> Remind people automatically about files I share, after</label>
       <select aria-label="Days before files I share remind people" value={pick} disabled={!days} onChange={(e) => { const n = Number(e.target.value); setPick(n); save(n); }}>
         {[1, 2, 3, 5, 7, 14].map((d) => <option key={d} value={d}>{d === 1 ? '1 day' : `${d} days`}</option>)}
       </select>
     </span>
+    {!!days && <input aria-label="Note for reminders about files I share (optional)" placeholder="A note to send with them (optional)" maxLength={200} value={note}
+      onChange={(e) => setNote(e.target.value)} onBlur={saveNote} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }} />}
+    </>
   );
 }
 

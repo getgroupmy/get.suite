@@ -883,6 +883,7 @@ export const AUTO_REMIND_CHOICES = [1, 2, 3, 5, 7, 14];
 // Someone's own default (Settings → Who has seen it): every file they share with people by name gets the automatic reminder, after this many days.
 if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind_note')) q('ALTER TABLE files ADD COLUMN auto_remind_note TEXT').run(); // words sent along with it (optional)
 if (!q('PRAGMA table_info(files)').all().some((c) => c.name === 'auto_remind_off')) q('ALTER TABLE files ADD COLUMN auto_remind_off INTEGER').run(); // switched off by hand: the owner's default leaves it be
+if (!q('PRAGMA table_info(users)').all().some((c) => c.name === 'share_remind_note')) q('ALTER TABLE users ADD COLUMN share_remind_note TEXT').run(); // and the words that go with it
 if (!q('PRAGMA table_info(users)').all().some((c) => c.name === 'share_remind_days')) q('ALTER TABLE users ADD COLUMN share_remind_days INTEGER').run();
 export function sendAutoReminders(at = Date.now()) {
   let sent = 0;
@@ -3904,8 +3905,9 @@ export default function fileRoutes({ maxUploadBytes }) {
     const who = (id) => q('SELECT name FROM users WHERE id = ?').get(id)?.name || 'someone';
     // The owner's own default: what they share by name reminds by itself (unless the file already does, in anyone's name, or it was switched off for this file).
     if (added.length && f.kind !== 'folder' && req.user.id === f.owner_id && historyOn(f.id)) {
-      const days = q('SELECT share_remind_days FROM users WHERE id = ?').get(req.user.id)?.share_remind_days;
-      if (days) q('UPDATE files SET auto_remind = ?, auto_remind_days = ? WHERE id = ? AND auto_remind IS NULL AND auto_remind_off IS NULL').run(req.user.id, days, f.id);
+      const mine = q('SELECT share_remind_days AS days, share_remind_note AS note FROM users WHERE id = ?').get(req.user.id);
+      // (a note the file already has, typed in the Share dialog before sharing, stays)
+      if (mine?.days) q('UPDATE files SET auto_remind = ?, auto_remind_days = ?, auto_remind_note = COALESCE(auto_remind_note, ?) WHERE id = ? AND auto_remind IS NULL AND auto_remind_off IS NULL').run(req.user.id, mine.days, mine.note || null, f.id);
     }
     if (added.length || gone.length) recordActivity(f.id, req.user.id, 'share', { added: added.map((x) => `${who(x.user_id)} (${canDo(x.role)})`), removed: gone.map(who) });
     const untilText = (x) => (x.expires_at ? ` until ${new Date(Number(x.expires_at)).toISOString().slice(0, 10)}` : '');

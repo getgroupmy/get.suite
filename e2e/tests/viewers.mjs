@@ -320,6 +320,11 @@ await step('Settings → Remind people automatically about files I share: the ne
   await page.getByText('Files you share from now on remind people who haven’t opened them after 3 days', { exact: true }).waitFor({ timeout: 15000 });
   await page.getByLabel('Days before files I share remind people').selectOption('7');
   await page.getByText('Files you share from now on remind people who haven’t opened them after 7 days', { exact: true }).waitFor({ timeout: 15000 });
+  // With a note of her own for them.
+  const mineNote = page.getByLabel('Note for reminders about files I share (optional)');
+  await mineNote.fill('A quick look, please');
+  await mineNote.press('Enter');
+  await page.getByText('Those reminders will say that', { exact: true }).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/share-reminders-setting.png` });
   // The Share dialog of a file not shared yet shows it ticked already; shared from there it is on, unless unticked first.
   const fresh = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Fresh plan' })).body;
@@ -348,6 +353,7 @@ await step('Settings → Remind people automatically about files I share: the ne
     await page.getByText('Sharing updated').waitFor({ timeout: 15000 });
     const v = (await api(page, 'GET', `/files/${id}/viewers`)).body;
     if (v.auto_remind !== keep || (keep && v.auto_remind_days !== 7)) throw new Error(`${name}: ${JSON.stringify([v.auto_remind, v.auto_remind_days])}`);
+    if (keep && v.auto_remind_note !== 'A quick look, please') throw new Error(`${name}: the note from Settings did not come along (${v.auto_remind_note})`);
     // Opened again, the dialog says beside Lee when the reminder goes out (or nothing of it, unticked).
     await page.getByRole('button', { name: `Actions for ${name}` }).click();
     await page.getByRole('menuitem', { name: 'Share' }).click();
@@ -391,6 +397,7 @@ await step('Settings → Remind people automatically about files I share: the ne
   await page.goto(`${B}/settings`);
   await until(async () => page.getByLabel('Remind people automatically about files I share, after').isChecked().catch(() => false), 15000);
   if (await page.getByLabel('Days before files I share remind people').inputValue() !== '7') throw new Error('the setting is not kept');
+  if (await page.getByLabel('Note for reminders about files I share (optional)').inputValue() !== 'A quick look, please') throw new Error('the note is not kept');
   await page.getByLabel('Remind people automatically about files I share, after').uncheck();
   await page.getByText('Files you share won’t remind people by themselves', { exact: true }).waitFor({ timeout: 15000 });
   const other = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Other notes' })).body;
