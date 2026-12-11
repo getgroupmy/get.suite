@@ -7,6 +7,11 @@ const errors = [];
 let failed = 0;
 const page = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage();
 page.on('pageerror', (e) => errors.push(e.message));
+// A second person's Home has now and then stayed on "Loading…": note what their page is still waiting for, and say so when a wait there fails.
+const waitingOn = (pg) => { const open = new Map(), seen = []; pg.on('request', (r) => open.set(r, Date.now())); const done = (r) => open.delete(r); pg.on('requestfinished', done); pg.on('requestfailed', (r) => { seen.push(`request failed: ${r.url()} ${r.failure()?.errorText}`); done(r); });
+  pg.on('console', (m) => { if (m.type() === 'error') seen.push(`console: ${m.text().slice(0, 200)}`); });
+  return async (what) => { try { return await what; } catch (e) { e.message += ` | still waiting on: ${[...open].map(([r, t]) => `${r.method()} ${new URL(r.url()).pathname} (${Math.round((Date.now() - t) / 1000)}s)`).join(', ') || 'no requests'} | ${seen.slice(-6).join(' ; ')} | page says: ${(await pg.locator('main, body').first().innerText().catch(() => '?')).slice(0, 120).replace(/\n/g, ' / ')}`; throw e; } };
+};
 const others = async (name, main) => { let i = 0; for (const c of browser.contexts()) for (const pg of c.pages()) if (pg !== main) await pg.screenshot({ path: `${SP}/shots/fail-${name.replace(/\W+/g, '_')}-other${++i}.png` }).catch(() => {}); };
 const step = async (name, fn) => {
   try { await fn(); console.log('PASS', name); }
@@ -172,8 +177,9 @@ await step('Kim’s Home and Shared with me at phone width', async () => {
   kim.on('pageerror', (e) => errors.push(`kim: ${e.message}`));
   await kim.goto(B);
   await kim.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  const stuck = waitingOn(kim);
   await kim.goto(`${B}/home`);
-  await kim.getByText('Quarterly supplier').first().waitFor({ timeout: 15000 });
+  await stuck(kim.getByText('Quarterly supplier').first().waitFor({ timeout: 15000 }));
   await pageFits('phone-kim-home', kim.getByText('Quarterly supplier').first(), kim);
   // “Asked of you”: who asks, and their words, sit under the long name rather than being pushed out by it.
   const asked = kim.getByRole('region', { name: 'Asked of you' });
@@ -465,8 +471,9 @@ await step('Home at desktop widths, for the sharer and the person shared with', 
   kim.on('pageerror', (e) => errors.push(`kim: ${e.message}`));
   await kim.goto(B);
   await kim.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  const stuck = waitingOn(kim);
   await kim.goto(`${B}/home`);
-  await kim.getByRole('region', { name: 'Asked of you' }).waitFor({ timeout: 15000 });
+  await stuck(kim.getByRole('region', { name: 'Asked of you' }).waitFor({ timeout: 15000 }));
   await pageFits('desktop-kim-home', null, kim);
   await kim.context().close();
 });

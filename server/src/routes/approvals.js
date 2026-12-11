@@ -85,8 +85,28 @@ export function nudgeDueApprovals(at = Date.now()) {
   }
   return rows.length;
 }
+// changed_told: whoever asked and the reviewers were told the file changed after it was approved (once).
+if (!q('PRAGMA table_info(approvals)').all().some((c) => c.name === 'changed_told')) q('ALTER TABLE approvals ADD COLUMN changed_told INTEGER').run();
+
+/**
+ * A file edited after it was approved: whoever asked and those who approved it are told once (not whoever made the
+ * change), so an approval doesn't quietly cover words nobody saw. Returns how many approvals were told about.
+ */
+export function tellChangedAfterApproval() {
+  const rows = q(`SELECT a.*, f.name, f.kind, f.updated_by, f.owner_id, (SELECT name FROM users WHERE id = COALESCE(f.updated_by, f.owner_id)) AS editor FROM approvals a JOIN files f ON f.id = a.file_id
+                  WHERE a.status = 'approved' AND a.changed_told IS NULL AND a.decided_at IS NOT NULL AND f.updated_at > a.decided_at AND f.trashed = 0
+                    AND a.id = (SELECT a2.id FROM approvals a2 WHERE a2.file_id = a.file_id AND a2.status != 'cancelled' ORDER BY a2.created_at DESC LIMIT 1)`).all();
+  for (const a of rows) {
+    q('UPDATE approvals SET changed_told = 1 WHERE id = ?').run(a.id);
+    const by = a.updated_by || a.owner_id;
+    const to = everyone(a).filter((u) => u !== by && !q('SELECT disabled FROM users WHERE id = ?').get(u)?.disabled);
+    if (to.length) bell(to, { kind: 'share', title: `“${a.name}” was changed after it was approved`, body: `${a.editor || 'Someone'} edited it. Whoever asked can ask for approval again.`, link: linkOf({ id: a.file_id, kind: a.kind }), actor: a.editor || undefined });
+    sendTo(everyone(a), { type: 'approvals-changed', file_id: a.file_id });
+  }
+  return rows.length;
+}
 export function startApprovalNudges() {
-  setInterval(() => { try { nudgeDueApprovals(); } catch (e) { console.error('[approval nudges]', e.message); } }, 60e3).unref();
+  setInterval(() => { try { nudgeDueApprovals(); tellChangedAfterApproval(); } catch (e) { console.error('[approval nudges]', e.message); } }, 60e3).unref();
 }
 
 function loadFile(id, user) {

@@ -103,6 +103,7 @@ function Reviewers({ approval }) {
 /** At the top of a file: what it's waiting for, or how it was decided. */
 export function ApprovalBanner({ fileId }) {
   const { user } = useAuth();
+  const toast = useToast();
   const [a, setA] = useState(null);
   const [open, setOpen] = useState(false);
   const load = useCallback(() => get(`/approvals/file/${fileId}`).then((r) => setA(r.current)).catch(() => {}), [fileId]);
@@ -122,6 +123,11 @@ export function ApprovalBanner({ fileId }) {
         </span>
         <button type="button" className="link-btn small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide details' : 'Details'}</button>
         {a.status === 'pending' && a.requested_by?.id === user.id && <button type="button" className="link-btn small" onClick={async () => { await post(`/approvals/${a.id}/cancel`); load(); }}>Cancel request</button>}
+        {/* Changed after it was approved (or rejected): whoever asked sends it round the same reviewers again. */}
+        {(a.changed_since || a.status === 'rejected') && a.requested_by?.id === user.id && <button type="button" className="link-btn small" onClick={async () => {
+          try { await post('/approvals', { file_id: fileId, reviewers: a.reviewers.map((r) => r.id), message: a.message || '', due: null }); toast(`Asked ${a.reviewers.map((r) => r.name).join(', ')} again`); load(); }
+          catch (e) { toast(e.message, 'error'); }
+        }}>Ask again</button>}
       </div>
       {a.message && (open || myTurn) && <p className="small" style={{ margin: '4px 0 0' }}>“{a.message}”</p>}
       {open && <Reviewers approval={a} />}

@@ -202,3 +202,41 @@ test('Drive lists say where each file stands: waiting, approved, rejected, chang
   assert.deepEqual(await found(kim, 'q=status&approval=rejected'), ['status.txt']);
   assert.equal((await ana('GET', '/api/files?view=search&q=&approval=maybe')).status, 400);
 });
+
+test('a file changed after it was approved: whoever asked and the approvers are told once, not whoever changed it', async () => {
+  const { tellChangedAfterApproval } = await import('../src/routes/approvals.js');
+  const titles = async (c) => (await c('GET', '/api/notifications')).body.items.filter((n) => n.title === '“moved-on.txt” was changed after it was approved');
+  const f = (await ana('POST', '/api/files/upload?name=moved-on.txt', 'v1', true)).body;
+  const both = [id('kim@acme.com'), id('lee@acme.com')];
+  await ana('PUT', `/api/files/${f.id}/shares`, { shares: both.map((user_id) => ({ user_id, role: 'editor' })) });
+  const a = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: both })).body;
+  await kim('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' });
+  // Still waiting for Lee: an edit now tells nobody.
+  q('UPDATE files SET updated_at = ?, updated_by = ? WHERE id = ?').run(Date.now() + 1000, id('kim@acme.com'), f.id);
+  tellChangedAfterApproval();
+  assert.equal((await titles(ana)).length, 0);
+  await lee('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' });
+  q('UPDATE files SET updated_at = ? WHERE id = ?').run(Date.now() - 1000, f.id);
+  tellChangedAfterApproval();
+  assert.equal((await titles(ana)).length, 0, 'not changed since');
+  // Kim edits it: Ana and Lee are told, Kim isn't; a second edit says nothing more.
+  q('UPDATE files SET updated_at = ?, updated_by = ? WHERE id = ?').run(Date.now() + 5000, id('kim@acme.com'), f.id);
+  assert.ok(tellChangedAfterApproval() >= 1);
+  q('UPDATE files SET updated_at = ? WHERE id = ?').run(Date.now() + 9000, f.id);
+  tellChangedAfterApproval();
+  const forAna = await titles(ana);
+  assert.equal(forAna.length, 1);
+  assert.equal(forAna[0].body, 'Kim Park edited it. Whoever asked can ask for approval again.');
+  assert.equal(forAna[0].link, `/drive?preview=${f.id}`);
+  assert.equal((await titles(lee)).length, 1);
+  assert.equal((await titles(kim)).length, 0);
+  // Asked again and approved again, a later edit tells again (it is a new approval).
+  const b = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [id('lee@acme.com')] })).body;
+  tellChangedAfterApproval();
+  assert.equal((await titles(ana)).length, 1, 'waiting again: the old approval no longer speaks');
+  await lee('POST', `/api/approvals/${b.id}/decide`, { decision: 'approved' });
+  q('UPDATE files SET updated_at = ?, updated_by = ? WHERE id = ?').run(Date.now() + 20000, id('ana@acme.com'), f.id);
+  tellChangedAfterApproval();
+  assert.equal((await titles(lee)).length, 2);
+  assert.equal((await titles(ana)).length, 1, 'her own edit');
+});

@@ -1040,6 +1040,7 @@ Ask colleagues to sign off a file (a contract, a press release, a budget): **Req
 - On the day a waiting request is needed by, the reviewers who haven't decided get a notification by itself (*needs your approval today*), once, and whoever asked is told it's still waiting. Moving the day tells them again when the new day comes; a request asked today for today doesn't notify twice. Notifications say days in words (*by Fri 11 Dec*).
 - Whoever asked can **Remind** the reviewers who haven't decided yet from **Drive → Approvals**: each gets a fresh notification, at most once a day, and the row says *reminded today* beside their name.
 - Whoever asked can also move the **Needed by** day of a waiting request there (or clear it); the reviewers still to decide are told the new day.
+- When a file is edited after it was approved, whoever asked and the people who approved it get a notification, once (not whoever made the edit). Whoever asked can press **Ask again** in the banner to send it round the same reviewers; the same button appears after a rejection.
 - Whoever asked can **Cancel request** while it's waiting; asking again starts a new request. Requests and decisions also appear in the file's activity (**Details**).
 
 ## Signatures (Docs)

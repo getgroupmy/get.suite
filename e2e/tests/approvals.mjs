@@ -85,6 +85,19 @@ await step('an edit afterwards is flagged', async () => {
   await until(async () => (await api(page, 'GET', `/approvals/file/${doc.id}`)).body.current.changed_since, 15000);
   await page.reload();
   await banner(page).getByText(/changed since it was approved/).waitFor();
+  // Whoever asked sends it round again from the banner, with the same reviewer and note.
+  await banner(page).getByRole('button', { name: 'Ask again' }).click();
+  await page.getByText('Asked Kim Park again', { exact: true }).waitFor({ timeout: 15000 });
+  await banner(page).getByText('Waiting for approval').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/approval-asked-again.png` });
+  const againId = (await api(page, 'GET', `/approvals/file/${doc.id}`)).body.current;
+  if (againId.message !== 'Please check clause 4' || againId.reviewers.length !== 1) throw new Error(JSON.stringify(againId));
+  // (Kim approves it and Olivia edits once more, for the label below.)
+  await api(kim, 'POST', `/approvals/${againId.id}/decide`, { decision: 'approved' });
+  await page.locator('.ProseMirror').click();
+  await page.keyboard.type(' And 6.');
+  await page.getByText('All changes saved').waitFor();
+  await until(async () => (await api(page, 'GET', `/approvals/file/${doc.id}`)).body.current.changed_since, 15000);
   // My Drive says so beside its name.
   await page.goto(`${B}/drive`);
   await page.locator('.files tbody tr', { hasText: 'Supplier contract' }).locator('.file-approval', { hasText: /^Approved, changed since$/ }).waitFor({ timeout: 15000 });
