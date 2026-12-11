@@ -1,3 +1,4 @@
+import { keepApproved } from '../approvalkeep.js';
 import { jsonFromDoc, jsonFromSheetDoc, jsonFromDeckDoc } from '../collabdoc.js';
 import { placeOfMatch, lineOfMatch } from '../matchplace.js';
 import { movedAnchors } from '../lineanchors.js';
@@ -102,7 +103,7 @@ const COLS = `f.id, f.is_drive, f.no_download, f.locked_by, f.locked_at, (SELECT
               u.org_id AS owner_org_id, (SELECT o.name FROM orgs o WHERE o.id = u.org_id) AS owner_org,
               -- approval: where its latest approval request stands (pending, approved, rejected), with approval_changed when it was edited after being approved
               (SELECT a.status FROM approvals a WHERE a.file_id = f.id AND a.status != 'cancelled' ORDER BY a.created_at DESC LIMIT 1) AS approval,
-              (SELECT a.status = 'approved' AND a.decided_at IS NOT NULL AND f.updated_at > a.decided_at FROM approvals a WHERE a.file_id = f.id AND a.status != 'cancelled' ORDER BY a.created_at DESC LIMIT 1) AS approval_changed`; // the owner's company: marked External when it isn't yours
+              (SELECT a.status = 'approved' AND a.decided_at IS NOT NULL AND f.updated_at > COALESCE(a.baseline_at, a.decided_at) FROM approvals a WHERE a.file_id = f.id AND a.status != 'cancelled' ORDER BY a.created_at DESC LIMIT 1) AS approval_changed`; // the owner's company: marked External when it isn't yours
 const FROM = `FROM files f JOIN users u ON u.id = f.owner_id LEFT JOIN users ub ON ub.id = f.updated_by`;
 // Owner is in my company, or both companies currently allow external collaboration.
 const REACHABLE = `(u.org_id = ? OR (SELECT MIN(allow_external) FROM orgs WHERE id IN (u.org_id, ?)) = 1)`;
@@ -2726,6 +2727,7 @@ export default function fileRoutes({ maxUploadBytes }) {
       }
       if (trashed !== undefined && !!trashed !== !!f.trashed) {
         q('UPDATE files SET trashed = ?, trashed_at = ?, updated_at = ? WHERE id = ?').run(trashed ? 1 : 0, trashed ? now() : null, now(), f.id);
+        keepApproved(f.id, f.updated_at);
         recordActivity(f.id, req.user.id, trashed ? 'trash' : 'restore');
       }
     });

@@ -46,7 +46,7 @@ export function describe(a) {
                        WHERE r.approval_id = ? ORDER BY u.name`).all(a.id);
   const by = q('SELECT id, name FROM users WHERE id = ?').get(a.requested_by);
   return { id: a.id, file: f, message: a.message, due: a.due, status: a.status, created_at: a.created_at, decided_at: a.decided_at,
-    requested_by: by, reviewers, changed_since: a.status === 'approved' && f && a.decided_at && f.updated_at > a.decided_at };
+    requested_by: by, reviewers, changed_since: a.status === 'approved' && f && a.decided_at && f.updated_at > (a.baseline_at ?? a.decided_at) };
 }
 /** The latest approval of a file (any status but cancelled). */
 export const latestFor = (fileId) => describe(q("SELECT * FROM approvals WHERE file_id = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 1").get(fileId));
@@ -85,6 +85,8 @@ export function nudgeDueApprovals(at = Date.now()) {
   }
   return rows.length;
 }
+// baseline_at: see approvalkeep.js (a trip to the Trash and back is not a change).
+if (!q('PRAGMA table_info(approvals)').all().some((c) => c.name === 'baseline_at')) q('ALTER TABLE approvals ADD COLUMN baseline_at INTEGER').run();
 // changed_told: whoever asked and the reviewers were told the file changed after it was approved (once).
 if (!q('PRAGMA table_info(approvals)').all().some((c) => c.name === 'changed_told')) q('ALTER TABLE approvals ADD COLUMN changed_told INTEGER').run();
 
@@ -94,7 +96,7 @@ if (!q('PRAGMA table_info(approvals)').all().some((c) => c.name === 'changed_tol
  */
 export function tellChangedAfterApproval() {
   const rows = q(`SELECT a.*, f.name, f.kind, f.updated_by, f.owner_id, (SELECT name FROM users WHERE id = COALESCE(f.updated_by, f.owner_id)) AS editor FROM approvals a JOIN files f ON f.id = a.file_id
-                  WHERE a.status = 'approved' AND a.changed_told IS NULL AND a.decided_at IS NOT NULL AND f.updated_at > a.decided_at AND f.trashed = 0
+                  WHERE a.status = 'approved' AND a.changed_told IS NULL AND a.decided_at IS NOT NULL AND f.updated_at > COALESCE(a.baseline_at, a.decided_at) AND f.trashed = 0
                     AND a.id = (SELECT a2.id FROM approvals a2 WHERE a2.file_id = a.file_id AND a2.status != 'cancelled' ORDER BY a2.created_at DESC LIMIT 1)`).all();
   for (const a of rows) {
     q('UPDATE approvals SET changed_told = 1 WHERE id = ?').run(a.id);
@@ -129,16 +131,21 @@ export default function approvalRoutes() {
 
   // Waiting for you, and what you asked for.
   r.get('/', (req, res) => {
-    // A file in the Trash can't be opened, so its requests are left out (and come back if it is restored).
-    const forMe = q(`SELECT a.* FROM approvals a JOIN approval_reviewers r ON r.approval_id = a.id JOIN files f ON f.id = a.file_id AND f.trashed = 0
+    // A file in the Trash (itself, or with a folder it is in) can't be opened, so its requests are left out, and come back if it is restored.
+    const binned = new Map();
+    const inTrash = (id) => {
+      if (!binned.has(id)) { let p = q('SELECT parent_id, trashed FROM files WHERE id = ?').get(id), n = 0; while (p && !p.trashed && p.parent_id && n++ < 100) p = q('SELECT parent_id, trashed FROM files WHERE id = ?').get(p.parent_id); binned.set(id, !p || !!p.trashed); }
+      return binned.get(id);
+    };
+    const forMe = q(`SELECT a.* FROM approvals a JOIN approval_reviewers r ON r.approval_id = a.id
                      WHERE r.user_id = ? AND a.status = 'pending' AND r.decision IS NULL ORDER BY a.due IS NULL, a.due, a.created_at DESC`).all(req.user.id);
     // ?status=pending|approved|rejected narrows what you asked for, so an old request still waiting isn't lost behind 50 newer ones.
     const status = ['pending', 'approved', 'rejected'].includes(req.query.status) ? req.query.status : null;
-    const mine = q(`SELECT a.* FROM approvals a JOIN files f ON f.id = a.file_id AND f.trashed = 0 WHERE a.requested_by = ? AND a.status ${status ? '= ?' : "!= 'cancelled'"} ORDER BY a.created_at DESC LIMIT 50`).all(...[req.user.id, status].filter(Boolean));
+    const mine = q(`SELECT * FROM approvals WHERE requested_by = ? AND status ${status ? '= ?' : "!= 'cancelled'"} ORDER BY created_at DESC`).all(...[req.user.id, status].filter(Boolean))
+      .filter((a) => !inTrash(a.file_id)).slice(0, 50);
     const counts = { pending: 0, approved: 0, rejected: 0 };
-    for (const c of q(`SELECT a.status, COUNT(*) AS n FROM approvals a JOIN files f ON f.id = a.file_id AND f.trashed = 0
-                       WHERE a.requested_by = ? AND a.status != 'cancelled' GROUP BY a.status`).all(req.user.id)) counts[c.status] = c.n;
-    res.json({ waiting: forMe.map(describe).filter((a) => a.file), requested: mine.map(describe).filter((a) => a.file), counts });
+    for (const c of q("SELECT status, file_id FROM approvals WHERE requested_by = ? AND status != 'cancelled'").all(req.user.id)) if (!inTrash(c.file_id)) counts[c.status]++;
+    res.json({ waiting: forMe.filter((a) => !inTrash(a.file_id)).map(describe).filter((a) => a.file), requested: mine.map(describe).filter((a) => a.file), counts });
   });
 
   // Before asking: which of these reviewers can't open the file yet, and whether whoever asks could share it with them.

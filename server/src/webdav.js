@@ -1,3 +1,4 @@
+import { keepApproved } from './approvalkeep.js';
 import { announceFileState } from './chatgone.js';
 import { recordActivity } from './fileactivity.js';
 // Drive as a network drive (WebDAV), for Finder (macOS: Go → Connect to Server), File Explorer
@@ -352,7 +353,7 @@ export default function webdavRoutes({ maxUploadBytes }) {
         if (node.row.is_drive && node.role !== 'owner') return res.status(403).send('Only its owner can delete a shared drive');
         if (!guard([keyHere], true)) return;
         // To the trash, like deleting in Drive: it can be restored there.
-        q('UPDATE files SET trashed = 1, trashed_at = ?, updated_at = ? WHERE id = ?').run(now(), now(), node.row.id);
+        q('UPDATE files SET trashed = 1, trashed_at = ?, updated_at = ? WHERE id = ?').run(now(), now(), node.row.id); keepApproved(node.row.id, node.row.updated_at);
         announceFileState(node.row.id);
         recordActivity(node.row.id, user.id, 'trash');
         L.dropWithin(keyHere);

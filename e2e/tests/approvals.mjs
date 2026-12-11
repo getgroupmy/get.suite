@@ -320,6 +320,33 @@ await step('a file put in the Trash leaves both people’s approval lists at onc
   await api(page, 'PATCH', `/files/${f.id}`, { trashed: false });
   await hers.waitFor({ timeout: 15000 });
   await seg.getByRole('button', { name: `Waiting ${before}` }).waitFor({ timeout: 15000 });
+  // The same when the folder it is in goes to the Trash.
+  const folder = (await api(page, 'POST', '/files/folder', { name: 'Old prices' })).body;
+  await api(page, 'PATCH', `/files/${f.id}`, { parent_id: folder.id });
+  await hers.waitFor();
+  await api(page, 'PATCH', `/files/${folder.id}`, { trashed: true });
+  await seg.getByRole('button', { name: `Waiting ${before - 1}` }).waitFor({ timeout: 15000 });
+  await kim.reload(); // the reviewer isn't in the folder, so her page isn't told live: on her next look it is gone
+  await kim.getByText('Nothing to approve.').waitFor({ timeout: 15000 });
+  await api(page, 'PATCH', `/files/${folder.id}`, { trashed: false });
+  await kim.reload();
+  await hers.waitFor({ timeout: 15000 });
+});
+await step('an approved file that goes to the Trash and back is still just Approved, not “changed since”', async () => {
+  await page.goto(`${B}/drive`);
+  const pill = page.locator('.files tbody tr', { hasText: 'signed-terms.txt' }).locator('.file-approval');
+  await pill.filter({ hasText: /^Approved$/ }).waitFor({ timeout: 15000 });
+  const f = (await api(page, 'GET', '/files?view=search&q=signed-terms')).body.find((x) => x.name === 'signed-terms.txt');
+  await new Promise((r) => setTimeout(r, 1100)); // so the Trash stamps it later than the approval
+  await api(page, 'PATCH', `/files/${f.id}`, { trashed: true });
+  await page.locator('.files tbody tr', { hasText: 'signed-terms.txt' }).waitFor({ state: 'detached', timeout: 15000 });
+  await api(page, 'PATCH', `/files/${f.id}`, { trashed: false });
+  await pill.waitFor({ timeout: 15000 });
+  const text = await pill.textContent();
+  if (text !== 'Approved') throw new Error(text);
+  await page.goto(`${B}/drive?preview=${f.id}`);
+  await banner(page).getByText('Approved').first().waitFor({ timeout: 15000 });
+  if (await banner(page).getByText(/changed since/i).count()) throw new Error('the banner says it changed');
 });
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');

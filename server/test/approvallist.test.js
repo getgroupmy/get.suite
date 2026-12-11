@@ -65,6 +65,37 @@ test('what you asked for can be narrowed to waiting, approved or rejected, with 
   assert.equal((await ana('PATCH', `/api/files/${dFile}`, { trashed: false })).status, 200);
   assert.deepEqual((await kim('GET', '/api/approvals')).body.waiting.map((x) => x.file.name), ['d.txt']);
   assert.deepEqual((await ana('GET', '/api/approvals')).body.counts, { pending: 1, approved: 2, rejected: 1 });
+  // A trip to the Trash and back is not a change: an approved file is still just approved, and nobody is told it changed.
+  const { tellChangedAfterApproval } = await import('../src/routes/approvals.js');
+  const changed = async (ap) => (await ana('GET', '/api/approvals?status=approved')).body.requested.find((x) => x.id === ap.id).changed_since;
+  q('UPDATE approvals SET decided_at = decided_at - 5000 WHERE id IN (?, ?)').run(a.id, c.id);
+  q('UPDATE files SET updated_at = updated_at - 9000 WHERE id IN (?, ?)').run(a.file.id, c.file.id);
+  assert.equal(await changed(a), false);
+  assert.equal((await ana('PATCH', `/api/files/${a.file.id}`, { trashed: true })).status, 200);
+  assert.equal((await ana('PATCH', `/api/files/${a.file.id}`, { trashed: false })).status, 200);
+  assert.equal(await changed(a), false);
+  assert.equal((await ana('GET', '/api/files?view=search&q=a.txt')).body.find((x) => x.id === a.file.id).approval_changed, 0);
+  const bellsBefore = (await kim('GET', '/api/notifications')).body.items.length;
+  tellChangedAfterApproval();
+  assert.equal((await kim('GET', '/api/notifications')).body.items.length, bellsBefore);
+  // …but a real change before or after the trip still counts.
+  q('UPDATE files SET updated_at = ? WHERE id = ?').run(Date.now() + 1000, a.file.id);
+  assert.equal(await changed(a), true);
+  q('UPDATE files SET updated_at = ? WHERE id = ?').run(Date.now() - 1000, c.file.id); // changed after it was approved…
+  assert.equal(await changed(c), true);
+  await ana('PATCH', `/api/files/${c.file.id}`, { trashed: true });
+  await ana('PATCH', `/api/files/${c.file.id}`, { trashed: false });
+  assert.equal(await changed(c), true); // …and still so after the Trash
+  // A file inside a folder that is put in the Trash goes with it.
+  const folder = (await ana('POST', '/api/files/folder', { name: 'Old' })).body;
+  assert.equal((await ana('PATCH', `/api/files/${dFile}`, { parent_id: folder.id })).status, 200);
+  assert.deepEqual((await kim('GET', '/api/approvals')).body.waiting.map((x) => x.file.name), ['d.txt']);
+  assert.equal((await ana('PATCH', `/api/files/${folder.id}`, { trashed: true })).status, 200);
+  assert.deepEqual((await kim('GET', '/api/approvals')).body.waiting, []);
+  assert.deepEqual(await names('pending'), []);
+  assert.equal((await ana('GET', '/api/approvals')).body.counts.pending, 0);
+  assert.equal((await ana('PATCH', `/api/files/${folder.id}`, { trashed: false })).status, 200);
+  assert.equal((await ana('GET', '/api/approvals')).body.counts.pending, 1);
   // A waiting request older than 50 newer ones is still found when narrowed.
   q('UPDATE approvals SET created_at = 1 WHERE id = ?').run(d.id);
   const f = (await ana('POST', '/api/files/upload?name=many.txt', 'x', true)).body;
