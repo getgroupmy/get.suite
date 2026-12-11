@@ -201,6 +201,8 @@ test('a rejected request says whether it has been asked again since', async () =
 });
 
 test('what came back: rejected and not asked again since, for Home', async () => {
+  const { HOME_CARDS } = await import('../src/auth.js');
+  assert.deepEqual(HOME_CARDS.slice(HOME_CARDS.indexOf('signing'), HOME_CARDS.indexOf('signing') + 3), ['signing', 'cameback', 'waitingon'], 'Home has both cards, after what waits for your signature');
   const kimId = id('kim@acme.com');
   const f = (await ana('POST', '/api/files/upload?name=cameback.txt', 'x', true)).body;
   assert.equal((await ana('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] })).status, 200);

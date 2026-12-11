@@ -16,6 +16,7 @@ import { NeededBy } from '../drive/Approvals.jsx';
 import { useMailStatus } from '../../mailStatus.js';
 import { expandAll } from '../calendar/calmath.js';
 import { dueLabel, localToday } from '../tasks/taskmath.js';
+import { waitingOn } from './waitingon.js';
 
 const FILE_LINK = { doc: (f) => `/docs/${f.id}`, sheet: (f) => `/sheets/${f.id}`, slides: (f) => `/slides/${f.id}`, folder: (f) => `/drive/folder/${f.id}` };
 const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -42,7 +43,7 @@ export const lateOk = (e, now) => !e.all_day && e.my_status !== 'no' && now >= e
   && ((e.guests?.length || 0) > 0 || e.my_status != null); // guests on yours, or you're a guest
 const SLOW_MS = 10000;
 export const CARD_NAMES = { events: "Today's events", tasks: 'Tasks for today', unread: 'Unread', approvals: 'Waiting for your approval', out: "Who's out",
-  signing: 'Waiting for your signature', apps: 'Company apps', recent: 'Recent files', notes: 'Pinned notes', dates: 'Birthdays and dates', touch: 'Keep in touch', office: 'In the office today', followups: 'Waiting for a reply', nudges: 'Not answered yet', people: 'People you email most', comments: 'Comments for you', suggestions: 'Suggestions to review', accessrequests: 'Access requests', saved: 'Saved in Chat', waitingopen: 'Waiting to be opened', askedofyou: 'Asked of you', reminders: 'Chat reminders', notereminders: 'Note reminders', notecomments: 'New note comments', meetings: 'Recent video meetings', sharedwithyou: 'Shared with you', writing: 'Writing this week', tasktime: 'Time this week', kudos: 'Thanks', daily: 'Today’s note', changed: 'Changed since you opened them', cameback: 'Came back to you' };
+  signing: 'Waiting for your signature', apps: 'Company apps', recent: 'Recent files', notes: 'Pinned notes', dates: 'Birthdays and dates', touch: 'Keep in touch', office: 'In the office today', followups: 'Waiting for a reply', nudges: 'Not answered yet', people: 'People you email most', comments: 'Comments for you', suggestions: 'Suggestions to review', accessrequests: 'Access requests', saved: 'Saved in Chat', waitingopen: 'Waiting to be opened', askedofyou: 'Asked of you', reminders: 'Chat reminders', notereminders: 'Note reminders', notecomments: 'New note comments', meetings: 'Recent video meetings', sharedwithyou: 'Shared with you', writing: 'Writing this week', tasktime: 'Time this week', kudos: 'Thanks', daily: 'Today’s note', changed: 'Changed since you opened them', cameback: 'Came back to you', waitingon: 'Waiting on others' };
 const DEFAULT_LAYOUT = { order: Object.keys(CARD_NAMES), hidden: [] };
 
 export default function Home() {
@@ -90,8 +91,8 @@ export default function Home() {
     const [events, due, channels, recent, notes, unread, approvals, where, signing, away, apps, dates, touch, office, followups, nudges, people, comments, suggestions, accessRequests, saved, reminders, noteReminders, meetings, sharedNew, writing, taskTime, kudos, dailyNote, noteTemplates] = await Promise.all([
       safe(get(`/events?from=${from}&to=${to}`), []), safe(get(`/tasks/today?today=${localToday()}`), []),
       safe(get('/chat/channels'), { channels: [] }), safe(get('/files?view=recent'), []), safe(get('/notes'), []),
-      mail?.enabled ? safe(get('/mail/unread'), null) : Promise.resolve(null), safe(get('/approvals'), { waiting: [] }),
-      safe(get(`/location?from=${localToday()}&to=${localToday()}`), { days: {} }), safe(get('/signatures'), { waiting: [] }),
+      mail?.enabled ? safe(get('/mail/unread'), null) : Promise.resolve(null), safe(get('/approvals?status=pending'), { waiting: [] }),
+      safe(get(`/location?from=${localToday()}&to=${localToday()}`), { days: {} }), safe(get('/signatures?status=pending'), { waiting: [] }),
       safe(get(`/time-off/out?date=${localToday()}`), { out: [], holiday: null, waiting: 0 }),
       safe(get('/oauth/launcher'), []),
       safe(get(`/contacts/birthdays?from=${localToday()}&to=${addDays(localToday(), 13)}`), []),
@@ -122,6 +123,9 @@ export default function Home() {
       notes: notes.filter((n) => n.pinned).slice(0, 4),
       approvals: approvals.waiting,
       signing: signing.waiting,
+      // What you asked others for and nobody has finished: the most pressing first, with how many there are in all.
+      waitingon: waitingOn(approvals.requested, signing.sent, localToday(), user.id),
+      waitingonTotal: (approvals.counts?.pending || 0) + (signing.counts?.pending || 0),
       // Rejected or declined, and not sent round again yet: the asker's to fix.
       cameback: [...(approvals.came_back || []).map((a) => ({ key: `a${a.id}`, letGo: `/approvals/${a.id}/let-go`, at: a.decided_at, name: a.file.name, to: FILE_LINK[a.file.kind]?.(a.file) || `/drive?preview=${a.file.id}`, said: (() => { const r = a.reviewers.find((x) => x.decision === 'rejected'); return `${r?.name || 'A reviewer'} rejected it${r?.comment ? `: “${r.comment}”` : ''}`; })() })),
         ...(signing.came_back || []).map((s) => ({ key: `s${s.id}`, letGo: `/signatures/${s.id}/let-go`, at: s.completed_at, name: s.title, to: s.pdf ? '/drive/signatures' : `/docs/${s.file_id}`, said: `${s.declined_by || 'A signer'} declined to sign${s.decline_reason ? `: “${s.decline_reason}”` : ''}` }))].sort((x, y) => (y.at || 0) - (x.at || 0)),
@@ -326,6 +330,19 @@ export default function Home() {
                 ))}
               </ul>
               {data.cameback.length > 6 && <p className="muted small" style={{ margin: '6px 0 0' }}>and {data.cameback.length - 6} more in <Link to="/drive/approvals">Approvals</Link> and <Link to="/drive/signatures">Signatures</Link></p>}
+            </section>
+          )}
+          {data.waitingon?.length > 0 && (
+            <section className="card home-card" aria-label="Waiting on others" {...cardProps('waitingon')}>
+              <h2><Icon name="clock" size={18} /> Waiting on others</h2>
+              <ul className="home-list">
+                {data.waitingon.slice(0, 6).map((w) => (
+                  <li key={w.key} className="home-cameback"><span className="grow home-cameback-text">
+                    <Link className="home-item" to={w.kind === 'signature' && w.pdf ? '/drive/signatures' : FILE_LINK[w.file.kind]?.(w.file) || `/drive?preview=${w.file.id}`}>{w.name}</Link>
+                    <span className="muted small">{w.who}<NeededBy approval={{ status: 'pending', due: w.due }} short /></span></span></li>
+                ))}
+              </ul>
+              {Math.max(data.waitingonTotal, data.waitingon.length) > 6 && <p className="muted small" style={{ margin: '6px 0 0' }}>and {Math.max(data.waitingonTotal, data.waitingon.length) - 6} more in <Link to="/drive/approvals">Approvals</Link> and <Link to="/drive/signatures">Signatures</Link></p>}
             </section>
           )}
           {data.signing?.length > 0 && (

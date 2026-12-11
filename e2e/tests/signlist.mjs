@@ -472,6 +472,41 @@ await step('Home lists what came back to you: a declined signature and a rejecte
   await card.getByRole('link', { name: 'Catering contract' }).click();
   await page.getByRole('region', { name: 'Signatures' }).getByRole('button', { name: 'Send again…' }).waitFor({ timeout: 15000 });
 });
+await step('Home lists what you are waiting on others for, overdue first, and lets go of each as it is finished', async () => {
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Fire rota' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId], due: day(-40) });
+  if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
+  const d = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Urgent lease' })).body;
+  const sent = await api(page, 'POST', '/signatures', { file_id: d.id, signers: ['kim@acme.com'], due: day(-30) });
+  if (sent.status >= 300) throw new Error(JSON.stringify(sent.body));
+  await page.goto(`${B}/home`);
+  const card = page.getByRole('region', { name: 'Waiting on others' });
+  const lines = card.locator('li');
+  await lines.filter({ hasText: 'Fire rota' }).getByText(/Kim Park to approve · overdue: /).waitFor({ timeout: 15000 });
+  await lines.filter({ hasText: 'Urgent lease' }).getByText(/Kim Park to sign · overdue: /).waitFor();
+  const order = await lines.evaluateAll((els) => els.map((li) => li.querySelector('a').textContent));
+  if (order[0] !== 'Fire rota' || order[1] !== 'Urgent lease' || order.length !== 6) throw new Error(order.join('|')); // the longest overdue on top; six shown
+  // The rest are counted, with the way to them.
+  const total = (await api(page, 'GET', '/approvals')).body.counts.pending + (await api(page, 'GET', '/signatures')).body.counts.pending;
+  await card.getByText(`and ${total - 6} more in`).waitFor();
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/home-waiting-on.png` });
+  // Kim approves one: it leaves the card without a reload, and the next moves up.
+  if ((await api(kim, 'POST', `/approvals/${asked.body.id}/decide`, { decision: 'approved' })).status !== 200) throw new Error('decide');
+  await lines.filter({ hasText: 'Fire rota' }).waitFor({ state: 'detached', timeout: 15000 });
+  await until(async () => (await lines.first().locator('a').textContent()) === 'Urgent lease');
+  await card.getByText(`and ${total - 7} more in`).waitFor({ timeout: 15000 });
+  // Its name opens the document. Kim, who asked for nothing, has no such card.
+  await lines.first().getByRole('link', { name: 'Urgent lease' }).click();
+  await page.getByRole('region', { name: 'Signatures' }).getByText(/Out for signature/).waitFor({ timeout: 15000 });
+  await kim.goto(`${B}/home`);
+  await kim.getByRole('region', { name: "Today's events" }).waitFor({ timeout: 15000 });
+  await kim.waitForTimeout(1000);
+  if (await kim.getByRole('region', { name: 'Waiting on others' }).count()) throw new Error('Kim has the card with nothing asked');
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();
