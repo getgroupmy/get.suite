@@ -2301,7 +2301,7 @@ function activityText(a, it = a.file ? `“${a.file.name}”` : 'it') { // in a 
     case 'remind': return `${who} reminded ${(d.to || []).join(', ') || 'someone'} to look at ${it}${d.note ? `: “${d.note}”` : ''}${d.auto ? ` (automatically, after ${d.days === 1 ? 'a day' : `${d.days || 3} days`})` : ''}`;
     case 'lock': return `${who} locked ${it}`;
     case 'unlock': return `${who} unlocked ${it}`;
-    case 'approval': return d.asked ? `${who} asked ${d.asked.join(', ')} to approve ${it}` : d.reminded ? `${who} reminded ${d.reminded.join(', ')} to approve ${it}` : 'due' in d ? (d.due ? `${who} now needs ${it} approved by ${new Date(`${d.due}T12:00:00`).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}` : `${who} no longer needs ${it} approved by a set day`) : `${who} ${d.decision === 'approved' ? 'approved' : 'rejected'} ${it}${d.comment ? `: “${d.comment}”` : ''}`;
+    case 'approval': return d.passed ? `${who} passed the approval of ${it} on to ${d.passed}` : d.asked ? `${who} asked ${d.asked.join(', ')} to approve ${it}` : d.reminded ? `${who} reminded ${d.reminded.join(', ')} to approve ${it}` : 'due' in d ? (d.due ? `${who} now needs ${it} approved by ${new Date(`${d.due}T12:00:00`).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}` : `${who} no longer needs ${it} approved by a set day`) : `${who} ${d.decision === 'approved' ? 'approved' : 'rejected'} ${it}${d.comment ? `: “${d.comment}”` : ''}`;
     default: return `${who}: ${a.action}`;
   }
 }

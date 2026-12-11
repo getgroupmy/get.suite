@@ -81,6 +81,7 @@ export function RequestApproval({ file, files, onClose, onDone }) {
 function Decide({ approval, onDone }) {
   const toast = useToast();
   const [comment, setComment] = useState('');
+  const [passing, setPassing] = useState(false);
   const decide = async (decision) => {
     try { await post(`/approvals/${approval.id}/decide`, { decision, comment }); toast(decision === 'approved' ? 'Approved' : 'Rejected'); onDone?.(); }
     catch (e) { toast(e.message, 'error'); }
@@ -90,7 +91,40 @@ function Decide({ approval, onDone }) {
       <input className="grow" aria-label="Comment (optional)" placeholder="Comment (optional)" value={comment} maxLength={1000} onChange={(e) => setComment(e.target.value)} />
       <button type="button" className="btn primary" onClick={() => decide('approved')}>✓ Approve</button>
       <button type="button" className="btn" onClick={() => decide('rejected')}>✕ Reject</button>
+      <button type="button" className="link-btn small" title="Hand it to a colleague to decide instead of you" onClick={() => setPassing(true)}>Pass on…</button>
+      {passing && <PassOn approval={approval} onClose={() => setPassing(false)} onDone={onDone} />}
     </div>
+  );
+}
+
+/** A reviewer who can't decide hands it to a colleague who can open the file; whoever asked is told. */
+function PassOn({ approval: a, onClose, onDone }) {
+  const toast = useToast();
+  const { user } = useAuth();
+  const [to, setTo] = useState('');
+  const [note, setNote] = useState('');
+  const [people, setPeople] = useState([]);
+  const [error, setError] = useState('');
+  useEffect(() => { get('/users/directory').then((l) => setPeople(l.filter((p) => p.id !== user.id && p.id !== a.requested_by?.id && !a.reviewers.some((r) => r.id === p.id)))).catch(() => {}); }, [user.id, a.requested_by?.id, a.reviewers]);
+  const pass = async () => {
+    try { const r = await post(`/approvals/${a.id}/pass`, { to, note }); toast(`Passed to ${r.passed_to}`); onDone?.(); onClose(); }
+    catch (e) { setError(e.message); }
+  };
+  return (
+    <Modal title={`Pass on: ${a.file?.name || 'approval'}`} onClose={onClose} footer={<>
+      <button type="button" className="btn" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn primary" disabled={!to} onClick={pass}>Pass on</button></>}>
+      <div className="stack">
+        <p className="muted small" style={{ margin: 0 }}>When you are away, or it isn’t yours to judge. They are asked in your place, and {a.requested_by?.name || 'whoever asked'} is told.</p>
+        <label className="stack-tight">Pass to
+          <select value={to} onChange={(e) => { setTo(e.target.value); setError(''); }}><option value="">Choose a colleague…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        </label>
+        <label className="stack-tight">Note (optional)
+          <input value={note} maxLength={300} placeholder="Why, for both of them" onChange={(e) => setNote(e.target.value)} />
+        </label>
+        {error && <p className="small" role="alert" style={{ margin: 0 }}>{error}</p>}
+      </div>
+    </Modal>
   );
 }
 

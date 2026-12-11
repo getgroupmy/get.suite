@@ -233,6 +233,33 @@ export default function approvalRoutes() {
     res.json(describe(a));
   });
 
+  // A reviewer who can't decide (away, or not theirs to judge) passes it to a colleague who can open the file: { to, note }.
+  // The colleague takes their place and is asked; whoever asked is told. Decisions already made stay.
+  r.post('/:id/pass', (req, res) => {
+    const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);
+    if (!a) throw notFound('Approval not found');
+    const me = q('SELECT * FROM approval_reviewers WHERE approval_id = ? AND user_id = ?').get(a.id, req.user.id);
+    if (!me) throw forbidden('You are not a reviewer of this');
+    if (a.status !== 'pending') throw bad('This approval is already finished');
+    if (me.decision) throw bad('You have already decided');
+    if (trashChecker()(a.file_id)) throw bad('This file is in the Trash for now, so it can’t be passed on until it’s taken back out');
+    const to = String(req.body?.to || '');
+    const next = q('SELECT id, name FROM users WHERE id = ? AND disabled = 0').get(to);
+    if (!next || to === req.user.id || !canReach(req.user, to)) throw bad('You can only pass it to a colleague you can share with');
+    if (to === a.requested_by) throw bad(`${next.name} asked for it, so can’t be the one to approve it`);
+    if (q('SELECT 1 FROM approval_reviewers WHERE approval_id = ? AND user_id = ?').get(a.id, to)) throw bad(`${next.name} is already one of the reviewers`);
+    const f = q('SELECT * FROM files WHERE id = ?').get(a.file_id);
+    const asker = q('SELECT id, name FROM users WHERE id = ?').get(a.requested_by);
+    if (!roleFor(f.id, to)) throw bad(`${next.name} can’t open this file. Ask ${asker?.name || 'whoever asked'} to share it with them, or to change the reviewer.`);
+    const note = str(req.body?.note ?? '', { max: 300 }) || null;
+    q('UPDATE approval_reviewers SET user_id = ?, reminded_at = NULL WHERE approval_id = ? AND user_id = ?').run(to, a.id, req.user.id);
+    recordActivity(f.id, req.user.id, 'approval', { passed: next.name });
+    bell([to], { kind: 'share', title: `${req.user.name} passed you ${asker?.name ? `${asker.name}’s` : 'a'} request to approve “${f.name}”`, body: note || a.message?.slice(0, 200) || (a.due ? `By ${dayWords(a.due)}` : null), link: linkOf(f), actor: req.user.name });
+    bell([a.requested_by], { kind: 'share', title: `${req.user.name} passed your approval of “${f.name}” to ${next.name}`, body: note, link: linkOf(f), actor: req.user.name });
+    sendTo([...everyone(a), req.user.id], { type: 'approvals-changed', file_id: a.file_id });
+    res.json({ ok: true, passed_to: next.name });
+  });
+
   // Approve or reject: { decision: 'approved' | 'rejected', comment }.
   r.post('/:id/decide', (req, res) => {
     const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);

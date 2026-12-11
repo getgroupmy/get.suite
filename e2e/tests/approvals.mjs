@@ -518,6 +518,49 @@ await step('Remind all waiting: every reviewer still to decide is reminded once,
   await page.getByText('Everyone still to decide was reminded today').waitFor({ timeout: 15000 });
   if ((await bells()) !== 2) throw new Error('reminded twice');
 }, kim);
+await step('a reviewer passes an approval on to a colleague: he is asked in her place, and whoever asked is told', async () => {
+  const dir = (await api(page, 'GET', '/users/directory')).body;
+  const kimId = dir.find((u) => u.name === 'Kim Park').id, boId = dir.find((u) => u.name === 'Bo Lind').id;
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Hand-over plan' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }, { user_id: boId, role: 'viewer' }] });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId], message: 'before the move' });
+  if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
+  const k = await mk('kim-pass'), b = await mk('bo-pass');
+  await signIn(k, 'kim@acme.com'); await signIn(b, 'bo@acme.com');
+  await k.goto(`${B}/drive/approvals`);
+  const row = k.getByRole('listitem', { name: 'Approval: Hand-over plan' });
+  await row.getByRole('button', { name: 'Pass on…' }).click();
+  const dlg = k.getByRole('dialog');
+  await dlg.getByText('Olivia Owner is told', { exact: false }).waitFor({ timeout: 15000 });
+  await until(async () => (await dlg.getByLabel('Pass to').locator('option').allTextContents()).includes('Bo Lind'));
+  const offered = await dlg.getByLabel('Pass to').locator('option').allTextContents();
+  if (offered.includes('Olivia Owner') || offered.includes('Kim Park')) throw new Error(`offered: ${offered.join(', ')}`); // not whoever asked, nor herself
+  if (!(await dlg.getByRole('button', { name: 'Pass on', exact: true }).isDisabled())) throw new Error('Pass on before anyone is chosen');
+  await dlg.getByLabel('Pass to').selectOption({ label: 'Bo Lind' });
+  await dlg.getByLabel('Note (optional)').fill('Out until the 20th');
+  const noteBox = await dlg.getByLabel('Note (optional)').boundingBox();
+  if (noteBox.height > 60) throw new Error(`the note box is ${Math.round(noteBox.height)}px tall`); // one line, not stretched by the comment box's rule
+  await k.screenshot({ path: `${SP}/shots/approval-pass-on.png` });
+  await dlg.getByRole('button', { name: 'Pass on', exact: true }).click();
+  await k.getByText('Passed to Bo Lind', { exact: true }).waitFor({ timeout: 15000 });
+  await row.waitFor({ state: 'detached', timeout: 15000 }); // no longer hers to decide
+  // Bo is told, with her note, and decides in her place.
+  await until(async () => (await api(b, 'GET', '/notifications')).body.items.some((n) => n.title === 'Kim Park passed you Olivia Owner’s request to approve “Hand-over plan”' && n.body === 'Out until the 20th'));
+  await b.goto(`${B}/drive/approvals`);
+  const brow = b.getByRole('listitem', { name: 'Approval: Hand-over plan' });
+  await brow.getByRole('button', { name: '✓ Approve' }).waitFor({ timeout: 15000 });
+  await b.screenshot({ path: `${SP}/shots/approval-passed-to-bo.png` });
+  // Olivia is told too, sees Bo as the reviewer, and the file's activity says what happened.
+  await until(async () => (await api(page, 'GET', '/notifications')).body.items.some((n) => n.title === 'Kim Park passed your approval of “Hand-over plan” to Bo Lind'));
+  await page.goto(`${B}/drive/approvals`);
+  const mine = page.getByRole('listitem', { name: 'Approval: Hand-over plan' });
+  await mine.getByText('Bo Lind').waitFor({ timeout: 15000 });
+  if (await mine.getByText('Kim Park').count()) throw new Error('Kim is still listed as a reviewer');
+  if (!JSON.stringify((await api(page, 'GET', `/files/${f.id}/activity`)).body).includes('"passed":"Bo Lind"')) throw new Error('activity');
+  await brow.getByRole('button', { name: '✓ Approve' }).click();
+  await until(async () => (await api(page, 'GET', '/approvals')).body.requested.find((x) => x.id === asked.body.id)?.status === 'approved');
+  await k.context().close(); await b.context().close();
+});
 await step('with more than 50 requests asked for, the newest 50 are listed and Show all brings the rest', async () => {
   const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
   const before = (await api(page, 'GET', '/approvals')).body.counts;
