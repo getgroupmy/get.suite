@@ -3,6 +3,7 @@
 // and signs it by drawing or typing their name. While it's out the document is locked; once everyone
 // has signed it stays locked, with a record of who signed, when and from where, and a fingerprint
 // (SHA-256) of the text that was signed. Mounted at /api/signatures and /api/public/sign.
+import { dayWords } from './approvals.js';
 import { trashChecker } from '../trashcheck.js';
 import { Router } from 'express';
 import crypto from 'node:crypto';
@@ -73,6 +74,8 @@ q(`CREATE TABLE IF NOT EXISTS sign_signers (
 )`).run();
 q('CREATE INDEX IF NOT EXISTS sign_requests_file ON sign_requests(file_id, created_at)').run();
 if (!q('PRAGMA table_info(sign_requests)').all().some((c) => c.name === 'reminded_at')) q('ALTER TABLE sign_requests ADD COLUMN reminded_at INTEGER').run();
+// due: the day it is needed by (YYYY-MM-DD), optional; said to the signers and marked overdue once it has passed.
+if (!q('PRAGMA table_info(sign_requests)').all().some((c) => c.name === 'due')) q('ALTER TABLE sign_requests ADD COLUMN due TEXT').run();
 // A signer who declined: who, why and when (the request stops there).
 for (const [col, type] of [['declined_by', 'TEXT'], ['decline_reason', 'TEXT']]) {
   if (!q('PRAGMA table_info(sign_requests)').all().some((c) => c.name === col)) q(`ALTER TABLE sign_requests ADD COLUMN ${col} ${type}`).run();
@@ -92,9 +95,9 @@ function turnOf(r) {
 async function askToSign(from, r, p, base, { reminder = false } = {}) {
   if (p.user_id === from.id) return;
   const link = `${base}/sign/${p.token}`;
-  if (p.user_id) bell([p.user_id], { kind: 'share', title: reminder ? `Reminder: ${from.name} is waiting for you to sign “${r.title}”` : `${from.name} asked you to sign “${r.title}”`, body: !reminder && r.message ? r.message.slice(0, 200) : null, link: `/sign/${p.token}`, actor: from.name });
+  if (p.user_id) bell([p.user_id], { kind: 'share', title: reminder ? `Reminder: ${from.name} is waiting for you to sign “${r.title}”` : `${from.name} asked you to sign “${r.title}”`, body: !reminder && r.message ? r.message.slice(0, 200) : (r.due ? `Needed by ${dayWords(r.due)}` : null), link: `/sign/${p.token}`, actor: from.name });
   await mailSigner(from, p.email, reminder ? `Reminder: please sign ${r.title}` : `Please sign: ${r.title}`,
-    `${from.name} ${reminder ? 'is still waiting for you to sign' : 'has asked you to sign'} “${r.title}”.${!reminder && r.message ? `\n\n${r.message}` : ''}\n\nRead and sign it here:\n${link}\n\nThis link is just for you.`);
+    `${from.name} ${reminder ? 'is still waiting for you to sign' : 'has asked you to sign'} “${r.title}”.${r.due ? ` It is needed by ${dayWords(r.due)}.` : ''}${!reminder && r.message ? `\n\n${r.message}` : ''}\n\nRead and sign it here:\n${link}\n\nThis link is just for you.`);
 }
 
 const MAX_SIGNERS = 20, MAX_IMAGE = 300 * 1024;
@@ -109,7 +112,7 @@ export function describe(r, { forUser = null } = {}) {
   const file = q('SELECT content, storage FROM files WHERE id = ?').get(r.file_id);
   const isPdf = !!pdfOf(r.content);
   const curHash = isPdf ? (file?.storage ? sha(fs.readFileSync(path.join(FILES_DIR, file.storage))) : '') : sha(file?.content || '{}');
-  return { id: r.id, file_id: r.file_id, title: r.title, message: r.message, status: r.status, hash: r.hash, created_at: r.created_at, completed_at: r.completed_at, requested_by: by,
+  return { id: r.id, file_id: r.file_id, title: r.title, message: r.message, due: r.due || null, status: r.status, hash: r.hash, created_at: r.created_at, completed_at: r.completed_at, requested_by: by,
     changed_since: curHash !== r.hash, // the document isn't what was signed any more
     pdf: isPdf, signed_file_id: r.signed_file_id || null, boxes: r.fields ? JSON.parse(r.fields).length : 0,
     in_order: !!r.in_order, declined_by: r.declined_by || null, decline_reason: r.decline_reason || null,
@@ -179,6 +182,8 @@ export default function signatureRoutes() {
     if (f.locked_at) throw new HttpError(423, 'The document is locked. Unlock it before sending it for signature.');
     const emails = [...new Set((Array.isArray(req.body?.signers) ? req.body.signers : []).map((x) => String(x).trim().toLowerCase()).filter(Boolean))];
     if (!emails.length) throw bad('Add at least one signer');
+    const due = req.body?.due ? String(req.body.due) : null;
+    if (due && (!/^\d{4}-\d{2}-\d{2}$/.test(due) || Number.isNaN(Date.parse(due)))) throw bad('The needed-by day isn’t a date');
     if (emails.length > MAX_SIGNERS) throw bad(`Up to ${MAX_SIGNERS} signers`);
     const outsideOk = !!q('SELECT allow_links FROM orgs WHERE id = ?').get(req.user.org_id)?.allow_links;
     const people = emails.map((email) => {
@@ -220,8 +225,8 @@ export default function signatureRoutes() {
     }
     const id = uid(), t = now();
     tx(() => {
-      q('INSERT INTO sign_requests (id, file_id, requested_by, title, message, content, hash, created_at, in_order, fields) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(id, f.id, req.user.id, f.name, str(req.body?.message ?? '', { max: 1000 }) || '', content, hash, t, req.body?.in_order ? 1 : 0, fields?.length ? JSON.stringify(fields) : null);
+      q('INSERT INTO sign_requests (id, file_id, requested_by, title, message, content, hash, created_at, in_order, fields, due) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, f.id, req.user.id, f.name, str(req.body?.message ?? '', { max: 1000 }) || '', content, hash, t, req.body?.in_order ? 1 : 0, fields?.length ? JSON.stringify(fields) : null, due);
       people.forEach((p, i) => q('INSERT INTO sign_signers (request_id, email, user_id, token, position) VALUES (?, ?, ?, ?, ?)').run(id, p.email, p.user?.id || null, p.token, i));
       q('UPDATE files SET locked_by = ?, locked_at = ? WHERE id = ?').run(req.user.id, t, f.id);
     });
@@ -255,14 +260,14 @@ export default function signatureRoutes() {
 export function publicSignRoutes() {
   const r = Router();
   const find = (token) => {
-    const s = q(`SELECT s.*, r.id AS rid, r.title, r.message, r.content, r.hash, r.status, r.fields, r.requested_by, r.file_id, r.in_order, r.declined_by, r.decline_reason, u.name AS by_name
+    const s = q(`SELECT s.*, r.id AS rid, r.title, r.message, r.due, r.content, r.hash, r.status, r.fields, r.requested_by, r.file_id, r.in_order, r.declined_by, r.decline_reason, u.name AS by_name
                  FROM sign_signers s JOIN sign_requests r ON r.id = s.request_id LEFT JOIN users u ON u.id = r.requested_by WHERE s.token = ?`).get(String(token));
     if (!s || s.status === 'cancelled') throw notFound('This signing link is no longer valid');
     return s;
   };
   const onHold = (s) => s.status === 'pending' && trashChecker()(s.file_id);
   const shown = (s) => ({
-    title: s.title, message: s.message, requested_by: s.by_name, status: s.status, hash: s.hash, content: pdfOf(s.content) ? { pdf: true } : JSON.parse(s.content),
+    title: s.title, message: s.message, due: s.due || null, requested_by: s.by_name, status: s.status, hash: s.hash, content: pdfOf(s.content) ? { pdf: true } : JSON.parse(s.content),
     my_boxes: s.fields ? JSON.parse(s.fields).filter((b) => b.email === String(s.email).toLowerCase()).map(({ email, ...b }) => b) : [],
     me: { email: s.email, signed_at: s.signed_at, name: s.name },
     in_order: !!s.in_order, declined_by: s.declined_by || null, decline_reason: s.decline_reason || null,

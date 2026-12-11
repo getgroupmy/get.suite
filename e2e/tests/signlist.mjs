@@ -144,6 +144,42 @@ await step('a document put in the Trash leaves both people’s signature lists, 
   await kim.reload();
   await hers.getByText('Lease').waitFor({ timeout: 15000 });
 });
+await step('a day it is needed by: set when sending, said to the signer in her list, on Home and on the signing page; overdue once it has passed', async () => {
+  const d5 = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Framework agreement' })).body;
+  await page.goto(`${B}/docs/${d5.id}`);
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Send for signature…' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Send for signature' });
+  await dlg.getByLabel('Signers').fill('kim@acme.com');
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  await dlg.getByLabel('Needed by (optional)').fill(day(1));
+  await dlg.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByRole('region', { name: 'Signatures' }).getByText(/0 of 1 signed · needed by tomorrow/).waitFor({ timeout: 15000 });
+  await page.goto(`${B}/drive/signatures`);
+  await page.getByRole('region', { name: 'Sent for signature' }).locator('li', { hasText: 'Framework agreement' }).getByText(/needed by tomorrow/).waitFor({ timeout: 15000 });
+  // The signer: her list, her Home, her signing page, and the notification.
+  await kim.goto(`${B}/drive/signatures`);
+  const hers = kim.getByRole('region', { name: 'Waiting for your signature' }).locator('li', { hasText: 'Framework agreement' });
+  await hers.getByText(/needed by tomorrow/).waitFor({ timeout: 15000 });
+  await kim.screenshot({ path: `${SP}/shots/sign-needed-by.png` });
+  await until(async () => (await api(kim, 'GET', '/notifications')).body.items.some((n) => n.title === 'Olivia Owner asked you to sign “Framework agreement”' && /^Needed by \w{3} \d/.test(n.body || '')));
+  await kim.goto(`${B}/home`);
+  await kim.getByRole('region', { name: 'Waiting for your signature' }).locator('li', { hasText: 'Framework agreement' }).getByText(/by tomorrow/).waitFor({ timeout: 15000 });
+  const link = (await api(kim, 'GET', '/signatures')).body.waiting.find((x) => x.title === 'Framework agreement').link;
+  await kim.goto(`${B}${link}`);
+  await kim.getByText('Needed by tomorrow.').waitFor({ timeout: 15000 });
+  // One whose day has passed is marked overdue, in red.
+  const d6 = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Late addendum' })).body;
+  const sent = await api(page, 'POST', '/signatures', { file_id: d6.id, signers: ['kim@acme.com'], due: day(-3) });
+  if (sent.status >= 300) throw new Error(JSON.stringify(sent.body));
+  await kim.goto(`${B}/drive/signatures`);
+  const late = kim.getByRole('region', { name: 'Waiting for your signature' }).locator('li', { hasText: 'Late addendum' }).locator('.approval-late');
+  await late.getByText(/overdue: was needed by /).waitFor({ timeout: 15000 });
+  const link2 = (await api(kim, 'GET', '/signatures')).body.waiting.find((x) => x.title === 'Late addendum').link;
+  await kim.goto(`${B}${link2}`);
+  await kim.locator('.sign-due.approval-late').getByText(/Overdue: it was needed by /).waitFor({ timeout: 15000 });
+  await kim.screenshot({ path: `${SP}/shots/sign-overdue.png` });
+}, kim);
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

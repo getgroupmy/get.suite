@@ -53,6 +53,19 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   assert.deepEqual(hers.waiting.map((x) => x.title), ['C']);
   assert.deepEqual(hers.sent, []);
   assert.deepEqual(hers.counts, { pending: 0, complete: 0, declined: 0 });
+  // A day it is needed by: kept with the request, said to the signer (list, signing page, notification); a bad one is refused.
+  const eDoc = (await ana('POST', '/api/files/new', { kind: 'doc', name: 'E' })).body;
+  assert.equal((await ana('POST', '/api/signatures', { file_id: eDoc.id, signers: ['kim@acme.com'], due: 'soon' })).status, 400);
+  assert.equal((await ana('POST', '/api/signatures', { file_id: eDoc.id, signers: ['kim@acme.com'], due: '2031-02-30x' })).status, 400);
+  const e = (await ana('POST', '/api/signatures', { file_id: eDoc.id, signers: ['kim@acme.com'], due: '2031-03-07' })).body;
+  assert.equal(e.due, '2031-03-07');
+  assert.equal((await ana('GET', '/api/signatures?status=pending')).body.sent.find((x) => x.id === e.id).due, '2031-03-07');
+  assert.equal((await kim('GET', '/api/signatures')).body.waiting.find((x) => x.title === 'E').due, '2031-03-07');
+  assert.equal((await anon('GET', `/api/public/sign/${await token('E')}`)).body.due, '2031-03-07');
+  const bell = (await kim('GET', '/api/notifications')).body.items.find((n) => n.title === 'Ana Admin asked you to sign “E”');
+  assert.equal(bell.body, 'Needed by Fri 7 Mar 2031');
+  assert.equal((await ana('GET', '/api/signatures')).body.sent.find((x) => x.id === c.id).due, null); // none given: none
+  assert.equal((await ana('POST', `/api/signatures/${e.id}/cancel`)).status, 200);
   // A document in the Trash, itself or with its folder: left out of both people's lists and the counts, back when restored.
   const cFile = q('SELECT file_id FROM sign_requests WHERE id = ?').get(c.id).file_id;
   const aFile = q('SELECT file_id FROM sign_requests WHERE id = ?').get(a.id).file_id;

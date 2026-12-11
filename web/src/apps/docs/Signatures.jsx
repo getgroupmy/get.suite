@@ -6,6 +6,8 @@ import { Modal, useToast } from '../../components/ui.jsx';
 import AddressInput from '../../components/AddressInput.jsx';
 import { DocPreview } from './DocEditor.jsx';
 import { SignaturePad } from '../../components/SignaturePad.jsx';
+import { NeededBy } from '../drive/Approvals.jsx';
+import { dueLabel } from '../tasks/taskmath.js';
 
 export { SignaturePad };
 
@@ -25,6 +27,7 @@ export function SendForSignature({ file, onClose }) {
   const toast = useToast();
   const [to, setTo] = useState('');
   const [message, setMessage] = useState('');
+  const [due, setDue] = useState('');
   const [inOrder, setInOrder] = useState(false);
   const [busy, setBusy] = useState(false);
   const [fields, setFields] = useState([]); // a PDF's boxes: where each signer signs
@@ -34,7 +37,7 @@ export function SendForSignature({ file, onClose }) {
   const usable = fields.filter((f) => emails.includes(f.email));
   const send = async () => {
     setBusy(true);
-    try { await post('/signatures', { file_id: file.id, signers: emails, message, in_order: inOrder, ...(isPdf && usable.length && { fields: usable }) }); toast(`Sent to ${emails.length} ${emails.length === 1 ? 'person' : 'people'} to sign`); onClose(true); }
+    try { await post('/signatures', { file_id: file.id, signers: emails, message, due: due || null, in_order: inOrder, ...(isPdf && usable.length && { fields: usable }) }); toast(`Sent to ${emails.length} ${emails.length === 1 ? 'person' : 'people'} to sign`); onClose(true); }
     catch (e) { toast(e.message, 'error'); setBusy(false); }
   };
   return (
@@ -45,7 +48,8 @@ export function SendForSignature({ file, onClose }) {
         <p className="muted small" style={{ margin: 0 }}>Each person gets a private link to read “{file.name}” and sign it (drawn or typed). The document is locked until it's signed or you cancel.</p>
         <label className="field"><span>Signers (in order)</span><AddressInput label="Signers" value={to} onChange={setTo} placeholder="Names or email addresses" /></label>
         <label className="check small"><input type="checkbox" checked={inOrder} onChange={(e) => setInOrder(e.target.checked)} /> One after another, in this order (each is asked once the one before has signed)</label>
-        <label className="field"><span>Message</span><textarea rows={3} value={message} maxLength={1000} onChange={(e) => setMessage(e.target.value)} placeholder="Please sign by Friday" /></label>
+        <label className="field"><span>Message</span><textarea rows={3} value={message} maxLength={1000} onChange={(e) => setMessage(e.target.value)} placeholder="What is it, and anything they should know" /></label>
+        <label className="field" style={{ maxWidth: 220 }}><span>Needed by (optional)</span><input type="date" value={due} onChange={(e) => setDue(e.target.value)} /></label>
         {isPdf && <div className="row wrap">
           <button type="button" className="btn small" disabled={!emails.length} onClick={() => setPlacing(true)}>Place where they sign…</button>
           <span className="muted small">{usable.length ? `${usable.length} box${usable.length === 1 ? '' : 'es'} placed: their signatures and dates go there (and on a page at the end)` : 'Optional: otherwise signatures go on a page at the end'}</span>
@@ -74,7 +78,7 @@ export function SignatureBanner({ fileId, me, onChanged }) {
         ? <><strong>Declined</strong> by {s.declined_by}{s.decline_reason ? `: “${s.decline_reason}”` : ''} · it can be sent again</>
         : s.status === 'complete'
         ? <><strong>Signed by everyone</strong> · {when(s.completed_at)}{s.changed_since && <> · <strong className="error">changed since it was signed</strong></>}</>
-        : <><strong>Out for signature</strong>{s.in_order ? ' in order' : ''} · {signed} of {s.signers.length} signed{s.requested_by ? ` · sent by ${s.requested_by.id === me?.id ? 'you' : s.requested_by.name}` : ''}</>}</span>
+        : <><strong>Out for signature</strong>{s.in_order ? ' in order' : ''} · {signed} of {s.signers.length} signed<NeededBy approval={s} />{s.requested_by ? ` · sent by ${s.requested_by.id === me?.id ? 'you' : s.requested_by.name}` : ''}</>}</span>
       {mine && <a className="btn small primary" href={mine.my_link}>Sign now</a>}
       <button type="button" className="btn small" onClick={() => setRecord(true)}>{s.status === 'complete' ? 'Signature record' : 'Details'}</button>
       {s.status === 'pending' && s.requested_by?.id === me?.id && <button type="button" className="btn small" onClick={cancel}>Cancel</button>}
@@ -130,7 +134,7 @@ export function SignPage({ token }) {
     <div className="sign-page">
       <header className="sign-head">
         <h1>{d.title}</h1>
-        <p className="muted">{d.requested_by ? `${d.requested_by} has asked you (${d.me.email}) to sign this document.` : `For ${d.me.email} to sign.`}{d.message && <><br />“{d.message}”</>}</p>
+        <p className="muted">{d.requested_by ? `${d.requested_by} has asked you (${d.me.email}) to sign this document.` : `For ${d.me.email} to sign.`}{d.message && <><br />“{d.message}”</>}{d.due && !d.me.signed_at && d.status === 'pending' && (() => { const l = dueLabel(d.due); const day = /^(Today|Tomorrow|Yesterday)/.test(l.text) ? l.text.toLowerCase() : l.text; const late = l.tone === 'late' && day !== 'today'; return <><br /><span className={`sign-due${late ? ' approval-late' : ''}`}>{late ? `Overdue: it was needed by ${day}.` : `Needed by ${day}.`}</span></>; })()}</p>
         <p className="small">{d.signers.map((x) => `${x.name || x.email}${x.signed ? ' ✓' : ''}`).join(' · ')}</p>
       </header>
       {d.content?.pdf ? <Suspense fallback={<p className="muted">Opening the PDF…</p>}><PdfPages url={`/api/public/sign/${token}/pdf`} boxes={(d.me.signed_at || d.status !== 'pending' ? [] : d.my_boxes || []).map((b, i) => ({ ...b, key: `b${i}`, label: b.type === 'date' ? 'Date (filled in when you sign)' : 'Your signature goes here', className: 'mine' }))} /></Suspense> : <DocPreview content={d.content} />}
@@ -184,7 +188,7 @@ export function SignaturesView() {
         <h2 className="small">Waiting for your signature</h2>
         {!d.waiting.length ? <p className="muted small">Nothing to sign.</p> : (
           <ul className="approval-list">{d.waiting.map((s) => (
-            <li key={s.id} className="row"><span className="grow"><strong>{s.title}</strong> <span className="muted small">from {s.requested_by?.name} · {when(s.created_at)}{s.message ? ` · “${s.message}”` : ''}</span></span>
+            <li key={s.id} className="row"><span className="grow"><strong>{s.title}</strong> <span className="muted small">from {s.requested_by?.name} · {when(s.created_at)}<NeededBy approval={s} />{s.message ? ` · “${s.message}”` : ''}</span></span>
               <a className="btn small primary" href={s.link}>Sign</a></li>
           ))}</ul>
         )}
@@ -203,7 +207,7 @@ export function SignaturesView() {
           <ul className="approval-list">{d.sent.map((s) => {
             const n = s.signers.filter((x) => x.signed_at).length;
             return (
-              <li key={s.id} className="row"><span className="grow"><a href={s.pdf ? `/api/files/${s.signed_file_id || s.file_id}/raw` : `/docs/${s.file_id}`} {...(s.pdf && { target: '_blank', rel: 'noreferrer' })}><strong>{s.pdf && s.signed_file_id ? `${s.title.replace(/\.pdf$/i, '')} (signed).pdf` : s.title}</strong></a> <span className="muted small">{s.status === 'complete' ? `signed by everyone · ${when(s.completed_at)}` : s.status === 'declined' ? `declined by ${s.declined_by || 'a signer'}${s.decline_reason ? `: “${s.decline_reason}”` : ''} · ${when(s.completed_at)}` : `${n} of ${s.signers.length} signed · waiting for ${s.signers.filter((x) => !x.signed_at).map((x) => x.name || x.email).join(', ')}`}</span></span>
+              <li key={s.id} className="row"><span className="grow"><a href={s.pdf ? `/api/files/${s.signed_file_id || s.file_id}/raw` : `/docs/${s.file_id}`} {...(s.pdf && { target: '_blank', rel: 'noreferrer' })}><strong>{s.pdf && s.signed_file_id ? `${s.title.replace(/\.pdf$/i, '')} (signed).pdf` : s.title}</strong></a> <span className="muted small">{s.status === 'complete' ? `signed by everyone · ${when(s.completed_at)}` : s.status === 'declined' ? `declined by ${s.declined_by || 'a signer'}${s.decline_reason ? `: “${s.decline_reason}”` : ''} · ${when(s.completed_at)}` : `${n} of ${s.signers.length} signed · waiting for ${s.signers.filter((x) => !x.signed_at).map((x) => x.name || x.email).join(', ')}`}<NeededBy approval={s} /></span></span>
                 {s.status === 'pending' && <button type="button" className="btn small" onClick={() => remind(s)}>Remind</button>}</li>
             );
           })}</ul>

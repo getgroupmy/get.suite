@@ -316,7 +316,7 @@ export default function Home() {
                 {data.signing.slice(0, 6).map((s) => (
                   <li key={s.id}><Icon name="doc" size={16} />
                     <a className="grow home-item" href={s.link}>{s.title}</a>
-                    <span className="muted small nowrap">{s.requested_by?.name}</span></li>
+                    <span className="muted small nowrap">{s.requested_by?.name}<NeededBy approval={s} short /></span></li>
                 ))}
               </ul>
             </section>
