@@ -237,6 +237,19 @@ export default function approvalRoutes() {
 
   // A reviewer who can't decide (away, or not theirs to judge) passes it to a colleague who can open the file: { to, note }.
   // The colleague takes their place and is asked; whoever asked is told. Decisions already made stay.
+  // Who a reviewer could pass it to: colleagues who can already open the file, less whoever asked and the other reviewers.
+  // → { people: [{ id, name }], cant_open: n } (cant_open: colleagues left out only because the file isn't shared with them).
+  r.get('/:id/pass-to', (req, res) => {
+    const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);
+    if (!a) throw notFound('Approval not found');
+    const me = q('SELECT * FROM approval_reviewers WHERE approval_id = ? AND user_id = ?').get(a.id, req.user.id);
+    if (!me) throw forbidden('You are not a reviewer of this');
+    const taken = new Set([a.requested_by, ...q('SELECT user_id FROM approval_reviewers WHERE approval_id = ?').all(a.id).map((r) => r.user_id)]);
+    const others = q('SELECT id, name FROM users WHERE org_id = ? AND disabled = 0 ORDER BY name').all(req.user.org_id).filter((u) => !taken.has(u.id) && canReach(req.user, u.id));
+    const people = others.filter((u) => roleFor(a.file_id, u.id));
+    res.json({ people, cant_open: others.length - people.length });
+  });
+
   r.post('/:id/pass', (req, res) => {
     const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);
     if (!a) throw notFound('Approval not found');

@@ -48,6 +48,12 @@ test('a reviewer passes an approval on to a colleague who can open the file', as
   assert.equal(cant.status, 400);
   assert.match(cant.body.error, /Cy Day can’t open this file\. Ask Ana Admin to share it/);
   assert.deepEqual((await kim('GET', '/api/approvals')).body.waiting.map((x) => x.id), [a.id], 'nothing changed by the refusals');
+  // Who she could pass it to: Bo, who can open it. Not Ana (she asked), not herself, not Cy (it isn't shared with him: counted).
+  const whom = await kim('GET', `/api/approvals/${a.id}/pass-to`);
+  assert.equal(whom.status, 200);
+  assert.deepEqual(whom.body, { people: [{ id: boId, name: 'Bo Lind' }], cant_open: 1 });
+  assert.equal((await bo('GET', `/api/approvals/${a.id}/pass-to`)).status, 403, 'only a reviewer');
+  assert.equal((await kim('GET', '/api/approvals/nope/pass-to')).status, 404);
   // Passed to Bo: he is asked in her place, with her note; Ana is told; Kim's list lets go of it.
   const done = await pass(kim, boId, 'I am out until the 20th');
   assert.equal(done.status, 200);

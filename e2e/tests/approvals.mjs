@@ -525,6 +525,7 @@ await step('a reviewer passes an approval on to a colleague: he is asked in her 
   await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }, { user_id: boId, role: 'viewer' }] });
   const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId], message: 'before the move' });
   if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
+  if (!(await api(page, 'POST', '/users', { local: 'pat', domain: 'acme.com', name: 'Pat Hand', password: 'password123' })).body.id) throw new Error('Pat');
   const k = await mk('kim-pass'), b = await mk('bo-pass');
   await signIn(k, 'kim@acme.com'); await signIn(b, 'bo@acme.com');
   await k.goto(`${B}/drive/approvals`);
@@ -535,6 +536,9 @@ await step('a reviewer passes an approval on to a colleague: he is asked in her 
   await until(async () => (await dlg.getByLabel('Pass to').locator('option').allTextContents()).includes('Bo Lind'));
   const offered = await dlg.getByLabel('Pass to').locator('option').allTextContents();
   if (offered.includes('Olivia Owner') || offered.includes('Kim Park')) throw new Error(`offered: ${offered.join(', ')}`); // not whoever asked, nor herself
+  // Only colleagues who can open the file: Pat, just hired and with nothing shared, isn't offered, and the dialog says why.
+  if (offered.includes('Pat Hand') || offered.join() !== 'Choose a colleague…,Bo Lind') throw new Error(`offered: ${offered.join(', ')}`);
+  await dlg.getByText('Only colleagues who can open the file are listed. For anyone else, ask Olivia Owner to share it with them first.').waitFor();
   if (!(await dlg.getByRole('button', { name: 'Pass on', exact: true }).isDisabled())) throw new Error('Pass on before anyone is chosen');
   await dlg.getByLabel('Pass to').selectOption({ label: 'Bo Lind' });
   await dlg.getByLabel('Note (optional)').fill('Out until the 20th');

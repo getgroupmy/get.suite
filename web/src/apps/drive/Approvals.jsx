@@ -100,12 +100,12 @@ function Decide({ approval, onDone }) {
 /** A reviewer who can't decide hands it to a colleague who can open the file; whoever asked is told. */
 function PassOn({ approval: a, onClose, onDone }) {
   const toast = useToast();
-  const { user } = useAuth();
   const [to, setTo] = useState('');
   const [note, setNote] = useState('');
-  const [people, setPeople] = useState([]);
+  const [people, setPeople] = useState(null); // only colleagues who can already open the file
+  const [cant, setCant] = useState(0); // how many were left out because it isn't shared with them
   const [error, setError] = useState('');
-  useEffect(() => { get('/users/directory').then((l) => setPeople(l.filter((p) => p.id !== user.id && p.id !== a.requested_by?.id && !a.reviewers.some((r) => r.id === p.id)))).catch(() => {}); }, [user.id, a.requested_by?.id, a.reviewers]);
+  useEffect(() => { get(`/approvals/${a.id}/pass-to`).then((r) => { setPeople(r.people); setCant(r.cant_open); }).catch((e) => { setPeople([]); setError(e.message); }); }, [a.id]);
   const pass = async () => {
     try { const r = await post(`/approvals/${a.id}/pass`, { to, note }); toast(`Passed to ${r.passed_to}`); onDone?.(); onClose(); }
     catch (e) { setError(e.message); }
@@ -117,8 +117,9 @@ function PassOn({ approval: a, onClose, onDone }) {
       <div className="stack">
         <p className="muted small" style={{ margin: 0 }}>When you are away, or it isn’t yours to judge. They are asked in your place, and {a.requested_by?.name || 'whoever asked'} is told.</p>
         <label className="stack-tight">Pass to
-          <select value={to} onChange={(e) => { setTo(e.target.value); setError(''); }}><option value="">Choose a colleague…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <select value={to} disabled={!people?.length} onChange={(e) => { setTo(e.target.value); setError(''); }}><option value="">{people && !people.length ? 'Nobody else can open this file' : 'Choose a colleague…'}</option>{(people || []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
         </label>
+        {people && cant > 0 && <p className="muted small approval-pass-hint" style={{ margin: 0 }}>Only colleagues who can open the file are listed. For anyone else, ask {a.requested_by?.name || 'whoever asked'} to share it with them first.</p>}
         <label className="stack-tight">Note (optional)
           <input value={note} maxLength={300} placeholder="Why, for both of them" onChange={(e) => setNote(e.target.value)} />
         </label>
