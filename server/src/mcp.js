@@ -1385,6 +1385,46 @@ export const TOOLS = [
     },
   },
   {
+    name: 'send_for_signature', title: 'Send a document for signature', readOnly: false,
+    description: 'Send a document or PDF the person can edit for signature, as with Send for signature… in Workspace: each signer (by email address; colleagues, or people outside the company if the company allows it) gets a private link to read and sign it, and the document is locked until it is signed, declined or withdrawn. Only when the person asked for exactly this: it emails the signers. Optional message, due day and in_order (one after another). For a request the person already sent and that is still waiting (list_signatures → i_sent), give its file with remind: true (those still to sign, at most once an hour), due alone (move the needed-by day, or "" for none; colleagues still to sign are told) or cancel: true (withdraw it and unlock the document). It cannot sign: that is each signer’s to do on their own page.',
+    inputSchema: {
+      type: 'object', required: ['file'],
+      properties: { file: { type: 'string', description: 'file:… from search, list_files or list_signatures' }, signers: { type: 'array', items: { type: 'string' }, description: 'Email addresses, in signing order' }, message: { type: 'string', description: 'A short note to them' },
+        due: { type: 'string', description: 'The day it is needed by, YYYY-MM-DD (optional)' }, in_order: { type: 'boolean', description: 'Each is asked once the one before has signed' },
+        remind: { type: 'boolean', description: 'Remind those still to sign instead' }, cancel: { type: 'boolean', description: 'Withdraw the waiting request instead' } },
+    },
+    async run(api, a) {
+      const id = String(a.file || '').replace(/^file:/, '');
+      if (!id) throw new ToolError('Say which file (file:… from search, list_files or list_signatures)');
+      if (a.due != null && a.due !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(String(a.due))) throw new ToolError('due is a day, YYYY-MM-DD');
+      const emails = [...new Set((Array.isArray(a.signers) ? a.signers : []).map((e) => String(e).trim().toLowerCase()).filter(Boolean))];
+      const waiting = async () => {
+        const mine = (await api('GET', '/signatures?status=pending')).sent.find((x) => x.file_id === id);
+        if (!mine) throw new ToolError('The person has no request waiting for signatures on that file (list_signatures → i_sent shows them)');
+        return mine;
+      };
+      const left = (s) => s.signers.filter((g) => !g.signed_at).map((g) => g.name || g.email);
+      if (a.cancel) {
+        const mine = await waiting();
+        await api('POST', `/signatures/${encodeURIComponent(mine.id)}/cancel`);
+        return { name: mine.title, withdrawn: true };
+      }
+      if (a.remind) {
+        const mine = await waiting();
+        const r = await api('POST', `/signatures/${encodeURIComponent(mine.id)}/remind`);
+        return { name: mine.title, reminded: r.reminded, still_to_sign: left(mine) };
+      }
+      if (!emails.length && a.due !== undefined) {
+        const mine = await waiting();
+        const r = await api('POST', `/signatures/${encodeURIComponent(mine.id)}/due`, { due: a.due ? String(a.due) : null });
+        return { name: mine.title, due: r.due, ...(mine.due && mine.due !== r.due && { was: mine.due }), told: r.told };
+      }
+      if (!emails.length) throw new ToolError('Name at least one signer by email address');
+      const r = await api('POST', '/signatures', { file_id: id, signers: emails, ...(a.message && { message: String(a.message).slice(0, 1000) }), due: a.due ? String(a.due) : null, in_order: !!a.in_order });
+      return { name: r.title, file: `file:${r.file_id}`, sent_to: r.signers.map((g) => g.email), ...(r.due && { due: r.due }), ...(r.in_order && { in_order: true }), locked: true, url: link(r.pdf ? '/drive/signatures' : `/docs/${r.file_id}`) };
+    },
+  },
+  {
     name: 'decide_approval', title: 'Approve or reject a file', readOnly: false,
     description: 'Record the person’s decision on an approval that is waiting for them (from list_approvals): approved or rejected, with an optional comment the colleague who asked sees. The colleague is told, as when deciding in Drive; one rejection ends the request, and it is approved once every reviewer has approved. Only on the person’s say-so: never decide for them unasked.',
     inputSchema: {

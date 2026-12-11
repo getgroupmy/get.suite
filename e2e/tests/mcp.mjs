@@ -639,6 +639,25 @@ await step('an assistant lists what waits for your signature, with the link to y
   await seg.getByRole('button', { name: `Waiting ${list.i_sent_counts.waiting}` }).waitFor({ timeout: 15000 });
   const only = (await rpc('tools/call', { name: 'list_signatures', arguments: { status: 'waiting' } })).result.structuredContent;
   if (only.i_sent.length !== list.i_sent_counts.waiting || only.i_sent.some((x) => x.status !== 'waiting')) throw new Error(JSON.stringify(only.i_sent));
+  // Asked to, it sends a document for signature: Kim sees it waiting, with the day; the document says it is out for signature.
+  const minutes = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Board minutes' })).body;
+  const made = (await rpc('tools/call', { name: 'send_for_signature', arguments: { file: `file:${minutes.id}`, signers: ['kim@acme.com'], message: 'as agreed on Tuesday', due: day(1) } })).result.structuredContent;
+  if (made.name !== 'Board minutes' || JSON.stringify(made.sent_to) !== '["kim@acme.com"]' || made.due !== day(1)) throw new Error(JSON.stringify(made));
+  await kim.goto(`${B}/drive/signatures`);
+  const hers = kim.getByRole('region', { name: 'Waiting for your signature' }).locator('li', { hasText: 'Board minutes' });
+  await hers.getByText(/needed by tomorrow · “as agreed on Tuesday”/).waitFor({ timeout: 15000 });
+  await page.goto(`${B}/docs/${minutes.id}`);
+  await page.getByRole('region', { name: 'Signatures' }).getByText(/Out for signature/).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/signature-by-assistant.png` });
+  // Asked to move the day and then to withdraw it: Kim's list follows without a reload.
+  const moved = (await rpc('tools/call', { name: 'send_for_signature', arguments: { file: `file:${minutes.id}`, due: day(8) } })).result.structuredContent;
+  if (moved.was !== day(1) || JSON.stringify(moved.told) !== '["Kim Park"]') throw new Error(JSON.stringify(moved));
+  await hers.getByText(/needed by tomorrow/).waitFor({ state: 'detached', timeout: 15000 });
+  const gone = (await rpc('tools/call', { name: 'send_for_signature', arguments: { file: `file:${minutes.id}`, cancel: true } })).result.structuredContent;
+  if (!gone.withdrawn) throw new Error(JSON.stringify(gone));
+  await hers.waitFor({ state: 'detached', timeout: 15000 });
+  await page.reload();
+  await page.getByRole('region', { name: 'Signatures' }).getByText(/Out for signature/).waitFor({ state: 'detached', timeout: 15000 });
 });
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
