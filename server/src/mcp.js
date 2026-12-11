@@ -1428,7 +1428,7 @@ export const TOOLS = [
       const id = String(a.file || '').replace(/^file:/, '');
       if (a.remind && !id) { // everything the person sent that still waits, in one go
         const r = await api('POST', '/signatures/remind-all');
-        return { requests: r.requests, people_reminded: r.reminded, ...(r.recently && { recently: r.recently }) };
+        return { requests: r.requests, people_reminded: r.reminded, ...(r.names?.length && { people: r.names }), ...(r.recently && { recently: r.recently }) }; // people: who, each once, to say by name
       }
       if (!id) throw new ToolError('Say which file (file:… from search, list_files or list_signatures)');
       if (a.due != null && a.due !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(String(a.due))) throw new ToolError('due is a day, YYYY-MM-DD');

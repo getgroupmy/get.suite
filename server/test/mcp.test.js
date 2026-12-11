@@ -2063,7 +2063,9 @@ test('list_signatures: what waits for the person’s signature and what they sen
   const allSig = (await call(rw, 'send_for_signature', { remind: true })).structuredContent;
   assert.deepEqual(allSig, { requests: 0, people_reminded: 0, recently: 1 });
   (await import('../src/db.js')).q('UPDATE sign_requests SET reminded_at = NULL WHERE file_id = ?').run(doc.id);
-  assert.deepEqual((await call(rw, 'send_for_signature', { remind: true })).structuredContent, { requests: 1, people_reminded: 1 });
+  const chased = (await call(rw, 'send_for_signature', { remind: true })).structuredContent;
+  assert.deepEqual({ ...chased, people: null }, { requests: 1, people_reminded: 1, people: null });
+  assert.ok(chased.people.length === 1 && /\S/.test(chased.people[0]), JSON.stringify(chased)); // who was reminded, by name
   // replace: Ava is swapped for the sender and back; someone who isn't a signer, or half an instruction, is an error said plainly.
   const self = me.username;
   assert.equal((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, replace: { from: 'ava@acme.com' } })).isError, true);

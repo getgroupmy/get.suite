@@ -705,11 +705,12 @@ await step('asked to chase everything, an assistant reminds everyone still to si
   // One call each, with nothing named: every request counted, Kim counted once.
   const sig = (await call('send_for_signature', { remind: true })).structuredContent;
   if (!(sig.requests >= 2) || !(sig.people_reminded >= 1) || sig.people_reminded >= sig.requests + 1) throw new Error(JSON.stringify(sig));
+  if (!sig.people?.includes('Kim Park') || sig.people.length !== sig.people_reminded) throw new Error(`who was reminded: ${JSON.stringify(sig)}`); // by name, each once
   const app = (await call('request_approval', { remind: true })).structuredContent;
   if (!(app.requests >= 1) || !app.reminded.includes('Kim Park')) throw new Error(JSON.stringify(app));
   // Asked again straight away it reminds nobody twice, and says how many were left alone.
   const sig2 = (await call('send_for_signature', { remind: true })).structuredContent;
-  if (sig2.requests !== 0 || sig2.people_reminded !== 0 || !(sig2.recently >= 2)) throw new Error(JSON.stringify(sig2));
+  if (sig2.requests !== 0 || sig2.people_reminded !== 0 || 'people' in sig2 || !(sig2.recently >= 2)) throw new Error(JSON.stringify(sig2));
   const app2 = (await call('request_approval', { remind: true })).structuredContent;
   if (app2.requests !== 0 || app2.reminded.length || !(app2.already_today >= 1)) throw new Error(JSON.stringify(app2));
   // Its list says when they were reminded and when it could remind again; Drive → Signatures shows the same time on the row.
