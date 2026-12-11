@@ -91,6 +91,36 @@ function turnOf(r) {
   const left = q('SELECT email, user_id, token, position FROM sign_signers WHERE request_id = ? AND signed_at IS NULL ORDER BY position').all(r.id);
   return r.in_order ? left.slice(0, 1) : left;
 }
+// due_nudged: the needed-by day the people involved were last told had come (so each day is told about once).
+if (!q('PRAGMA table_info(sign_requests)').all().some((c) => c.name === 'due_nudged')) q('ALTER TABLE sign_requests ADD COLUMN due_nudged TEXT').run();
+/**
+ * The day a waiting request is needed by has come: the colleagues whose turn it is to sign are told once, and so is whoever
+ * sent it (notifications only). Not while the document is in the Trash. Returns how many requests were told about.
+ */
+export function nudgeDueSignatures(at = Date.now()) {
+  const today = new Date(at).toISOString().slice(0, 10);
+  const inTrash = trashChecker();
+  const rows = q(`SELECT r.*, u.name AS sender FROM sign_requests r LEFT JOIN users u ON u.id = r.requested_by
+                  WHERE r.status = 'pending' AND r.due IS NOT NULL AND r.due <= ? AND (r.due_nudged IS NULL OR r.due_nudged != r.due)`).all(today).filter((r) => !inTrash(r.file_id));
+  for (const r of rows) {
+    q('UPDATE sign_requests SET due_nudged = due WHERE id = ?').run(r.id);
+    const when = r.due === today ? 'today' : `by ${dayWords(r.due, at)}`;
+    const left = q('SELECT g.email, g.user_id, g.token, g.name, u.name AS uname, u.disabled FROM sign_signers g LEFT JOIN users u ON u.id = g.user_id WHERE g.request_id = ? AND g.signed_at IS NULL ORDER BY g.position').all(r.id);
+    const turn = new Set(turnOf(r).map((t) => t.token));
+    for (const g of left) {
+      if (!g.user_id || g.disabled || g.user_id === r.requested_by || !turn.has(g.token)) continue;
+      bell([g.user_id], { kind: 'share', title: r.due === today ? `“${r.title}” needs your signature today` : `“${r.title}” needed your signature ${when}`,
+        body: r.sender ? `${r.sender} sent it` : null, link: `/sign/${g.token}`, actor: r.sender || undefined });
+    }
+    if (r.requested_by && left.length) bell([r.requested_by], { kind: 'share', title: `“${r.title}” is still waiting for signatures, needed ${when}`,
+      body: `Waiting for ${left.map((g) => g.uname || g.name || g.email).join(', ')}. Move the day or cancel it in Drive → Signatures.`, link: '/drive/signatures' });
+    tell(r);
+  }
+  return rows.length;
+}
+export function startSignatureNudges() {
+  setInterval(() => { try { nudgeDueSignatures(); } catch (e) { console.error('[signature nudges]', e.message); } }, 60e3).unref();
+}
 /** Ask someone to sign (a notification for colleagues, and an email), from the person who sent it. */
 async function askToSign(from, r, p, base, { reminder = false } = {}) {
   if (p.user_id === from.id) return;
@@ -161,7 +191,7 @@ export default function signatureRoutes() {
     if (due && (!/^\d{4}-\d{2}-\d{2}$/.test(due) || Number.isNaN(Date.parse(due)))) throw bad('The needed-by day isn’t a date');
     let told = [];
     if (due !== (s.due || null)) {
-      q('UPDATE sign_requests SET due = ? WHERE id = ?').run(due, s.id);
+      q('UPDATE sign_requests SET due = ?, due_nudged = ? WHERE id = ?').run(due, due && due <= new Date().toISOString().slice(0, 10) ? due : null, s.id); // moved to today: this tells them
       const waiting = q(`SELECT g.user_id, g.token, u.name FROM sign_signers g JOIN users u ON u.id = g.user_id
                          WHERE g.request_id = ? AND g.signed_at IS NULL AND u.disabled = 0 AND g.user_id != ? ORDER BY g.position`).all(s.id, req.user.id);
       told = waiting.map((w) => w.name);
@@ -246,8 +276,8 @@ export default function signatureRoutes() {
     }
     const id = uid(), t = now();
     tx(() => {
-      q('INSERT INTO sign_requests (id, file_id, requested_by, title, message, content, hash, created_at, in_order, fields, due) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(id, f.id, req.user.id, f.name, str(req.body?.message ?? '', { max: 1000 }) || '', content, hash, t, req.body?.in_order ? 1 : 0, fields?.length ? JSON.stringify(fields) : null, due);
+      q('INSERT INTO sign_requests (id, file_id, requested_by, title, message, content, hash, created_at, in_order, fields, due, due_nudged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, f.id, req.user.id, f.name, str(req.body?.message ?? '', { max: 1000 }) || '', content, hash, t, req.body?.in_order ? 1 : 0, fields?.length ? JSON.stringify(fields) : null, due, due && due <= new Date(t).toISOString().slice(0, 10) ? due : null); // needed today or already past: asking is the telling
       people.forEach((p, i) => q('INSERT INTO sign_signers (request_id, email, user_id, token, position) VALUES (?, ?, ?, ?, ?)').run(id, p.email, p.user?.id || null, p.token, i));
       q('UPDATE files SET locked_by = ?, locked_at = ? WHERE id = ?').run(req.user.id, t, f.id);
     });

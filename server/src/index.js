@@ -26,6 +26,7 @@ import { startChatScheduler } from './routes/chat.js';
 import { startNotesScheduler } from './routes/notes.js';
 import { startShareExpiry } from './shareexpiry.js';
 import { startApprovalNudges } from './routes/approvals.js';
+import { startSignatureNudges } from './routes/signatures.js';
 import { purgeAudit } from './audit.js';
 import { emptyOldTrash, sendAutoReminders } from './routes/files.js';
 import { purgeOldChat } from './routes/chat.js';
@@ -84,6 +85,7 @@ startChatScheduler(); // chat messages scheduled for later
 startNotesScheduler(); // note reminders
 startShareExpiry(); // shares that end by themselves
 startApprovalNudges(); // approvals whose needed-by day has come
+startSignatureNudges(); // and signature requests
 server.listen(port, () => console.log(`NAS Workspace listening on :${port} (data: ${DATA_DIR})`));
 
 for (const sig of ['SIGINT', 'SIGTERM']) {

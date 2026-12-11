@@ -83,6 +83,35 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   assert.deepEqual((await ana('POST', `/api/signatures/${c.id}/due`, { due: null })).body, { due: null, told: ['Kim Park'] });
   assert.ok((await kim('GET', '/api/notifications')).body.items.some((n) => n.title === 'Ana Admin no longer needs “C” signed by a set day'));
   assert.equal((await ana('POST', `/api/signatures/${a.id}/due`, { due: '2031-04-01' })).status, 400); // signed by everyone: finished
+  // When the day comes, the signer and the sender are each told once; again only if the day is moved and comes again.
+  const { nudgeDueSignatures } = await import('../src/routes/signatures.js');
+  const titlesOf = async (cl) => (await cl('GET', '/api/notifications')).body.items.map((n) => n.title);
+  const count = async (cl, re) => (await titlesOf(cl)).filter((t) => re.test(t)).length;
+  assert.equal(nudgeDueSignatures(Date.parse('2031-03-31T12:00:00Z')), 0); // not yet
+  assert.equal(nudgeDueSignatures(Date.parse('2031-04-01T08:00:00Z')), 1);
+  assert.equal(await count(kim, /^“E” needs your signature today$/), 1);
+  assert.equal(await count(ana, /^“E” is still waiting for signatures, needed today$/), 1);
+  const mine = (await ana('GET', '/api/notifications')).body.items.find((n) => /^“E” is still waiting/.test(n.title));
+  assert.equal(mine.body, 'Waiting for Kim Park. Move the day or cancel it in Drive → Signatures.');
+  assert.equal(nudgeDueSignatures(Date.parse('2031-04-01T09:00:00Z')), 0); // once
+  assert.equal(nudgeDueSignatures(Date.parse('2031-04-02T09:00:00Z')), 0);
+  // In the Trash on its day: nobody is told until it is back out, then (late) with the day in words.
+  await ana('POST', `/api/signatures/${c.id}/due`, { due: '2031-05-05' });
+  const cF = q('SELECT file_id FROM sign_requests WHERE id = ?').get(c.id).file_id;
+  await ana('PATCH', `/api/files/${cF}`, { trashed: true });
+  assert.equal(nudgeDueSignatures(Date.parse('2031-05-05T09:00:00Z')), 0);
+  await ana('PATCH', `/api/files/${cF}`, { trashed: false });
+  assert.equal(nudgeDueSignatures(Date.parse('2031-05-07T09:00:00Z')), 1);
+  assert.equal(await count(kim, /^“C” needed your signature by Mon 5 May$/), 1);
+  assert.equal(await count(ana, /^“C” is still waiting for signatures, needed by Mon 5 May$/), 1);
+  await ana('POST', `/api/signatures/${c.id}/due`, { due: null });
+  // Sent with a day that is already today: asking is the telling, no second notice.
+  const gDoc = (await ana('POST', '/api/files/new', { kind: 'doc', name: 'G' })).body;
+  const todayIs = new Date().toISOString().slice(0, 10);
+  const g = (await ana('POST', '/api/signatures', { file_id: gDoc.id, signers: ['kim@acme.com'], due: todayIs })).body;
+  assert.equal(nudgeDueSignatures(), 0);
+  assert.equal(await count(kim, /^“G” needs your signature today$/), 0);
+  assert.equal((await ana('POST', `/api/signatures/${g.id}/cancel`)).status, 200);
   assert.equal((await ana('POST', `/api/signatures/${e.id}/cancel`)).status, 200);
   // A document in the Trash, itself or with its folder: left out of both people's lists and the counts, back when restored.
   const cFile = q('SELECT file_id FROM sign_requests WHERE id = ?').get(c.id).file_id;
