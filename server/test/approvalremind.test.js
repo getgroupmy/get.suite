@@ -164,3 +164,28 @@ test('when the needed-by day comes, the reviewers still to decide and whoever as
   nudgeDueApprovals(Date.UTC(2031, 6, 2));
   assert.equal(await count(lee, /today\.txt” need(s|ed) your approval/), 2);
 });
+
+test('Drive lists say where each file stands: waiting, approved, rejected, changed since approved', async () => {
+  const f = (await ana('POST', '/api/files/upload?name=status.txt', 'one', true)).body;
+  const plain = (await ana('POST', '/api/files/upload?name=never-asked.txt', 'x', true)).body;
+  await ana('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: id('kim@acme.com'), role: 'viewer' }] });
+  const row = async (c = ana, view = 'mine') => (await c('GET', `/api/files?view=${view}`)).body.find((x) => x.id === f.id);
+  assert.equal((await row()).approval, null);
+  const a = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [id('kim@acme.com')] })).body;
+  assert.equal((await row()).approval, 'pending');
+  assert.equal((await row(kim, 'shared')).approval, 'pending');
+  await kim('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' });
+  assert.deepEqual([(await row()).approval, !!(await row()).approval_changed], ['approved', false]);
+  // Edited afterwards.
+  q('UPDATE files SET updated_at = ? WHERE id = ?').run(Date.now() + 5000, f.id);
+  assert.deepEqual([(await row()).approval, !!(await row()).approval_changed], ['approved', true]);
+  // Asked again and withdrawn: the earlier outcome shows again; rejected says so; one file does not colour another.
+  const b = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [id('kim@acme.com')] })).body;
+  await ana('POST', `/api/approvals/${b.id}/cancel`);
+  assert.equal((await row()).approval, 'approved');
+  const c = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [id('kim@acme.com')] })).body;
+  await kim('POST', `/api/approvals/${c.id}/decide`, { decision: 'rejected' });
+  assert.deepEqual([(await row()).approval, !!(await row()).approval_changed], ['rejected', false]);
+  assert.equal((await ana('GET', '/api/files?view=mine')).body.find((x) => x.id === plain.id).approval, null);
+  assert.equal((await ana('GET', `/api/files/${f.id}`)).body.approval, 'rejected');
+});

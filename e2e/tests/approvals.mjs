@@ -191,6 +191,12 @@ await step('an uploaded file (not a document) opens in its preview from Drive �
   await d.getByRole('button', { name: '✓ Approve' }).click();
   await d.getByText('✓ Approved').waitFor({ timeout: 15000 });
   await until(async () => (await api(page, 'GET', `/approvals/file/${f.id}`)).body.current.status === 'approved', 15000);
+  // Olivia's My Drive says where each file stands.
+  await page.goto(`${B}/drive`);
+  const tr = (name) => page.locator('.files tbody tr', { hasText: name });
+  await tr('signed-terms.txt').locator('.file-approval', { hasText: /^Approved$/ }).waitFor({ timeout: 15000 });
+  await tr('Supplier contract').locator('.file-approval', { hasText: /^Waiting for approval$/ }).waitFor();
+  await page.screenshot({ path: `${SP}/shots/approval-in-list.png` });
   // Her notification about it leads to the same preview.
   const n = (await api(kim, 'GET', '/notifications')).body.items.find((x) => x.title === 'Olivia Owner asked you to approve “signed-terms.txt”');
   if (n?.link !== `/drive?preview=${f.id}`) throw new Error(JSON.stringify(n));
