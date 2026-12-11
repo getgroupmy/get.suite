@@ -1917,6 +1917,18 @@ test('list_approvals and decide_approval: what waits for the person and what the
   assert.deepEqual(waitingFiles.filter((x) => x.name === 'plan-to-approve.txt').map((x) => x.approval), ['waiting']);
   assert.equal((await call(ro, 'find_files', { approval: 'approved', query: 'plan-to-approve' })).structuredContent.files.length, 0);
   assert.equal((await call(ro, 'find_files', { approval: 'perhaps' })).isError, true);
+  // What the person asked for, narrowed to how it stands, with a count of each.
+  const counts = (await call(rw, 'list_approvals', {})).structuredContent.i_asked_counts;
+  assert.ok(counts.waiting >= 1);
+  const all = (await call(rw, 'list_approvals', {})).structuredContent.i_asked;
+  assert.deepEqual(counts, { waiting: all.filter((x) => x.status === 'waiting').length, approved: all.filter((x) => x.status === 'approved').length, rejected: all.filter((x) => x.status === 'rejected').length });
+  for (const s of ['waiting', 'approved', 'rejected']) {
+    const got = (await call(rw, 'list_approvals', { status: s })).structuredContent;
+    assert.deepEqual(got.i_asked.map((x) => x.approval).sort(), all.filter((x) => x.status === s).map((x) => x.approval).sort(), s);
+    assert.deepEqual(got.i_asked_counts, counts);
+  }
+  assert.ok((await call(rw, 'list_approvals', { status: 'waiting' })).structuredContent.i_asked.some((x) => x.approval === again.approval));
+  assert.equal((await call(rw, 'list_approvals', { status: 'pending' })).isError, true);
   // …and withdraws it: gone from Ava's list; not twice, and not someone else's.
   assert.equal((await call(avaWrite, 'request_approval', { cancel: true, approval: again.approval })).isError, true, 'not hers');
   assert.deepEqual((await call(rw, 'request_approval', { cancel: true, approval: again.approval })).structuredContent, { name: 'plan-to-approve.txt', withdrawn: true });

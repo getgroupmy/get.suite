@@ -1301,16 +1301,18 @@ export const TOOLS = [
   },
   {
     name: 'list_approvals', title: 'Approvals waiting and asked for', readOnly: true,
-    description: 'Drive → Approvals: the files colleagues asked the person to approve and they haven’t decided on yet (waiting_for_me, soonest-needed first: who asked, their message, the due day if one was set, and overdue: true once that day has passed), and the approvals the person asked for (i_asked: where each stands, overdue when still waiting past its day, each reviewer’s decision and comment, reminded_at when a reviewer still to decide was reminded, and changed_since_approved when the file was edited after it was approved). Read a file with fetch before advising on it.',
-    inputSchema: { type: 'object', properties: {} },
-    async run(api) {
-      const r = await api('GET', '/approvals');
+    description: 'Drive → Approvals: the files colleagues asked the person to approve and they haven’t decided on yet (waiting_for_me, soonest-needed first: who asked, their message, the due day if one was set, and overdue: true once that day has passed), and the approvals the person asked for (i_asked: where each stands, overdue when still waiting past its day, each reviewer’s decision and comment, reminded_at when a reviewer still to decide was reminded, and changed_since_approved when the file was edited after it was approved). i_asked holds the newest 50: with status (waiting, approved or rejected) only those that stand so, and i_asked_counts says how many of each there are in all. Read a file with fetch before advising on it.',
+    inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['waiting', 'approved', 'rejected'], description: 'Only the approvals the person asked for that stand like this (i_asked); waiting_for_me is not narrowed' } } },
+    async run(api, a) {
+      if (a.status != null && !['waiting', 'approved', 'rejected'].includes(a.status)) throw new ToolError('status is waiting, approved or rejected');
+      const r = await api('GET', `/approvals${a.status ? `?status=${a.status === 'waiting' ? 'pending' : a.status}` : ''}`);
       const late = (a) => a.status === 'pending' && a.due && a.due < today() && { overdue: true };
       const reviewers = (a) => a.reviewers.map((v) => ({ name: v.name, decision: v.decision || 'waiting', ...(v.comment && { comment: v.comment }), ...(v.decided_at && { decided_at: iso(v.decided_at) }), ...(!v.decision && v.reminded_at && { reminded_at: iso(v.reminded_at) }) }));
       return {
         waiting_for_me: r.waiting.map((a) => ({ approval: `approval:${a.id}`, file: `file:${a.file.id}`, name: a.file.name, asked_by: a.requested_by?.name, ...(a.message && { message: a.message }), ...(a.due && { due: a.due }), ...late(a), asked_at: iso(a.created_at), url: fileUrl(a.file) })),
         i_asked: r.requested.map((a) => ({ approval: `approval:${a.id}`, file: `file:${a.file.id}`, name: a.file.name, status: a.status === 'pending' ? 'waiting' : a.status, ...(a.message && { message: a.message }), ...(a.due && { due: a.due }), ...late(a), asked_at: iso(a.created_at),
           ...(a.decided_at && { decided_at: iso(a.decided_at) }), ...(a.changed_since && { changed_since_approved: true }), reviewers: reviewers(a), url: fileUrl(a.file) })),
+        i_asked_counts: { waiting: r.counts.pending, approved: r.counts.approved, rejected: r.counts.rejected },
       };
     },
   },
