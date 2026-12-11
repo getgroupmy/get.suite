@@ -249,6 +249,8 @@ export default function Home() {
                     <span className="muted small nowrap">{a.requested_by?.name}<NeededBy approval={{ ...a, status: 'pending' }} short /></span></li>
                 ))}
               </ul>
+              {/* Six are shown, the soonest needed first: the rest are counted, with the way to them. */}
+              {data.approvals.length > 6 && <p className="muted small home-more" style={{ margin: '6px 0 0' }}>and {data.approvals.length - 6} more in <Link to="/drive/approvals">Approvals</Link></p>}
             </section>
           )}
           {data.comments.length > 0 && (
@@ -373,6 +375,7 @@ export default function Home() {
                     <span className="muted small nowrap">{s.requested_by?.name}<NeededBy approval={s} short /></span></li>
                 ))}
               </ul>
+              {data.signing.length > 6 && <p className="muted small home-more" style={{ margin: '6px 0 0' }}>and {data.signing.length - 6} more in <Link to="/drive/signatures">Signatures</Link></p>}
             </section>
           )}
           {data.apps.length > 0 && (

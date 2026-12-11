@@ -600,6 +600,34 @@ await step('Home lists what you are waiting on others for, overdue first, and le
   await page.screenshot({ path: `${SP}/shots/signatures-pressing.png` });
   if (before[1] === 'Late addendum') throw new Error('All was already in that order, so this shows nothing');
 });
+await step('with more than six waiting for you, Home counts the rest and says where they are', async () => {
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  // Olivia asks Kim for approvals and signatures until Kim has eight of each waiting.
+  for (let i = 0; (await api(kim, 'GET', '/approvals')).body.waiting.length < 8 && i < 10; i++) {
+    const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: `Stock count ${i + 1}` })).body;
+    await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+    if ((await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId] })).status !== 201) throw new Error('ask');
+  }
+  for (let i = 0; (await api(kim, 'GET', '/signatures')).body.waiting.length < 8 && i < 10; i++) {
+    const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: `Delivery note ${i + 1}` })).body;
+    if ((await api(page, 'POST', '/signatures', { file_id: f.id, signers: ['kim@acme.com'] })).status >= 300) throw new Error('send');
+  }
+  const toApprove = (await api(kim, 'GET', '/approvals')).body.waiting.length, toSign = (await api(kim, 'GET', '/signatures')).body.waiting.length;
+  if (toApprove < 8 || toSign < 8) throw new Error(`${toApprove} to approve, ${toSign} to sign`);
+  await kim.goto(`${B}/home`);
+  const approve = kim.getByRole('region', { name: 'Waiting for your approval' }), sign = kim.getByRole('region', { name: 'Waiting for your signature' });
+  await approve.getByText(`and ${toApprove - 6} more in`).waitFor({ timeout: 15000 });
+  await sign.getByText(`and ${toSign - 6} more in`).waitFor({ timeout: 15000 });
+  if ((await approve.locator('li').count()) !== 6 || (await sign.locator('li').count()) !== 6) throw new Error('not six lines each');
+  await sign.scrollIntoViewIfNeeded();
+  await kim.screenshot({ path: `${SP}/shots/home-waiting-for-you-more.png` });
+  await sign.getByRole('link', { name: 'Signatures', exact: true }).click();
+  await kim.getByRole('region', { name: 'Waiting for your signature' }).getByText('Delivery note 1').waitFor({ timeout: 15000 });
+  await kim.goto(`${B}/home`);
+  await approve.getByRole('link', { name: 'Approvals', exact: true }).click();
+  await kim.getByRole('heading', { name: 'Approvals' }).waitFor({ timeout: 15000 });
+  await kim.getByText('Stock count 1', { exact: true }).first().waitFor({ timeout: 15000 });
+}, kim);
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();
