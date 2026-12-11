@@ -275,6 +275,24 @@ await step('a document’s Details keep its signature history: withdrawn, declin
   await page.screenshot({ path: `${SP}/shots/signature-history.png` });
   await page.keyboard.press('Escape');
 });
+await step('moving a document that is out for signature to the Trash says its request is set aside; Undo brings it back', async () => {
+  const d8 = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Held contract' })).body;
+  const sent = await api(page, 'POST', '/signatures', { file_id: d8.id, signers: ['kim@acme.com'] });
+  if (sent.status >= 300) throw new Error(JSON.stringify(sent.body));
+  await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Nothing waiting' });
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Actions for Held contract' }).click();
+  await page.getByRole('menuitem', { name: 'Move to trash' }).click();
+  await page.getByText('Moved to trash · 1 signature request is set aside until it’s restored').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/trash-held.png` });
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.getByText('Restored', { exact: true }).waitFor({ timeout: 15000 });
+  await page.locator('.files tbody tr', { hasText: 'Held contract' }).locator('.file-signature', { hasText: /^Out for signature$/ }).waitFor({ timeout: 15000 });
+  // Something with nothing waiting on it says only that it moved.
+  await page.getByRole('button', { name: 'Actions for Nothing waiting' }).click();
+  await page.getByRole('menuitem', { name: 'Move to trash' }).click();
+  await page.getByText('Moved to trash', { exact: true }).waitFor({ timeout: 15000 });
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

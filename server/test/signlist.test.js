@@ -160,7 +160,9 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   // A document in the Trash, itself or with its folder: left out of both people's lists and the counts, back when restored.
   const cFile = q('SELECT file_id FROM sign_requests WHERE id = ?').get(c.id).file_id;
   const aFile = q('SELECT file_id FROM sign_requests WHERE id = ?').get(a.id).file_id;
-  assert.equal((await ana('PATCH', `/api/files/${cFile}`, { trashed: true })).status, 200);
+  const binned = await ana('PATCH', `/api/files/${cFile}`, { trashed: true });
+  assert.equal(binned.status, 200);
+  assert.deepEqual(binned.body.held, { signatures: 1, approvals: 0 }); // the answer says what was still waiting on it
   assert.deepEqual((await ana('GET', '/api/signatures')).body.counts, { pending: 0, complete: 1, declined: 1 });
   assert.deepEqual(await titles('pending'), []);
   assert.deepEqual((await kim('GET', '/api/signatures')).body.waiting, []);
@@ -181,7 +183,19 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   assert.equal(heldRemind.status, 400);
   assert.match(heldRemind.body.error, /in the Trash/);
   assert.equal(q('SELECT reminded_at FROM sign_requests WHERE id = ?').get(c.id).reminded_at, null);
-  assert.equal((await ana('PATCH', `/api/files/${cFile}`, { trashed: false })).status, 200);
+  const back = await ana('PATCH', `/api/files/${cFile}`, { trashed: false });
+  assert.equal(back.status, 200);
+  assert.equal(back.body.held, undefined);
+  // A folder says what's inside it; something with nothing waiting says nothing.
+  const box = (await ana('POST', '/api/files/folder', { name: 'Held box' })).body;
+  const inBox = (await ana('POST', '/api/files/new', { kind: 'doc', name: 'In box', parent_id: box.id })).body;
+  assert.equal((await ana('POST', '/api/signatures', { file_id: inBox.id, signers: ['kim@acme.com'] })).status, 201);
+  q("INSERT INTO approvals (id, file_id, requested_by, message, status, created_at) VALUES ('held-a1', ?, (SELECT owner_id FROM files WHERE id = ?), '', 'pending', ?)").run(inBox.id, inBox.id, Date.now()); // an approval still waiting on it
+  assert.deepEqual((await ana('PATCH', `/api/files/${box.id}`, { trashed: true })).body.held, { signatures: 1, approvals: 1 });
+  const plain = (await ana('POST', '/api/files/new', { kind: 'doc', name: 'Plain' })).body;
+  assert.equal((await ana('PATCH', `/api/files/${plain.id}`, { trashed: true })).body.held, undefined);
+  assert.equal((await ana('PATCH', `/api/files/${box.id}`, { trashed: false })).status, 200);
+  assert.equal((await ana('POST', `/api/signatures/${q("SELECT id FROM sign_requests WHERE file_id = ?").get(inBox.id).id}/cancel`)).status, 200);
   assert.equal((await anon('GET', `/api/public/sign/${cToken}`)).body.on_hold, false);
   assert.deepEqual((await kim('GET', '/api/signatures')).body.waiting.map((x) => x.title), ['C']);
   const folder = (await ana('POST', '/api/files/folder', { name: 'Old' })).body;

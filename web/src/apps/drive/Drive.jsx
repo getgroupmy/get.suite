@@ -20,6 +20,7 @@ import SendInChat from '../../components/SendInChat.jsx';
 import { useAuth } from '../../App.jsx';
 import { ApprovalsView, RequestApproval, ApprovalBanner, ApprovalHistory, STATUS_TEXT } from './Approvals.jsx';
 import { SignaturesView, SendForSignature, SignatureHistory } from '../docs/Signatures.jsx';
+import { heldText, addHeld } from './heldcore.js';
 import { CommentsPanel, useComments, NewCount } from '../comments.jsx';
 import OfficePreview from '../OfficePreview.jsx';
 import ZipContents from '../ZipContents.jsx';
@@ -289,9 +290,11 @@ export default function Drive() {
   };
   async function trashWithUndo(list) {
     const done = [];
-    for (const f of list) { try { await patch(`/files/${f.id}`, { trashed: true }); done.push(f); } catch (e) { toast(`${f.name}: ${e.message}`, 'error'); } }
+    const held = [];
+    for (const f of list) { try { held.push((await patch(`/files/${f.id}`, { trashed: true }))?.held); done.push(f); } catch (e) { toast(`${f.name}: ${e.message}`, 'error'); } }
     if (done.length) {
-      toast(done.length === 1 ? 'Moved to trash' : `Moved ${done.length} to trash`, 'info', { action: { label: 'Undo', onClick: async () => {
+      const aside = heldText(addHeld(held)); // requests still waiting on them: said, so it isn't a surprise that signers can't sign
+      toast(`${done.length === 1 ? 'Moved to trash' : `Moved ${done.length} to trash`}${aside ? ` · ${aside}` : ''}`, 'info', { action: { label: 'Undo', onClick: async () => {
         for (const f of done) { try { await patch(`/files/${f.id}`, { trashed: false }); } catch (e) { toast(e.message, 'error'); } }
         toast(done.length === 1 ? 'Restored' : `Restored ${done.length}`); load();
       } } });

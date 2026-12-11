@@ -2739,7 +2739,15 @@ export default function fileRoutes({ maxUploadBytes }) {
     if (trashed !== undefined && f.kind === 'file') announceFileState(f.id);
     notify(f.id, { type: 'files-changed', parent_id: f.parent_id });
     if (setup !== undefined) notify(f.id, { type: 'page-setup', id: f.id, page_setup: setup });
-    res.json(publicFile(loadFile(f.id, req.user)));
+    // Put in the Trash with requests still waiting on it (or on what's inside): say how many, since they're set aside until it's restored.
+    let held = null;
+    if (trashed === true && !f.trashed) {
+      const ids = JSON.stringify(subtreeIds(f.id));
+      const count = (table) => q(`SELECT COUNT(*) AS n FROM ${table} WHERE status = 'pending' AND file_id IN (SELECT value FROM json_each(?))`).get(ids).n;
+      const h = { signatures: count('sign_requests'), approvals: count('approvals') };
+      if (h.signatures || h.approvals) held = h;
+    }
+    res.json({ ...publicFile(loadFile(f.id, req.user)), ...(held && { held }) });
   });
 
   // Add a shortcut to a file or folder you can open: { parent_id } (none = My Drive). One per place.
