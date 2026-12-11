@@ -278,8 +278,17 @@ await step('a rejection from Drive → Approvals', async () => {
 });
 await step('what you asked for can be narrowed to Waiting, Approved or Rejected, each with its count', async () => {
   // One more that is still waiting, so there is some of each.
-  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Price list' })).body;
   const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  const dayAt = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const pressing = [];
+  for (const [name, due] of [['Pressing soon', dayAt(2)], ['Pressing late', dayAt(-5)]]) { // two with a day, asked before the one without
+    const pf = (await api(page, 'POST', '/files/new', { kind: 'doc', name })).body;
+    await api(page, 'PUT', `/files/${pf.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+    const r = await api(page, 'POST', '/approvals', { file_id: pf.id, reviewers: [kimId], due });
+    if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+    pressing.push(r.body.id);
+  }
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Price list' })).body;
   await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
   const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId] });
   if (asked.status >= 300) throw new Error(`could not ask: ${asked.status} ${JSON.stringify(asked.body)}`);
@@ -298,7 +307,18 @@ await step('what you asked for can be narrowed to Waiting, Approved or Rejected,
     await until(async () => { const l = await pills(); return l.length === n && l.every((t) => t === text); });
     if (label === 'Rejected') await mine.filter({ hasText: 'Supplier contract' }).waitFor();
   }
+  // Waiting is in order of urgency, and says so: the overdue one leads, then the one with a day, then the one without; All stays newest first.
+  await page.getByText('most pressing first').waitFor();
+  const names = () => mine.locator('.approval-file').allTextContents();
+  const waitingNames = await names();
+  if (waitingNames.join('|') !== 'Pressing late|Pressing soon|Price list') throw new Error(waitingNames.join('|'));
   await page.screenshot({ path: `${SP}/shots/approvals-narrowed.png` });
+  await seg.getByRole('button', { name: `All ${total}` }).click();
+  await until(async () => (await names())[0] === 'Price list');
+  if (await page.getByText('most pressing first').count()) throw new Error('said of the whole list too');
+  await seg.getByRole('button', { name: `Waiting ${counts.pending}` }).click();
+  await until(async () => (await names())[0] === 'Pressing late');
+  for (const pid of pressing) if ((await api(page, 'POST', `/approvals/${pid}/cancel`)).status !== 200) throw new Error('withdraw'); // the steps after this one expect only Price list to wait
   // What waits for the reviewer is not narrowed, and with nothing asked for there is nothing to choose.
   await kim.goto(`${B}/drive/approvals`);
   await kim.getByRole('heading', { name: 'You asked' }).waitFor();

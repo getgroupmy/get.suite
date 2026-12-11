@@ -514,6 +514,17 @@ await step('Home lists what you are waiting on others for, overdue first, and le
   await kim.getByRole('region', { name: "Today's events" }).waitFor({ timeout: 15000 });
   await kim.waitForTimeout(1000);
   if (await kim.getByRole('region', { name: 'Waiting on others' }).count()) throw new Error('Kim has the card with nothing asked');
+  // Drive → Signatures, narrowed to Waiting, is in the same order and says so; All stays newest first.
+  await page.goto(`${B}/drive/signatures`);
+  const sentBox = page.getByRole('region', { name: 'Sent for signature' });
+  const titles = () => sentBox.locator('.approval-list > li a').evaluateAll((as) => as.map((a) => a.textContent));
+  await until(async () => (await titles()).length > 2);
+  const before = await titles();
+  await sentBox.getByRole('button', { name: /^Waiting \d+/ }).click();
+  await sentBox.getByText('most pressing first').waitFor({ timeout: 15000 });
+  await until(async () => { const t = await titles(); return t[0] === 'Urgent lease' && t[1] === 'Late addendum'; }); // the two overdue ones, longest overdue first
+  await page.screenshot({ path: `${SP}/shots/signatures-pressing.png` });
+  if (before[1] === 'Late addendum') throw new Error('All was already in that order, so this shows nothing');
 });
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');

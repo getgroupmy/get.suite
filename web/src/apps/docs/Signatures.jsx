@@ -210,7 +210,7 @@ export function SignaturesView() {
   const [again, setAgain] = useState(null); // a declined one being sent again
   const [signersOf, setSignersOf] = useState(null); // the id of a waiting one whose signers are shown (and can be changed)
   const [all, setAll] = useState(false); // past the newest 50 of what you sent
-  const load = useCallback(() => get(`/signatures?limit=${all ? 500 : 50}${show ? `&status=${show}` : ''}`).then(setD).catch(() => setD({ waiting: [], sent: [] })), [show, all]);
+  const load = useCallback(() => get(`/signatures?limit=${all ? 500 : 50}${show ? `&status=${show}` : ''}${show === 'pending' ? '&order=pressing' : ''}`).then(setD).catch(() => setD({ waiting: [], sent: [] })), [show, all]);
   useEffect(() => { load(); return onLive((m) => { if (m.type === 'signatures-changed' || m.type === 'files-changed' || m.type === 'live-connected') load(); }); }, [load]); // files too: one put in the Trash leaves the lists
   if (!d) return <p className="muted">Loading…</p>;
   const counts = d.counts || { pending: 0, complete: 0, declined: 0 };
@@ -244,6 +244,7 @@ export function SignaturesView() {
             ))}
           </div>
           {counts.pending > 1 && <button type="button" className="btn small" onClick={remindAll}>Remind all waiting</button>}
+          {show === 'pending' && counts.pending > 1 && <span className="muted small approval-order">most pressing first</span>}
           </div>
         )}
         {!d.sent.length && show ? <p className="muted small">{{ pending: 'Nothing you sent is waiting.', complete: 'Nothing you sent has been signed by everyone yet.', declined: 'Nothing you sent was declined.' }[show]}</p>

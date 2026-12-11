@@ -239,7 +239,7 @@ export function ApprovalsView() {
   const [data, setData] = useState(null);
   const [show, setShow] = useState(''); // which of what you asked for: '' (all), pending, approved or rejected
   const [all, setAll] = useState(false); // past the newest 50 of what you asked for
-  const load = useCallback(() => get(`/approvals?limit=${all ? 500 : 50}${show ? `&status=${show}` : ''}`).then(setData).catch(() => setData({ waiting: [], requested: [] })), [show, all]);
+  const load = useCallback(() => get(`/approvals?limit=${all ? 500 : 50}${show ? `&status=${show}` : ''}${show === 'pending' ? '&order=pressing' : ''}`).then(setData).catch(() => setData({ waiting: [], requested: [] })), [show, all]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => onLive((m) => { if (refreshOn(m, 'approvals-changed') || m.type === 'files-changed') load(); }), [load]); // files too: one put in the Trash leaves the lists
   if (!data) return null;
@@ -307,6 +307,7 @@ export function ApprovalsView() {
           ))}
         </div>
         {counts.pending > 1 && <button type="button" className="btn small" onClick={remindAll}><Icon name="bell" size={16} /> Remind all waiting</button>}
+        {show === 'pending' && counts.pending > 1 && <span className="muted small approval-order">most pressing first</span>}
         </div>
       )}
       {data.requested.length ? <><ul className="approval-list">{data.requested.map((a) => row(a, true))}</ul>
