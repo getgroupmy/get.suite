@@ -266,6 +266,9 @@ export function SignaturesView() {
                 {s.status === 'declined' && !s.sent_again && s.let_go && <span className="muted small approval-letgo">left as it is · <button type="button" className="link-btn small" aria-label={`Put ${s.title} back on Home`} onClick={async () => {
                   try { await post(`/signatures/${s.id}/let-go`, { undo: true }); toast('Back on Home, under “Came back to you”'); load(); } catch (e) { toast(e.message, 'error'); }
                 }}>Put back on Home</button></span>}
+                {s.status === 'declined' && !s.sent_again && !s.let_go && s.completed_at > Date.now() - 30 * 864e5 && <button type="button" className="link-btn small approval-letgo" aria-label={`Leave ${s.title} as it is`} onClick={async () => {
+                  try { await post(`/signatures/${s.id}/let-go`); toast(`“${s.title}” left as it is: off Home`); load(); } catch (e) { toast(e.message, 'error'); }
+                }}>Leave as it is</button>}
                 {s.status === 'declined' && !s.sent_again && <button type="button" className="btn small" aria-label={`Send ${s.title} again`} onClick={() => setAgain(s)}>Send again…</button>}</li>
             );
           })}</ul>

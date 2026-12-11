@@ -503,6 +503,36 @@ await step('what was left as it is says so in Drive, where it can be put back on
   await card.getByText('Offer letter').waitFor({ timeout: 15000 });
   await card.getByText('Kim Park rejected it: “no ramp”').waitFor();
 }, kim);
+await step('Drive can leave a returned request as it is too, which takes it off Home', async () => {
+  await page.goto(`${B}/drive/approvals`);
+  const arow = page.getByRole('listitem', { name: 'Approval: Stage plan' });
+  await arow.getByRole('button', { name: 'Leave Stage plan as it is' }).waitFor({ timeout: 15000 });
+  await arow.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/approval-leave-as-it-is.png` });
+  await arow.getByRole('button', { name: 'Leave Stage plan as it is' }).click();
+  await page.getByText('“Stage plan” left as it is: off Home').waitFor({ timeout: 15000 });
+  await arow.getByText('left as it is ·').waitFor({ timeout: 15000 });
+  if (await arow.getByRole('button', { name: 'Leave Stage plan as it is' }).count()) throw new Error('still offered once left');
+  await arow.getByRole('button', { name: 'Ask again for approval of Stage plan' }).waitFor(); // still there to ask again
+  await page.goto(`${B}/drive/signatures`);
+  const row = page.getByRole('region', { name: 'Sent for signature' }).locator('li', { hasText: 'Offer letter' });
+  await row.getByRole('button', { name: 'Leave Offer letter as it is' }).waitFor({ timeout: 15000 });
+  await row.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/sign-leave-as-it-is.png` });
+  await row.getByRole('button', { name: 'Leave Offer letter as it is' }).click();
+  await page.getByText('“Offer letter” left as it is: off Home').waitFor({ timeout: 15000 });
+  await row.getByText('left as it is ·').waitFor({ timeout: 15000 });
+  // One that was signed, or already sent again, isn't offered it.
+  const sect = page.getByRole('region', { name: 'Sent for signature' });
+  const offered = await sect.getByRole('button', { name: /^Leave .* as it is$/ }).count();
+  const open = (await api(page, 'GET', '/signatures')).body.came_back.length;
+  if (offered !== open) throw new Error(`offered on ${offered} rows, ${open} are on Home`);
+  // Home has neither now.
+  await page.goto(`${B}/home`);
+  await page.getByRole('region', { name: "Today's events" }).waitFor({ timeout: 15000 });
+  await page.waitForTimeout(1000);
+  if (await page.getByRole('region', { name: 'Came back to you' }).getByText(/Offer letter|Stage plan/).count()) throw new Error('still on Home');
+});
 await step('Home lists what you are waiting on others for, overdue first, and lets go of each as it is finished', async () => {
   const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;

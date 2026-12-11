@@ -274,6 +274,10 @@ export function ApprovalsView() {
           {a.let_go && <span className="muted small approval-letgo">left as it is · <button type="button" className="link-btn small" aria-label={`Put ${a.file.name} back on Home`} onClick={async () => {
             try { await post(`/approvals/${a.id}/let-go`, { undo: true }); toast('Back on Home, under “Came back to you”'); load(); } catch (e) { toast(e.message, 'error'); }
           }}>Put back on Home</button></span>}
+          {/* Still on Home (rejected in the last 30 days): it can be taken off from here too. */}
+          {!a.let_go && a.decided_at > Date.now() - 30 * 864e5 && <button type="button" className="link-btn small approval-letgo" aria-label={`Leave ${a.file.name} as it is`} onClick={async () => {
+            try { await post(`/approvals/${a.id}/let-go`); toast(`“${a.file.name}” left as it is: off Home`); load(); } catch (e) { toast(e.message, 'error'); }
+          }}>Leave as it is</button>}
         </div>
       )}
       {/* Whoever asked can remind those still to decide, once a day each. */}
