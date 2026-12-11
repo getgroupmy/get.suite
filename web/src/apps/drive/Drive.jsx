@@ -19,7 +19,7 @@ import { REQUEST_KINDS, requestSummary } from './requestkinds.js';
 import SendInChat from '../../components/SendInChat.jsx';
 import { useAuth } from '../../App.jsx';
 import { ApprovalsView, RequestApproval, ApprovalBanner, ApprovalHistory, STATUS_TEXT } from './Approvals.jsx';
-import { SignaturesView, SendForSignature } from '../docs/Signatures.jsx';
+import { SignaturesView, SendForSignature, SignatureHistory } from '../docs/Signatures.jsx';
 import { CommentsPanel, useComments, NewCount } from '../comments.jsx';
 import OfficePreview from '../OfficePreview.jsx';
 import ZipContents from '../ZipContents.jsx';
@@ -1835,6 +1835,7 @@ function DetailsDialog({ file, onClose, onChanged }) {
         </label>
         {canEdit && f.kind !== 'folder' && <Viewers fileId={f.id} />}
         {f.kind !== 'folder' && <ApprovalHistory fileId={f.id} />}
+        {(f.kind === 'doc' || f.kind === 'file') && <SignatureHistory fileId={f.id} />}
         {f.kind !== 'folder' && <InChat fileId={f.id} onOpen={onClose} />}
         <Activity fileId={f.id} onOpen={onClose} />
         {f.kind === 'folder' && canEdit && (

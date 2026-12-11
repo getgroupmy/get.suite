@@ -218,7 +218,14 @@ export default function signatureRoutes() {
   r.get('/file/:fileId', (req, res) => {
     const f = q('SELECT * FROM files WHERE id = ? AND trashed = 0').get(String(req.params.fileId));
     if (!f || !roleFor(f.id, req.user.id)) throw notFound('File not found');
-    res.json({ current: latestFor(f.id, req.user.id) });
+    // history: every request there has been for it, newest first, withdrawn ones too (who signed and when; no pictures, addresses or links).
+    const history = q('SELECT * FROM sign_requests WHERE file_id = ? ORDER BY created_at DESC LIMIT 20').all(f.id).map((r) => ({
+      id: r.id, status: r.status, created_at: r.created_at, completed_at: r.completed_at, message: r.message || '', due: r.due || null, in_order: !!r.in_order,
+      requested_by: q('SELECT id, name FROM users WHERE id = ?').get(r.requested_by) || null, declined_by: r.declined_by || null, decline_reason: r.decline_reason || null,
+      // A colleague who hasn't signed yet has given no name: say theirs from their account rather than the bare address.
+      signers: q(`SELECT s.email, COALESCE(NULLIF(s.name, ''), (SELECT u.name FROM users u WHERE u.email = s.email COLLATE NOCASE), '') AS name, s.signed_at
+        FROM sign_signers s WHERE s.request_id = ? ORDER BY s.position`).all(r.id) }));
+    res.json({ current: latestFor(f.id, req.user.id), history });
   });
 
   // Send it out: { file_id, signers: [emails], message }.

@@ -53,6 +53,22 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   assert.deepEqual(hers.waiting.map((x) => x.title), ['C']);
   assert.deepEqual(hers.sent, []);
   assert.deepEqual(hers.counts, { pending: 0, complete: 0, declined: 0 });
+  // A document's history: every request for it, newest first, withdrawn ones too, with who signed; nothing private in it.
+  const hist = async (cl, fileId) => (await cl('GET', `/api/signatures/file/${fileId}`)).body.history;
+  const fileOf = (r) => q('SELECT file_id FROM sign_requests WHERE id = ?').get(r.id).file_id;
+  const hA = await hist(ana, fileOf(a));
+  assert.deepEqual(hA.map((x) => [x.status, x.requested_by.name, x.signers.map((g) => [g.email, g.name, !!g.signed_at])]), [['complete', 'Ana Admin', [['kim@acme.com', 'Kim Park', true]]]]);
+  const hB = await hist(ana, fileOf(b));
+  assert.deepEqual([hB[0].status, hB[0].decline_reason, !!hB[0].declined_by, hB[0].signers[0].signed_at], ['declined', 'Wrong date', true, null]);
+  assert.equal(hB[0].signers[0].name, 'Kim Park'); // not signed, so no name given: her account's
+  // D was withdrawn, then sent again: both are there, the new one first.
+  const again = (await ana('POST', '/api/signatures', { file_id: fileOf(d), signers: ['kim@acme.com'], message: 'second go', due: '2031-08-01' })).body;
+  const hD = await hist(ana, fileOf(d));
+  assert.deepEqual(hD.map((x) => [x.status, x.message, x.due]), [['pending', 'second go', '2031-08-01'], ['cancelled', '', null]]);
+  assert.equal(JSON.stringify(hD).includes('token') || JSON.stringify(hA).includes('"ip"') || JSON.stringify(hA).includes('image'), false);
+  assert.equal((await hist(kim, fileOf(d))) === undefined, true); // she can't open the document itself: not hers to see
+  assert.equal((await kim('GET', `/api/signatures/file/${fileOf(d)}`)).status, 404);
+  assert.equal((await ana('POST', `/api/signatures/${again.id}/cancel`)).status, 200);
   // Drive's lists say where each stands beside the name, and search can be narrowed by it.
   const inDrive = async (qs) => (await ana('GET', `/api/files?view=search&q=${qs}`)).body;
   const sig = Object.fromEntries((await ana('GET', '/api/files')).body.map((f) => [f.name, f.signature]));

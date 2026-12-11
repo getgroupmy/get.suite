@@ -215,6 +215,42 @@ await step('a day it is needed by: set when sending, said to the signer in her l
   await kim.locator('.sign-due.approval-late').getByText(/Overdue: it was needed by /).waitFor({ timeout: 15000 });
   await kim.screenshot({ path: `${SP}/shots/sign-overdue.png` });
 }, kim);
+await step('a document’s Details keep its signature history: withdrawn, declined and signed requests, newest first, with who signed', async () => {
+  const d7 = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Reseller terms' })).body;
+  const send = async (body) => { const r = await api(page, 'POST', '/signatures', { file_id: d7.id, signers: ['kim@acme.com'], ...body }); if (r.status >= 300) throw new Error(JSON.stringify(r.body)); return r.body; };
+  const first = await send({ message: 'First draft' });
+  if ((await api(page, 'POST', `/signatures/${first.id}/cancel`)).status !== 200) throw new Error('cancel');
+  await send({ message: 'Second draft' });
+  const link = () => api(kim, 'GET', '/signatures').then((r) => r.body.waiting.find((x) => x.title === 'Reseller terms').link);
+  await kim.goto(`${B}${await link()}`);
+  await kim.getByRole('button', { name: 'Decline to sign…' }).click();
+  await kim.getByLabel(/Why\?/).fill('Clause 2 is missing');
+  await kim.getByRole('button', { name: 'Decline', exact: true }).click();
+  await kim.getByText(/Declined.*Clause 2 is missing/).waitFor({ timeout: 15000 });
+  await send({ message: 'Final' });
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Actions for Reseller terms' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const hist = page.getByRole('region', { name: 'Signatures', exact: true });
+  await hist.getByText('Kim Park hasn’t signed yet').waitFor({ timeout: 15000 });
+  await hist.getByText(/Kim Park declined: “Clause 2 is missing”/).waitFor();
+  let pills = await hist.locator('.pill').allTextContents();
+  if (pills.join('|') !== 'Out for signature|Declined|Withdrawn') throw new Error(pills.join('|'));
+  await hist.getByText('“First draft”').waitFor();
+  // Kim signs while Details is open: it follows without a reload.
+  await kim.goto(`${B}${await link()}`);
+  await kim.getByLabel('Your full name').fill('Kim Park');
+  await kim.getByRole('tab', { name: 'Type' }).click();
+  await kim.getByLabel(/I agree to sign/).check();
+  await kim.getByRole('button', { name: 'Sign', exact: true }).click();
+  await kim.getByText(/You signed this/).waitFor({ timeout: 15000 });
+  await hist.getByText(/Kim Park signed /).waitFor({ timeout: 15000 });
+  pills = await hist.locator('.pill').allTextContents();
+  if (pills[0] !== 'Signed') throw new Error(pills.join('|'));
+  await hist.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/signature-history.png` });
+  await page.keyboard.press('Escape');
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

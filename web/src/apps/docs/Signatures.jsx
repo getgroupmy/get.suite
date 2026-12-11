@@ -225,6 +225,35 @@ export function SignaturesView() {
   );
 }
 
+/** A file's Details: every signature request there has been for it, newest first, with who signed and when. */
+export function SignatureHistory({ fileId }) {
+  const [list, setList] = useState([]);
+  const [all, setAll] = useState(false);
+  const load = useCallback(() => get(`/signatures/file/${fileId}`).then((r) => setList(r.history || [])).catch(() => setList([])), [fileId]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => onLive((m) => { if (m.type === 'signatures-changed' && m.file_id === fileId) load(); }), [fileId, load]);
+  if (!list.length) return null;
+  const TEXT = { pending: 'Out for signature', complete: 'Signed', declined: 'Declined', cancelled: 'Withdrawn' };
+  const tone = { pending: 'pending', complete: 'approved', declined: 'rejected', cancelled: 'waiting' };
+  return (
+    <section className="stack-tight approval-history" aria-label="Signatures">
+      <span className="muted small">Signatures</span>
+      <ul className="approval-history-list">
+        {(all ? list : list.slice(0, 3)).map((s) => (
+          <li key={s.id}>
+            <div className="row wrap"><span className={`pill approval-${tone[s.status]}`}>{TEXT[s.status]}</span>
+              <span className="muted small grow">{s.requested_by?.name || 'Someone'} sent it {when(s.created_at)}{s.in_order ? ' · in order' : ''}{s.status === 'pending' && <NeededBy approval={s} />}</span></div>
+            {s.message && <div className="small">“{s.message}”</div>}
+            {s.signers.filter((g) => !(s.status === 'declined' && !g.signed_at && [g.name, g.email].includes(s.declined_by))).map((g) => <div key={g.email} className="small">{g.name || g.email} {g.signed_at ? `signed ${when(g.signed_at)}` : s.status === 'pending' ? 'hasn’t signed yet' : 'didn’t sign'}</div>)}
+            {s.status === 'declined' && <div className="small">{s.declined_by || 'A signer'} declined{s.decline_reason ? <span className="muted">: “{s.decline_reason}”</span> : ''}</div>}
+          </li>
+        ))}
+      </ul>
+      {list.length > 3 && !all && <button type="button" className="link-btn small" onClick={() => setAll(true)}>Show all {list.length}</button>}
+    </section>
+  );
+}
+
 /** The signatures, printed on a page of their own after a signed document (hidden on screen). */
 export function SignedPrintPage({ fileId }) {
   const [s, setS] = useState(null);
