@@ -23,12 +23,13 @@ const api = async (method, url, body) => {
 };
 
 /** Send the document for signature: who signs, and a message. */
-export function SendForSignature({ file, onClose }) {
+/** `again`: an earlier request for it (declined or withdrawn) to start from: the same signers, message and order, to change before sending. */
+export function SendForSignature({ file, onClose, again = null }) {
   const toast = useToast();
-  const [to, setTo] = useState('');
-  const [message, setMessage] = useState('');
+  const [to, setTo] = useState(() => (again ? again.signers.map((x) => x.email).join(', ') : ''));
+  const [message, setMessage] = useState(again?.message || '');
   const [due, setDue] = useState('');
-  const [inOrder, setInOrder] = useState(false);
+  const [inOrder, setInOrder] = useState(!!again?.in_order);
   const [busy, setBusy] = useState(false);
   const [fields, setFields] = useState([]); // a PDF's boxes: where each signer signs
   const [placing, setPlacing] = useState(false);
@@ -37,7 +38,7 @@ export function SendForSignature({ file, onClose }) {
   const usable = fields.filter((f) => emails.includes(f.email));
   const send = async () => {
     setBusy(true);
-    try { await post('/signatures', { file_id: file.id, signers: emails, message, due: due || null, in_order: inOrder, ...(isPdf && usable.length && { fields: usable }) }); toast(`Sent to ${emails.length} ${emails.length === 1 ? 'person' : 'people'} to sign`); onClose(true); }
+    try { await post('/signatures', { file_id: file.id, signers: emails, message, due: due || null, in_order: inOrder, ...(isPdf && usable.length ? { fields: usable } : again && { again_of: again.id }) }); toast(`Sent to ${emails.length} ${emails.length === 1 ? 'person' : 'people'} to sign`); onClose(true); }
     catch (e) { toast(e.message, 'error'); setBusy(false); }
   };
   return (
@@ -60,11 +61,15 @@ export function SendForSignature({ file, onClose }) {
   );
 }
 
+/** The file a request is for, as far as the sending window needs it. */
+const fileOf = (s) => ({ id: s.file_id, name: s.title, kind: s.pdf ? 'file' : 'doc' });
+
 /** The document's signing: who has signed, a link for you to sign, and the record once it's done. */
 export function SignatureBanner({ fileId, me, onChanged }) {
   const toast = useToast();
   const [s, setS] = useState(null);
   const [record, setRecord] = useState(false);
+  const [again, setAgain] = useState(false);
   const load = () => get(`/signatures/file/${fileId}`).then((r) => setS(r.current)).catch(() => {});
   useEffect(() => { load(); return onLive((m) => { if (m.type === 'signatures-changed' && m.file_id === fileId) load(); }); }, [fileId]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!s) return null;
@@ -82,7 +87,9 @@ export function SignatureBanner({ fileId, me, onChanged }) {
       {mine && <a className="btn small primary" href={mine.my_link}>Sign now</a>}
       <button type="button" className="btn small" onClick={() => setRecord(true)}>{s.status === 'complete' ? 'Signature record' : 'Details'}</button>
       {s.status === 'pending' && s.requested_by?.id === me?.id && <button type="button" className="btn small" onClick={cancel}>Cancel</button>}
+      {s.status === 'declined' && s.requested_by?.id === me?.id && <button type="button" className="btn small primary" onClick={() => setAgain(true)}>Send again…</button>}
       {record && <SignatureRecord s={s} onClose={() => setRecord(false)} />}
+      {again && <SendForSignature file={fileOf(s)} again={s} onClose={(sent) => { setAgain(false); if (sent) { load(); onChanged?.(); } }} />}
     </div>
   );
 }
@@ -176,6 +183,7 @@ export function SignaturesView() {
   const toast = useToast();
   const [d, setD] = useState(null);
   const [show, setShow] = useState(''); // which of what you sent: '' (all), pending, complete or declined
+  const [again, setAgain] = useState(null); // a declined one being sent again
   const load = useCallback(() => get(`/signatures${show ? `?status=${show}` : ''}`).then(setD).catch(() => setD({ waiting: [], sent: [] })), [show]);
   useEffect(() => { load(); return onLive((m) => { if (m.type === 'signatures-changed' || m.type === 'files-changed' || m.type === 'live-connected') load(); }); }, [load]); // files too: one put in the Trash leaves the lists
   if (!d) return <p className="muted">Loading…</p>;
@@ -216,11 +224,13 @@ export function SignaturesView() {
                     }} />
                   </label>
                 )}
-                {s.status === 'pending' && <button type="button" className="btn small" onClick={() => remind(s)}>Remind</button>}</li>
+                {s.status === 'pending' && <button type="button" className="btn small" onClick={() => remind(s)}>Remind</button>}
+                {s.status === 'declined' && !s.sent_again && <button type="button" className="btn small" aria-label={`Send ${s.title} again`} onClick={() => setAgain(s)}>Send again…</button>}</li>
             );
           })}</ul>
         )}
       </section>
+      {again && <SendForSignature file={fileOf(again)} again={again} onClose={(sent) => { setAgain(null); if (sent) load(); }} />}
     </div>
   );
 }

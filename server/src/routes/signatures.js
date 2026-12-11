@@ -148,6 +148,7 @@ export function describe(r, { forUser = null } = {}) {
     changed_since: curHash !== r.hash, // the document isn't what was signed any more
     pdf: isPdf, signed_file_id: r.signed_file_id || null, boxes: r.fields ? JSON.parse(r.fields).length : 0,
     in_order: !!r.in_order, declined_by: r.declined_by || null, decline_reason: r.decline_reason || null,
+    sent_again: !!q("SELECT 1 FROM sign_requests WHERE file_id = ? AND created_at > ? AND status != 'cancelled'").get(r.file_id, r.created_at), // a later request took its place
     // A colleague who hasn't signed yet has given no name: theirs is said from their account rather than the bare address.
     signers: signers.map(({ token, ...s }) => ({ ...s, ...(!s.name && s.user_id && { name: q('SELECT name FROM users WHERE id = ?').get(s.user_id)?.name || null }), ...(forUser && s.user_id === forUser && !s.signed_at && r.status === 'pending' && turnOf(r).some((t) => t.token === token) && { my_link: `/sign/${token}` }) })) };
 }
@@ -261,7 +262,9 @@ export default function signatureRoutes() {
     if (isPdf) { // a frozen copy of the PDF as sent: what's signed, whatever happens to the file
       const bytes = fs.readFileSync(path.join(FILES_DIR, f.storage));
       // Where each signer signs (optional): boxes on the pages, each for one of the signers.
-      const given = Array.isArray(req.body?.fields) ? req.body.fields : [];
+      // Sent again after a decline or a withdrawal ({ again_of }): the boxes placed last time are kept for the signers who are still on it.
+      const before = req.body?.again_of && !Array.isArray(req.body?.fields) ? q("SELECT fields FROM sign_requests WHERE id = ? AND file_id = ? AND status != 'pending'").get(String(req.body.again_of), f.id) : null;
+      const given = Array.isArray(req.body?.fields) ? req.body.fields : before?.fields ? JSON.parse(before.fields).filter((b) => emails.includes(b.email)) : [];
       if (given.length > 100) throw bad('At most 100 boxes');
       if (given.length) {
         let pages;

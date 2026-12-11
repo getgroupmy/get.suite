@@ -293,6 +293,41 @@ await step('moving a document that is out for signature to the Trash says its re
   await page.getByRole('menuitem', { name: 'Move to trash' }).click();
   await page.getByText('Moved to trash', { exact: true }).waitFor({ timeout: 15000 });
 });
+await step('a declined request can be sent again from Drive → Signatures: the same signers and message are filled in, ready to change', async () => {
+  const d9 = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Agency terms' })).body;
+  const sent = await api(page, 'POST', '/signatures', { file_id: d9.id, signers: ['kim@acme.com'], message: 'Please sign by Friday', in_order: true });
+  if (sent.status >= 300) throw new Error(JSON.stringify(sent.body));
+  const link = (await api(kim, 'GET', '/signatures')).body.waiting.find((x) => x.title === 'Agency terms').link;
+  await kim.goto(`${B}${link}`);
+  await kim.getByRole('button', { name: 'Decline to sign…' }).click();
+  await kim.getByLabel(/Why\?/).fill('Fee is wrong');
+  await kim.getByRole('button', { name: 'Decline', exact: true }).click();
+  await kim.getByText(/Declined.*Fee is wrong/).waitFor({ timeout: 15000 });
+  // On the document itself, the declined banner offers it too.
+  await page.goto(`${B}/docs/${d9.id}`);
+  await page.getByRole('region', { name: 'Signatures' }).getByRole('button', { name: 'Send again…' }).click();
+  const onDoc = page.getByRole('dialog', { name: 'Send for signature' });
+  if ((await onDoc.getByLabel('Signers').inputValue()) !== 'kim@acme.com') throw new Error('signers not filled in on the document');
+  await onDoc.getByRole('button', { name: 'Cancel' }).click();
+  await page.goto(`${B}/drive/signatures`);
+  const row = page.getByRole('region', { name: 'Sent for signature' }).locator('li', { hasText: 'Agency terms' });
+  await row.getByText(/declined by Kim Park: “Fee is wrong”/).waitFor({ timeout: 15000 });
+  await row.getByRole('button', { name: 'Send Agency terms again' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Send for signature' });
+  if ((await dlg.getByLabel('Signers').inputValue()) !== 'kim@acme.com') throw new Error(await dlg.getByLabel('Signers').inputValue());
+  if ((await dlg.getByLabel(/Message/).inputValue()) !== 'Please sign by Friday') throw new Error('message not kept');
+  await page.screenshot({ path: `${SP}/shots/sign-again.png` });
+  await dlg.getByLabel(/Message/).fill('Fee corrected');
+  await dlg.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByText('Sent to 1 person to sign').waitFor({ timeout: 15000 });
+  // Now it's out again (in order, as before); the declined entry stays in the list but no longer offers it.
+  const rows = page.getByRole('region', { name: 'Sent for signature' }).locator('li', { hasText: 'Agency terms' });
+  await rows.getByText(/0 of 1 signed · waiting for Kim Park/).waitFor({ timeout: 15000 });
+  if (await rows.getByRole('button', { name: 'Send Agency terms again' }).count()) throw new Error('still offered');
+  const now = (await api(page, 'GET', `/signatures/file/${d9.id}`)).body.current;
+  if (now.status !== 'pending' || !now.in_order || now.message !== 'Fee corrected') throw new Error(JSON.stringify(now));
+  await until(async () => (await api(kim, 'GET', '/signatures')).body.waiting.some((x) => x.title === 'Agency terms'));
+}, kim);
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();
