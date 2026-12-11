@@ -493,7 +493,15 @@ await step('Home lists what you are waiting on others for, overdue first, and le
   const total = (await api(page, 'GET', '/approvals')).body.counts.pending + (await api(page, 'GET', '/signatures')).body.counts.pending;
   await card.getByText(`and ${total - 6} more in`).waitFor();
   await card.scrollIntoViewIfNeeded();
+  const head = await card.locator('h2').evaluate((h) => { const i = h.querySelector('svg').getBoundingClientRect(), b = h.querySelector('button').getBoundingClientRect(); return { h: h.getBoundingClientRect().height, sameLine: Math.abs((i.top + i.bottom) / 2 - (b.top + b.bottom) / 2) < 6 }; });
+  if (!head.sameLine || head.h > 32) throw new Error(`the card’s heading is on two lines: ${JSON.stringify(head)}`);
   await page.screenshot({ path: `${SP}/shots/home-waiting-on.png` });
+  // Remind all, from the card: everyone still to approve or sign, within the usual limits; asked again at once, nobody is told twice.
+  await card.getByRole('button', { name: 'Remind everyone you are waiting on' }).click();
+  await page.getByText(/^Reminders sent about \d+ requests$/).waitFor({ timeout: 15000 });
+  await until(async () => { const t = (await api(kim, 'GET', '/notifications')).body.items.map((n) => n.title); return t.includes('Olivia Owner is waiting for your approval of “Fire rota”') && t.some((x) => /^Reminder: Olivia Owner is waiting for you to sign “Urgent lease”/.test(x)); });
+  await card.getByRole('button', { name: 'Remind everyone you are waiting on' }).click();
+  await page.getByText('Everyone was reminded a short while ago').waitFor({ timeout: 15000 });
   // Kim approves one: it leaves the card without a reload, and the next moves up.
   if ((await api(kim, 'POST', `/approvals/${asked.body.id}/decide`, { decision: 'approved' })).status !== 200) throw new Error('decide');
   await lines.filter({ hasText: 'Fire rota' }).waitFor({ state: 'detached', timeout: 15000 });

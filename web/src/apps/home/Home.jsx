@@ -91,8 +91,8 @@ export default function Home() {
     const [events, due, channels, recent, notes, unread, approvals, where, signing, away, apps, dates, touch, office, followups, nudges, people, comments, suggestions, accessRequests, saved, reminders, noteReminders, meetings, sharedNew, writing, taskTime, kudos, dailyNote, noteTemplates] = await Promise.all([
       safe(get(`/events?from=${from}&to=${to}`), []), safe(get(`/tasks/today?today=${localToday()}`), []),
       safe(get('/chat/channels'), { channels: [] }), safe(get('/files?view=recent'), []), safe(get('/notes'), []),
-      mail?.enabled ? safe(get('/mail/unread'), null) : Promise.resolve(null), safe(get('/approvals?status=pending'), { waiting: [] }),
-      safe(get(`/location?from=${localToday()}&to=${localToday()}`), { days: {} }), safe(get('/signatures?status=pending'), { waiting: [] }),
+      mail?.enabled ? safe(get('/mail/unread'), null) : Promise.resolve(null), safe(get('/approvals?status=pending&order=pressing'), { waiting: [] }),
+      safe(get(`/location?from=${localToday()}&to=${localToday()}`), { days: {} }), safe(get('/signatures?status=pending&order=pressing'), { waiting: [] }),
       safe(get(`/time-off/out?date=${localToday()}`), { out: [], holiday: null, waiting: 0 }),
       safe(get('/oauth/launcher'), []),
       safe(get(`/contacts/birthdays?from=${localToday()}&to=${addDays(localToday(), 13)}`), []),
@@ -334,7 +334,15 @@ export default function Home() {
           )}
           {data.waitingon?.length > 0 && (
             <section className="card home-card" aria-label="Waiting on others" {...cardProps('waitingon')}>
-              <h2><Icon name="clock" size={18} /> Waiting on others</h2>
+              <h2><Icon name="clock" size={18} /> <span className="grow">Waiting on others</span>
+                <button type="button" className="link-btn small" title="Remind everyone still to approve or sign (reviewers once a day, signers once an hour)" aria-label="Remind everyone you are waiting on" onClick={async () => {
+                  try {
+                    const [a, s] = await Promise.all([post('/approvals/remind-all'), post('/signatures/remind-all')]);
+                    const n = a.requests + s.requests;
+                    toast(n ? `Reminders sent about ${n === 1 ? '1 request' : `${n} requests`}` : 'Everyone was reminded a short while ago');
+                    load();
+                  } catch (e) { toast(e.message, 'error'); }
+                }}>Remind all</button></h2>
               <ul className="home-list">
                 {data.waitingon.slice(0, 6).map((w) => (
                   <li key={w.key} className="home-cameback"><span className="grow home-cameback-text">

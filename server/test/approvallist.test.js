@@ -200,6 +200,24 @@ test('a rejected request says whether it has been asked again since', async () =
   assert.deepEqual(hist.map((x) => [x.status, x.asked_again]), [['cancelled', false], ['rejected', false]]);
 });
 
+test('order=pressing: the earliest needed-by day first, then those with no day, oldest first', async () => {
+  const kimId = id('kim@acme.com');
+  const ask = async (name, due) => {
+    const f = (await ana('POST', `/api/files/upload?name=${name}`, 'x', true)).body;
+    assert.equal((await ana('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] })).status, 200);
+    const r = await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [kimId], ...(due && { due }) });
+    assert.equal(r.status, 201);
+  };
+  await ask('press-none.txt'); await ask('press-late.txt', '2020-01-05'); await ask('press-soon.txt', '2031-03-01'); await ask('press-later.txt', '2031-06-01');
+  const names = async (qs) => (await ana('GET', `/api/approvals?status=pending&limit=500${qs}`)).body.requested.map((x) => x.file.name).filter((n) => n.startsWith('press-'));
+  assert.deepEqual(await names('&order=pressing'), ['press-late.txt', 'press-soon.txt', 'press-later.txt', 'press-none.txt']);
+  assert.deepEqual(await names(''), ['press-later.txt', 'press-soon.txt', 'press-late.txt', 'press-none.txt'], 'newest first otherwise');
+  assert.deepEqual(await names('&order=nonsense'), await names(''));
+  // With a limit, the most pressing are the ones kept.
+  const top = (await ana('GET', '/api/approvals?status=pending&order=pressing&limit=1')).body.requested;
+  assert.equal(top.length, 1); assert.ok(top[0].due && top[0].due <= '2020-01-05');
+});
+
 test('what came back: rejected and not asked again since, for Home', async () => {
   const { HOME_CARDS } = await import('../src/auth.js');
   assert.deepEqual(HOME_CARDS.slice(HOME_CARDS.indexOf('signing'), HOME_CARDS.indexOf('signing') + 3), ['signing', 'cameback', 'waitingon'], 'Home has both cards, after what waits for your signature');

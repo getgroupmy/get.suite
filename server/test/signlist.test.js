@@ -285,3 +285,15 @@ test('what came back: declined and not sent again since, for Home', async () => 
   const waitingNow = (await ana('GET', `/api/signatures/file/${doc.id}`)).body.current;
   assert.equal((await ana('POST', `/api/signatures/${waitingNow.id}/let-go`)).status, 400, 'not while it waits');
 });
+
+test('order=pressing on what you sent: the earliest needed-by day first, then those with no day, oldest first', async () => {
+  const send = async (name, due) => {
+    const doc = (await ana('POST', '/api/files/new', { kind: 'doc', name })).body;
+    assert.equal((await ana('POST', '/api/signatures', { file_id: doc.id, signers: ['kim@acme.com'], ...(due && { due }) })).status, 201);
+  };
+  await send('Press none'); await send('Press late', '2020-01-05'); await send('Press soon', '2031-03-01');
+  const titles = async (qs) => (await ana('GET', `/api/signatures?status=pending&limit=500${qs}`)).body.sent.map((x) => x.title).filter((n) => n.startsWith('Press '));
+  assert.deepEqual(await titles('&order=pressing'), ['Press late', 'Press soon', 'Press none']);
+  assert.deepEqual(await titles(''), ['Press soon', 'Press late', 'Press none']);
+  assert.equal((await ana('GET', '/api/signatures?status=pending&order=pressing&limit=1')).body.sent[0].title, 'Press late');
+});
