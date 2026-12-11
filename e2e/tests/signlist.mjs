@@ -647,6 +647,14 @@ await step('with more than six waiting for you, Home counts the rest and says wh
   await mine.locator('li', { hasText: 'Stock count 1' }).getByText('Kim Park to approve · waiting 3 days').waitFor();
   await mine.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/home-waiting-on-days.png` });
+  // Drive → Signatures says it on the row too (a waiting row had no date at all); a fresh one, or one with a day, doesn't.
+  await page.goto(`${B}/drive/signatures`);
+  const sentRows = page.getByRole('region', { name: 'Sent for signature' }).locator('.approval-list > li');
+  await sentRows.filter({ hasText: 'Delivery note 1' }).getByText(/waiting for Kim Park \(.*\) · waiting 5 days$/).waitFor({ timeout: 15000 });
+  if (await sentRows.filter({ hasText: 'Delivery note 2' }).getByText(/· waiting \d/).count()) throw new Error('sent today, yet it says how long');
+  if (await sentRows.filter({ hasText: 'Late addendum' }).getByText(/· waiting \d/).count()) throw new Error('one with a day says both');
+  await sentRows.filter({ hasText: 'Delivery note 1' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/signatures-waiting-days.png` });
   await sign.getByRole('link', { name: 'Signatures', exact: true }).click();
   await kim.getByRole('region', { name: 'Waiting for your signature' }).getByText('Delivery note 1').waitFor({ timeout: 15000 });
   await kim.goto(`${B}/home`);
