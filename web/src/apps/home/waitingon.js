@@ -4,19 +4,24 @@
 const names = (list) => (list.length <= 2 ? list.join(' and ') : `${list[0]} and ${list.length - 1} others`);
 
 /**
- * One line each: { key, kind, name, file, who, due, overdue, at }.
+ * One line each: { key, kind, id, name, file, who, due, overdue, at, remindable, remindedAt }.
+ * remindable: a reminder would reach someone now (a reviewer at most once a day, a signature request once an hour);
+ * remindedAt: when the last one went, while no other can go yet.
  * Order: overdue first (longest overdue on top), then those with a day (soonest first), then the rest, oldest first.
  */
-export function waitingOn(approvals = [], signatures = [], today = '', me = null) {
+export function waitingOn(approvals = [], signatures = [], today = '', me = null, now = Date.now()) {
   const lines = [
     ...approvals.filter((a) => a.status === 'pending' && a.file).map((a) => {
-      const left = a.reviewers.filter((r) => !r.decision).map((r) => r.name);
-      return { key: `a${a.id}`, kind: 'approval', name: a.file.name, file: a.file, who: left.length ? `${names(left)} to approve` : 'to be approved', due: a.due || null, at: a.created_at };
+      const still = a.reviewers.filter((r) => !r.decision);
+      const left = still.map((r) => r.name);
+      const remindable = still.some((r) => !(r.reminded_at > now - 864e5));
+      return { key: `a${a.id}`, kind: 'approval', id: a.id, remindable, remindedAt: !remindable && still.length ? Math.max(...still.map((r) => r.reminded_at)) : null, name: a.file.name, file: a.file, who: left.length ? `${names(left)} to approve` : 'to be approved', due: a.due || null, at: a.created_at };
     }),
     ...signatures.filter((s) => s.status === 'pending').map((s) => {
       const left = s.signers.filter((g) => !g.signed_at && g.user_id !== me).map((g) => g.name || g.email);
       const mine = s.signers.some((g) => !g.signed_at && me && g.user_id === me);
-      return { key: `s${s.id}`, kind: 'signature', name: s.title, file: { id: s.file_id, kind: s.pdf ? 'file' : 'doc' }, pdf: !!s.pdf,
+      const lately = s.reminded_at > now - 3600e3;
+      return { key: `s${s.id}`, kind: 'signature', id: s.id, remindable: left.length > 0 && !lately, remindedAt: left.length && lately ? s.reminded_at : null, name: s.title, file: { id: s.file_id, kind: s.pdf ? 'file' : 'doc' }, pdf: !!s.pdf,
         who: left.length ? `${names(left)} to sign` : mine ? 'you to sign' : 'to be signed', due: s.due || null, at: s.created_at };
     }),
   ].map((l) => ({ ...l, overdue: !!(l.due && today && l.due < today) }));

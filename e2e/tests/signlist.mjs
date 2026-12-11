@@ -558,9 +558,20 @@ await step('Home lists what you are waiting on others for, overdue first, and le
   const head = await card.locator('h2').evaluate((h) => { const i = h.querySelector('svg').getBoundingClientRect(), b = h.querySelector('button').getBoundingClientRect(); return { h: h.getBoundingClientRect().height, sameLine: Math.abs((i.top + i.bottom) / 2 - (b.top + b.bottom) / 2) < 6 }; });
   if (!head.sameLine || head.h > 32) throw new Error(`the card’s heading is on two lines: ${JSON.stringify(head)}`);
   await page.screenshot({ path: `${SP}/shots/home-waiting-on.png` });
+  // Each line has its own Remind; once it has gone the line says so, and offers no second one yet.
+  const rota = lines.filter({ hasText: 'Fire rota' }), lease = lines.filter({ hasText: 'Urgent lease' });
+  await rota.getByRole('button', { name: 'Remind about Fire rota' }).click();
+  await page.getByText('Reminded Kim Park', { exact: true }).waitFor({ timeout: 15000 });
+  await rota.getByText('reminded today').waitFor({ timeout: 15000 });
+  if (await rota.getByRole('button', { name: 'Remind about Fire rota' }).count()) throw new Error('offered again the same day');
+  await lease.getByRole('button', { name: 'Remind about Urgent lease' }).click();
+  await lease.getByText(/^reminded \d/).waitFor({ timeout: 15000 });
+  const fits = await card.evaluate((c) => { const r = c.getBoundingClientRect(); return [...c.querySelectorAll('li > *')].every((e) => e.getBoundingClientRect().right <= r.right + 1); });
+  if (!fits) throw new Error('a line runs past the card');
+  await page.screenshot({ path: `${SP}/shots/home-waiting-on-reminded.png` });
   // Remind all, from the card: everyone still to approve or sign, within the usual limits; asked again at once, nobody is told twice.
   await card.getByRole('button', { name: 'Remind everyone you are waiting on' }).click();
-  await page.getByText(/^Reminded (Bo Lind and )?Kim Park about \d+ requests$/).waitFor({ timeout: 15000 }); // who, each once, not only how many
+  await page.getByText(/^Reminded (Bo Lind and )?Kim Park about \d+ requests?$/).waitFor({ timeout: 15000 }); // who, each once, not only how many
   await page.screenshot({ path: `${SP}/shots/home-reminded-who.png` });
   await until(async () => { const t = (await api(kim, 'GET', '/notifications')).body.items.map((n) => n.title); return t.includes('Olivia Owner is waiting for your approval of “Fire rota”') && t.some((x) => /^Reminder: Olivia Owner is waiting for you to sign “Urgent lease”/.test(x)); });
   await card.getByRole('button', { name: 'Remind everyone you are waiting on' }).click();

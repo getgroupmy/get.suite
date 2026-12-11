@@ -35,3 +35,22 @@ test('remindedSaying: who was reminded, each once, and about how many requests',
   assert.equal(remindedSaying({ requests: 1 }, {}), 'Reminders sent about 1 request'); // an older server: no names
   assert.equal(remindedSaying(), 'Everyone was reminded a short while ago');
 });
+
+test('waitingOn: says whether a reminder can go now, and when the last one went if not', () => {
+  const now = 1e12;
+  const a = (id, reviewers) => ({ id, status: 'pending', file: { id: `f${id}`, name: `A${id}`, kind: 'doc' }, due: null, created_at: id, reviewers });
+  const s = (id, reminded_at, signers) => ({ id, status: 'pending', title: `S${id}`, file_id: `f${id}`, due: null, created_at: id, reminded_at, signers });
+  const lines = waitingOn(
+    [a(1, [{ name: 'Kim', decision: null, reminded_at: null }]),
+      a(2, [{ name: 'Kim', decision: null, reminded_at: now - 3600e3 }, { name: 'Bo', decision: 'approved', reminded_at: null }]), // the one left was reminded today
+      a(3, [{ name: 'Kim', decision: null, reminded_at: now - 3600e3 }, { name: 'Bo', decision: null, reminded_at: now - 2 * 864e5 }])], // Bo can be reminded again
+    [s(4, null, [{ name: 'Kim', signed_at: null, user_id: 'k' }]),
+      s(5, now - 60e3, [{ name: 'Kim', signed_at: null, user_id: 'k' }]), // within the hour
+      s(6, now - 2 * 3600e3, [{ name: 'Kim', signed_at: null, user_id: 'k' }]),
+      s(7, null, [{ name: 'Me', signed_at: null, user_id: 'me' }])], // only me left: nobody to remind
+    '', 'me', now);
+  assert.deepEqual(lines.map((l) => [l.key, l.id, l.remindable, l.remindedAt]), [
+    ['a1', 1, true, null], ['a2', 2, false, now - 3600e3], ['a3', 3, true, null],
+    ['s4', 4, true, null], ['s5', 5, false, now - 60e3], ['s6', 6, true, null], ['s7', 7, false, null],
+  ]);
+});
