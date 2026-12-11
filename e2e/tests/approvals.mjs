@@ -518,6 +518,33 @@ await step('Remind all waiting: every reviewer still to decide is reminded once,
   await page.getByText('Everyone still to decide was reminded today').waitFor({ timeout: 15000 });
   if ((await bells()) !== 2) throw new Error('reminded twice');
 }, kim);
+await step('asking someone who is out today says so before the request goes', async () => {
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const k = await mk('kim-away');
+  await signIn(k, 'kim@acme.com');
+  const off = await api(k, 'POST', '/time-off', { start_date: day(0), end_date: day(4) }); // five days, so it holds a working day whatever today is
+  if (off.status >= 300) throw new Error(JSON.stringify(off.body));
+  const ok = await api(page, 'POST', `/time-off/${off.body.id}/decide`, { approve: true });
+  if (ok.status >= 300) throw new Error(JSON.stringify(ok.body));
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Away check' })).body;
+  await page.goto(`${B}/docs/${f.id}`);
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Request approval…' }).click();
+  const d = page.getByRole('dialog', { name: /Request approval/ });
+  const ticks = d.getByRole('list', { name: 'Reviewers' });
+  await ticks.getByLabel(/Bo Lind/).check();
+  await page.waitForTimeout(500);
+  if (await d.getByText(/is out/).count()) throw new Error('Bo is not out, yet it says someone is');
+  await ticks.getByLabel(/Kim Park/).check();
+  await d.getByText(/^Kim Park is out, back \w{3}, \w{3} \d+\. You can still ask; it waits for them, unless they pass it on\.$/).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/approval-reviewer-away.png` });
+  await ticks.getByLabel(/Kim Park/).uncheck();
+  await d.getByText(/is out/).waitFor({ state: 'detached', timeout: 15000 });
+  await d.getByRole('button', { name: 'Cancel' }).click();
+  // Her time off is taken back, so the steps after this one find her in.
+  if ((await api(k, 'DELETE', `/time-off/${off.body.id}`)).status >= 300) throw new Error('cancel time off');
+  await k.context().close();
+});
 await step('a reviewer passes an approval on to a colleague: he is asked in her place, and whoever asked is told', async () => {
   const dir = (await api(page, 'GET', '/users/directory')).body;
   const kimId = dir.find((u) => u.name === 'Kim Park').id, boId = dir.find((u) => u.name === 'Bo Lind').id;

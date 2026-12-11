@@ -8,8 +8,8 @@ import { get, post, put, onLive, refreshOn, formatDate } from '../../api.js';
 import Icon, { fileIcon } from '../../components/Icon.jsx';
 import { Avatar, Empty, Modal, useToast } from '../../components/ui.jsx';
 import { useAuth } from '../../App.jsx';
-import { keptDay } from './againcore.js';
-import { dueLabel } from '../tasks/taskmath.js';
+import { keptDay, awaySaying } from './againcore.js';
+import { dueLabel, localToday } from '../tasks/taskmath.js';
 
 /** "needed by Tomorrow", or in red "overdue: was needed by Mon 7 Dec" while it is still waiting. */
 export function NeededBy({ approval: a, short }) {
@@ -34,6 +34,10 @@ export function RequestApproval({ file, files, onClose, onDone }) {
   const [message, setMessage] = useState('');
   const [due, setDue] = useState('');
   useEffect(() => { get('/users/directory').then((l) => setPeople(l.filter((p) => p.id !== user.id))).catch(() => {}); }, [user.id]);
+  // Who is out today (time off, or their vacation reply is on): said once one of them is ticked, before the request goes out.
+  const [out, setOut] = useState([]);
+  useEffect(() => { get(`/time-off/out?date=${localToday()}`).then((r) => setOut(r.out || [])).catch(() => {}); }, []);
+  const away = awaySaying(out, chosen);
   const [blocked, setBlocked] = useState(null); // reviewers who can't open a file yet: { cant_open, can_share, files }
   const names = (l) => (l.length < 3 ? l.join(' and ') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`);
   const send = async (share) => {
@@ -64,6 +68,7 @@ export function RequestApproval({ file, files, onClose, onDone }) {
           <legend className="small"><strong>Reviewers</strong></legend>
           <PeopleTicks people={people} chosen={chosen} label="Reviewers" onToggle={(id, on) => { const n = new Set(chosen); on ? n.add(id) : n.delete(id); setChosen(n); setBlocked(null); }} />
         </fieldset>
+        {away && <p className="small approval-away" role="status" style={{ margin: 0 }}>{away} You can still ask; it waits for them, unless they pass it on.</p>}
         <label className="field"><span>Message (optional)</span><textarea rows={2} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="What should they look at?" /></label>
         {blocked && (
           <div className="banner approval-cant-open" role="alert">

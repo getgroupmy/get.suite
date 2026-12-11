@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { keptDay, whoSaying } from './againcore.js';
+import { keptDay, whoSaying, awaySaying } from './againcore.js';
 
 test('the needed-by day carries over only while it has not passed', () => {
   const now = new Date(2026, 11, 11, 15, 0); // 11 Dec 2026, local
@@ -21,4 +21,12 @@ test('whoSaying: one or two by name, more as a count', () => {
   assert.equal(whoSaying(['a', 'b', 'c']), '3 people');
   assert.equal(whoSaying(undefined, 1), '1 person'); // an older server: only a count
   assert.equal(whoSaying([], 2), '2 people');
+});
+
+test('awaySaying: the ticked people who are out today, with the day they are back', () => {
+  const out = [{ user_id: 'k', name: 'Kim Park', back: '2026-12-21', half: null }, { user_id: 'b', name: 'Bo Lind', back: null, half: 'am' }, { user_id: 'c', name: 'Cy Day', back: null, half: null }];
+  assert.equal(awaySaying(out, new Set(['x'])), '');
+  assert.equal(awaySaying(out, new Set(['k']), 'en-US'), 'Kim Park is out, back Mon, Dec 21.');
+  assert.equal(awaySaying(out, new Set(['k', 'b', 'c']), 'en-US'), 'Kim Park is out, back Mon, Dec 21. Bo Lind is out for part of today. Cy Day is out.');
+  assert.equal(awaySaying(), '');
 });
