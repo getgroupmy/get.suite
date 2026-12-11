@@ -457,6 +457,26 @@ await step('a request you withdrew can be asked again from the file’s Details:
   await until(async () => (await api(kim, 'GET', '/approvals')).body.waiting.some((x) => x.file.name === 'Bus timetable' && x.message === 'new winter times' && x.due === day(2))); // the day it is needed by carries over while it hasn’t passed
   await page.keyboard.press('Escape');
 }, kim);
+await step('a rejected request can be asked again from Drive → Approvals: once, with the same reviewer and note', async () => {
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Parking plan' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId], message: 'bays by the gate' });
+  if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
+  if ((await api(kim, 'POST', `/approvals/${asked.body.id}/decide`, { decision: 'rejected', comment: 'too few bays' })).status !== 200) throw new Error('decide');
+  await page.goto(`${B}/drive/approvals`);
+  const rows = page.getByRole('listitem', { name: 'Approval: Parking plan' });
+  await rows.getByText('“too few bays”').waitFor({ timeout: 15000 });
+  await rows.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/approval-ask-again-list.png` });
+  await rows.getByRole('button', { name: 'Ask again for approval of Parking plan' }).click();
+  await page.getByText('Asked Kim Park again', { exact: true }).waitFor({ timeout: 15000 });
+  // Two entries now: the new one waiting, the rejected one kept but no longer offering it.
+  await until(async () => (await rows.count()) === 2);
+  await rows.filter({ hasText: 'Waiting for approval' }).getByText('“bays by the gate”').waitFor();
+  if (await page.getByRole('button', { name: 'Ask again for approval of Parking plan' }).count()) throw new Error('still offered after asking again');
+  await until(async () => (await api(kim, 'GET', '/approvals')).body.waiting.some((x) => x.file.name === 'Parking plan'));
+}, kim);
 await step('Remind all waiting: every reviewer still to decide is reminded once, and not again the same day', async () => {
   const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
   for (const name of ['Stock count', 'Fire drill plan']) {

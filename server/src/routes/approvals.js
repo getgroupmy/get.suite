@@ -47,6 +47,7 @@ export function describe(a) {
                        WHERE r.approval_id = ? ORDER BY u.name`).all(a.id);
   const by = q('SELECT id, name FROM users WHERE id = ?').get(a.requested_by);
   return { id: a.id, file: f, message: a.message, due: a.due, status: a.status, created_at: a.created_at, decided_at: a.decided_at,
+    asked_again: !!q("SELECT 1 FROM approvals WHERE file_id = ? AND created_at > ? AND status != 'cancelled'").get(a.file_id, a.created_at), // a later request took its place
     requested_by: by, reviewers, changed_since: a.status === 'approved' && f && a.decided_at && f.updated_at > (a.baseline_at ?? a.decided_at) };
 }
 /** The latest approval of a file (any status but cancelled). */

@@ -263,6 +263,15 @@ export function ApprovalsView() {
       <p className="muted small" style={{ margin: 0 }}>{mine ? 'You asked' : `${a.requested_by?.name} asked`} {formatDate(a.created_at)}<NeededBy approval={a} />{a.message ? ` · “${a.message}”` : ''}{a.changed_since ? ' · changed since it was approved' : ''}</p>
       <Reviewers approval={a} />
       {!mine && <Decide approval={a} onDone={load} />}
+      {/* Rejected, and not asked again since: the same reviewers and note go round once more (fix what they objected to first). */}
+      {mine && a.status === 'rejected' && !a.asked_again && (
+        <div className="row wrap approval-mine">
+          <button type="button" className="btn small" aria-label={`Ask again for approval of ${a.file.name}`} onClick={async () => {
+            try { await post('/approvals', { file_id: a.file.id, reviewers: a.reviewers.map((r) => r.id), message: a.message || '', due: keptDay(a.due) || null }); toast(`Asked ${a.reviewers.map((r) => r.name).join(', ')} again`); load(); }
+            catch (e) { toast(e.message, 'error'); }
+          }}>Ask again</button>
+        </div>
+      )}
       {/* Whoever asked can remind those still to decide, once a day each. */}
       {mine && a.status === 'pending' && (
         <div className="row wrap approval-mine">

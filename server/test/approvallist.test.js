@@ -180,3 +180,22 @@ test('remind all: every reviewer still to decide on what you asked for, once a d
   assert.deepEqual((await kim('POST', '/api/approvals/remind-all')).body, { requests: 0, reminded: [], already_today: 0 });
   assert.ok(one.id);
 });
+
+test('a rejected request says whether it has been asked again since', async () => {
+  const f = (await ana('POST', '/api/files/upload?name=again.txt', 'x', true)).body;
+  const kimId = id('kim@acme.com');
+  assert.equal((await ana('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] })).status, 200);
+  const first = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [kimId], message: 'v1' })).body;
+  assert.equal(first.asked_again, false);
+  assert.equal((await kim('POST', `/api/approvals/${first.id}/decide`, { decision: 'rejected', comment: 'no' })).status, 200);
+  const mine = async () => (await ana('GET', '/api/approvals?limit=500')).body.requested.filter((x) => x.file.id === f.id);
+  assert.deepEqual((await mine()).map((x) => [x.status, x.asked_again]), [['rejected', false]]);
+  // Asked again and withdrawn: a withdrawn request doesn't count, so it can still be asked again.
+  const second = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [kimId], message: 'v1' })).body;
+  assert.deepEqual((await mine()).map((x) => [x.status, x.asked_again]), [['pending', false], ['rejected', true]]);
+  assert.equal((await ana('POST', `/api/approvals/${second.id}/cancel`)).status, 200);
+  assert.deepEqual((await mine()).map((x) => [x.status, x.asked_again]), [['rejected', false]]);
+  // The file's history says the same of each entry.
+  const hist = (await ana('GET', `/api/approvals/file/${f.id}`)).body.history;
+  assert.deepEqual(hist.map((x) => [x.status, x.asked_again]), [['cancelled', false], ['rejected', false]]);
+});
