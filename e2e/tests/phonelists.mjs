@@ -524,6 +524,43 @@ await step('Signatures at phone width: what you sent (with its day and Remind), 
   await row.getByText(/declined by Kim Park: “Clause 7 still has/).waitFor({ timeout: 15000 });
   await pageFits('phone-signatures-declined', null);
   if (await row.getByRole('button', { name: 'Remind' }).count()) throw new Error('Remind is offered for a declined request');
+  if (/needed by/.test(await row.innerText())) throw new Error('a declined request still says when it was needed by'); // it's finished: the day means nothing now
+});
+await step('Signatures at phone width: sending a declined one again, and its history in Details', async () => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`${B}/drive/signatures`);
+  const row = page.getByRole('region', { name: 'Sent for signature' }).locator('.approval-list > li', { hasText: 'Framework agreement' });
+  const btn = row.getByRole('button', { name: /^Send .* again$/ });
+  await btn.waitFor({ timeout: 15000 });
+  // The reason has the row's width; Send again… sits under it, inside the row.
+  const m = await row.evaluate((li) => { const r = (el) => el.getBoundingClientRect(); const text = li.querySelector('.grow'), b = li.querySelector('button'); return { row: r(li).width, text: r(text).width, textBottom: r(text).bottom, btnTop: r(b).top, btnRight: r(b).right, rowRight: r(li).right }; });
+  if (m.text < m.row * 0.9) throw new Error(`the text has ${Math.round(m.text)}px of ${Math.round(m.row)}px`);
+  if (m.btnTop < m.textBottom - 2) throw new Error('Send again… is beside the text, not under it');
+  if (m.btnRight > m.rowRight + 1) throw new Error('Send again… runs past the row');
+  await btn.click();
+  const dlg = page.getByRole('dialog', { name: 'Send for signature' });
+  await dlg.getByLabel('Signers').waitFor();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${SP}/shots/phone-sign-again.png` });
+  const box = await dlg.boundingBox();
+  if (box.x < -1 || box.x + box.width > 391) throw new Error(`the window is ${Math.round(box.width)}px wide at ${Math.round(box.x)}`);
+  for (const label of ['Signers', /Message/]) { const b = await dlg.getByLabel(label).boundingBox(); if (b.width < 280 || b.x + b.width > box.x + box.width) throw new Error(`${label}: ${Math.round(b.width)}px`); }
+  await dlg.getByRole('button', { name: 'Send', exact: true }).click();
+  await row.first().getByText(/0 of 1 signed · waiting for Kim Park \(not opened yet\)/).waitFor({ timeout: 15000 });
+  await pageFits('phone-signatures-sent-again', null);
+  // Its Details on the phone: both requests, each line within the window.
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: /^Actions for Framework agreement/ }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const hist = page.getByRole('region', { name: 'Signatures', exact: true });
+  await hist.getByText(/Kim Park declined/).waitFor({ timeout: 15000 });
+  await hist.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: `${SP}/shots/phone-signature-history.png` });
+  const out = await hist.evaluate((el) => [...el.querySelectorAll('*')].filter((c) => { const r = c.getBoundingClientRect(); return r.width > 0 && (r.right > innerWidth + 1 || r.left < -1); }).length);
+  if (out) throw new Error(`${out} parts of the history run past the screen's edge`);
+  const pills = await hist.locator('.pill').allTextContents();
+  if (pills.join('|') !== 'Out for signature|Declined') throw new Error(pills.join('|'));
 });
 
 // Home on wider screens, for both people: nothing cut short that has room, nothing past the edge.
