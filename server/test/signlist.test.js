@@ -267,6 +267,12 @@ test('what came back: declined and not sent again since, for Home', async () => 
   assert.equal((await anon('POST', `/api/public/sign/${tok}/decline`, { reason: 'Wrong fee' })).status, 200);
   assert.deepEqual((await back()).map((x) => [x.status, x.decline_reason, !!x.declined_by]), [['declined', 'Wrong fee', true]]);
   assert.deepEqual(await back(kim), [], 'only for whoever sent it');
+  assert.equal((await kim('POST', `/api/signatures/${made.body.id}/let-go`)).status, 403);
+  assert.deepEqual((await ana('POST', `/api/signatures/${made.body.id}/let-go`)).body, { ok: true, let_go: true });
+  assert.deepEqual(await back(), [], 'left as it is');
+  assert.equal((await ana('GET', '/api/signatures?status=declined&limit=500')).body.sent.some((x) => x.id === made.body.id), true, 'still in Drive → Signatures');
+  assert.deepEqual((await ana('POST', `/api/signatures/${made.body.id}/let-go`, { undo: true })).body, { ok: true, let_go: false });
+  assert.equal((await back()).length, 1);
   assert.equal((await ana('PATCH', `/api/files/${doc.id}`, { trashed: true })).status, 200);
   assert.deepEqual(await back(), [], 'set aside in the Trash');
   assert.equal((await ana('PATCH', `/api/files/${doc.id}`, { trashed: false })).status, 200);
@@ -276,4 +282,6 @@ test('what came back: declined and not sent again since, for Home', async () => 
   q('UPDATE sign_requests SET completed_at = ? WHERE id = ?').run(Date.now(), made.body.id);
   assert.equal((await ana('POST', '/api/signatures', { file_id: doc.id, signers: ['kim@acme.com'], again_of: made.body.id })).status, 201);
   assert.deepEqual(await back(), [], 'sent again: being dealt with');
+  const waitingNow = (await ana('GET', `/api/signatures/file/${doc.id}`)).body.current;
+  assert.equal((await ana('POST', `/api/signatures/${waitingNow.id}/let-go`)).status, 400, 'not while it waits');
 });

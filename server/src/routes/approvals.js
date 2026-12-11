@@ -52,6 +52,8 @@ export function describe(a) {
 }
 /** The latest approval of a file (any status but cancelled). */
 export const latestFor = (fileId) => describe(q("SELECT * FROM approvals WHERE file_id = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 1").get(fileId));
+// let_go: rejected, and whoever asked has left it at that (off Home's "Came back to you").
+if (!q('PRAGMA table_info(approvals)').all().some((c) => c.name === 'let_go')) q('ALTER TABLE approvals ADD COLUMN let_go INTEGER NOT NULL DEFAULT 0').run();
 // due_nudged: the needed-by day the reviewers were told about by themselves when it came (a moved day tells again).
 if (!q('PRAGMA table_info(approvals)').all().some((c) => c.name === 'due_nudged')) q('ALTER TABLE approvals ADD COLUMN due_nudged TEXT').run();
 
@@ -162,7 +164,7 @@ export default function approvalRoutes() {
     const counts = { pending: 0, approved: 0, rejected: 0 };
     for (const c of q("SELECT status, file_id FROM approvals WHERE requested_by = ? AND status != 'cancelled'").all(req.user.id)) if (!inTrash(c.file_id)) counts[c.status]++;
     // came_back: rejected in the last 30 days and not asked again since: yours to fix and send round again (Home lists them).
-    const cameBack = q("SELECT * FROM approvals WHERE requested_by = ? AND status = 'rejected' AND decided_at > ? ORDER BY decided_at DESC").all(req.user.id, Date.now() - 30 * 864e5)
+    const cameBack = q("SELECT * FROM approvals WHERE requested_by = ? AND status = 'rejected' AND let_go = 0 AND decided_at > ? ORDER BY decided_at DESC").all(req.user.id, Date.now() - 30 * 864e5)
       .filter((a) => !inTrash(a.file_id)).map(describe).filter((a) => a.file && !a.asked_again).slice(0, 20);
     res.json({ waiting: forMe.filter((a) => !inTrash(a.file_id)).map(describe).filter((a) => a.file), requested: mine.map(describe).filter((a) => a.file), counts, came_back: cameBack });
   });
@@ -305,6 +307,17 @@ export default function approvalRoutes() {
       tell(a);
     }
     res.json({ due, told });
+  });
+
+  // Rejected, and whoever asked leaves it at that: it comes off Home's "Came back to you" ({ undo: true } puts it back).
+  r.post('/:id/let-go', (req, res) => {
+    const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);
+    if (!a) throw notFound('Approval not found');
+    if (a.requested_by !== req.user.id) throw forbidden('Only the person who asked can do that');
+    if (a.status !== 'rejected') throw bad('Only a rejected request can be left as it is');
+    q('UPDATE approvals SET let_go = ? WHERE id = ?').run(req.body?.undo ? 0 : 1, a.id);
+    sendTo(new Set([req.user.id]), { type: 'approvals-changed', file_id: a.file_id });
+    res.json({ ok: true, let_go: !req.body?.undo });
   });
 
   r.post('/:id/cancel', (req, res) => {

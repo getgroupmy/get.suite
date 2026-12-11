@@ -433,9 +433,30 @@ await step('Home lists what came back to you: a declined signature and a rejecte
   const order = await mine.evaluateAll((els) => els.map((li) => li.querySelector('a').textContent));
   if (order.join('|') !== 'Seating plan|Catering contract') throw new Error(order.join('|'));
   await card.scrollIntoViewIfNeeded();
-  const under = await mine.first().evaluate((li) => li.querySelector('span').getBoundingClientRect().top >= li.querySelector('a').getBoundingClientRect().bottom - 1);
+  const under = await mine.first().evaluate((li) => li.querySelector('.home-cameback-text > span').getBoundingClientRect().top >= li.querySelector('a').getBoundingClientRect().bottom - 1);
   if (!under) throw new Error('the reason is beside the name, not under it');
   await page.screenshot({ path: `${SP}/shots/home-came-back.png` });
+  // “Offer letter”, declined earlier in this run and not worth sending again: left as it is, with Undo.
+  const old = card.locator('li', { hasText: 'Offer letter' });
+  await old.waitFor();
+  await old.getByRole('button', { name: 'Leave Offer letter as it is' }).click();
+  await old.waitFor({ state: 'detached', timeout: 15000 });
+  await page.getByText('“Offer letter” left as it is').waitFor();
+  await page.screenshot({ path: `${SP}/shots/home-came-back-left.png` });
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await old.waitFor({ timeout: 15000 });
+  await old.getByRole('button', { name: 'Leave Offer letter as it is' }).click();
+  await old.waitFor({ state: 'detached', timeout: 15000 });
+  // It stays in Drive → Signatures, where it can still be sent again.
+  if (!(await api(page, 'GET', '/signatures?status=declined')).body.sent.some((x) => x.title === 'Offer letter')) throw new Error('gone from Drive → Signatures too');
+  // On a phone the card fits: the name and reason wrap, the ✕ stays inside.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.waitForTimeout(700); // the side rail slides away
+  await card.scrollIntoViewIfNeeded();
+  const phone = await card.evaluate((c) => { const r = c.getBoundingClientRect(); return { page: document.documentElement.scrollWidth, ok: [...c.querySelectorAll('li button, li a, li span')].every((e) => e.getBoundingClientRect().right <= r.right + 1) }; });
+  if (phone.page > 390 || !phone.ok) throw new Error(`the card on a phone: ${JSON.stringify(phone)}`);
+  await page.screenshot({ path: `${SP}/shots/home-came-back-phone.png` });
+  await page.setViewportSize({ width: 1280, height: 900 });
   // Kim asked for neither: her Home has nothing of them.
   await kim.goto(`${B}/home`);
   await kim.getByRole('region', { name: "Today's events" }).waitFor({ timeout: 15000 });

@@ -75,6 +75,7 @@ q(`CREATE TABLE IF NOT EXISTS sign_signers (
 q('CREATE INDEX IF NOT EXISTS sign_requests_file ON sign_requests(file_id, created_at)').run();
 // When a signer first opened their signing link, so the sender can tell “hasn't looked” from “looked, hasn't signed”.
 if (!q('PRAGMA table_info(sign_signers)').all().some((c) => c.name === 'opened_at')) q('ALTER TABLE sign_signers ADD COLUMN opened_at INTEGER').run();
+if (!q('PRAGMA table_info(sign_requests)').all().some((c) => c.name === 'let_go')) q('ALTER TABLE sign_requests ADD COLUMN let_go INTEGER NOT NULL DEFAULT 0').run(); // declined, and the sender has left it at that
 if (!q('PRAGMA table_info(sign_requests)').all().some((c) => c.name === 'reminded_at')) q('ALTER TABLE sign_requests ADD COLUMN reminded_at INTEGER').run();
 // due: the day it is needed by (YYYY-MM-DD), optional; said to the signers and marked overdue once it has passed.
 if (!q('PRAGMA table_info(sign_requests)').all().some((c) => c.name === 'due')) q('ALTER TABLE sign_requests ADD COLUMN due TEXT').run();
@@ -195,7 +196,7 @@ export default function signatureRoutes() {
     const counts = { pending: 0, complete: 0, declined: 0 };
     for (const c of q("SELECT status, file_id FROM sign_requests WHERE requested_by = ? AND status != 'cancelled'").all(req.user.id)) if (c.status in counts && !inTrash(c.file_id)) counts[c.status]++;
     // came_back: declined in the last 30 days and not sent again since: yours to fix and send out again (Home lists them).
-    const cameBack = q("SELECT * FROM sign_requests WHERE requested_by = ? AND status = 'declined' AND completed_at > ? ORDER BY completed_at DESC").all(req.user.id, now() - 30 * 864e5)
+    const cameBack = q("SELECT * FROM sign_requests WHERE requested_by = ? AND status = 'declined' AND let_go = 0 AND completed_at > ? ORDER BY completed_at DESC").all(req.user.id, now() - 30 * 864e5)
       .filter((x) => !inTrash(x.file_id)).map((x) => describe(x)).filter((x) => !x.sent_again).slice(0, 20);
     res.json({ waiting, sent, counts, came_back: cameBack });
   });
@@ -357,6 +358,17 @@ export default function signatureRoutes() {
   });
 
   // Whoever sent it can call it off while it's waiting: the document is unlocked again.
+  // Declined, and whoever sent it leaves it at that: it comes off Home's "Came back to you" ({ undo: true } puts it back).
+  r.post('/:id/let-go', (req, res) => {
+    const s = q('SELECT * FROM sign_requests WHERE id = ?').get(req.params.id);
+    if (!s) throw notFound('Not found');
+    if (s.requested_by !== req.user.id) throw forbidden('Only the person who sent it can do that');
+    if (s.status !== 'declined') throw bad('Only a declined request can be left as it is');
+    q('UPDATE sign_requests SET let_go = ? WHERE id = ?').run(req.body?.undo ? 0 : 1, s.id);
+    sendTo(new Set([req.user.id]), { type: 'signatures-changed', file_id: s.file_id });
+    res.json({ ok: true, let_go: !req.body?.undo });
+  });
+
   r.post('/:id/cancel', (req, res) => {
     const s = q('SELECT * FROM sign_requests WHERE id = ?').get(req.params.id);
     if (!s) throw notFound('Not found');

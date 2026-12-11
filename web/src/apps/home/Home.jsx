@@ -123,8 +123,8 @@ export default function Home() {
       approvals: approvals.waiting,
       signing: signing.waiting,
       // Rejected or declined, and not sent round again yet: the asker's to fix.
-      cameback: [...(approvals.came_back || []).map((a) => ({ key: `a${a.id}`, at: a.decided_at, name: a.file.name, to: FILE_LINK[a.file.kind]?.(a.file) || `/drive?preview=${a.file.id}`, said: (() => { const r = a.reviewers.find((x) => x.decision === 'rejected'); return `${r?.name || 'A reviewer'} rejected it${r?.comment ? `: “${r.comment}”` : ''}`; })() })),
-        ...(signing.came_back || []).map((s) => ({ key: `s${s.id}`, at: s.completed_at, name: s.title, to: s.pdf ? '/drive/signatures' : `/docs/${s.file_id}`, said: `${s.declined_by || 'A signer'} declined to sign${s.decline_reason ? `: “${s.decline_reason}”` : ''}` }))].sort((x, y) => (y.at || 0) - (x.at || 0)),
+      cameback: [...(approvals.came_back || []).map((a) => ({ key: `a${a.id}`, letGo: `/approvals/${a.id}/let-go`, at: a.decided_at, name: a.file.name, to: FILE_LINK[a.file.kind]?.(a.file) || `/drive?preview=${a.file.id}`, said: (() => { const r = a.reviewers.find((x) => x.decision === 'rejected'); return `${r?.name || 'A reviewer'} rejected it${r?.comment ? `: “${r.comment}”` : ''}`; })() })),
+        ...(signing.came_back || []).map((s) => ({ key: `s${s.id}`, letGo: `/signatures/${s.id}/let-go`, at: s.completed_at, name: s.title, to: s.pdf ? '/drive/signatures' : `/docs/${s.file_id}`, said: `${s.declined_by || 'A signer'} declined to sign${s.decline_reason ? `: “${s.decline_reason}”` : ''}` }))].sort((x, y) => (y.at || 0) - (x.at || 0)),
       where: where.days?.[localToday()] || null,
       unread: unread?.unseen ?? null,
       away,
@@ -317,8 +317,12 @@ export default function Home() {
               <h2><Icon name="refresh" size={18} /> Came back to you</h2>
               <ul className="home-list">
                 {data.cameback.slice(0, 6).map((c) => (
-                  <li key={c.key} className="home-cameback"><Link className="home-item" to={c.to}>{c.name}</Link>
-                    <span className="muted small grow">{c.said}</span></li>
+                  <li key={c.key} className="home-cameback"><span className="grow home-cameback-text"><Link className="home-item" to={c.to}>{c.name}</Link>
+                    <span className="muted small">{c.said}</span></span>
+                    <button type="button" className="icon-btn" title="Leave it as it is: take it off this list (nobody is told)" aria-label={`Leave ${c.name} as it is`} onClick={async () => {
+                      try { await post(c.letGo); load(); toast(`“${c.name}” left as it is`, 'info', { action: { label: 'Undo', onClick: () => post(c.letGo, { undo: true }).then(load).catch(() => {}) } }); }
+                      catch (e) { toast(e.message, 'error'); }
+                    }}><Icon name="close" size={16} /></button></li>
                 ))}
               </ul>
               {data.cameback.length > 6 && <p className="muted small" style={{ margin: '6px 0 0' }}>and {data.cameback.length - 6} more in <Link to="/drive/approvals">Approvals</Link> and <Link to="/drive/signatures">Signatures</Link></p>}

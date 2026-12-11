@@ -211,6 +211,14 @@ test('what came back: rejected and not asked again since, for Home', async () =>
   const got = await back();
   assert.deepEqual(got.map((x) => [x.status, x.reviewers[0].name, x.reviewers[0].comment]), [['rejected', 'Kim Park', 'wrong total']]);
   assert.deepEqual(await back(kim), [], 'only for whoever asked');
+  // Left as it is: off the list, and back with undo. Only whoever asked, and only once it was rejected.
+  assert.equal((await kim('POST', `/api/approvals/${first.id}/let-go`)).status, 403);
+  assert.deepEqual((await ana('POST', `/api/approvals/${first.id}/let-go`)).body, { ok: true, let_go: true });
+  assert.deepEqual(await back(), []);
+  assert.equal((await ana('GET', '/api/approvals?status=rejected&limit=500')).body.requested.some((x) => x.id === first.id), true, 'still in Drive → Approvals');
+  assert.deepEqual((await ana('POST', `/api/approvals/${first.id}/let-go`, { undo: true })).body, { ok: true, let_go: false });
+  assert.equal((await back()).length, 1);
+  assert.equal((await ana('POST', '/api/approvals/nope/let-go')).status, 404);
   // In the Trash it is set aside; restored, it is back.
   assert.equal((await ana('PATCH', `/api/files/${f.id}`, { trashed: true })).status, 200);
   assert.deepEqual(await back(), []);
@@ -221,6 +229,8 @@ test('what came back: rejected and not asked again since, for Home', async () =>
   assert.deepEqual(await back(), []);
   q('UPDATE approvals SET decided_at = ? WHERE id = ?').run(Date.now(), first.id);
   // Asked again: it is being dealt with.
-  assert.equal((await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [kimId] })).status, 201);
+  const second = await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [kimId] });
+  assert.equal(second.status, 201);
   assert.deepEqual(await back(), []);
+  assert.equal((await ana('POST', `/api/approvals/${second.body.id}/let-go`)).status, 400, 'not while it waits');
 });
