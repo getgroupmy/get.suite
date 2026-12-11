@@ -2090,6 +2090,7 @@ a.home-item:hover, button.home-item:hover { text-decoration: underline; }
 .approval-file { font-weight: 600; text-align: left; }
 .approval-late { color: var(--danger); font-weight: 600; }
 .approval-cant-open { margin: 0; }
+.tile-face > .file-approval { align-self: flex-start; margin: 0 8px 2px; }
 .file-approval { align-self: flex-start; margin: 2px 0 0; font-size: 11px; padding: 1px 8px; white-space: nowrap; flex: none; }
 .modal .approval-banner { margin: 0 0 8px; }
 .approval-due { gap: 8px; }

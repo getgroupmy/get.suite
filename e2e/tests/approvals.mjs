@@ -85,6 +85,9 @@ await step('an edit afterwards is flagged', async () => {
   await until(async () => (await api(page, 'GET', `/approvals/file/${doc.id}`)).body.current.changed_since, 15000);
   await page.reload();
   await banner(page).getByText(/changed since it was approved/).waitFor();
+  // My Drive says so beside its name.
+  await page.goto(`${B}/drive`);
+  await page.locator('.files tbody tr', { hasText: 'Supplier contract' }).locator('.file-approval', { hasText: /^Approved, changed since$/ }).waitFor({ timeout: 15000 });
 });
 await step('whoever asked reminds the reviewer from Drive → Approvals: she is told, and the row says so until tomorrow', async () => {
   await api(page, 'POST', '/approvals', { file_id: doc.id, reviewers: [(await api(kim, 'GET', '/auth/me')).body.user.id], message: 'second look' });
@@ -215,6 +218,14 @@ await step('a rejection from Drive → Approvals', async () => {
   await kim.getByText('Nothing to approve.').waitFor();
   await page.goto(`${B}/docs/${doc.id}`);
   await banner(page).getByText('✕ Rejected').waitFor();
+  // My Drive says Rejected, in the list and on the tile in grid view.
+  await page.goto(`${B}/drive`);
+  await page.locator('.files tbody tr', { hasText: 'Supplier contract' }).locator('.file-approval', { hasText: /^Rejected$/ }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Grid' }).click();
+  await page.locator('.tile-face', { hasText: 'Supplier contract' }).locator('.file-approval', { hasText: /^Rejected$/ }).waitFor({ timeout: 15000 });
+  await page.locator('.tile-face', { hasText: 'signed-terms.txt' }).locator('.file-approval', { hasText: /^Approved$/ }).waitFor();
+  await page.screenshot({ path: `${SP}/shots/approval-in-grid.png` });
+  await page.getByRole('button', { name: 'List' }).click();
 });
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
