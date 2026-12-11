@@ -190,6 +190,8 @@ export default function approvalRoutes() {
     const me = q('SELECT * FROM approval_reviewers WHERE approval_id = ? AND user_id = ?').get(a.id, req.user.id);
     if (!me) throw forbidden('You are not a reviewer of this');
     if (a.status !== 'pending') throw bad('This approval is already finished');
+    // In the Trash (itself, or with its folder) the request is set aside: nothing to decide until it is taken back out.
+    if (trashChecker()(a.file_id)) throw bad('This file is in the Trash for now, so it can’t be approved or rejected until it’s taken back out');
     const decision = ['approved', 'rejected'].includes(req.body?.decision) ? req.body.decision : null;
     if (!decision) throw bad('decision must be approved or rejected');
     const comment = str(req.body?.comment ?? '', { max: 1000 }) || null;
@@ -218,6 +220,7 @@ export default function approvalRoutes() {
     if (!a) throw notFound('Approval not found');
     if (a.requested_by !== req.user.id) throw forbidden('Only the person who asked can remind the reviewers');
     if (a.status !== 'pending') throw bad('This approval is already finished');
+    if (trashChecker()(a.file_id)) throw bad('It’s in the Trash, where it can’t be approved: take it back out first');
     const f = q('SELECT * FROM files WHERE id = ?').get(a.file_id);
     const waiting = q(`SELECT r.user_id, r.reminded_at, u.name FROM approval_reviewers r JOIN users u ON u.id = r.user_id
                        WHERE r.approval_id = ? AND r.decision IS NULL AND u.disabled = 0 ORDER BY u.name`).all(a.id);

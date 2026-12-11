@@ -15,7 +15,7 @@ const mk = async (who) => {
 const page = await mk('olivia');
 const step = async (name, fn, p = page) => {
   try { await fn(); console.log('PASS', name); }
-  catch (e) { failed++; console.log('FAIL', name, e.message.split('\n')[0], (String(e.stack).match(/e2e[\w-]*\.mjs:\d+/g) || []).slice(0, 2).join(' ')); await p.screenshot({ path: `${SP}/shots/fail-${name.replace(/\W+/g, '_')}.png` }); }
+  catch (e) { failed++; console.log('FAIL', name, e.message.split('\n')[0], (String(e.stack).match(/[\w-]+\.mjs:\d+/g) || []).slice(0, 2).join(' ')); await p.screenshot({ path: `${SP}/shots/fail-${name.replace(/\W+/g, '_')}.png` }); }
 };
 const api = (p, method, url, body) => p.evaluate(async ([m, u, b]) => {
   const r = await fetch('/api' + u, { method: m, headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
@@ -312,7 +312,8 @@ await step('a file put in the Trash leaves both people’s approval lists at onc
   const seg = page.getByRole('group', { name: 'Show requests you asked for' });
   const before = (await api(page, 'GET', '/approvals')).body.counts.pending;
   await seg.getByRole('button', { name: `Waiting ${before}` }).waitFor();
-  const f = (await api(page, 'GET', '/approvals')).body.requested.find((a) => a.file.name === 'Price list').file;
+  const asked = (await api(page, 'GET', '/approvals')).body.requested.find((a) => a.file.name === 'Price list');
+  const f = asked.file;
   await api(page, 'PATCH', `/files/${f.id}`, { trashed: true });
   await hers.waitFor({ state: 'detached', timeout: 15000 }); // no reload: it goes live
   await seg.getByRole('button', { name: `Waiting ${before - 1}` }).waitFor({ timeout: 15000 });
@@ -326,7 +327,13 @@ await step('a file put in the Trash leaves both people’s approval lists at onc
   await hers.waitFor();
   await api(page, 'PATCH', `/files/${folder.id}`, { trashed: true });
   await seg.getByRole('button', { name: `Waiting ${before - 1}` }).waitFor({ timeout: 15000 });
-  await kim.reload(); // the reviewer isn't in the folder, so her page isn't told live: on her next look it is gone
+  // Kim's page still shows it (she isn't in the folder, so isn't told live): deciding from there is refused, with why, and so are reminders.
+  if (!(await hers.count())) throw new Error('her page was told after all');
+  const no = await api(kim, 'POST', `/approvals/${asked.id}/decide`, { decision: 'approved' });
+  if (no.status !== 400 || !/in the Trash for now, so it can’t be approved or rejected/.test(no.body.error)) throw new Error(JSON.stringify(no));
+  const noRemind = await api(page, 'POST', `/approvals/${asked.id}/remind`);
+  if (noRemind.status !== 400 || !/in the Trash/.test(noRemind.body.error)) throw new Error(JSON.stringify(noRemind));
+  await kim.reload(); // on her next look it is gone
   await kim.getByText('Nothing to approve.').waitFor({ timeout: 15000 });
   await api(page, 'PATCH', `/files/${folder.id}`, { trashed: false });
   await kim.reload();

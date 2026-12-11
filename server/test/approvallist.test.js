@@ -62,6 +62,17 @@ test('what you asked for can be narrowed to waiting, approved or rejected, with 
   assert.deepEqual(await names('pending'), []);
   assert.equal((await ana('GET', '/api/approvals')).body.requested.some((x) => x.id === d.id), false);
   assert.deepEqual((await kim('GET', '/api/approvals')).body.waiting, []);
+  // Set aside meanwhile: a reviewer with a page left open can't decide it, and reminders for it are refused.
+  for (const decision of ['approved', 'rejected']) {
+    const no = await kim('POST', `/api/approvals/${d.id}/decide`, { decision });
+    assert.equal(no.status, 400);
+    assert.match(no.body.error, /in the Trash for now/);
+  }
+  const noRemind = await ana('POST', `/api/approvals/${d.id}/remind`);
+  assert.equal(noRemind.status, 400);
+  assert.match(noRemind.body.error, /in the Trash/);
+  assert.equal(q('SELECT status FROM approvals WHERE id = ?').get(d.id).status, 'pending');
+  assert.equal(q('SELECT COUNT(*) AS n FROM approval_reviewers WHERE approval_id = ? AND (decision IS NOT NULL OR reminded_at IS NOT NULL)').get(d.id).n, 0);
   assert.equal((await ana('PATCH', `/api/files/${dFile}`, { trashed: false })).status, 200);
   assert.deepEqual((await kim('GET', '/api/approvals')).body.waiting.map((x) => x.file.name), ['d.txt']);
   assert.deepEqual((await ana('GET', '/api/approvals')).body.counts, { pending: 1, approved: 2, rejected: 1 });
