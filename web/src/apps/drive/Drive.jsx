@@ -110,6 +110,7 @@ const FILTERS = [
   ['owner', 'Owner', [['', 'Anyone'], ['me', 'Owned by me'], ['others', 'Not owned by me']]],
   ['modified', 'Modified', [['', 'Any time'], ['1', 'Today'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['365', 'Last year']]],
   ['changed', 'Changes', [['', 'Changed or not'], ['1', 'Changed since I opened it']]],
+  ['approval', 'Approval', [['', 'Any approval'], ['pending', 'Waiting for approval'], ['approved', 'Approved'], ['rejected', 'Rejected']]],
   ['label', 'Label', null], // your own labels (filled in from them)
 ];
 

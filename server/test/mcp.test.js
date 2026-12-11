@@ -1908,6 +1908,11 @@ test('list_approvals and decide_approval: what waits for the person and what the
   assert.deepEqual((await call(rw, 'request_approval', { remind: true, approval: again.approval })).structuredContent, { name: 'plan-to-approve.txt', reminded: [], already_today: 1 });
   const remindedRow = (await call(rw, 'list_approvals', {})).structuredContent.i_asked.find((x) => x.approval === again.approval).reviewers[0];
   assert.ok(Math.abs(new Date(remindedRow.reminded_at) - Date.now()) < 60000, JSON.stringify(remindedRow));
+  // find_files narrows to what is waiting for approval, and says so on each.
+  const waitingFiles = (await call(ro, 'find_files', { approval: 'waiting' })).structuredContent.files;
+  assert.deepEqual(waitingFiles.filter((x) => x.name === 'plan-to-approve.txt').map((x) => x.approval), ['waiting']);
+  assert.equal((await call(ro, 'find_files', { approval: 'approved', query: 'plan-to-approve' })).structuredContent.files.length, 0);
+  assert.equal((await call(ro, 'find_files', { approval: 'perhaps' })).isError, true);
   // …and withdraws it: gone from Ava's list; not twice, and not someone else's.
   assert.equal((await call(avaWrite, 'request_approval', { cancel: true, approval: again.approval })).isError, true, 'not hers');
   assert.deepEqual((await call(rw, 'request_approval', { cancel: true, approval: again.approval })).structuredContent, { name: 'plan-to-approve.txt', withdrawn: true });

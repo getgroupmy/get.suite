@@ -1667,17 +1667,20 @@ export const TOOLS = [
       owner: { type: 'string', enum: ['me', 'others'], description: 'Files the person owns, or others own' },
       modified_within_days: { type: 'integer', minimum: 1, maximum: 3650, description: 'Changed in the last this many days' },
       changed_since_last_opened: { type: 'boolean', description: 'Only files someone else changed since the person last opened them' },
+      approval: { type: 'string', enum: ['waiting', 'approved', 'rejected'], description: 'Only files whose latest approval request stands like this' },
     } },
     async run(api, a) {
-      if (!String(a.query || '').trim() && !a.type && !a.owner && !a.modified_within_days && !a.changed_since_last_opened) throw new ToolError('Say what to look for: words, a type, an owner or how recently it changed');
+      if (!String(a.query || '').trim() && !a.type && !a.owner && !a.modified_within_days && !a.changed_since_last_opened && !a.approval) throw new ToolError('Say what to look for: words, a type, an owner, how recently it changed or where its approval stands');
+      if (a.approval && !['waiting', 'approved', 'rejected'].includes(a.approval)) throw new ToolError('approval is waiting, approved or rejected');
       const p = new URLSearchParams({ view: 'search', q: String(a.query || '').slice(0, 200) });
       if (a.type) p.set('type', String(a.type));
       if (a.owner) p.set('owner', String(a.owner));
       if (a.modified_within_days) p.set('modified', String(Math.round(Number(a.modified_within_days))));
       if (a.changed_since_last_opened) p.set('changed', '1');
+      if (a.approval) p.set('approval', a.approval === 'waiting' ? 'pending' : a.approval);
       const rows = await api('GET', `/files?${p}`);
       const list = Array.isArray(rows) ? rows : rows.files || [];
-      return { files: list.slice(0, 50).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), owner: f.owner_name || null,
+      return { files: list.slice(0, 50).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), owner: f.owner_name || null, ...(f.approval && { approval: f.approval === 'pending' ? 'waiting' : f.approval, ...(f.approval_changed && { changed_since_approved: true }) }),
         ...(f.changed_since_seen && { changed_since_last_opened: true, changed_by: f.changed_by_names?.[0] || f.updated_by_name || null, ...(f.changed_by_names?.length > 1 && { also_changed_by: f.changed_by_names.slice(1) }) }), ...(f.parent_name && { folder: f.parent_name }), ...(f.match && { matched: words(String(typeof f.match === 'string' ? f.match : f.match.text || f.match.snippet || '').replace(/[\u0001\u0002]/g, ''), 200) }), url: fileUrl(f) })), ...(list.length > 50 && { more: list.length - 50 }) };
     },
   },

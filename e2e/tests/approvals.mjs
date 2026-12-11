@@ -197,6 +197,12 @@ await step('an uploaded file (not a document) opens in its preview from Drive �
   await tr('signed-terms.txt').locator('.file-approval', { hasText: /^Approved$/ }).waitFor({ timeout: 15000 });
   await tr('Supplier contract').locator('.file-approval', { hasText: /^Waiting for approval$/ }).waitFor();
   await page.screenshot({ path: `${SP}/shots/approval-in-list.png` });
+  // Search narrows to what is waiting for approval.
+  await page.goto(`${B}/drive/search?q=`);
+  await page.getByLabel('Approval', { exact: true }).selectOption({ label: 'Waiting for approval' });
+  await until(async () => (await page.locator('tbody tr .name-main').allTextContents()).join('|') === 'Supplier contract', 15000);
+  if (!page.url().includes('approval=pending')) throw new Error(page.url());
+  await page.screenshot({ path: `${SP}/shots/approval-search-filter.png` });
   // Her notification about it leads to the same preview.
   const n = (await api(kim, 'GET', '/notifications')).body.items.find((x) => x.title === 'Olivia Owner asked you to approve “signed-terms.txt”');
   if (n?.link !== `/drive?preview=${f.id}`) throw new Error(JSON.stringify(n));

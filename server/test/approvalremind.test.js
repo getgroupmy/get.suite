@@ -188,4 +188,12 @@ test('Drive lists say where each file stands: waiting, approved, rejected, chang
   assert.deepEqual([(await row()).approval, !!(await row()).approval_changed], ['rejected', false]);
   assert.equal((await ana('GET', '/api/files?view=mine')).body.find((x) => x.id === plain.id).approval, null);
   assert.equal((await ana('GET', `/api/files/${f.id}`)).body.approval, 'rejected');
+  // Search filters by it, with or without words; Kim finds it too; a bad value is refused.
+  const found = async (c, qs) => (await c('GET', `/api/files?view=search&${qs}`)).body.map((x) => x.name);
+  assert.deepEqual(await found(ana, 'q=status&approval=rejected'), ['status.txt']);
+  assert.deepEqual(await found(ana, 'q=status&approval=approved'), []);
+  assert.ok((await found(ana, 'q=&approval=rejected')).includes('status.txt'));
+  assert.equal((await found(ana, 'q=&approval=rejected')).includes('never-asked.txt'), false);
+  assert.deepEqual(await found(kim, 'q=status&approval=rejected'), ['status.txt']);
+  assert.equal((await ana('GET', '/api/files?view=search&q=&approval=maybe')).status, 400);
 });

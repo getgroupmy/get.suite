@@ -1137,6 +1137,9 @@ export default function fileRoutes({ maxUploadBytes }) {
           AND f.updated_at > MAX(CASE WHEN v.shown_at > 0 THEN v.shown_at ELSE v.last_at END, COALESCE(v.seen_at, 0)))`);
         args.push(me, me);
       }
+      // approval=pending|approved|rejected: where the file's latest approval request stands (as the list says beside its name).
+      if (req.query.approval && !['pending', 'approved', 'rejected'].includes(req.query.approval)) throw bad('Bad approval filter');
+      if (req.query.approval) { extra.push("(SELECT a.status FROM approvals a WHERE a.file_id = f.id AND a.status != 'cancelled' ORDER BY a.created_at DESC LIMIT 1) = ?"); args.push(req.query.approval); }
       if (req.query.label) { extra.push('f.id IN (SELECT file_id FROM file_labels WHERE user_id = ? AND label = ?)'); args.push(me, String(req.query.label)); } // one of your labels
       // Yours, what's shared with you or your company, and everything inside folders shared that way.
       rows = q(`WITH RECURSIVE acc(id) AS (
