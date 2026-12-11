@@ -53,6 +53,22 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   assert.deepEqual(hers.waiting.map((x) => x.title), ['C']);
   assert.deepEqual(hers.sent, []);
   assert.deepEqual(hers.counts, { pending: 0, complete: 0, declined: 0 });
+  // A document in the Trash, itself or with its folder: left out of both people's lists and the counts, back when restored.
+  const cFile = q('SELECT file_id FROM sign_requests WHERE id = ?').get(c.id).file_id;
+  const aFile = q('SELECT file_id FROM sign_requests WHERE id = ?').get(a.id).file_id;
+  assert.equal((await ana('PATCH', `/api/files/${cFile}`, { trashed: true })).status, 200);
+  assert.deepEqual((await ana('GET', '/api/signatures')).body.counts, { pending: 0, complete: 1, declined: 1 });
+  assert.deepEqual(await titles('pending'), []);
+  assert.deepEqual((await kim('GET', '/api/signatures')).body.waiting, []);
+  assert.equal((await ana('PATCH', `/api/files/${cFile}`, { trashed: false })).status, 200);
+  assert.deepEqual((await kim('GET', '/api/signatures')).body.waiting.map((x) => x.title), ['C']);
+  const folder = (await ana('POST', '/api/files/folder', { name: 'Old' })).body;
+  assert.equal((await ana('PATCH', `/api/files/${aFile}`, { parent_id: folder.id })).status, 200);
+  assert.equal((await ana('PATCH', `/api/files/${folder.id}`, { trashed: true })).status, 200);
+  assert.deepEqual((await ana('GET', '/api/signatures')).body.counts, { pending: 1, complete: 0, declined: 1 });
+  assert.deepEqual(await titles('complete'), []);
+  assert.equal((await ana('PATCH', `/api/files/${folder.id}`, { trashed: false })).status, 200);
+  assert.deepEqual((await ana('GET', '/api/signatures')).body.counts, { pending: 1, complete: 1, declined: 1 });
   // One still waiting behind 50 newer finished ones is found when narrowed.
   q('UPDATE sign_requests SET created_at = 1 WHERE id = ?').run(c.id);
   const row = q('SELECT * FROM sign_requests WHERE id = ?').get(a.id);

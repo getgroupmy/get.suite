@@ -113,6 +113,28 @@ await step('what you sent can be narrowed to Waiting, Signed or Declined, each w
   await kim.getByRole('region', { name: 'Sent for signature' }).waitFor();
   if (await kim.getByRole('group', { name: 'Show what you sent for signature' }).count()) throw new Error('Kim sent nothing but is offered a choice');
 });
+await step('a document put in the Trash leaves both people’s signature lists, and is back when it is restored', async () => {
+  await page.goto(`${B}/drive/signatures`);
+  const s = page.getByRole('region', { name: 'Sent for signature' });
+  const seg = s.getByRole('group', { name: 'Show what you sent for signature' });
+  const got = (await api(page, 'GET', '/signatures')).body;
+  const before = got.counts.pending;
+  const lease = got.sent.find((x) => x.title === 'Lease');
+  await seg.getByRole('button', { name: `Waiting ${before}` }).waitFor();
+  await s.locator('li', { hasText: 'Lease' }).waitFor();
+  await kim.goto(`${B}/drive/signatures`);
+  const hers = kim.getByRole('region', { name: 'Waiting for your signature' });
+  await hers.getByText('Lease').waitFor({ timeout: 15000 });
+  await api(page, 'PATCH', `/files/${lease.file_id}`, { trashed: true });
+  await seg.getByRole('button', { name: `Waiting ${before - 1}` }).waitFor({ timeout: 15000 }); // no reload: it goes live
+  if (await s.locator('li', { hasText: 'Lease' }).count()) throw new Error('still listed as sent');
+  await kim.reload();
+  await kim.getByText('Nothing to sign.').waitFor({ timeout: 15000 });
+  await api(page, 'PATCH', `/files/${lease.file_id}`, { trashed: false });
+  await seg.getByRole('button', { name: `Waiting ${before}` }).waitFor({ timeout: 15000 });
+  await kim.reload();
+  await hers.getByText('Lease').waitFor({ timeout: 15000 });
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

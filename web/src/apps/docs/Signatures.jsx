@@ -171,7 +171,7 @@ export function SignaturesView() {
   const [d, setD] = useState(null);
   const [show, setShow] = useState(''); // which of what you sent: '' (all), pending, complete or declined
   const load = useCallback(() => get(`/signatures${show ? `?status=${show}` : ''}`).then(setD).catch(() => setD({ waiting: [], sent: [] })), [show]);
-  useEffect(() => { load(); return onLive((m) => { if (m.type === 'signatures-changed' || m.type === 'live-connected') load(); }); }, [load]);
+  useEffect(() => { load(); return onLive((m) => { if (m.type === 'signatures-changed' || m.type === 'files-changed' || m.type === 'live-connected') load(); }); }, [load]); // files too: one put in the Trash leaves the lists
   if (!d) return <p className="muted">Loading…</p>;
   const counts = d.counts || { pending: 0, complete: 0, declined: 0 };
   const total = counts.pending + counts.complete + counts.declined;

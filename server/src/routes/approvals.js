@@ -2,6 +2,7 @@
 // approves or rejects it, with a comment if they like. The file shows Pending, Approved (everyone
 // approved) or Rejected (anyone rejected), and changes made after it was approved are flagged.
 // Mounted at /api/approvals.
+import { trashChecker } from '../trashcheck.js';
 import { Router } from 'express';
 import { q, tx } from '../db.js';
 import { uid, now, str, bad, notFound, forbidden } from '../util.js';
@@ -132,11 +133,7 @@ export default function approvalRoutes() {
   // Waiting for you, and what you asked for.
   r.get('/', (req, res) => {
     // A file in the Trash (itself, or with a folder it is in) can't be opened, so its requests are left out, and come back if it is restored.
-    const binned = new Map();
-    const inTrash = (id) => {
-      if (!binned.has(id)) { let p = q('SELECT parent_id, trashed FROM files WHERE id = ?').get(id), n = 0; while (p && !p.trashed && p.parent_id && n++ < 100) p = q('SELECT parent_id, trashed FROM files WHERE id = ?').get(p.parent_id); binned.set(id, !p || !!p.trashed); }
-      return binned.get(id);
-    };
+    const inTrash = trashChecker();
     const forMe = q(`SELECT a.* FROM approvals a JOIN approval_reviewers r ON r.approval_id = a.id
                      WHERE r.user_id = ? AND a.status = 'pending' AND r.decision IS NULL ORDER BY a.due IS NULL, a.due, a.created_at DESC`).all(req.user.id);
     // ?status=pending|approved|rejected narrows what you asked for, so an old request still waiting isn't lost behind 50 newer ones.

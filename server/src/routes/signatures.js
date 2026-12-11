@@ -3,6 +3,7 @@
 // and signs it by drawing or typing their name. While it's out the document is locked; once everyone
 // has signed it stays locked, with a record of who signed, when and from where, and a fingerprint
 // (SHA-256) of the text that was signed. Mounted at /api/signatures and /api/public/sign.
+import { trashChecker } from '../trashcheck.js';
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { q, tx } from '../db.js';
@@ -133,15 +134,17 @@ export default function signatureRoutes() {
 
   // Waiting for your signature, and what you've sent.
   r.get('/', (req, res) => {
+    const inTrash = trashChecker(); // a document in the Trash (itself, or with its folder) is left out, and is back when restored
     const waiting = q(`SELECT r.*, s.token FROM sign_requests r JOIN sign_signers s ON s.request_id = r.id
                        WHERE s.user_id = ? AND s.signed_at IS NULL AND r.status = 'pending' ORDER BY r.created_at DESC`).all(req.user.id)
-      .filter((x) => turnOf(x).some((t) => t.token === x.token))
+      .filter((x) => !inTrash(x.file_id) && turnOf(x).some((t) => t.token === x.token))
       .map(({ token, ...x }) => ({ ...describe(x), link: `/sign/${token}` }));
     // ?status=pending|complete|declined narrows what you sent, so one still waiting isn't lost behind 50 newer ones.
     const status = ['pending', 'complete', 'declined'].includes(req.query.status) ? req.query.status : null;
-    const sent = q(`SELECT * FROM sign_requests WHERE requested_by = ? AND status ${status ? '= ?' : "!= 'cancelled'"} ORDER BY created_at DESC LIMIT 50`).all(...[req.user.id, status].filter(Boolean)).map((x) => describe(x));
+    const sent = q(`SELECT * FROM sign_requests WHERE requested_by = ? AND status ${status ? '= ?' : "!= 'cancelled'"} ORDER BY created_at DESC`).all(...[req.user.id, status].filter(Boolean))
+      .filter((x) => !inTrash(x.file_id)).slice(0, 50).map((x) => describe(x));
     const counts = { pending: 0, complete: 0, declined: 0 };
-    for (const c of q("SELECT status, COUNT(*) AS n FROM sign_requests WHERE requested_by = ? AND status != 'cancelled' GROUP BY status").all(req.user.id)) if (c.status in counts) counts[c.status] = c.n;
+    for (const c of q("SELECT status, file_id FROM sign_requests WHERE requested_by = ? AND status != 'cancelled'").all(req.user.id)) if (c.status in counts && !inTrash(c.file_id)) counts[c.status]++;
     res.json({ waiting, sent, counts });
   });
 
