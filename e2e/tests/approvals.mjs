@@ -395,6 +395,37 @@ await step('whoever asked swaps a reviewer who has not decided for a colleague: 
   await boPage.getByRole('listitem', { name: 'Approval: Holiday rota' }).getByText('“before Friday”').waitFor({ timeout: 15000 });
   await boPage.context().close();
 }, kim);
+await step('with more than 50 requests asked for, the newest 50 are listed and Show all brings the rest', async () => {
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const before = (await api(page, 'GET', '/approvals')).body.counts;
+  const had = before.pending + before.approved + before.rejected;
+  const made = await page.evaluate(async ([n, kimId]) => {
+    const h = { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' };
+    let ok = 0;
+    for (let i = 0; i < n; i++) {
+      const f = await (await fetch(`/api/files/upload?name=bulk-${String(i).padStart(2, '0')}.txt`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'x' })).json();
+      await fetch(`/api/files/${f.id}/shares`, { method: 'PUT', headers: h, body: JSON.stringify({ shares: [{ user_id: kimId, role: 'viewer' }] }) });
+      if ((await fetch('/api/approvals', { method: 'POST', headers: h, body: JSON.stringify({ file_id: f.id, reviewers: [kimId] }) })).status === 201) ok++;
+    }
+    return ok;
+  }, [Math.max(0, 53 - had), kimId]);
+  const total = had + made;
+  if (total < 53) throw new Error(`only ${total} requests`);
+  await page.goto(`${B}/drive/approvals`);
+  const rows = page.getByRole('listitem', { name: /^Approval: / });
+  await page.getByRole('group', { name: 'Show requests you asked for' }).getByRole('button', { name: `All ${total}` }).waitFor({ timeout: 15000 });
+  await until(async () => (await rows.count()) === 50);
+  const more = page.getByRole('button', { name: `Show all ${total}` });
+  await more.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/approvals-show-all.png` });
+  await more.click();
+  await until(async () => (await rows.count()) === total);
+  if (await more.count()) throw new Error('Show all is still offered');
+  // Narrowed to the few that were rejected, there is nothing more to show.
+  await page.getByRole('group', { name: 'Show requests you asked for' }).getByRole('button', { name: `Rejected ${before.rejected}` }).click();
+  await until(async () => (await rows.count()) === before.rejected);
+  if (await page.getByRole('button', { name: /^Show all/ }).count()) throw new Error('Show all offered with nothing more');
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

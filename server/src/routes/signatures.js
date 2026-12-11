@@ -188,8 +188,9 @@ export default function signatureRoutes() {
       .map(({ token, ...x }) => ({ ...describe(x), link: `/sign/${token}` }));
     // ?status=pending|complete|declined narrows what you sent, so one still waiting isn't lost behind 50 newer ones.
     const status = ['pending', 'complete', 'declined'].includes(req.query.status) ? req.query.status : null;
+    const limit = Math.min(500, Math.max(1, Math.trunc(Number(req.query.limit)) || 50)); // the newest 50 unless more are asked for (Show all)
     const sent = q(`SELECT * FROM sign_requests WHERE requested_by = ? AND status ${status ? '= ?' : "!= 'cancelled'"} ORDER BY created_at DESC`).all(...[req.user.id, status].filter(Boolean))
-      .filter((x) => !inTrash(x.file_id)).slice(0, 50).map((x) => describe(x));
+      .filter((x) => !inTrash(x.file_id)).slice(0, limit).map((x) => describe(x));
     const counts = { pending: 0, complete: 0, declined: 0 };
     for (const c of q("SELECT status, file_id FROM sign_requests WHERE requested_by = ? AND status != 'cancelled'").all(req.user.id)) if (c.status in counts && !inTrash(c.file_id)) counts[c.status]++;
     res.json({ waiting, sent, counts });

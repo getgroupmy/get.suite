@@ -138,8 +138,9 @@ export default function approvalRoutes() {
                      WHERE r.user_id = ? AND a.status = 'pending' AND r.decision IS NULL ORDER BY a.due IS NULL, a.due, a.created_at DESC`).all(req.user.id);
     // ?status=pending|approved|rejected narrows what you asked for, so an old request still waiting isn't lost behind 50 newer ones.
     const status = ['pending', 'approved', 'rejected'].includes(req.query.status) ? req.query.status : null;
+    const limit = Math.min(500, Math.max(1, Math.trunc(Number(req.query.limit)) || 50)); // the newest 50 unless more are asked for (Show all)
     const mine = q(`SELECT * FROM approvals WHERE requested_by = ? AND status ${status ? '= ?' : "!= 'cancelled'"} ORDER BY created_at DESC`).all(...[req.user.id, status].filter(Boolean))
-      .filter((a) => !inTrash(a.file_id)).slice(0, 50);
+      .filter((a) => !inTrash(a.file_id)).slice(0, limit);
     const counts = { pending: 0, approved: 0, rejected: 0 };
     for (const c of q("SELECT status, file_id FROM approvals WHERE requested_by = ? AND status != 'cancelled'").all(req.user.id)) if (!inTrash(c.file_id)) counts[c.status]++;
     res.json({ waiting: forMe.filter((a) => !inTrash(a.file_id)).map(describe).filter((a) => a.file), requested: mine.map(describe).filter((a) => a.file), counts });

@@ -200,7 +200,8 @@ export function SignaturesView() {
   const [show, setShow] = useState(''); // which of what you sent: '' (all), pending, complete or declined
   const [again, setAgain] = useState(null); // a declined one being sent again
   const [signersOf, setSignersOf] = useState(null); // the id of a waiting one whose signers are shown (and can be changed)
-  const load = useCallback(() => get(`/signatures${show ? `?status=${show}` : ''}`).then(setD).catch(() => setD({ waiting: [], sent: [] })), [show]);
+  const [all, setAll] = useState(false); // past the newest 50 of what you sent
+  const load = useCallback(() => get(`/signatures?limit=${all ? 500 : 50}${show ? `&status=${show}` : ''}`).then(setD).catch(() => setD({ waiting: [], sent: [] })), [show, all]);
   useEffect(() => { load(); return onLive((m) => { if (m.type === 'signatures-changed' || m.type === 'files-changed' || m.type === 'live-connected') load(); }); }, [load]); // files too: one put in the Trash leaves the lists
   if (!d) return <p className="muted">Loading…</p>;
   const counts = d.counts || { pending: 0, complete: 0, declined: 0 };
@@ -228,7 +229,7 @@ export function SignaturesView() {
         )}
         {!d.sent.length && show ? <p className="muted small">{{ pending: 'Nothing you sent is waiting.', complete: 'Nothing you sent has been signed by everyone yet.', declined: 'Nothing you sent was declined.' }[show]}</p>
           : !d.sent.length ? <p className="muted small">Documents and PDFs you send for signature (⋮ → Send for signature… in a document, or on a PDF in Drive) are listed here.</p> : (
-          <ul className="approval-list">{d.sent.map((s) => {
+          <><ul className="approval-list">{d.sent.map((s) => {
             const n = s.signers.filter((x) => x.signed_at).length;
             return (
               <li key={s.id} className="row sign-sent"><span className="grow"><a href={s.pdf ? `/api/files/${s.signed_file_id || s.file_id}/raw` : `/docs/${s.file_id}`} {...(s.pdf && { target: '_blank', rel: 'noreferrer' })}><strong>{s.pdf && s.signed_file_id ? `${s.title.replace(/\.pdf$/i, '')} (signed).pdf` : s.title}</strong></a> <span className="muted small">{s.status === 'complete' ? `signed by everyone · ${when(s.completed_at)}` : s.status === 'declined' ? `declined by ${s.declined_by || 'a signer'}${s.decline_reason ? `: “${s.decline_reason}”` : ''} · ${when(s.completed_at)}` : `${n} of ${s.signers.length} signed · waiting for ${s.signers.filter((x) => !x.signed_at).map((x) => `${x.name || x.email} (${x.opened_at ? 'opened it' : 'not opened yet'})`).join(', ')}`}{s.status === 'pending' && <NeededBy approval={s} />}</span></span>
@@ -245,6 +246,7 @@ export function SignaturesView() {
                 {s.status === 'declined' && !s.sent_again && <button type="button" className="btn small" aria-label={`Send ${s.title} again`} onClick={() => setAgain(s)}>Send again…</button>}</li>
             );
           })}</ul>
+          {!all && d.sent.length < (show ? counts[show] : total) && <button type="button" className="link-btn small" onClick={() => setAll(true)}>Show all {show ? counts[show] : total}</button>}</>
         )}
       </section>
       {signersOf && d.sent.some((x) => x.id === signersOf) && <SignatureRecord s={d.sent.find((x) => x.id === signersOf)} canChange onClose={() => setSignersOf(null)} />}

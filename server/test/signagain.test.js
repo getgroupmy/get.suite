@@ -69,4 +69,15 @@ test('a PDF sent again after a decline keeps the boxes placed last time, for the
   assert.deepEqual(sw.body.signers.map((g) => g.email), ['bo@acme.com', 'ana@acme.com']); // in Kim's place in the order
   const boTok = q("SELECT token FROM sign_signers WHERE request_id = ? AND email = 'bo@acme.com'").get(t.body.id).token;
   assert.equal((await anon('GET', `/api/public/sign/${boTok}`)).body.my_boxes.length, 1);
+  // What you sent: the newest 50 unless more are asked for with ?limit= (at most 500).
+  const row = q('SELECT * FROM sign_requests WHERE id = ?').get(first.body.id);
+  for (let i = 0; i < 55; i++) q('INSERT INTO sign_requests (id, file_id, requested_by, title, message, content, hash, status, created_at, completed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(`old${i}`, row.file_id, row.requested_by, `Old ${i}`, '', row.content, row.hash, 'complete', 10 + i, 20 + i);
+  const sentLen = async (qs) => (await ana('GET', `/api/signatures${qs}`)).body.sent.length;
+  const total = Object.values((await ana('GET', '/api/signatures')).body.counts).reduce((a, b) => a + b, 0);
+  assert.ok(total > 55);
+  assert.equal(await sentLen(''), 50);
+  assert.equal(await sentLen('?limit=500'), total);
+  assert.equal(await sentLen('?limit=2'), 2);
+  assert.equal(await sentLen('?limit=nope'), 50);
+  assert.equal(await sentLen('?limit=500&status=complete'), 55);
 });

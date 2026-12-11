@@ -114,6 +114,16 @@ test('what you asked for can be narrowed to waiting, approved or rejected, with 
   assert.equal((await ana('GET', '/api/approvals')).body.requested.some((x) => x.id === d.id), false);
   assert.deepEqual(await names('pending'), ['d.txt']);
   assert.deepEqual((await ana('GET', '/api/approvals')).body.counts, { pending: 1, approved: 52, rejected: 1 });
+  // The newest 50 unless more are asked for; ?limit= reaches the rest (at most 500), and nonsense is the usual 50.
+  const len = async (qs) => (await ana('GET', `/api/approvals${qs}`)).body.requested.length;
+  assert.equal(await len(''), 50);
+  assert.equal(await len('?limit=500'), 54);
+  assert.equal((await ana('GET', '/api/approvals?limit=500')).body.requested.some((x) => x.id === d.id), true);
+  assert.equal(await len('?limit=3'), 3);
+  assert.equal(await len('?limit=99999'), 54);
+  assert.equal(await len('?limit=abc'), 50);
+  assert.equal(await len('?limit=-4'), 1);
+  assert.equal(await len('?limit=500&status=approved'), 52);
 });
 
 test('whoever asked swaps a reviewer who has not decided for a colleague', async () => {

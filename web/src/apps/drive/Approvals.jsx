@@ -222,7 +222,8 @@ export function ApprovalsView() {
   const [changing, setChanging] = useState(null); // the id of a request whose reviewer is being changed
   const [data, setData] = useState(null);
   const [show, setShow] = useState(''); // which of what you asked for: '' (all), pending, approved or rejected
-  const load = useCallback(() => get(`/approvals${show ? `?status=${show}` : ''}`).then(setData).catch(() => setData({ waiting: [], requested: [] })), [show]);
+  const [all, setAll] = useState(false); // past the newest 50 of what you asked for
+  const load = useCallback(() => get(`/approvals?limit=${all ? 500 : 50}${show ? `&status=${show}` : ''}`).then(setData).catch(() => setData({ waiting: [], requested: [] })), [show, all]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => onLive((m) => { if (refreshOn(m, 'approvals-changed') || m.type === 'files-changed') load(); }), [load]); // files too: one put in the Trash leaves the lists
   if (!data) return null;
@@ -272,7 +273,8 @@ export function ApprovalsView() {
           ))}
         </div>
       )}
-      {data.requested.length ? <ul className="approval-list">{data.requested.map((a) => row(a, true))}</ul>
+      {data.requested.length ? <><ul className="approval-list">{data.requested.map((a) => row(a, true))}</ul>
+        {!all && data.requested.length < (show ? counts[show] : asked) && <button type="button" className="link-btn small" style={{ alignSelf: 'flex-start' }} onClick={() => setAll(true)}>Show all {show ? counts[show] : asked}</button>}</>
         : show ? <p className="muted small">{{ pending: 'Nothing you asked for is waiting.', approved: 'Nothing you asked for has been approved yet.', rejected: 'Nothing you asked for was rejected.' }[show]}</p>
         : <Empty icon="check" title="No approval requests">Use “Request approval…” in a file's menu.</Empty>}
     </div>
