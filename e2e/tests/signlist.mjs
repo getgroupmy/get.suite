@@ -330,6 +330,36 @@ await step('a declined request can be sent again from Drive → Signatures: the 
   if (now.status !== 'pending' || !now.in_order || now.message !== 'Fee corrected') throw new Error(JSON.stringify(now));
   await until(async () => (await api(kim, 'GET', '/signatures')).body.waiting.some((x) => x.title === 'Agency terms'));
 }, kim);
+await step('a withdrawn request can be sent again from the document’s Details: the same signers and message, ready to change', async () => {
+  const d = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Hall hire' })).body;
+  const sent = await api(page, 'POST', '/signatures', { file_id: d.id, signers: ['kim@acme.com'], message: 'For the gala' });
+  if (sent.status >= 300) throw new Error(JSON.stringify(sent.body));
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Actions for Hall hire' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const hist = page.getByRole('region', { name: 'Signatures', exact: true });
+  await hist.getByText('Kim Park hasn’t opened it yet').waitFor({ timeout: 15000 });
+  if (await hist.getByRole('button', { name: 'Send again…' }).count()) throw new Error('offered while it is still out');
+  // Withdrawn: Details follow without a reload, and offer it.
+  if ((await api(page, 'POST', `/signatures/${sent.body.id}/cancel`)).status !== 200) throw new Error('cancel');
+  await hist.getByText('Withdrawn').waitFor({ timeout: 15000 });
+  await hist.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/sign-again-withdrawn.png` });
+  const wide = await hist.getByRole('button', { name: 'Send again…' }).evaluate((b) => b.getBoundingClientRect().width);
+  if (wide > 200) throw new Error(`Send again… is stretched across Details (${Math.round(wide)}px)`);
+  await hist.getByRole('button', { name: 'Send again…' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Send for signature' });
+  if ((await dlg.getByLabel('Signers').inputValue()) !== 'kim@acme.com') throw new Error(await dlg.getByLabel('Signers').inputValue());
+  if ((await dlg.getByLabel(/Message/).inputValue()) !== 'For the gala') throw new Error('message not kept');
+  await dlg.getByLabel(/Message/).fill('For the gala, new date');
+  await dlg.getByRole('button', { name: 'Send', exact: true }).click();
+  await page.getByText('Sent to 1 person to sign').waitFor({ timeout: 15000 });
+  await until(async () => (await hist.locator('.pill').allTextContents()).join('|') === 'Out for signature|Withdrawn');
+  if (await hist.getByRole('button', { name: 'Send again…' }).count()) throw new Error('still offered once it is out again');
+  await until(async () => (await api(kim, 'GET', '/signatures')).body.waiting.some((x) => x.title === 'Hall hire' && x.message === 'For the gala, new date'));
+  // Kim can see the file's history only if she can open it; she is never offered to send it.
+  if ((await api(kim, 'GET', `/signatures/file/${d.id}`)).status === 200) throw new Error('Kim can read the history of a file not shared with her');
+}, kim);
 await step('the sender swaps a signer who has not signed for someone else: the old link stops working and the new person is asked', async () => {
   const made = await api(page, 'POST', '/users', { local: 'bo', domain: 'acme.com', name: 'Bo Lind', password: 'password123' });
   if (made.status !== 201) throw new Error(JSON.stringify(made.body));

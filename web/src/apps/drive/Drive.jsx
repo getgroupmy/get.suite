@@ -1838,7 +1838,7 @@ function DetailsDialog({ file, onClose, onChanged }) {
         </label>
         {canEdit && f.kind !== 'folder' && <Viewers fileId={f.id} />}
         {f.kind !== 'folder' && <ApprovalHistory fileId={f.id} />}
-        {(f.kind === 'doc' || f.kind === 'file') && <SignatureHistory fileId={f.id} />}
+        {(f.kind === 'doc' || f.kind === 'file') && <SignatureHistory fileId={f.id} file={f} />}
         {f.kind !== 'folder' && <InChat fileId={f.id} onOpen={onClose} />}
         <Activity fileId={f.id} onOpen={onClose} />
         {f.kind === 'folder' && canEdit && (

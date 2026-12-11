@@ -8,6 +8,7 @@ import { DocPreview } from './DocEditor.jsx';
 import { SignaturePad } from '../../components/SignaturePad.jsx';
 import { NeededBy } from '../drive/Approvals.jsx';
 import { dueLabel } from '../tasks/taskmath.js';
+import { useAuth } from '../../App.jsx';
 
 export { SignaturePad };
 
@@ -273,7 +274,9 @@ export function SignaturesView() {
 }
 
 /** A file's Details: every signature request there has been for it, newest first, with who signed and when. */
-export function SignatureHistory({ fileId }) {
+export function SignatureHistory({ fileId, file = null }) {
+  const { user } = useAuth();
+  const [again, setAgain] = useState(null); // the latest request, withdrawn or declined, being sent again
   const [list, setList] = useState([]);
   const [all, setAll] = useState(false);
   const load = useCallback(() => get(`/signatures/file/${fileId}`).then((r) => setList(r.history || [])).catch(() => setList([])), [fileId]);
@@ -293,10 +296,13 @@ export function SignatureHistory({ fileId }) {
             {s.message && <div className="small">“{s.message}”</div>}
             {s.signers.filter((g) => !(s.status === 'declined' && !g.signed_at && [g.name, g.email].includes(s.declined_by))).map((g) => <div key={g.email} className="small">{g.name || g.email} {g.signed_at ? `signed ${when(g.signed_at)}` : s.status === 'pending' ? (g.opened_at ? `opened it ${when(g.opened_at)}, hasn’t signed yet` : 'hasn’t opened it yet') : 'didn’t sign'}</div>)}
             {s.status === 'declined' && <div className="small">{s.declined_by || 'A signer'} declined{s.decline_reason ? <span className="muted">: “{s.decline_reason}”</span> : ''}</div>}
+            {/* The latest one, withdrawn or declined: whoever sent it can send it again from here, starting from the same signers and message. */}
+            {file && s === list[0] && ['cancelled', 'declined'].includes(s.status) && s.requested_by?.id === user?.id && <div style={{ marginTop: 4 }}><button type="button" className="btn small" onClick={() => setAgain(s)}>Send again…</button></div>}
           </li>
         ))}
       </ul>
       {list.length > 3 && !all && <button type="button" className="link-btn small" onClick={() => setAll(true)}>Show all {list.length}</button>}
+      {again && <SendForSignature file={file} again={again} onClose={(sent) => { setAgain(null); if (sent) load(); }} />}
     </section>
   );
 }
