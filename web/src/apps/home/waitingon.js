@@ -23,3 +23,15 @@ export function waitingOn(approvals = [], signatures = [], today = '', me = null
   const rank = (l) => (l.overdue ? 0 : l.due ? 1 : 2);
   return lines.sort((x, y) => rank(x) - rank(y) || (x.due && y.due ? x.due.localeCompare(y.due) : 0) || (x.at || 0) - (y.at || 0));
 }
+
+/**
+ * What "Remind all" says afterwards, from the two answers (approvals: { requests, reminded: [names] };
+ * signatures: { requests, names: [names] }): who was reminded, each person once, and about how many requests.
+ */
+export function remindedSaying(a = {}, s = {}) {
+  const n = (a.requests || 0) + (s.requests || 0);
+  if (!n) return 'Everyone was reminded a short while ago';
+  const who = [...new Set([...(a.reminded || []), ...(s.names || [])])].sort();
+  const people = !who.length ? 'Reminders sent' : who.length <= 2 ? `Reminded ${who.join(' and ')}` : `Reminded ${who.length} people`;
+  return `${people} about ${n === 1 ? '1 request' : `${n} requests`}`;
+}

@@ -16,7 +16,7 @@ import { NeededBy } from '../drive/Approvals.jsx';
 import { useMailStatus } from '../../mailStatus.js';
 import { expandAll } from '../calendar/calmath.js';
 import { dueLabel, localToday } from '../tasks/taskmath.js';
-import { waitingOn } from './waitingon.js';
+import { waitingOn, remindedSaying } from './waitingon.js';
 
 const FILE_LINK = { doc: (f) => `/docs/${f.id}`, sheet: (f) => `/sheets/${f.id}`, slides: (f) => `/slides/${f.id}`, folder: (f) => `/drive/folder/${f.id}` };
 const time = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
@@ -338,8 +338,7 @@ export default function Home() {
                 <button type="button" className="link-btn small" title="Remind everyone still to approve or sign (reviewers once a day, signers once an hour)" aria-label="Remind everyone you are waiting on" onClick={async () => {
                   try {
                     const [a, s] = await Promise.all([post('/approvals/remind-all'), post('/signatures/remind-all')]);
-                    const n = a.requests + s.requests;
-                    toast(n ? `Reminders sent about ${n === 1 ? '1 request' : `${n} requests`}` : 'Everyone was reminded a short while ago');
+                    toast(remindedSaying(a, s));
                     load();
                   } catch (e) { toast(e.message, 'error'); }
                 }}>Remind all</button></h2>

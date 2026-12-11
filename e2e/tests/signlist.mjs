@@ -559,7 +559,8 @@ await step('Home lists what you are waiting on others for, overdue first, and le
   await page.screenshot({ path: `${SP}/shots/home-waiting-on.png` });
   // Remind all, from the card: everyone still to approve or sign, within the usual limits; asked again at once, nobody is told twice.
   await card.getByRole('button', { name: 'Remind everyone you are waiting on' }).click();
-  await page.getByText(/^Reminders sent about \d+ requests$/).waitFor({ timeout: 15000 });
+  await page.getByText(/^Reminded (Bo Lind and )?Kim Park about \d+ requests$/).waitFor({ timeout: 15000 }); // who, each once, not only how many
+  await page.screenshot({ path: `${SP}/shots/home-reminded-who.png` });
   await until(async () => { const t = (await api(kim, 'GET', '/notifications')).body.items.map((n) => n.title); return t.includes('Olivia Owner is waiting for your approval of “Fire rota”') && t.some((x) => /^Reminder: Olivia Owner is waiting for you to sign “Urgent lease”/.test(x)); });
   await card.getByRole('button', { name: 'Remind everyone you are waiting on' }).click();
   await page.getByText('Everyone was reminded a short while ago').waitFor({ timeout: 15000 });

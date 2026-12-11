@@ -99,10 +99,10 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
     const before = (await kim('GET', '/api/notifications')).body.items.filter((n) => /^Reminder: /.test(n.title)).length;
     const all = await ana('POST', '/api/signatures/remind-all');
     assert.equal(all.status, 200);
-    assert.deepEqual(all.body, { requests: pend.length - 1, reminded: 1, recently: 1 }); // Kim, counted once however many wait for her
+    assert.deepEqual(all.body, { requests: pend.length - 1, reminded: 1, names: ['Kim Park'], recently: 1 }); // Kim, counted once however many wait for her
     assert.equal((await kim('GET', '/api/notifications')).body.items.filter((n) => /^Reminder: /.test(n.title)).length, before + pend.length - 1);
-    assert.deepEqual((await ana('POST', '/api/signatures/remind-all')).body, { requests: 0, reminded: 0, recently: pend.length });
-    assert.deepEqual((await kim('POST', '/api/signatures/remind-all')).body, { requests: 0, reminded: 0, recently: 0 });
+    assert.deepEqual((await ana('POST', '/api/signatures/remind-all')).body, { requests: 0, reminded: 0, names: [], recently: pend.length });
+    assert.deepEqual((await kim('POST', '/api/signatures/remind-all')).body, { requests: 0, reminded: 0, names: [], recently: 0 });
     // The list says when each was reminded, so the page can show the time instead of offering a reminder that would be refused.
     const reminded = (await ana('GET', '/api/signatures?status=pending')).body.sent;
     assert.ok(reminded.length && reminded.every((x) => Math.abs(x.reminded_at - Date.now()) < 60000), JSON.stringify(reminded.map((x) => x.reminded_at)));

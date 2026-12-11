@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { waitingOn } from './waitingon.js';
+import { waitingOn, remindedSaying } from './waitingon.js';
 
 const ap = (id, name, due, at, reviewers, status = 'pending') => ({ id, status, due, created_at: at, file: { id: `f${id}`, name, kind: 'doc' }, reviewers });
 const sg = (id, title, due, at, signers, extra = {}) => ({ id, status: 'pending', title, due, created_at: at, file_id: `f${id}`, signers, ...extra });
@@ -25,4 +25,13 @@ test('waiting on others: who it waits for, the most pressing first', () => {
   assert.deepEqual(lines.find((l) => l.name === 'Lease').file, { id: 'f4', kind: 'doc' });
   assert.deepEqual(waitingOn(), []);
   assert.equal(waitingOn([ap(7, 'Today', '2026-12-11', 1, [{ name: 'Kim Park' }])], [], '2026-12-11')[0].overdue, false, 'the day itself is not overdue');
+});
+
+test('remindedSaying: who was reminded, each once, and about how many requests', () => {
+  assert.equal(remindedSaying({ requests: 0, reminded: [] }, { requests: 0, names: [] }), 'Everyone was reminded a short while ago');
+  assert.equal(remindedSaying({ requests: 1, reminded: ['Kim Park'] }, { requests: 0, names: [] }), 'Reminded Kim Park about 1 request');
+  assert.equal(remindedSaying({ requests: 2, reminded: ['Kim Park'] }, { requests: 3, names: ['Kim Park', 'Bo Lind'] }), 'Reminded Bo Lind and Kim Park about 5 requests');
+  assert.equal(remindedSaying({ requests: 1, reminded: ['Kim Park', 'Cy Day'] }, { requests: 1, names: ['x@out.example'] }), 'Reminded 3 people about 2 requests');
+  assert.equal(remindedSaying({ requests: 1 }, {}), 'Reminders sent about 1 request'); // an older server: no names
+  assert.equal(remindedSaying(), 'Everyone was reminded a short while ago');
 });

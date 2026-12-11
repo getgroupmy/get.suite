@@ -228,7 +228,7 @@ export default function signatureRoutes() {
   r.post('/remind-all', async (req, res) => {
     const inTrash = trashChecker();
     let requests = 0, recent = 0;
-    const people = new Set(); // each person counted once, however many requests wait for them
+    const people = new Map(); // each person counted once, however many requests wait for them
     for (const s of q("SELECT * FROM sign_requests WHERE requested_by = ? AND status = 'pending' ORDER BY created_at").all(req.user.id)) {
       if (inTrash(s.file_id)) continue;
       if (s.reminded_at && now() - s.reminded_at < 3600e3) { recent++; continue; }
@@ -236,9 +236,9 @@ export default function signatureRoutes() {
       if (!left.length) continue;
       q('UPDATE sign_requests SET reminded_at = ? WHERE id = ?').run(now(), s.id);
       for (const p of left) await askToSign(req.user, s, p, baseUrl(req), { reminder: true });
-      requests++; left.forEach((p) => people.add(p.email.toLowerCase()));
+      requests++; left.forEach((p) => people.set(p.email.toLowerCase(), (p.user_id && q('SELECT name FROM users WHERE id = ?').get(p.user_id)?.name) || p.name || p.email));
     }
-    res.json({ requests, reminded: people.size, recently: recent });
+    res.json({ requests, reminded: people.size, names: [...people.values()].sort(), recently: recent });
   });
 
   // Remind the people who haven't signed yet (at most once an hour).
