@@ -106,6 +106,20 @@ await step('an answer Home cannot use: it says so and offers Try again, instead 
   await sec('Tasks for today').waitFor({ timeout: 15000 });
   if (await alert.count()) throw new Error('the notice stayed');
 });
+await step('a part of Home that never answers is left out after ten seconds, with a note and Try again; the rest shows', async () => {
+  const never = () => {}; // the request is held and never answered
+  await page.route(/\/api\/notes\/templates$/, never);
+  await page.reload();
+  const note = page.getByRole('status').filter({ hasText: 'Some of Home took too long to load' });
+  await note.waitFor({ timeout: 20000 });
+  await sec('Tasks for today').waitFor();
+  if (await page.getByText('Loading…').count()) throw new Error('still says Loading…');
+  await page.screenshot({ path: `${SP}/shots/home-slow-part.png` });
+  await page.unroute(/\/api\/notes\/templates$/, never);
+  await note.getByRole('button', { name: 'Try again' }).click();
+  await note.waitFor({ state: 'detached', timeout: 15000 });
+  await sec('Tasks for today').waitFor();
+});
 await step('phone width', async () => {
   await page.setViewportSize({ width: 390, height: 800 });
   const w = await page.evaluate(() => document.documentElement.scrollWidth);

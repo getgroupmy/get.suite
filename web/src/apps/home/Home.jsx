@@ -1,3 +1,4 @@
+import { giveUpAfter } from '../../slowcore.js';
 import { changedByWords } from '../changedby.js';
 import { linkIcon } from '../tasks/listprint.js';
 // Home: the day at a glance. Today's events, tasks due (and overdue), unread mail and chat, files you
@@ -39,6 +40,7 @@ const formatHours = (m) => (m >= 60 ? `${Math.floor(m / 60)} h${m % 60 ? ` ${m %
 /** Whether "Running late" fits an event now: timed, with someone else on it, from half an hour before until it ends. */
 export const lateOk = (e, now) => !e.all_day && e.my_status !== 'no' && now >= e.start - 30 * 60e3 && now <= e.end
   && ((e.guests?.length || 0) > 0 || e.my_status != null); // guests on yours, or you're a guest
+const SLOW_MS = 10000;
 export const CARD_NAMES = { events: "Today's events", tasks: 'Tasks for today', unread: 'Unread', approvals: 'Waiting for your approval', out: "Who's out",
   signing: 'Waiting for your signature', apps: 'Company apps', recent: 'Recent files', notes: 'Pinned notes', dates: 'Birthdays and dates', touch: 'Keep in touch', office: 'In the office today', followups: 'Waiting for a reply', nudges: 'Not answered yet', people: 'People you email most', comments: 'Comments for you', suggestions: 'Suggestions to review', accessrequests: 'Access requests', saved: 'Saved in Chat', waitingopen: 'Waiting to be opened', askedofyou: 'Asked of you', reminders: 'Chat reminders', notereminders: 'Note reminders', notecomments: 'New note comments', meetings: 'Recent video meetings', sharedwithyou: 'Shared with you', writing: 'Writing this week', tasktime: 'Time this week', kudos: 'Thanks', daily: 'Today’s note', changed: 'Changed since you opened them' };
 const DEFAULT_LAYOUT = { order: Object.keys(CARD_NAMES), hidden: [] };
@@ -57,6 +59,7 @@ export default function Home() {
   const toast = useToast();
   const mail = useMailStatus();
   const [data, setData] = useState(null);
+  const [slow, setSlow] = useState(false); // some part didn't answer in time and was left out
   const [failed, setFailed] = useState(false); // the first load went wrong: say so and offer to try again, rather than “Loading…” for good
   // Files someone else changed since you last opened them (everything you can open, not only the recent ones), asked for again whenever Home is.
   const [changed, setChanged] = useState([]);
@@ -81,7 +84,9 @@ export default function Home() {
     try {
     const start = new Date(); start.setHours(0, 0, 0, 0);
     const from = start.getTime(), to = from + 864e5 - 1;
-    const safe = (p, empty) => p.catch(() => empty);
+    // Each part gets 10 seconds: one that never answers is left out (and said so) rather than holding all of Home on “Loading…”.
+    let late = false;
+    const safe = (p, empty) => giveUpAfter(p, SLOW_MS, empty, () => { late = true; });
     const [events, due, channels, recent, notes, unread, approvals, where, signing, away, apps, dates, touch, office, followups, nudges, people, comments, suggestions, accessRequests, saved, reminders, noteReminders, meetings, sharedNew, writing, taskTime, kudos, dailyNote, noteTemplates] = await Promise.all([
       safe(get(`/events?from=${from}&to=${to}`), []), safe(get(`/tasks/today?today=${localToday()}`), []),
       safe(get('/chat/channels'), { channels: [] }), safe(get('/files?view=recent'), []), safe(get('/notes'), []),
@@ -144,7 +149,7 @@ export default function Home() {
       daily: dailyNote || null, dailyTemplate: (Array.isArray(noteTemplates) ? noteTemplates : []).find((t) => t.daily)?.name || null,
       meetings: (Array.isArray(meetings) ? meetings : []).filter((m) => m.people > 0 || m.last_used >= Date.now() - 7 * 864e5).slice(0, 4),
     });
-    setFailed(false);
+    setFailed(false); setSlow(late);
     } catch (e) { console.warn('Home could not load', e); setFailed(true); }
   }, [mail?.enabled]);
   useEffect(() => { if (mail) load(); }, [load, mail]);
@@ -170,6 +175,7 @@ export default function Home() {
         <h1>{greeting()}, {first}</h1>
         <p className="muted" style={{ margin: 0 }}>{new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}{data?.where && ` · ${placeText(data.where)} today`}</p>
       </div>
+      {data && slow && <div className="banner home-slow" role="status" style={{ margin: 0 }}><span className="grow">Some of Home took too long to load and is left out for now.</span><button type="button" className="btn small" onClick={load}>Try again</button></div>}
       {!data ? (failed ? <div className="banner" role="alert" style={{ margin: 0 }}><span className="grow">Home couldn’t load just now.</span><button type="button" className="btn small" onClick={load}>Try again</button></div> : <p className="muted">Loading…</p>) : (
         <div className="home-grid">
           <section className="card home-card" aria-label="Today's events" {...cardProps('events')}>
