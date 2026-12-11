@@ -1334,7 +1334,7 @@ export const TOOLS = [
         i_sent: r.sent.map((s) => ({ name: s.title, file: `file:${s.file_id}`, status: word(s), ...(s.message && { message: s.message }), ...(s.due && { due: s.due }), ...late(s), sent_at: iso(s.created_at),
           ...(s.completed_at && { finished_at: iso(s.completed_at) }), ...(s.in_order && { in_order: true }),
           ...(s.status === 'declined' && { declined_by: s.declined_by, ...(s.decline_reason && { decline_reason: s.decline_reason }) }),
-          signers: s.signers.map((g) => ({ ...(g.name && { name: g.name }), email: g.email, signed: !!g.signed_at, ...(g.signed_at && { signed_at: iso(g.signed_at) }) })),
+          signers: s.signers.map((g) => ({ ...(g.name && { name: g.name }), email: g.email, signed: !!g.signed_at, ...(g.signed_at && { signed_at: iso(g.signed_at) }), ...(!g.signed_at && s.status === 'pending' && { opened: !!g.opened_at }) })),
           url: link(s.pdf ? '/drive/signatures' : `/docs/${s.file_id}`) })),
         i_sent_counts: { waiting: r.counts.pending, signed: r.counts.complete, declined: r.counts.declined },
       };

@@ -68,6 +68,24 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   assert.equal(JSON.stringify(hD).includes('token') || JSON.stringify(hA).includes('"ip"') || JSON.stringify(hA).includes('image'), false);
   assert.equal((await hist(kim, fileOf(d))) === undefined, true); // she can't open the document itself: not hers to see
   assert.equal((await kim('GET', `/api/signatures/file/${fileOf(d)}`)).status, 404);
+  // Opening the signing link is noted once, for the sender: “hasn't looked” is told from “looked, hasn't signed”.
+  const sentD = async () => (await ana('GET', '/api/signatures?status=pending')).body.sent.find((x) => x.id === again.id).signers[0];
+  assert.equal((await sentD()).opened_at, null);
+  assert.equal(hD[0].signers[0].opened_at, null);
+  const tok = q('SELECT token FROM sign_signers WHERE request_id = ?').get(again.id).token;
+  assert.equal((await anon('GET', `/api/public/sign/${tok}`)).status, 200);
+  const first = (await sentD()).opened_at;
+  assert.ok(first > 0);
+  await anon('GET', `/api/public/sign/${tok}`);
+  assert.equal((await sentD()).opened_at, first); // the first time stays
+  assert.equal((await hist(ana, fileOf(d)))[0].signers[0].opened_at, first);
+  // While the document is in the Trash the link is on hold: looking at that page isn't counted.
+  const e2 = await send('Opened E');
+  await ana('PATCH', `/api/files/${fileOf(e2)}`, { trashed: true });
+  const tokE = q('SELECT token FROM sign_signers WHERE request_id = ?').get(e2.id).token;
+  assert.equal((await anon('GET', `/api/public/sign/${tokE}`)).body.on_hold, true);
+  assert.equal(q('SELECT opened_at FROM sign_signers WHERE request_id = ?').get(e2.id).opened_at, null);
+  assert.equal((await ana('POST', `/api/signatures/${e2.id}/cancel`)).status, 200);
   assert.equal((await ana('POST', `/api/signatures/${again.id}/cancel`)).status, 200);
   // Drive's lists say where each stands beside the name, and search can be narrowed by it.
   const inDrive = async (qs) => (await ana('GET', `/api/files?view=search&q=${qs}`)).body;

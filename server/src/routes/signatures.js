@@ -73,6 +73,8 @@ q(`CREATE TABLE IF NOT EXISTS sign_signers (
   PRIMARY KEY (request_id, email)
 )`).run();
 q('CREATE INDEX IF NOT EXISTS sign_requests_file ON sign_requests(file_id, created_at)').run();
+// When a signer first opened their signing link, so the sender can tell “hasn't looked” from “looked, hasn't signed”.
+if (!q('PRAGMA table_info(sign_signers)').all().some((c) => c.name === 'opened_at')) q('ALTER TABLE sign_signers ADD COLUMN opened_at INTEGER').run();
 if (!q('PRAGMA table_info(sign_requests)').all().some((c) => c.name === 'reminded_at')) q('ALTER TABLE sign_requests ADD COLUMN reminded_at INTEGER').run();
 // due: the day it is needed by (YYYY-MM-DD), optional; said to the signers and marked overdue once it has passed.
 if (!q('PRAGMA table_info(sign_requests)').all().some((c) => c.name === 'due')) q('ALTER TABLE sign_requests ADD COLUMN due TEXT').run();
@@ -137,7 +139,7 @@ const baseUrl = (req) => (process.env.PUBLIC_URL || `${req.protocol}://${req.get
 /** A request as the people on the document see it (tokens left out). */
 export function describe(r, { forUser = null } = {}) {
   if (!r) return null;
-  const signers = q('SELECT email, user_id, signed_at, name, image, ip, token FROM sign_signers WHERE request_id = ? ORDER BY position').all(r.id);
+  const signers = q('SELECT email, user_id, signed_at, opened_at, name, image, ip, token FROM sign_signers WHERE request_id = ? ORDER BY position').all(r.id);
   const by = q('SELECT id, name, username FROM users WHERE id = ?').get(r.requested_by);
   const file = q('SELECT content, storage FROM files WHERE id = ?').get(r.file_id);
   const isPdf = !!pdfOf(r.content);
@@ -146,7 +148,8 @@ export function describe(r, { forUser = null } = {}) {
     changed_since: curHash !== r.hash, // the document isn't what was signed any more
     pdf: isPdf, signed_file_id: r.signed_file_id || null, boxes: r.fields ? JSON.parse(r.fields).length : 0,
     in_order: !!r.in_order, declined_by: r.declined_by || null, decline_reason: r.decline_reason || null,
-    signers: signers.map(({ token, ...s }) => ({ ...s, ...(forUser && s.user_id === forUser && !s.signed_at && r.status === 'pending' && turnOf(r).some((t) => t.token === token) && { my_link: `/sign/${token}` }) })) };
+    // A colleague who hasn't signed yet has given no name: theirs is said from their account rather than the bare address.
+    signers: signers.map(({ token, ...s }) => ({ ...s, ...(!s.name && s.user_id && { name: q('SELECT name FROM users WHERE id = ?').get(s.user_id)?.name || null }), ...(forUser && s.user_id === forUser && !s.signed_at && r.status === 'pending' && turnOf(r).some((t) => t.token === token) && { my_link: `/sign/${token}` }) })) };
 }
 /** The finished signatures of a document, for its downloads, if what it says now is what was signed. */
 export function signedRecord(fileId) {
@@ -223,7 +226,7 @@ export default function signatureRoutes() {
       id: r.id, status: r.status, created_at: r.created_at, completed_at: r.completed_at, message: r.message || '', due: r.due || null, in_order: !!r.in_order,
       requested_by: q('SELECT id, name FROM users WHERE id = ?').get(r.requested_by) || null, declined_by: r.declined_by || null, decline_reason: r.decline_reason || null,
       // A colleague who hasn't signed yet has given no name: say theirs from their account rather than the bare address.
-      signers: q(`SELECT s.email, COALESCE(NULLIF(s.name, ''), (SELECT u.name FROM users u WHERE u.email = s.email COLLATE NOCASE), '') AS name, s.signed_at
+      signers: q(`SELECT s.email, COALESCE(NULLIF(s.name, ''), (SELECT u.name FROM users u WHERE u.email = s.email COLLATE NOCASE), '') AS name, s.signed_at, s.opened_at
         FROM sign_signers s WHERE s.request_id = ? ORDER BY s.position`).all(r.id) }));
     res.json({ current: latestFor(f.id, req.user.id), history });
   });
@@ -334,7 +337,14 @@ export function publicSignRoutes() {
       ? (() => { const t = turnOf({ id: s.rid, in_order: s.in_order })[0]; return t ? (q('SELECT name FROM sign_signers WHERE request_id = ? AND email = ?').get(s.rid, t.email)?.name || t.email) : null; })() : null,
     signers: q('SELECT email, name, signed_at FROM sign_signers WHERE request_id = ? ORDER BY position').all(s.rid).map((x) => ({ name: x.name, email: x.email, signed: !!x.signed_at })),
   });
-  r.get('/:token', (req, res) => res.json(shown(find(req.params.token))));
+  r.get('/:token', (req, res) => {
+    const s = find(req.params.token);
+    // The first time the page is opened while it's theirs to sign is noted for the sender (once: later visits change nothing).
+    if (!s.opened_at && !s.signed_at && s.status === 'pending' && !onHold(s) && q('UPDATE sign_signers SET opened_at = ? WHERE token = ? AND opened_at IS NULL').run(Date.now(), s.token).changes) {
+      tell({ id: s.rid, requested_by: s.requested_by, file_id: s.file_id });
+    }
+    res.json(shown(s));
+  });
   // A PDF as it was sent, for the signing page to show.
   r.get('/:token/pdf', (req, res) => {
     const frozen = pdfOf(find(req.params.token).content);

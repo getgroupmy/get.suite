@@ -96,8 +96,8 @@ function SignatureRecord({ s, onClose }) {
         <ul className="sign-list" aria-label="Signers">
           {s.signers.map((x) => (
             <li key={x.email}>
-              <div className="sign-mark">{x.signed_at ? (x.image ? <img src={x.image} alt={`Signature of ${x.name}`} /> : <span className="sign-typed">{x.name}</span>) : <span className="muted">Waiting</span>}</div>
-              <div className="small"><strong>{x.name || x.email}</strong> · {x.email}{x.signed_at && <><br />Signed {when(x.signed_at)}{x.ip ? ` from ${x.ip}` : ''} · {x.image ? 'drawn' : 'typed'}</>}</div>
+              <div className="sign-mark">{x.signed_at ? (x.image ? <img src={x.image} alt={`Signature of ${x.name}`} /> : <span className="sign-typed">{x.name}</span>) : <span className="muted">{s.status !== 'pending' ? 'Not signed' : x.opened_at ? 'Opened, not signed yet' : 'Not opened yet'}</span>}</div>
+              <div className="small"><strong>{x.name || x.email}</strong> · {x.email}{x.signed_at ? <><br />Signed {when(x.signed_at)}{x.ip ? ` from ${x.ip}` : ''} · {x.image ? 'drawn' : 'typed'}</> : x.opened_at ? <><br />Opened {when(x.opened_at)}</> : null}</div>
             </li>
           ))}
         </ul>
@@ -207,7 +207,7 @@ export function SignaturesView() {
           <ul className="approval-list">{d.sent.map((s) => {
             const n = s.signers.filter((x) => x.signed_at).length;
             return (
-              <li key={s.id} className="row sign-sent"><span className="grow"><a href={s.pdf ? `/api/files/${s.signed_file_id || s.file_id}/raw` : `/docs/${s.file_id}`} {...(s.pdf && { target: '_blank', rel: 'noreferrer' })}><strong>{s.pdf && s.signed_file_id ? `${s.title.replace(/\.pdf$/i, '')} (signed).pdf` : s.title}</strong></a> <span className="muted small">{s.status === 'complete' ? `signed by everyone · ${when(s.completed_at)}` : s.status === 'declined' ? `declined by ${s.declined_by || 'a signer'}${s.decline_reason ? `: “${s.decline_reason}”` : ''} · ${when(s.completed_at)}` : `${n} of ${s.signers.length} signed · waiting for ${s.signers.filter((x) => !x.signed_at).map((x) => x.name || x.email).join(', ')}`}<NeededBy approval={s} /></span></span>
+              <li key={s.id} className="row sign-sent"><span className="grow"><a href={s.pdf ? `/api/files/${s.signed_file_id || s.file_id}/raw` : `/docs/${s.file_id}`} {...(s.pdf && { target: '_blank', rel: 'noreferrer' })}><strong>{s.pdf && s.signed_file_id ? `${s.title.replace(/\.pdf$/i, '')} (signed).pdf` : s.title}</strong></a> <span className="muted small">{s.status === 'complete' ? `signed by everyone · ${when(s.completed_at)}` : s.status === 'declined' ? `declined by ${s.declined_by || 'a signer'}${s.decline_reason ? `: “${s.decline_reason}”` : ''} · ${when(s.completed_at)}` : `${n} of ${s.signers.length} signed · waiting for ${s.signers.filter((x) => !x.signed_at).map((x) => `${x.name || x.email} (${x.opened_at ? 'opened it' : 'not opened yet'})`).join(', ')}`}<NeededBy approval={s} /></span></span>
                 {s.status === 'pending' && (
                   <label className="row small muted approval-due">Needed by
                     <input type="date" aria-label={`Needed by, for ${s.title}`} value={s.due || ''} onChange={async (e) => {
@@ -244,7 +244,7 @@ export function SignatureHistory({ fileId }) {
             <div className="row wrap"><span className={`pill approval-${tone[s.status]}`}>{TEXT[s.status]}</span>
               <span className="muted small grow">{s.requested_by?.name || 'Someone'} sent it {when(s.created_at)}{s.in_order ? ' · in order' : ''}{s.status === 'pending' && <NeededBy approval={s} />}</span></div>
             {s.message && <div className="small">“{s.message}”</div>}
-            {s.signers.filter((g) => !(s.status === 'declined' && !g.signed_at && [g.name, g.email].includes(s.declined_by))).map((g) => <div key={g.email} className="small">{g.name || g.email} {g.signed_at ? `signed ${when(g.signed_at)}` : s.status === 'pending' ? 'hasn’t signed yet' : 'didn’t sign'}</div>)}
+            {s.signers.filter((g) => !(s.status === 'declined' && !g.signed_at && [g.name, g.email].includes(s.declined_by))).map((g) => <div key={g.email} className="small">{g.name || g.email} {g.signed_at ? `signed ${when(g.signed_at)}` : s.status === 'pending' ? (g.opened_at ? `opened it ${when(g.opened_at)}, hasn’t signed yet` : 'hasn’t opened it yet') : 'didn’t sign'}</div>)}
             {s.status === 'declined' && <div className="small">{s.declined_by || 'A signer'} declined{s.decline_reason ? <span className="muted">: “{s.decline_reason}”</span> : ''}</div>}
           </li>
         ))}

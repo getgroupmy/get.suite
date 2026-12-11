@@ -59,7 +59,7 @@ await step('Kim sees what is waiting for her signature on Home and in Drive → 
 await step('Olivia sees it sent, waiting for Kim, and reminds her once', async () => {
   await page.goto(`${B}/drive/signatures`);
   const s = page.getByRole('region', { name: 'Sent for signature' });
-  await s.getByText(/0 of 1 signed · waiting for kim@acme.com/).waitFor();
+  await s.getByText(/0 of 1 signed · waiting for Kim Park \((not opened yet|opened it)\)/).waitFor();
   await s.getByRole('button', { name: 'Remind' }).click();
   await page.getByText('Reminded 1 person').waitFor();
   await s.getByRole('button', { name: 'Remind' }).click();
@@ -232,13 +232,23 @@ await step('a document’s Details keep its signature history: withdrawn, declin
   await page.getByRole('button', { name: 'Actions for Reseller terms' }).click();
   await page.getByRole('menuitem', { name: 'Details' }).click();
   const hist = page.getByRole('region', { name: 'Signatures', exact: true });
-  await hist.getByText('Kim Park hasn’t signed yet').waitFor({ timeout: 15000 });
+  await hist.getByText('Kim Park hasn’t opened it yet').waitFor({ timeout: 15000 });
+  // Drive → Signatures says so too; once Kim opens her link (and doesn't sign), both follow without a reload.
+  const olivia2 = await page.context().newPage();
+  await olivia2.goto(`${B}/drive/signatures`);
+  const sentRow = olivia2.getByRole('region', { name: 'Sent for signature' }).locator('li', { hasText: 'Reseller terms' });
+  await sentRow.getByText(/waiting for Kim Park \(not opened yet\)/).waitFor({ timeout: 15000 });
+  await kim.goto(`${B}${await link()}`);
+  await kim.getByLabel('Your full name').waitFor({ timeout: 15000 });
+  await sentRow.getByText(/waiting for Kim Park \(opened it\)/).waitFor({ timeout: 15000 });
+  await olivia2.screenshot({ path: `${SP}/shots/signature-opened.png` });
+  await olivia2.close();
+  await hist.getByText(/Kim Park opened it .*, hasn’t signed yet/).waitFor({ timeout: 15000 });
   await hist.getByText(/Kim Park declined: “Clause 2 is missing”/).waitFor();
   let pills = await hist.locator('.pill').allTextContents();
   if (pills.join('|') !== 'Out for signature|Declined|Withdrawn') throw new Error(pills.join('|'));
   await hist.getByText('“First draft”').waitFor();
   // Kim signs while Details is open: it follows without a reload.
-  await kim.goto(`${B}${await link()}`);
   await kim.getByLabel('Your full name').fill('Kim Park');
   await kim.getByRole('tab', { name: 'Type' }).click();
   await kim.getByLabel(/I agree to sign/).check();
