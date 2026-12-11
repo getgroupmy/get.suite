@@ -1389,12 +1389,13 @@ export const TOOLS = [
   },
   {
     name: 'send_for_signature', title: 'Send a document for signature', readOnly: false,
-    description: 'Send a document or PDF the person can edit for signature, as with Send for signature… in Workspace: each signer (by email address; colleagues, or people outside the company if the company allows it) gets a private link to read and sign it, and the document is locked until it is signed, declined or withdrawn. Only when the person asked for exactly this: it emails the signers. Optional message, due day and in_order (one after another). For a request the person already sent and that is still waiting (list_signatures → i_sent), give its file with remind: true (those still to sign, at most once an hour), due alone (move the needed-by day, or "" for none; colleagues still to sign are told) or cancel: true (withdraw it and unlock the document). It cannot sign: that is each signer’s to do on their own page.',
+    description: 'Send a document or PDF the person can edit for signature, as with Send for signature… in Workspace: each signer (by email address; colleagues, or people outside the company if the company allows it) gets a private link to read and sign it, and the document is locked until it is signed, declined or withdrawn. Only when the person asked for exactly this: it emails the signers. Optional message, due day and in_order (one after another). For a request the person already sent and that is still waiting (list_signatures → i_sent), give its file with remind: true (those still to sign, at most once an hour), due alone (move the needed-by day, or "" for none; colleagues still to sign are told) replace: {from, to} (someone who has not signed yet is swapped for someone else, by email address: the old link stops working and the new person is asked in their place) or cancel: true (withdraw it and unlock the document). It cannot sign: that is each signer’s to do on their own page.',
     inputSchema: {
       type: 'object', required: ['file'],
       properties: { file: { type: 'string', description: 'file:… from search, list_files or list_signatures' }, signers: { type: 'array', items: { type: 'string' }, description: 'Email addresses, in signing order' }, message: { type: 'string', description: 'A short note to them' },
         due: { type: 'string', description: 'The day it is needed by, YYYY-MM-DD (optional)' }, in_order: { type: 'boolean', description: 'Each is asked once the one before has signed' },
-        remind: { type: 'boolean', description: 'Remind those still to sign instead' }, cancel: { type: 'boolean', description: 'Withdraw the waiting request instead' } },
+        remind: { type: 'boolean', description: 'Remind those still to sign instead' },
+        replace: { type: 'object', description: 'Swap a signer who has not signed for someone else', properties: { from: { type: 'string', description: 'Email address of the signer to take off' }, to: { type: 'string', description: 'Email address of who signs instead' } }, required: ['from', 'to'] }, cancel: { type: 'boolean', description: 'Withdraw the waiting request instead' } },
     },
     async run(api, a) {
       const id = String(a.file || '').replace(/^file:/, '');
@@ -1411,6 +1412,13 @@ export const TOOLS = [
         const mine = await waiting();
         await api('POST', `/signatures/${encodeURIComponent(mine.id)}/cancel`);
         return { name: mine.title, withdrawn: true };
+      }
+      if (a.replace) {
+        const from = String(a.replace.from || '').trim().toLowerCase(), to = String(a.replace.to || '').trim().toLowerCase();
+        if (!from || !to) throw new ToolError('replace needs from and to, both email addresses');
+        const mine = await waiting();
+        const r = await api('POST', `/signatures/${encodeURIComponent(mine.id)}/signer`, { from, to });
+        return { name: mine.title, replaced: from, with: to, still_to_sign: left(r) };
       }
       if (a.remind) {
         const mine = await waiting();

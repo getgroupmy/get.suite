@@ -2002,6 +2002,15 @@ test('list_signatures: what waits for the person’s signature and what they sen
   const nudged = (await call(rw, 'send_for_signature', { file: `file:${doc.id}`, remind: true })).structuredContent;
   assert.deepEqual([nudged.reminded, nudged.still_to_sign.length], [1, 1]);
   assert.equal((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, remind: true })).isError, true, 'not again within the hour');
+  // replace: Ava is swapped for the sender and back; someone who isn't a signer, or half an instruction, is an error said plainly.
+  const self = me.username;
+  assert.equal((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, replace: { from: 'ava@acme.com' } })).isError, true);
+  assert.equal((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, replace: { from: 'nobody@acme.com', to: self } })).isError, true);
+  assert.equal((await call(ro, 'send_for_signature', { file: `file:${doc.id}`, replace: { from: 'ava@acme.com', to: self } })).isError, true, 'not with a read-only token');
+  const swapped = (await call(rw, 'send_for_signature', { file: `file:${doc.id}`, replace: { from: 'Ava@acme.com', to: self } })).structuredContent;
+  assert.deepEqual(swapped, { name: 'Sig By Assistant', replaced: 'ava@acme.com', with: self.toLowerCase(), still_to_sign: [me.name] });
+  assert.equal((await call(avaRead, 'list_signatures', {})).structuredContent.waiting_for_me.some((x) => x.name === 'Sig By Assistant'), false);
+  assert.deepEqual((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, replace: { from: self, to: 'ava@acme.com' } })).structuredContent.still_to_sign, ['Ava Assignee']);
   const avaWrite = (await ava('POST', '/api/tokens', { password: 'password123', name: 'Ava writes signatures', scope: 'write', days: 30 })).body.token;
   assert.equal((await call(avaWrite, 'send_for_signature', { file: `file:${doc.id}`, cancel: true })).isError, true, 'not hers to withdraw');
   assert.deepEqual((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, cancel: true })).structuredContent, { name: 'Sig By Assistant', withdrawn: true });

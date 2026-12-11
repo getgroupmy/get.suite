@@ -661,6 +661,14 @@ await step('an assistant lists what waits for your signature, with the link to y
   const moved = (await rpc('tools/call', { name: 'send_for_signature', arguments: { file: `file:${minutes.id}`, due: day(8) } })).result.structuredContent;
   if (moved.was !== day(1) || JSON.stringify(moved.told) !== '["Kim Park"]') throw new Error(JSON.stringify(moved));
   await hers.getByText(/needed by tomorrow/).waitFor({ state: 'detached', timeout: 15000 });
+  // Asked to have someone else sign instead of Kim: it leaves her list at once, and comes back when she is put back.
+  const swap = async (from, to) => (await rpc('tools/call', { name: 'send_for_signature', arguments: { file: `file:${minutes.id}`, replace: { from, to } } })).result.structuredContent;
+  const swapped = await swap('kim@acme.com', 'olivia@acme.com');
+  if (swapped.replaced !== 'kim@acme.com' || JSON.stringify(swapped.still_to_sign) !== '["Olivia Owner"]') throw new Error(JSON.stringify(swapped));
+  await hers.waitFor({ state: 'detached', timeout: 15000 });
+  await page.getByRole('region', { name: 'Signatures' }).getByRole('link', { name: 'Sign now' }).waitFor({ timeout: 15000 }); // it is Olivia's to sign now, on her open document
+  await swap('olivia@acme.com', 'kim@acme.com');
+  await hers.waitFor({ timeout: 15000 });
   const gone = (await rpc('tools/call', { name: 'send_for_signature', arguments: { file: `file:${minutes.id}`, cancel: true } })).result.structuredContent;
   if (!gone.withdrawn) throw new Error(JSON.stringify(gone));
   await hers.waitFor({ state: 'detached', timeout: 15000 });
