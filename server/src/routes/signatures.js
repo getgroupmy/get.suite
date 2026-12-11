@@ -139,7 +139,7 @@ export default function signatureRoutes() {
   r.get('/', (req, res) => {
     const inTrash = trashChecker(); // a document in the Trash (itself, or with its folder) is left out, and is back when restored
     const waiting = q(`SELECT r.*, s.token FROM sign_requests r JOIN sign_signers s ON s.request_id = r.id
-                       WHERE s.user_id = ? AND s.signed_at IS NULL AND r.status = 'pending' ORDER BY r.created_at DESC`).all(req.user.id)
+                       WHERE s.user_id = ? AND s.signed_at IS NULL AND r.status = 'pending' ORDER BY r.due IS NULL, r.due, r.created_at DESC`).all(req.user.id) // soonest-needed first
       .filter((x) => !inTrash(x.file_id) && turnOf(x).some((t) => t.token === x.token))
       .map(({ token, ...x }) => ({ ...describe(x), link: `/sign/${token}` }));
     // ?status=pending|complete|declined narrows what you sent, so one still waiting isn't lost behind 50 newer ones.
@@ -149,6 +149,27 @@ export default function signatureRoutes() {
     const counts = { pending: 0, complete: 0, declined: 0 };
     for (const c of q("SELECT status, file_id FROM sign_requests WHERE requested_by = ? AND status != 'cancelled'").all(req.user.id)) if (c.status in counts && !inTrash(c.file_id)) counts[c.status]++;
     res.json({ waiting, sent, counts });
+  });
+
+  // Move the day it is needed by (or take it away): { due }. Colleagues still to sign are told.
+  r.post('/:id/due', (req, res) => {
+    const s = q('SELECT * FROM sign_requests WHERE id = ?').get(req.params.id);
+    if (!s) throw notFound('Not found');
+    if (s.requested_by !== req.user.id) throw forbidden('Only the person who sent it can change when it is needed');
+    if (s.status !== 'pending') throw bad('It is already finished');
+    const due = req.body?.due ? String(req.body.due) : null;
+    if (due && (!/^\d{4}-\d{2}-\d{2}$/.test(due) || Number.isNaN(Date.parse(due)))) throw bad('The needed-by day isn’t a date');
+    let told = [];
+    if (due !== (s.due || null)) {
+      q('UPDATE sign_requests SET due = ? WHERE id = ?').run(due, s.id);
+      const waiting = q(`SELECT g.user_id, g.token, u.name FROM sign_signers g JOIN users u ON u.id = g.user_id
+                         WHERE g.request_id = ? AND g.signed_at IS NULL AND u.disabled = 0 AND g.user_id != ? ORDER BY g.position`).all(s.id, req.user.id);
+      told = waiting.map((w) => w.name);
+      for (const w of waiting) bell([w.user_id], { kind: 'share', title: due ? `${req.user.name} now needs “${s.title}” signed by ${dayWords(due)}` : `${req.user.name} no longer needs “${s.title}” signed by a set day`,
+        body: s.due ? `It was ${dayWords(s.due)}` : null, link: `/sign/${w.token}`, actor: req.user.name });
+      tell(s);
+    }
+    res.json({ due, told });
   });
 
   // Remind the people who haven't signed yet (at most once an hour).

@@ -168,6 +168,15 @@ await step('a day it is needed by: set when sending, said to the signer in her l
   const link = (await api(kim, 'GET', '/signatures')).body.waiting.find((x) => x.title === 'Framework agreement').link;
   await kim.goto(`${B}${link}`);
   await kim.getByText('Needed by tomorrow.').waitFor({ timeout: 15000 });
+  // Olivia moves the day from Drive → Signatures: Kim is told, and her list follows without a reload.
+  await kim.goto(`${B}/drive/signatures`);
+  await hers.getByText(/needed by tomorrow/).waitFor({ timeout: 15000 });
+  await page.getByLabel('Needed by, for Framework agreement').fill(day(9));
+  await page.getByText(/Needed-by day changed · Kim Park told/).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/sign-move-day.png` });
+  await hers.getByText(/needed by tomorrow/).waitFor({ state: 'detached', timeout: 15000 });
+  await hers.getByText(/needed by /).waitFor();
+  await until(async () => (await api(kim, 'GET', '/notifications')).body.items.some((n) => /^Olivia Owner now needs “Framework agreement” signed by /.test(n.title)));
   // One whose day has passed is marked overdue, in red.
   const d6 = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Late addendum' })).body;
   const sent = await api(page, 'POST', '/signatures', { file_id: d6.id, signers: ['kim@acme.com'], due: day(-3) });

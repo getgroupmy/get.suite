@@ -65,6 +65,24 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   const bell = (await kim('GET', '/api/notifications')).body.items.find((n) => n.title === 'Ana Admin asked you to sign “E”');
   assert.equal(bell.body, 'Needed by Fri 7 Mar 2031');
   assert.equal((await ana('GET', '/api/signatures')).body.sent.find((x) => x.id === c.id).due, null); // none given: none
+  // What waits for the signer is soonest-needed first, those with no day last.
+  assert.deepEqual((await kim('GET', '/api/signatures')).body.waiting.map((x) => x.title), ['E', 'C']);
+  // Whoever sent it can move the day, or take it away: the colleague still to sign is told; not anyone else's to move.
+  assert.equal((await kim('POST', `/api/signatures/${e.id}/due`, { due: '2031-04-01' })).status, 403);
+  assert.equal((await ana('POST', '/api/signatures/nope/due', { due: '2031-04-01' })).status, 404);
+  assert.equal((await ana('POST', `/api/signatures/${e.id}/due`, { due: 'tomorrow' })).status, 400);
+  const before = (await kim('GET', '/api/notifications')).body.items.length;
+  assert.deepEqual((await ana('POST', `/api/signatures/${e.id}/due`, { due: '2031-04-01' })).body, { due: '2031-04-01', told: ['Kim Park'] });
+  const moved = (await kim('GET', '/api/notifications')).body.items.find((n) => n.title === 'Ana Admin now needs “E” signed by Tue 1 Apr 2031');
+  assert.equal(moved.body, 'It was Fri 7 Mar 2031');
+  assert.match(moved.link, /^\/sign\//);
+  assert.deepEqual((await ana('POST', `/api/signatures/${e.id}/due`, { due: '2031-04-01' })).body, { due: '2031-04-01', told: [] }); // the same day: nobody told again
+  assert.equal((await kim('GET', '/api/notifications')).body.items.length, before + 1);
+  assert.deepEqual((await ana('POST', `/api/signatures/${c.id}/due`, { due: '2031-01-01' })).body.told, ['Kim Park']);
+  assert.deepEqual((await kim('GET', '/api/signatures')).body.waiting.map((x) => x.title), ['C', 'E']);
+  assert.deepEqual((await ana('POST', `/api/signatures/${c.id}/due`, { due: null })).body, { due: null, told: ['Kim Park'] });
+  assert.ok((await kim('GET', '/api/notifications')).body.items.some((n) => n.title === 'Ana Admin no longer needs “C” signed by a set day'));
+  assert.equal((await ana('POST', `/api/signatures/${a.id}/due`, { due: '2031-04-01' })).status, 400); // signed by everyone: finished
   assert.equal((await ana('POST', `/api/signatures/${e.id}/cancel`)).status, 200);
   // A document in the Trash, itself or with its folder: left out of both people's lists and the counts, back when restored.
   const cFile = q('SELECT file_id FROM sign_requests WHERE id = ?').get(c.id).file_id;
