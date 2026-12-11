@@ -2098,6 +2098,8 @@ a.home-item:hover, button.home-item:hover { text-decoration: underline; }
 .approval-due { gap: 8px; }
 .approval-due input { padding: 4px 8px; }
 .approvals-view h2 { margin: 6px 0 0; text-transform: uppercase; letter-spacing: .06em; }
+.approval-show { align-self: flex-start; max-width: 100%; }
+.approval-show button { white-space: nowrap; }
 
 /* Working location */
 .tg-loc { display: grid; border-bottom: 1px solid var(--border); }

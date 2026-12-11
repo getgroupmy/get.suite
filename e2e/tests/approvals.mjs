@@ -276,6 +276,34 @@ await step('a rejection from Drive → Approvals', async () => {
   await page.screenshot({ path: `${SP}/shots/approval-in-grid.png` });
   await page.getByRole('button', { name: 'List' }).click();
 });
+await step('what you asked for can be narrowed to Waiting, Approved or Rejected, each with its count', async () => {
+  // One more that is still waiting, so there is some of each.
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Price list' })).body;
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId] });
+  if (asked.status >= 300) throw new Error(`could not ask: ${asked.status} ${JSON.stringify(asked.body)}`);
+  await page.goto(`${B}/drive/approvals`);
+  const { counts } = (await api(page, 'GET', '/approvals')).body;
+  if (!counts.pending || !counts.approved || !counts.rejected) throw new Error(JSON.stringify(counts));
+  const seg = page.getByRole('group', { name: 'Show requests you asked for' });
+  const mine = page.locator('.approval-list').last().locator('.approval-row');
+  const pills = () => mine.locator('.approval-file + .pill').allTextContents();
+  const total = counts.pending + counts.approved + counts.rejected;
+  await seg.getByRole('button', { name: `All ${total}`, pressed: true }).waitFor();
+  await until(async () => (await mine.count()) === total);
+  for (const [label, n, text] of [['Rejected', counts.rejected, 'Rejected'], ['Approved', counts.approved, 'Approved'], ['Waiting', counts.pending, 'Waiting for approval']]) {
+    await seg.getByRole('button', { name: `${label} ${n}` }).click();
+    await seg.getByRole('button', { name: `${label} ${n}`, pressed: true }).waitFor();
+    await until(async () => { const l = await pills(); return l.length === n && l.every((t) => t === text); });
+    if (label === 'Rejected') await mine.filter({ hasText: 'Supplier contract' }).waitFor();
+  }
+  await page.screenshot({ path: `${SP}/shots/approvals-narrowed.png` });
+  // What waits for the reviewer is not narrowed, and with nothing asked for there is nothing to choose.
+  await kim.goto(`${B}/drive/approvals`);
+  await kim.getByRole('heading', { name: 'You asked' }).waitFor();
+  if (await kim.getByRole('group', { name: 'Show requests you asked for' }).count()) throw new Error('Kim asked for nothing but is offered a choice');
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

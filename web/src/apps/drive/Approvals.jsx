@@ -176,10 +176,13 @@ export function ApprovalsView() {
   const navigate = useNavigate();
   const toast = useToast();
   const [data, setData] = useState(null);
-  const load = useCallback(() => get('/approvals').then(setData).catch(() => setData({ waiting: [], requested: [] })), []);
+  const [show, setShow] = useState(''); // which of what you asked for: '' (all), pending, approved or rejected
+  const load = useCallback(() => get(`/approvals${show ? `?status=${show}` : ''}`).then(setData).catch(() => setData({ waiting: [], requested: [] })), [show]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => onLive((m) => { if (refreshOn(m, 'approvals-changed')) load(); }), [load]);
   if (!data) return null;
+  const counts = data.counts || { pending: 0, approved: 0, rejected: 0 };
+  const asked = counts.pending + counts.approved + counts.rejected;
   const row = (a, mine) => (
     <li key={a.id} className="card approval-row" aria-label={`Approval: ${a.file.name}`}>
       <div className="row">
@@ -215,7 +218,16 @@ export function ApprovalsView() {
       <h2 className="small muted">Waiting for you</h2>
       {data.waiting.length ? <ul className="approval-list">{data.waiting.map((a) => row(a, false))}</ul> : <p className="muted small">Nothing to approve.</p>}
       <h2 className="small muted">You asked</h2>
-      {data.requested.length ? <ul className="approval-list">{data.requested.map((a) => row(a, true))}</ul> : <Empty icon="check" title="No approval requests">Use “Request approval…” in a file's menu.</Empty>}
+      {asked > 0 && (
+        <div className="seg approval-show" role="group" aria-label="Show requests you asked for">
+          {[['', 'All', asked], ['pending', 'Waiting', counts.pending], ['approved', 'Approved', counts.approved], ['rejected', 'Rejected', counts.rejected]].map(([k, label, n]) => (
+            <button key={k} type="button" className={show === k ? 'on' : ''} aria-pressed={show === k} onClick={() => setShow(k)}>{label} <span className="muted">{n}</span></button>
+          ))}
+        </div>
+      )}
+      {data.requested.length ? <ul className="approval-list">{data.requested.map((a) => row(a, true))}</ul>
+        : show ? <p className="muted small">{{ pending: 'Nothing you asked for is waiting.', approved: 'Nothing you asked for has been approved yet.', rejected: 'Nothing you asked for was rejected.' }[show]}</p>
+        : <Empty icon="check" title="No approval requests">Use “Request approval…” in a file's menu.</Empty>}
     </div>
   );
 }

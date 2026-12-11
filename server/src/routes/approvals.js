@@ -131,8 +131,13 @@ export default function approvalRoutes() {
   r.get('/', (req, res) => {
     const forMe = q(`SELECT a.* FROM approvals a JOIN approval_reviewers r ON r.approval_id = a.id
                      WHERE r.user_id = ? AND a.status = 'pending' AND r.decision IS NULL ORDER BY a.due IS NULL, a.due, a.created_at DESC`).all(req.user.id);
-    const mine = q("SELECT * FROM approvals WHERE requested_by = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 50").all(req.user.id);
-    res.json({ waiting: forMe.map(describe).filter((a) => a.file), requested: mine.map(describe).filter((a) => a.file) });
+    // ?status=pending|approved|rejected narrows what you asked for, so an old request still waiting isn't lost behind 50 newer ones.
+    const status = ['pending', 'approved', 'rejected'].includes(req.query.status) ? req.query.status : null;
+    const mine = q(`SELECT * FROM approvals WHERE requested_by = ? AND status ${status ? '= ?' : "!= 'cancelled'"} ORDER BY created_at DESC LIMIT 50`).all(...[req.user.id, status].filter(Boolean));
+    const counts = { pending: 0, approved: 0, rejected: 0 };
+    for (const c of q(`SELECT a.status, COUNT(*) AS n FROM approvals a JOIN files f ON f.id = a.file_id
+                       WHERE a.requested_by = ? AND a.status != 'cancelled' GROUP BY a.status`).all(req.user.id)) counts[c.status] = c.n;
+    res.json({ waiting: forMe.map(describe).filter((a) => a.file), requested: mine.map(describe).filter((a) => a.file), counts });
   });
 
   // Before asking: which of these reviewers can't open the file yet, and whether whoever asks could share it with them.
