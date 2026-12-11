@@ -431,6 +431,31 @@ await step('from the document itself, whoever asked reminds the reviewer and the
   if (await hers.getByRole('button', { name: /^Approve/ }).count()) throw new Error('Kim can still decide');
   await kim.screenshot({ path: `${SP}/shots/approval-banner-kim-after.png` });
 }, kim);
+await step('a request you withdrew can be asked again from the file’s Details: the same reviewer and note', async () => {
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Bus timetable' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId], message: 'new winter times' });
+  if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
+  await page.goto(`${B}/drive`);
+  await page.getByRole('button', { name: 'Actions for Bus timetable' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const hist = page.getByRole('region', { name: 'Approvals' });
+  await hist.getByText('Kim Park hasn’t decided yet').waitFor({ timeout: 15000 });
+  if (await hist.getByRole('button', { name: 'Ask again' }).count()) throw new Error('offered while it still waits');
+  if ((await api(page, 'POST', `/approvals/${asked.body.id}/cancel`)).status !== 200) throw new Error('cancel');
+  await hist.getByText('Withdrawn').waitFor({ timeout: 15000 }); // without a reload
+  await hist.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/approval-ask-again-details.png` });
+  const btn = hist.getByRole('button', { name: 'Ask again' });
+  if ((await btn.evaluate((b) => b.getBoundingClientRect().width)) > 200) throw new Error('Ask again is stretched across Details');
+  await btn.click();
+  await page.getByText('Asked Kim Park again', { exact: true }).waitFor({ timeout: 15000 });
+  await until(async () => (await hist.locator('.pill').allTextContents()).join('|') === 'Waiting for approval|Withdrawn');
+  if (await hist.getByRole('button', { name: 'Ask again' }).count()) throw new Error('still offered once it waits again');
+  await until(async () => (await api(kim, 'GET', '/approvals')).body.waiting.some((x) => x.file.name === 'Bus timetable' && x.message === 'new winter times'));
+  await page.keyboard.press('Escape');
+}, kim);
 await step('Remind all waiting: every reviewer still to decide is reminded once, and not again the same day', async () => {
   const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
   for (const name of ['Stock count', 'Fire drill plan']) {

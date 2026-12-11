@@ -154,6 +154,8 @@ export function ApprovalBanner({ fileId }) {
 
 /** In a file's Details: every approval request it has had, newest first, with who decided what. */
 export function ApprovalHistory({ fileId }) {
+  const { user } = useAuth();
+  const toast = useToast();
   const [list, setList] = useState([]);
   const [all, setAll] = useState(false);
   const load = useCallback(() => get(`/approvals/file/${fileId}`).then((r) => setList(r.history || [])).catch(() => setList([])), [fileId]);
@@ -171,6 +173,11 @@ export function ApprovalHistory({ fileId }) {
               <span className="muted small grow">{a.requested_by?.name || 'Someone'} asked {formatDate(a.created_at)}{a.status === 'pending' && <NeededBy approval={a} />}{a.changed_since ? ' · changed since it was approved' : ''}</span></div>
             {a.message && <div className="small">“{a.message}”</div>}
             {a.reviewers.map((r) => <div key={r.id} className="small">{r.name} {said[r.decision] || (a.status === 'pending' ? 'hasn’t decided yet' : 'didn’t decide')}{r.comment && <span className="muted">: “{r.comment}”</span>}</div>)}
+            {/* The latest one, withdrawn or rejected: whoever asked sends it round the same reviewers again, with the same note. */}
+            {a === list[0] && ['cancelled', 'rejected'].includes(a.status) && a.requested_by?.id === user?.id && <div style={{ marginTop: 4 }}><button type="button" className="btn small" onClick={async () => {
+              try { await post('/approvals', { file_id: fileId, reviewers: a.reviewers.map((r) => r.id), message: a.message || '', due: null }); toast(`Asked ${a.reviewers.map((r) => r.name).join(', ')} again`); load(); }
+              catch (e) { toast(e.message, 'error'); }
+            }}>Ask again</button></div>}
           </li>
         ))}
       </ul>
