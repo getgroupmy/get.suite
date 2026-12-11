@@ -304,6 +304,23 @@ await step('what you asked for can be narrowed to Waiting, Approved or Rejected,
   await kim.getByRole('heading', { name: 'You asked' }).waitFor();
   if (await kim.getByRole('group', { name: 'Show requests you asked for' }).count()) throw new Error('Kim asked for nothing but is offered a choice');
 });
+await step('a file put in the Trash leaves both people’s approval lists at once, and comes back when it is restored', async () => {
+  await kim.goto(`${B}/drive/approvals`);
+  const hers = kim.getByRole('listitem', { name: 'Approval: Price list' });
+  await hers.waitFor({ timeout: 15000 });
+  await page.goto(`${B}/drive/approvals`);
+  const seg = page.getByRole('group', { name: 'Show requests you asked for' });
+  const before = (await api(page, 'GET', '/approvals')).body.counts.pending;
+  await seg.getByRole('button', { name: `Waiting ${before}` }).waitFor();
+  const f = (await api(page, 'GET', '/approvals')).body.requested.find((a) => a.file.name === 'Price list').file;
+  await api(page, 'PATCH', `/files/${f.id}`, { trashed: true });
+  await hers.waitFor({ state: 'detached', timeout: 15000 }); // no reload: it goes live
+  await seg.getByRole('button', { name: `Waiting ${before - 1}` }).waitFor({ timeout: 15000 });
+  if (await page.getByRole('listitem', { name: 'Approval: Price list' }).count()) throw new Error('still listed for whoever asked');
+  await api(page, 'PATCH', `/files/${f.id}`, { trashed: false });
+  await hers.waitFor({ timeout: 15000 });
+  await seg.getByRole('button', { name: `Waiting ${before}` }).waitFor({ timeout: 15000 });
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

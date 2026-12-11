@@ -55,6 +55,16 @@ test('what you asked for can be narrowed to waiting, approved or rejected, with 
   assert.deepEqual(hers.counts, { pending: 0, approved: 0, rejected: 0 });
   assert.deepEqual(hers.waiting.map((x) => x.file.name), ['d.txt']); // what waits for her is not narrowed
   assert.deepEqual(hers.requested, []);
+  // A file in the Trash: its request leaves both people's lists and the counts, and comes back when it is restored.
+  const dFile = d.file.id;
+  assert.equal((await ana('PATCH', `/api/files/${dFile}`, { trashed: true })).status, 200);
+  assert.deepEqual((await ana('GET', '/api/approvals')).body.counts, { pending: 0, approved: 2, rejected: 1 });
+  assert.deepEqual(await names('pending'), []);
+  assert.equal((await ana('GET', '/api/approvals')).body.requested.some((x) => x.id === d.id), false);
+  assert.deepEqual((await kim('GET', '/api/approvals')).body.waiting, []);
+  assert.equal((await ana('PATCH', `/api/files/${dFile}`, { trashed: false })).status, 200);
+  assert.deepEqual((await kim('GET', '/api/approvals')).body.waiting.map((x) => x.file.name), ['d.txt']);
+  assert.deepEqual((await ana('GET', '/api/approvals')).body.counts, { pending: 1, approved: 2, rejected: 1 });
   // A waiting request older than 50 newer ones is still found when narrowed.
   q('UPDATE approvals SET created_at = 1 WHERE id = ?').run(d.id);
   const f = (await ana('POST', '/api/files/upload?name=many.txt', 'x', true)).body;

@@ -179,7 +179,7 @@ export function ApprovalsView() {
   const [show, setShow] = useState(''); // which of what you asked for: '' (all), pending, approved or rejected
   const load = useCallback(() => get(`/approvals${show ? `?status=${show}` : ''}`).then(setData).catch(() => setData({ waiting: [], requested: [] })), [show]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => onLive((m) => { if (refreshOn(m, 'approvals-changed')) load(); }), [load]);
+  useEffect(() => onLive((m) => { if (refreshOn(m, 'approvals-changed') || m.type === 'files-changed') load(); }), [load]); // files too: one put in the Trash leaves the lists
   if (!data) return null;
   const counts = data.counts || { pending: 0, approved: 0, rejected: 0 };
   const asked = counts.pending + counts.approved + counts.rejected;
