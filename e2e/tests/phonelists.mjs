@@ -445,6 +445,19 @@ await step('Approvals at phone width: what you asked for, and what is asked of y
   await kim.goto(`${B}/drive/approvals`);
   await kim.getByText('Quarterly supplier').first().waitFor({ timeout: 15000 });
   await pageFits('phone-approvals-waiting', null, kim);
+  // A rejected one, on the asker's phone: Ask again sits inside its card, under the reviewer, big enough to tap.
+  const other = await page.evaluate(async () => (await fetch('/api/files/upload?name=parking-plan-for-the-northern-depot-revised-after-the-site-visit.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'x' })).json());
+  await api('PUT', `/files/${other.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const rej = await api('POST', '/approvals', { file_id: other.id, reviewers: [kimId], message: 'bays by the gate' });
+  const said = await kim.evaluate(async (aid) => (await fetch(`/api/approvals/${aid}/decide`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ decision: 'rejected', comment: 'too few bays for the vans' }) })).status, rej.body.id);
+  if (said !== 200) throw new Error(`decide: ${said}`);
+  await page.reload();
+  const againBtn = page.getByRole('button', { name: /^Ask again for approval of parking-plan/ });
+  await againBtn.waitFor({ timeout: 15000 });
+  await againBtn.scrollIntoViewIfNeeded();
+  const fit = await againBtn.evaluate((b) => { const r = b.getBoundingClientRect(), c = b.closest('li').getBoundingClientRect(); return { h: r.height, inside: r.left >= c.left && r.right <= c.right + 1 && r.bottom <= c.bottom + 1, w: r.width }; });
+  if (!fit.inside || fit.h < 28 || fit.w > 200) throw new Error(`Ask again on the phone: ${JSON.stringify(fit)}`);
+  await pageFits('phone-approvals-rejected', null);
   // Approve and Reject sit together, under the comment box.
   const ys = await Promise.all(['✓ Approve', '✕ Reject'].map(async (n) => { const b = await kim.getByRole('button', { name: n }).boundingBox(); return b.y + b.height / 2; }));
   const box = await kim.getByLabel('Comment (optional)').boundingBox();
