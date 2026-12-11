@@ -57,6 +57,7 @@ export default function Home() {
   const toast = useToast();
   const mail = useMailStatus();
   const [data, setData] = useState(null);
+  const [failed, setFailed] = useState(false); // the first load went wrong: say so and offer to try again, rather than “Loading…” for good
   // Files someone else changed since you last opened them (everything you can open, not only the recent ones), asked for again whenever Home is.
   const [changed, setChanged] = useState([]);
   // Your files that someone you shared them with by name hasn't opened yet.
@@ -77,6 +78,7 @@ export default function Home() {
     } catch (e) { toast(e.message, 'error'); }
   };
   const load = useCallback(async () => {
+    try {
     const start = new Date(); start.setHours(0, 0, 0, 0);
     const from = start.getTime(), to = from + 864e5 - 1;
     const safe = (p, empty) => p.catch(() => empty);
@@ -142,6 +144,8 @@ export default function Home() {
       daily: dailyNote || null, dailyTemplate: (Array.isArray(noteTemplates) ? noteTemplates : []).find((t) => t.daily)?.name || null,
       meetings: (Array.isArray(meetings) ? meetings : []).filter((m) => m.people > 0 || m.last_used >= Date.now() - 7 * 864e5).slice(0, 4),
     });
+    setFailed(false);
+    } catch (e) { console.warn('Home could not load', e); setFailed(true); }
   }, [mail?.enabled]);
   useEffect(() => { if (mail) load(); }, [load, mail]);
   // Ticking a task off right here (with Undo).
@@ -166,7 +170,7 @@ export default function Home() {
         <h1>{greeting()}, {first}</h1>
         <p className="muted" style={{ margin: 0 }}>{new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}{data?.where && ` · ${placeText(data.where)} today`}</p>
       </div>
-      {!data ? <p className="muted">Loading…</p> : (
+      {!data ? (failed ? <div className="banner" role="alert" style={{ margin: 0 }}><span className="grow">Home couldn’t load just now.</span><button type="button" className="btn small" onClick={load}>Try again</button></div> : <p className="muted">Loading…</p>) : (
         <div className="home-grid">
           <section className="card home-card" aria-label="Today's events" {...cardProps('events')}>
             <h2><Link to="/calendar"><Icon name="calendar" size={18} /> Today</Link></h2>

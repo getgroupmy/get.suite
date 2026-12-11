@@ -93,6 +93,19 @@ await step('a list hidden in Tasks: its tasks leave Tasks for today (shown again
   await page.reload();
   await sec('Tasks for today').getByText('Archive the files').waitFor();
 });
+await step('an answer Home cannot use: it says so and offers Try again, instead of “Loading…” for good', async () => {
+  const bad = (route) => (route.request().method() === 'GET' ? route.fulfill({ status: 200, contentType: 'application/json', body: '{}' }) : route.continue());
+  await page.route(/\/api\/notes$/, bad);
+  await page.reload();
+  const alert = page.getByRole('alert').filter({ hasText: 'Home couldn’t load just now.' });
+  await alert.waitFor({ timeout: 15000 });
+  if (await page.getByText('Loading…').count()) throw new Error('still says Loading…');
+  await page.screenshot({ path: `${SP}/shots/home-could-not-load.png` });
+  await page.unroute(/\/api\/notes$/, bad);
+  await alert.getByRole('button', { name: 'Try again' }).click();
+  await sec('Tasks for today').waitFor({ timeout: 15000 });
+  if (await alert.count()) throw new Error('the notice stayed');
+});
 await step('phone width', async () => {
   await page.setViewportSize({ width: 390, height: 800 });
   const w = await page.evaluate(() => document.documentElement.scrollWidth);
