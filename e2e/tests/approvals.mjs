@@ -395,6 +395,42 @@ await step('whoever asked swaps a reviewer who has not decided for a colleague: 
   await boPage.getByRole('listitem', { name: 'Approval: Holiday rota' }).getByText('“before Friday”').waitFor({ timeout: 15000 });
   await boPage.context().close();
 }, kim);
+await step('from the document itself, whoever asked reminds the reviewer and then hands it to a colleague: the reviewer’s open copy follows', async () => {
+  const dir = (await api(page, 'GET', '/users/directory')).body;
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const boId = dir.find((u) => u.name === 'Bo Lind').id;
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Venue booking' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [kimId, boId].map((user_id) => ({ user_id, role: 'viewer' })) });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId] });
+  if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
+  await kim.goto(`${B}/docs/${f.id}`);
+  const hers = kim.getByRole('region', { name: 'Approval' });
+  await hers.getByText('Olivia Owner asked you to approve this').waitFor({ timeout: 15000 });
+  if (await hers.getByRole('button', { name: /Remind|Change a reviewer/ }).count()) throw new Error('the reviewer is offered the sender’s buttons');
+  await page.goto(`${B}/docs/${f.id}`);
+  const banner = page.getByRole('region', { name: 'Approval' });
+  await banner.getByRole('button', { name: 'Remind the reviewers' }).click();
+  await page.getByText('Reminded Kim Park', { exact: true }).waitFor({ timeout: 15000 });
+  await banner.getByRole('button', { name: 'Remind the reviewers' }).waitFor({ state: 'detached', timeout: 15000 }); // once a day: not offered again
+  await banner.getByRole('button', { name: 'Details' }).click();
+  await banner.getByText('· reminded today').waitFor();
+  await page.screenshot({ path: `${SP}/shots/approval-banner-reminded.png` });
+  await until(async () => (await api(kim, 'GET', '/notifications')).body.items.some((n) => n.title === 'Olivia Owner is waiting for your approval of “Venue booking”'));
+  // Someone else instead: the same window as in Drive → Approvals.
+  await banner.getByRole('button', { name: 'Change a reviewer…' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Change a reviewer: Venue booking' });
+  await dlg.getByLabel('Ask').selectOption({ label: 'Bo Lind' });
+  await dlg.getByRole('button', { name: 'Change', exact: true }).click();
+  await page.getByText('Bo Lind reviews it instead', { exact: true }).waitFor({ timeout: 15000 });
+  await banner.getByText('Bo Lind').waitFor({ timeout: 15000 });
+  if (await banner.getByText('Kim Park').count()) throw new Error('Kim is still shown as a reviewer');
+  await banner.getByRole('button', { name: 'Remind the reviewers' }).waitFor(); // Bo hasn't been reminded: offered again
+  await page.screenshot({ path: `${SP}/shots/approval-banner-changed.png` });
+  // Kim's open copy stops asking her, without a reload.
+  await hers.getByText('Olivia Owner asked you to approve this').waitFor({ state: 'detached', timeout: 15000 });
+  if (await hers.getByRole('button', { name: /^Approve/ }).count()) throw new Error('Kim can still decide');
+  await kim.screenshot({ path: `${SP}/shots/approval-banner-kim-after.png` });
+}, kim);
 await step('Remind all waiting: every reviewer still to decide is reminded once, and not again the same day', async () => {
   const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
   for (const name of ['Stock count', 'Fire drill plan']) {

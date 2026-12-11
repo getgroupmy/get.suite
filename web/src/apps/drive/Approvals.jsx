@@ -114,6 +114,7 @@ export function ApprovalBanner({ fileId }) {
   const toast = useToast();
   const [a, setA] = useState(null);
   const [open, setOpen] = useState(false);
+  const [changing, setChanging] = useState(false);
   const load = useCallback(() => get(`/approvals/file/${fileId}`).then((r) => setA(r.current)).catch(() => {}), [fileId]);
   useEffect(() => { load(); }, [load]);
   useEffect(() => onLive((m) => { if (m.type === 'live-connected' || (m.type === 'approvals-changed' && m.file_id === fileId)) load(); }), [fileId, load]);
@@ -131,6 +132,12 @@ export function ApprovalBanner({ fileId }) {
         </span>
         <button type="button" className="link-btn small" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide details' : 'Details'}</button>
         {a.status === 'pending' && a.requested_by?.id === user.id && <button type="button" className="link-btn small" onClick={async () => { await post(`/approvals/${a.id}/cancel`); load(); }}>Cancel request</button>}
+        {/* Whoever asked chases it from the file itself too: a reminder (once a day each), or someone else to review it. */}
+        {a.status === 'pending' && a.requested_by?.id === user.id && a.reviewers.some((r) => !r.decision && r.id !== user.id && !(r.reminded_at > Date.now() - 864e5)) && <button type="button" className="link-btn small" aria-label="Remind the reviewers" onClick={async () => {
+          try { const r = await post(`/approvals/${a.id}/remind`); toast(r.reminded.length ? `Reminded ${r.reminded.join(', ')}` : 'Everyone still to decide was reminded today'); load(); }
+          catch (e) { toast(e.message, 'error'); }
+        }}>Remind</button>}
+        {a.status === 'pending' && a.requested_by?.id === user.id && a.file && a.reviewers.some((r) => !r.decision) && <button type="button" className="link-btn small" onClick={() => setChanging(true)}>Change a reviewer…</button>}
         {/* Changed after it was approved (or rejected): whoever asked sends it round the same reviewers again. */}
         {(a.changed_since || a.status === 'rejected') && a.requested_by?.id === user.id && <button type="button" className="link-btn small" onClick={async () => {
           try { await post('/approvals', { file_id: fileId, reviewers: a.reviewers.map((r) => r.id), message: a.message || '', due: null }); toast(`Asked ${a.reviewers.map((r) => r.name).join(', ')} again`); load(); }
@@ -140,6 +147,7 @@ export function ApprovalBanner({ fileId }) {
       {a.message && (open || myTurn) && <p className="small" style={{ margin: '4px 0 0' }}>“{a.message}”</p>}
       {open && <Reviewers approval={a} />}
       {myTurn && <Decide approval={a} onDone={load} />}
+      {changing && <ChangeReviewer approval={a} onClose={() => setChanging(false)} onDone={load} />}
     </div>
   );
 }
