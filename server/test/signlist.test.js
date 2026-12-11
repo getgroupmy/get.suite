@@ -167,10 +167,20 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   // …and her signing link is on hold: it says so and can't be signed, until the document is taken back out.
   const cToken = q('SELECT token FROM sign_signers WHERE request_id = ?').get(c.id).token;
   assert.equal((await anon('GET', `/api/public/sign/${cToken}`)).body.on_hold, true);
+  assert.deepEqual((await anon('GET', `/api/public/sign/${cToken}`)).body.signers, [{ name: 'Kim Park', email: 'kim@acme.com', signed: false }]); // named from her account
   const held = await anon('POST', `/api/public/sign/${cToken}`, { name: 'Kim Park', image: null, agree: true });
   assert.equal(held.status, 400);
   assert.match(held.body.error, /Ana Admin has put this in the Trash/);
   assert.equal(q('SELECT signed_at FROM sign_signers WHERE request_id = ?').get(c.id).signed_at, null);
+  // Nor declined, and the sender can't send reminders to a page that can't be signed.
+  const heldNo = await anon('POST', `/api/public/sign/${cToken}/decline`, { reason: 'No' });
+  assert.equal(heldNo.status, 400);
+  assert.match(heldNo.body.error, /Ana Admin has put this in the Trash/);
+  assert.equal(q('SELECT status FROM sign_requests WHERE id = ?').get(c.id).status, 'pending');
+  const heldRemind = await ana('POST', `/api/signatures/${c.id}/remind`);
+  assert.equal(heldRemind.status, 400);
+  assert.match(heldRemind.body.error, /in the Trash/);
+  assert.equal(q('SELECT reminded_at FROM sign_requests WHERE id = ?').get(c.id).reminded_at, null);
   assert.equal((await ana('PATCH', `/api/files/${cFile}`, { trashed: false })).status, 200);
   assert.equal((await anon('GET', `/api/public/sign/${cToken}`)).body.on_hold, false);
   assert.deepEqual((await kim('GET', '/api/signatures')).body.waiting.map((x) => x.title), ['C']);

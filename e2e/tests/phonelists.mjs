@@ -493,7 +493,7 @@ await step('Signatures at phone width: what you sent (with its day and Remind), 
   await kim.goto(`${B}${link}`);
   await kim.getByRole('heading', { name: /Framework agreement/ }).waitFor({ timeout: 15000 });
   await kim.getByText(/Overdue: it was needed by /).waitFor();
-  if ((await kim.locator('.sign-who').textContent()) !== 'To sign: kim@acme.com') throw new Error(await kim.locator('.sign-who').textContent()); // the line of names says what it is
+  if ((await kim.locator('.sign-who').textContent()) !== 'To sign: Kim Park') throw new Error(await kim.locator('.sign-who').textContent()); // the line of names says what it is
   const fits = async (shot) => {
     await kim.waitForTimeout(400);
     await kim.screenshot({ path: `${SP}/shots/${shot}.png`, fullPage: true });

@@ -211,6 +211,8 @@ export default function signatureRoutes() {
     if (!s) throw notFound('Not found');
     if (s.requested_by !== req.user.id) throw forbidden('Only the person who sent it can send reminders');
     if (s.status !== 'pending') throw bad('It is already finished');
+    // In the Trash the signers' links are on hold: a reminder would send them to a page that can't be signed.
+    if (trashChecker()(s.file_id)) throw bad('It’s in the Trash, where it can’t be signed: take it back out first');
     if (s.reminded_at && now() - s.reminded_at < 3600e3) throw new HttpError(429, 'A reminder was sent less than an hour ago');
     const left = turnOf(s);
     q('UPDATE sign_requests SET reminded_at = ? WHERE id = ?').run(now(), s.id);
@@ -335,7 +337,8 @@ export function publicSignRoutes() {
     on_hold: onHold(s), // the sender has put the document in the Trash: not to be signed until it is taken back out
     waiting_for: s.status === 'pending' && !s.signed_at && !turnOf({ id: s.rid, in_order: s.in_order }).some((t) => t.token === s.token)
       ? (() => { const t = turnOf({ id: s.rid, in_order: s.in_order })[0]; return t ? (q('SELECT name FROM sign_signers WHERE request_id = ? AND email = ?').get(s.rid, t.email)?.name || t.email) : null; })() : null,
-    signers: q('SELECT email, name, signed_at FROM sign_signers WHERE request_id = ? ORDER BY position').all(s.rid).map((x) => ({ name: x.name, email: x.email, signed: !!x.signed_at })),
+    // Colleagues still to sign are named from their accounts (they've typed no name yet); people outside stay as their address.
+    signers: q(`SELECT g.email, COALESCE(NULLIF(g.name, ''), (SELECT u.name FROM users u WHERE u.id = g.user_id)) AS name, g.signed_at FROM sign_signers g WHERE g.request_id = ? ORDER BY g.position`).all(s.rid).map((x) => ({ name: x.name, email: x.email, signed: !!x.signed_at })),
   });
   r.get('/:token', (req, res) => {
     const s = find(req.params.token);
@@ -388,6 +391,7 @@ export function publicSignRoutes() {
     const s = find(req.params.token);
     if (s.signed_at) throw bad('You have already signed this');
     if (s.status !== 'pending') throw bad('This is no longer waiting for signatures');
+    if (onHold(s)) throw bad(`${s.by_name || 'The sender'} has put this in the Trash, so it’s on hold for now: there is nothing to decline`);
     const reason = str(req.body?.reason ?? '', { max: 500 }) || null;
     const who = s.name || q('SELECT name FROM users WHERE id = ?').get(s.user_id)?.name || s.email;
     tx(() => {

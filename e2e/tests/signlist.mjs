@@ -126,7 +126,21 @@ await step('a document put in the Trash leaves both people’s signature lists, 
   const hers = kim.getByRole('region', { name: 'Waiting for your signature' });
   await hers.getByText('Lease').waitFor({ timeout: 15000 });
   const link = (await api(kim, 'GET', '/signatures')).body.waiting.find((x) => x.title === 'Lease').link;
+  // Kim has her signing page open in another tab when Olivia puts the document in the Trash.
+  const open = await kim.context().newPage();
+  await open.goto(`${B}${link}`);
+  await open.getByRole('button', { name: 'Decline to sign…' }).waitFor({ timeout: 15000 });
   await api(page, 'PATCH', `/files/${lease.file_id}`, { trashed: true });
+  // Declining from that stale page is refused, with why: it's on hold, not hers to settle now.
+  await open.getByRole('button', { name: 'Decline to sign…' }).click();
+  await open.getByLabel(/Why\?/).fill('Too late');
+  await open.getByRole('button', { name: 'Decline', exact: true }).click();
+  await open.getByText(/Olivia Owner has put this in the Trash, so it’s on hold for now/).first().waitFor({ timeout: 15000 });
+  await open.screenshot({ path: `${SP}/shots/sign-decline-on-hold.png` });
+  await open.close();
+  // Nor can Olivia send reminders for it meanwhile.
+  const rem = await api(page, 'POST', `/signatures/${lease.id}/remind`);
+  if (rem.status !== 400 || !/in the Trash/.test(rem.body.error)) throw new Error(JSON.stringify(rem));
   await seg.getByRole('button', { name: `Waiting ${before - 1}` }).waitFor({ timeout: 15000 }); // no reload: it goes live
   if (await s.locator('li', { hasText: 'Lease' }).count()) throw new Error('still listed as sent');
   await kim.reload();
