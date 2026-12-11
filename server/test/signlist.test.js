@@ -60,7 +60,15 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   assert.deepEqual((await ana('GET', '/api/signatures')).body.counts, { pending: 0, complete: 1, declined: 1 });
   assert.deepEqual(await titles('pending'), []);
   assert.deepEqual((await kim('GET', '/api/signatures')).body.waiting, []);
+  // …and her signing link is on hold: it says so and can't be signed, until the document is taken back out.
+  const cToken = q('SELECT token FROM sign_signers WHERE request_id = ?').get(c.id).token;
+  assert.equal((await anon('GET', `/api/public/sign/${cToken}`)).body.on_hold, true);
+  const held = await anon('POST', `/api/public/sign/${cToken}`, { name: 'Kim Park', image: null, agree: true });
+  assert.equal(held.status, 400);
+  assert.match(held.body.error, /Ana Admin has put this in the Trash/);
+  assert.equal(q('SELECT signed_at FROM sign_signers WHERE request_id = ?').get(c.id).signed_at, null);
   assert.equal((await ana('PATCH', `/api/files/${cFile}`, { trashed: false })).status, 200);
+  assert.equal((await anon('GET', `/api/public/sign/${cToken}`)).body.on_hold, false);
   assert.deepEqual((await kim('GET', '/api/signatures')).body.waiting.map((x) => x.title), ['C']);
   const folder = (await ana('POST', '/api/files/folder', { name: 'Old' })).body;
   assert.equal((await ana('PATCH', `/api/files/${aFile}`, { parent_id: folder.id })).status, 200);

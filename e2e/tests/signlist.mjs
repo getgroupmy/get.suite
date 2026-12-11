@@ -125,12 +125,21 @@ await step('a document put in the Trash leaves both people’s signature lists, 
   await kim.goto(`${B}/drive/signatures`);
   const hers = kim.getByRole('region', { name: 'Waiting for your signature' });
   await hers.getByText('Lease').waitFor({ timeout: 15000 });
+  const link = (await api(kim, 'GET', '/signatures')).body.waiting.find((x) => x.title === 'Lease').link;
   await api(page, 'PATCH', `/files/${lease.file_id}`, { trashed: true });
   await seg.getByRole('button', { name: `Waiting ${before - 1}` }).waitFor({ timeout: 15000 }); // no reload: it goes live
   if (await s.locator('li', { hasText: 'Lease' }).count()) throw new Error('still listed as sent');
   await kim.reload();
   await kim.getByText('Nothing to sign.').waitFor({ timeout: 15000 });
+  // Her signing link (from the email) is on hold meanwhile: it says so, with nothing to sign.
+  await kim.goto(`${B}${link}`);
+  await kim.getByRole('region', { name: 'Sign' }).getByText(/On hold\. Olivia Owner has put this in the Trash/).waitFor({ timeout: 15000 });
+  if (await kim.getByRole('button', { name: 'Sign', exact: true }).count()) throw new Error('it can still be signed');
+  await kim.screenshot({ path: `${SP}/shots/sign-on-hold.png` });
   await api(page, 'PATCH', `/files/${lease.file_id}`, { trashed: false });
+  await kim.reload();
+  await kim.getByRole('button', { name: 'Sign', exact: true }).waitFor({ timeout: 15000 });
+  await kim.goto(`${B}/drive/signatures`);
   await seg.getByRole('button', { name: `Waiting ${before}` }).waitFor({ timeout: 15000 });
   await kim.reload();
   await hers.getByText('Lease').waitFor({ timeout: 15000 });

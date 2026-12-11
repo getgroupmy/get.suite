@@ -260,11 +260,13 @@ export function publicSignRoutes() {
     if (!s || s.status === 'cancelled') throw notFound('This signing link is no longer valid');
     return s;
   };
+  const onHold = (s) => s.status === 'pending' && trashChecker()(s.file_id);
   const shown = (s) => ({
     title: s.title, message: s.message, requested_by: s.by_name, status: s.status, hash: s.hash, content: pdfOf(s.content) ? { pdf: true } : JSON.parse(s.content),
     my_boxes: s.fields ? JSON.parse(s.fields).filter((b) => b.email === String(s.email).toLowerCase()).map(({ email, ...b }) => b) : [],
     me: { email: s.email, signed_at: s.signed_at, name: s.name },
     in_order: !!s.in_order, declined_by: s.declined_by || null, decline_reason: s.decline_reason || null,
+    on_hold: onHold(s), // the sender has put the document in the Trash: not to be signed until it is taken back out
     waiting_for: s.status === 'pending' && !s.signed_at && !turnOf({ id: s.rid, in_order: s.in_order }).some((t) => t.token === s.token)
       ? (() => { const t = turnOf({ id: s.rid, in_order: s.in_order })[0]; return t ? (q('SELECT name FROM sign_signers WHERE request_id = ? AND email = ?').get(s.rid, t.email)?.name || t.email) : null; })() : null,
     signers: q('SELECT email, name, signed_at FROM sign_signers WHERE request_id = ? ORDER BY position').all(s.rid).map((x) => ({ name: x.name, email: x.email, signed: !!x.signed_at })),
@@ -282,6 +284,7 @@ export function publicSignRoutes() {
     const s = find(req.params.token);
     if (s.signed_at) throw bad('You have already signed this');
     if (s.status !== 'pending') throw bad('This is no longer waiting for signatures');
+    if (onHold(s)) throw bad(`${s.by_name || 'The sender'} has put this in the Trash, so it can’t be signed for now`);
     if (!turnOf({ id: s.rid, in_order: s.in_order }).some((t) => t.token === s.token)) throw bad('It isn’t your turn to sign yet');
     if (req.body?.agree !== true) throw bad('Tick the box to agree to sign electronically');
     const name = str(req.body?.name ?? '', { required: true, name: 'Your name', max: 100 });

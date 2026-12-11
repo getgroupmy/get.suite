@@ -139,7 +139,9 @@ export function SignPage({ token }) {
           <p role="status"><strong>You signed this</strong> as {d.me.name} on {when(d.me.signed_at)}.{d.status === 'complete' ? ' Everyone has signed.' : ' The others are still to sign.'}</p>
         ) : d.status === 'declined' ? (
           <p role="status"><strong>Declined</strong> by {d.declined_by}{d.decline_reason ? `: “${d.decline_reason}”` : ''}. It is no longer waiting for signatures.</p>
-        ) : d.status !== 'pending' ? <p>This is no longer waiting for signatures.</p> : declining !== null ? <>
+        ) : d.status !== 'pending' ? <p>This is no longer waiting for signatures.</p> : d.on_hold ? (
+          <p role="status"><strong>On hold.</strong> {d.requested_by || 'The sender'} has put this in the Trash, so it can’t be signed for now. If they take it back out, this link works again.</p>
+        ) : declining !== null ? <>
           <h2 style={{ margin: 0 }}>Decline to sign</h2>
           <label className="field"><span>Why? (optional, {d.requested_by || 'the sender'} sees it)</span><textarea rows={3} maxLength={500} value={declining} onChange={(e) => setDeclining(e.target.value)} /></label>
           {error && <p className="error" role="alert">{error}</p>}
