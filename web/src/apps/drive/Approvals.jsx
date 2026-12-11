@@ -8,6 +8,7 @@ import { get, post, put, onLive, refreshOn, formatDate } from '../../api.js';
 import Icon, { fileIcon } from '../../components/Icon.jsx';
 import { Avatar, Empty, Modal, useToast } from '../../components/ui.jsx';
 import { useAuth } from '../../App.jsx';
+import { keptDay } from './againcore.js';
 import { dueLabel } from '../tasks/taskmath.js';
 
 /** "needed by Tomorrow", or in red "overdue: was needed by Mon 7 Dec" while it is still waiting. */
@@ -140,7 +141,7 @@ export function ApprovalBanner({ fileId }) {
         {a.status === 'pending' && a.requested_by?.id === user.id && a.file && a.reviewers.some((r) => !r.decision) && <button type="button" className="link-btn small" onClick={() => setChanging(true)}>Change a reviewer…</button>}
         {/* Changed after it was approved (or rejected): whoever asked sends it round the same reviewers again. */}
         {(a.changed_since || a.status === 'rejected') && a.requested_by?.id === user.id && <button type="button" className="link-btn small" onClick={async () => {
-          try { await post('/approvals', { file_id: fileId, reviewers: a.reviewers.map((r) => r.id), message: a.message || '', due: null }); toast(`Asked ${a.reviewers.map((r) => r.name).join(', ')} again`); load(); }
+          try { await post('/approvals', { file_id: fileId, reviewers: a.reviewers.map((r) => r.id), message: a.message || '', due: keptDay(a.due) || null }); toast(`Asked ${a.reviewers.map((r) => r.name).join(', ')} again`); load(); }
           catch (e) { toast(e.message, 'error'); }
         }}>Ask again</button>}
       </div>
@@ -175,7 +176,7 @@ export function ApprovalHistory({ fileId }) {
             {a.reviewers.map((r) => <div key={r.id} className="small">{r.name} {said[r.decision] || (a.status === 'pending' ? 'hasn’t decided yet' : 'didn’t decide')}{r.comment && <span className="muted">: “{r.comment}”</span>}</div>)}
             {/* The latest one, withdrawn or rejected: whoever asked sends it round the same reviewers again, with the same note. */}
             {a === list[0] && ['cancelled', 'rejected'].includes(a.status) && a.requested_by?.id === user?.id && <div style={{ marginTop: 4 }}><button type="button" className="btn small" onClick={async () => {
-              try { await post('/approvals', { file_id: fileId, reviewers: a.reviewers.map((r) => r.id), message: a.message || '', due: null }); toast(`Asked ${a.reviewers.map((r) => r.name).join(', ')} again`); load(); }
+              try { await post('/approvals', { file_id: fileId, reviewers: a.reviewers.map((r) => r.id), message: a.message || '', due: keptDay(a.due) || null }); toast(`Asked ${a.reviewers.map((r) => r.name).join(', ')} again`); load(); }
               catch (e) { toast(e.message, 'error'); }
             }}>Ask again</button></div>}
           </li>

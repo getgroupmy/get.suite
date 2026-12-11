@@ -433,9 +433,10 @@ await step('from the document itself, whoever asked reminds the reviewer and the
 }, kim);
 await step('a request you withdrew can be asked again from the file’s Details: the same reviewer and note', async () => {
   const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Bus timetable' })).body;
   await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
-  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId], message: 'new winter times' });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId], message: 'new winter times', due: day(2) });
   if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
   await page.goto(`${B}/drive`);
   await page.getByRole('button', { name: 'Actions for Bus timetable' }).click();
@@ -453,7 +454,7 @@ await step('a request you withdrew can be asked again from the file’s Details:
   await page.getByText('Asked Kim Park again', { exact: true }).waitFor({ timeout: 15000 });
   await until(async () => (await hist.locator('.pill').allTextContents()).join('|') === 'Waiting for approval|Withdrawn');
   if (await hist.getByRole('button', { name: 'Ask again' }).count()) throw new Error('still offered once it waits again');
-  await until(async () => (await api(kim, 'GET', '/approvals')).body.waiting.some((x) => x.file.name === 'Bus timetable' && x.message === 'new winter times'));
+  await until(async () => (await api(kim, 'GET', '/approvals')).body.waiting.some((x) => x.file.name === 'Bus timetable' && x.message === 'new winter times' && x.due === day(2))); // the day it is needed by carries over while it hasn’t passed
   await page.keyboard.press('Escape');
 }, kim);
 await step('Remind all waiting: every reviewer still to decide is reminded once, and not again the same day', async () => {

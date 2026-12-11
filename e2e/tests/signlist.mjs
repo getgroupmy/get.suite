@@ -331,8 +331,9 @@ await step('a declined request can be sent again from Drive → Signatures: the 
   await until(async () => (await api(kim, 'GET', '/signatures')).body.waiting.some((x) => x.title === 'Agency terms'));
 }, kim);
 await step('a withdrawn request can be sent again from the document’s Details: the same signers and message, ready to change', async () => {
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const d = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Hall hire' })).body;
-  const sent = await api(page, 'POST', '/signatures', { file_id: d.id, signers: ['kim@acme.com'], message: 'For the gala' });
+  const sent = await api(page, 'POST', '/signatures', { file_id: d.id, signers: ['kim@acme.com'], message: 'For the gala', due: day(3) });
   if (sent.status >= 300) throw new Error(JSON.stringify(sent.body));
   await page.goto(`${B}/drive`);
   await page.getByRole('button', { name: 'Actions for Hall hire' }).click();
@@ -351,12 +352,13 @@ await step('a withdrawn request can be sent again from the document’s Details:
   const dlg = page.getByRole('dialog', { name: 'Send for signature' });
   if ((await dlg.getByLabel('Signers').inputValue()) !== 'kim@acme.com') throw new Error(await dlg.getByLabel('Signers').inputValue());
   if ((await dlg.getByLabel(/Message/).inputValue()) !== 'For the gala') throw new Error('message not kept');
+  if ((await dlg.getByLabel('Needed by (optional)').inputValue()) !== day(3)) throw new Error(`the day wasn’t kept: ${await dlg.getByLabel('Needed by (optional)').inputValue()}`);
   await dlg.getByLabel(/Message/).fill('For the gala, new date');
   await dlg.getByRole('button', { name: 'Send', exact: true }).click();
   await page.getByText('Sent to 1 person to sign').waitFor({ timeout: 15000 });
   await until(async () => (await hist.locator('.pill').allTextContents()).join('|') === 'Out for signature|Withdrawn');
   if (await hist.getByRole('button', { name: 'Send again…' }).count()) throw new Error('still offered once it is out again');
-  await until(async () => (await api(kim, 'GET', '/signatures')).body.waiting.some((x) => x.title === 'Hall hire' && x.message === 'For the gala, new date'));
+  await until(async () => (await api(kim, 'GET', '/signatures')).body.waiting.some((x) => x.title === 'Hall hire' && x.message === 'For the gala, new date' && x.due === day(3)));
   // Kim can see the file's history only if she can open it; she is never offered to send it.
   if ((await api(kim, 'GET', `/signatures/file/${d.id}`)).status === 200) throw new Error('Kim can read the history of a file not shared with her');
 }, kim);

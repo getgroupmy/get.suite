@@ -9,6 +9,7 @@ import { SignaturePad } from '../../components/SignaturePad.jsx';
 import { NeededBy } from '../drive/Approvals.jsx';
 import { dueLabel } from '../tasks/taskmath.js';
 import { useAuth } from '../../App.jsx';
+import { keptDay } from '../drive/againcore.js';
 
 export { SignaturePad };
 
@@ -32,7 +33,7 @@ export function SendForSignature({ file, onClose, again = null }) {
   const toast = useToast();
   const [to, setTo] = useState(() => (again ? again.signers.map((x) => x.email).join(', ') : ''));
   const [message, setMessage] = useState(again?.message || '');
-  const [due, setDue] = useState('');
+  const [due, setDue] = useState(() => keptDay(again?.due)); // the day it was needed by before, unless that has passed
   const [inOrder, setInOrder] = useState(!!again?.in_order);
   const [busy, setBusy] = useState(false);
   const [fields, setFields] = useState([]); // a PDF's boxes: where each signer signs
