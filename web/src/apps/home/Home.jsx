@@ -16,7 +16,7 @@ import { NeededBy } from '../drive/Approvals.jsx';
 import { useMailStatus } from '../../mailStatus.js';
 import { expandAll } from '../calendar/calmath.js';
 import { dueLabel, localToday } from '../tasks/taskmath.js';
-import { waitingOn, remindedSaying } from './waitingon.js';
+import { waitingOn, remindedSaying, waitedSaying } from './waitingon.js';
 import { whoSaying } from '../drive/againcore.js';
 
 const FILE_LINK = { doc: (f) => `/docs/${f.id}`, sheet: (f) => `/sheets/${f.id}`, slides: (f) => `/slides/${f.id}`, folder: (f) => `/drive/folder/${f.id}` };
@@ -246,7 +246,7 @@ export default function Home() {
                 {data.approvals.slice(0, 6).map((a) => (
                   <li key={a.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[a.file.kind] || 'file'} size={16} />
                     <Link className="grow home-item" to={FILE_LINK[a.file.kind]?.(a.file) || `/drive?preview=${a.file.id}`}>{a.file.name}</Link>
-                    <span className="muted small nowrap">{a.requested_by?.name}<NeededBy approval={{ ...a, status: 'pending' }} short /></span></li>
+                    <span className="muted small nowrap">{a.requested_by?.name}<NeededBy approval={{ ...a, status: 'pending' }} short />{!a.due && waitedSaying(a.created_at) && ` · ${waitedSaying(a.created_at)}`}</span></li>
                 ))}
               </ul>
               {/* Six are shown, the soonest needed first: the rest are counted, with the way to them. */}
@@ -349,7 +349,7 @@ export default function Home() {
                 {data.waitingon.slice(0, 6).map((w) => (
                   <li key={w.key} className="home-cameback"><span className="grow home-cameback-text">
                     <Link className="home-item" to={w.kind === 'signature' && w.pdf ? '/drive/signatures' : FILE_LINK[w.file.kind]?.(w.file) || `/drive?preview=${w.file.id}`}>{w.name}</Link>
-                    <span className="muted small">{w.who}<NeededBy approval={{ status: 'pending', due: w.due }} short /></span></span>
+                    <span className="muted small">{w.who}<NeededBy approval={{ status: 'pending', due: w.due }} short />{!w.due && waitedSaying(w.at) && ` · ${waitedSaying(w.at)}`}</span></span>
                     {/* One line's own reminder, within the same limits as Remind all; once it has gone the line says so instead. */}
                     {w.remindable && <button type="button" className="link-btn small nowrap" aria-label={`Remind about ${w.name}`} onClick={async () => {
                       try {
@@ -372,7 +372,7 @@ export default function Home() {
                 {data.signing.slice(0, 6).map((s) => (
                   <li key={s.id}><Icon name="doc" size={16} />
                     <a className="grow home-item" href={s.link}>{s.title}</a>
-                    <span className="muted small nowrap">{s.requested_by?.name}<NeededBy approval={s} short /></span></li>
+                    <span className="muted small nowrap">{s.requested_by?.name}<NeededBy approval={s} short />{!s.due && waitedSaying(s.created_at) && ` · ${waitedSaying(s.created_at)}`}</span></li>
                 ))}
               </ul>
               {data.signing.length > 6 && <p className="muted small home-more" style={{ margin: '6px 0 0' }}>and {data.signing.length - 6} more in <Link to="/drive/signatures">Signatures</Link></p>}

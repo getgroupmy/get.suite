@@ -40,3 +40,9 @@ export function remindedSaying(a = {}, s = {}) {
   const people = !who.length ? 'Reminders sent' : who.length <= 2 ? `Reminded ${who.join(' and ')}` : `Reminded ${who.length} people`;
   return `${people} about ${n === 1 ? '1 request' : `${n} requests`}`;
 }
+
+/** How long something has waited, said only from the second day on: '' | 'waiting 2 days' … (whole days since it was asked). */
+export function waitedSaying(at, now = Date.now()) {
+  const days = Math.floor((now - at) / 864e5);
+  return at > 0 && days >= 2 ? `waiting ${days} days` : '';
+}

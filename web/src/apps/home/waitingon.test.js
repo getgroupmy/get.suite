@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { waitingOn, remindedSaying } from './waitingon.js';
+import { waitingOn, remindedSaying, waitedSaying } from './waitingon.js';
 
 const ap = (id, name, due, at, reviewers, status = 'pending') => ({ id, status, due, created_at: at, file: { id: `f${id}`, name, kind: 'doc' }, reviewers });
 const sg = (id, title, due, at, signers, extra = {}) => ({ id, status: 'pending', title, due, created_at: at, file_id: `f${id}`, signers, ...extra });
@@ -53,4 +53,14 @@ test('waitingOn: says whether a reminder can go now, and when the last one went 
     ['a1', 1, true, null], ['a2', 2, false, now - 3600e3], ['a3', 3, true, null],
     ['s4', 4, true, null], ['s5', 5, false, now - 60e3], ['s6', 6, true, null], ['s7', 7, false, null],
   ]);
+});
+
+test('waitedSaying: from the second day on, in whole days', () => {
+  const now = 1e12;
+  assert.equal(waitedSaying(now - 3600e3, now), '');
+  assert.equal(waitedSaying(now - 1.9 * 864e5, now), '');
+  assert.equal(waitedSaying(now - 2 * 864e5, now), 'waiting 2 days');
+  assert.equal(waitedSaying(now - 9.5 * 864e5, now), 'waiting 9 days');
+  assert.equal(waitedSaying(null, now), '');
+  assert.equal(waitedSaying(now + 5 * 864e5, now), ''); // a clock ahead: nothing odd
 });

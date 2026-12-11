@@ -614,6 +614,15 @@ await step('with more than six waiting for you, Home counts the rest and says wh
   }
   const toApprove = (await api(kim, 'GET', '/approvals')).body.waiting.length, toSign = (await api(kim, 'GET', '/signatures')).body.waiting.length;
   if (toApprove < 8 || toSign < 8) throw new Error(`${toApprove} to approve, ${toSign} to sign`);
+  // Two of them were asked days ago (set in the database: the run itself is minutes old).
+  {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 });
+    const a = db.prepare("UPDATE approvals SET created_at = ? WHERE file_id = (SELECT id FROM files WHERE name = 'Stock count 1')").run(Date.now() - 3.2 * 864e5);
+    const s = db.prepare("UPDATE sign_requests SET created_at = ? WHERE title = 'Delivery note 1' AND status = 'pending'").run(Date.now() - 5.2 * 864e5);
+    db.close();
+    if (a.changes !== 1 || s.changes !== 1) throw new Error(`backdated ${a.changes} and ${s.changes}`);
+  }
   await kim.goto(`${B}/home`);
   const approve = kim.getByRole('region', { name: 'Waiting for your approval' }), sign = kim.getByRole('region', { name: 'Waiting for your signature' });
   await approve.getByText(`and ${toApprove - 6} more in`).waitFor({ timeout: 15000 });
@@ -624,8 +633,20 @@ await step('with more than six waiting for you, Home counts the rest and says wh
   if (shown[0] !== 'Stock count 1' || shown.join() !== [...shown].sort((x, y) => x.localeCompare(y, undefined, { numeric: true })).join()) throw new Error(`order: ${shown.join(', ')}`);
   const notes = await sign.locator('li a').evaluateAll((as) => as.map((a) => a.textContent)).then((t) => t.filter((n) => n.startsWith('Delivery note')));
   if (notes.length > 1 && notes[0] !== 'Delivery note 1') throw new Error(`order: ${notes.join(', ')}`);
+  // Without a needed-by day, a line says how long it has waited once that is two days or more; a fresh one says nothing.
+  await approve.locator('li', { hasText: 'Stock count 1' }).getByText('Olivia Owner · waiting 3 days').waitFor();
+  await sign.locator('li', { hasText: 'Delivery note 1' }).getByText('Olivia Owner · waiting 5 days').waitFor();
+  if (await approve.locator('li', { hasText: 'Stock count 2' }).getByText(/waiting/).count()) throw new Error('a request from today says it has waited');
+  if (await sign.locator('li', { hasText: 'Urgent lease' }).getByText(/waiting \d/).count()) throw new Error('one with a day says both');
   await sign.scrollIntoViewIfNeeded();
   await kim.screenshot({ path: `${SP}/shots/home-waiting-for-you-more.png` });
+  // Olivia's side says the same on “Waiting on others”.
+  await page.goto(`${B}/home`);
+  const mine = page.getByRole('region', { name: 'Waiting on others' });
+  await mine.locator('li', { hasText: 'Delivery note 1' }).getByText('Kim Park to sign · waiting 5 days').waitFor({ timeout: 15000 });
+  await mine.locator('li', { hasText: 'Stock count 1' }).getByText('Kim Park to approve · waiting 3 days').waitFor();
+  await mine.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/home-waiting-on-days.png` });
   await sign.getByRole('link', { name: 'Signatures', exact: true }).click();
   await kim.getByRole('region', { name: 'Waiting for your signature' }).getByText('Delivery note 1').waitFor({ timeout: 15000 });
   await kim.goto(`${B}/home`);
