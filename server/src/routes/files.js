@@ -103,7 +103,9 @@ const COLS = `f.id, f.is_drive, f.no_download, f.locked_by, f.locked_at, (SELECT
               u.org_id AS owner_org_id, (SELECT o.name FROM orgs o WHERE o.id = u.org_id) AS owner_org,
               -- approval: where its latest approval request stands (pending, approved, rejected), with approval_changed when it was edited after being approved
               (SELECT a.status FROM approvals a WHERE a.file_id = f.id AND a.status != 'cancelled' ORDER BY a.created_at DESC LIMIT 1) AS approval,
-              (SELECT a.status = 'approved' AND a.decided_at IS NOT NULL AND f.updated_at > COALESCE(a.baseline_at, a.decided_at) FROM approvals a WHERE a.file_id = f.id AND a.status != 'cancelled' ORDER BY a.created_at DESC LIMIT 1) AS approval_changed`; // the owner's company: marked External when it isn't yours
+              (SELECT a.status = 'approved' AND a.decided_at IS NOT NULL AND f.updated_at > COALESCE(a.baseline_at, a.decided_at) FROM approvals a WHERE a.file_id = f.id AND a.status != 'cancelled' ORDER BY a.created_at DESC LIMIT 1) AS approval_changed,
+              -- signature: where its latest signature request stands (pending, complete, declined)
+              (SELECT sr.status FROM sign_requests sr WHERE sr.file_id = f.id AND sr.status != 'cancelled' ORDER BY sr.created_at DESC LIMIT 1) AS signature`; // the owner's company: marked External when it isn't yours
 const FROM = `FROM files f JOIN users u ON u.id = f.owner_id LEFT JOIN users ub ON ub.id = f.updated_by`;
 // Owner is in my company, or both companies currently allow external collaboration.
 const REACHABLE = `(u.org_id = ? OR (SELECT MIN(allow_external) FROM orgs WHERE id IN (u.org_id, ?)) = 1)`;
@@ -1141,6 +1143,9 @@ export default function fileRoutes({ maxUploadBytes }) {
       // approval=pending|approved|rejected: where the file's latest approval request stands (as the list says beside its name).
       if (req.query.approval && !['pending', 'approved', 'rejected'].includes(req.query.approval)) throw bad('Bad approval filter');
       if (req.query.approval) { extra.push("(SELECT a.status FROM approvals a WHERE a.file_id = f.id AND a.status != 'cancelled' ORDER BY a.created_at DESC LIMIT 1) = ?"); args.push(req.query.approval); }
+      // signature=pending|complete|declined: where the file's latest signature request stands.
+      if (req.query.signature && !['pending', 'complete', 'declined'].includes(req.query.signature)) throw bad('Bad signature filter');
+      if (req.query.signature) { extra.push("(SELECT sr.status FROM sign_requests sr WHERE sr.file_id = f.id AND sr.status != 'cancelled' ORDER BY sr.created_at DESC LIMIT 1) = ?"); args.push(req.query.signature); }
       if (req.query.label) { extra.push('f.id IN (SELECT file_id FROM file_labels WHERE user_id = ? AND label = ?)'); args.push(me, String(req.query.label)); } // one of your labels
       // Yours, what's shared with you or your company, and everything inside folders shared that way.
       rows = q(`WITH RECURSIVE acc(id) AS (

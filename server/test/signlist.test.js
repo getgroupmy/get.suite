@@ -53,6 +53,16 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   assert.deepEqual(hers.waiting.map((x) => x.title), ['C']);
   assert.deepEqual(hers.sent, []);
   assert.deepEqual(hers.counts, { pending: 0, complete: 0, declined: 0 });
+  // Drive's lists say where each stands beside the name, and search can be narrowed by it.
+  const inDrive = async (qs) => (await ana('GET', `/api/files?view=search&q=${qs}`)).body;
+  const sig = Object.fromEntries((await ana('GET', '/api/files')).body.map((f) => [f.name, f.signature]));
+  assert.deepEqual([sig.A, sig.B, sig.C, sig.D], ['complete', 'declined', 'pending', null]); // D was withdrawn: nothing to say
+  assert.deepEqual((await inDrive('&signature=pending')).map((f) => f.name), ['C']);
+  assert.deepEqual((await inDrive('&signature=complete')).map((f) => f.name), ['A']);
+  assert.deepEqual((await inDrive('&signature=declined')).map((f) => f.name), ['B']);
+  assert.deepEqual((await inDrive('B&signature=pending')).map((f) => f.name), []);
+  assert.equal((await ana('GET', '/api/files?view=search&q=&signature=maybe')).status, 400);
+  assert.deepEqual((await kim('GET', '/api/files?view=search&q=&signature=pending')).body, []); // only files she can open
   // A day it is needed by: kept with the request, said to the signer (list, signing page, notification); a bad one is refused.
   const eDoc = (await ana('POST', '/api/files/new', { kind: 'doc', name: 'E' })).body;
   assert.equal((await ana('POST', '/api/signatures', { file_id: eDoc.id, signers: ['kim@acme.com'], due: 'soon' })).status, 400);

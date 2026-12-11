@@ -2093,6 +2093,7 @@ a.home-item:hover, button.home-item:hover { text-decoration: underline; }
 .approval-history-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .approval-history-list li { display: flex; flex-direction: column; gap: 2px; }
 .tile-face > .file-approval { align-self: flex-start; margin: 0 8px 2px; }
+.file-approval + .file-approval { margin-left: 4px; }
 .file-approval { align-self: flex-start; margin: 2px 0 0; font-size: 11px; padding: 1px 8px; white-space: nowrap; flex: none; }
 .modal .approval-banner { margin: 0 0 8px; }
 .approval-due { gap: 8px; }

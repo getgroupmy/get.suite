@@ -144,6 +144,32 @@ await step('a document put in the Trash leaves both people’s signature lists, 
   await kim.reload();
   await hers.getByText('Lease').waitFor({ timeout: 15000 });
 });
+await step('My Drive says where each document stands beside its name (list and grid), and search can be narrowed by it', async () => {
+  await page.goto(`${B}/drive`);
+  const row = (name) => page.locator('.files tbody tr', { hasText: name }).locator('.file-signature');
+  await row('Supplier NDA').filter({ hasText: /^Signed$/ }).waitFor({ timeout: 15000 });
+  await row('Offer letter').filter({ hasText: /^Signing declined$/ }).waitFor();
+  await row('Lease').filter({ hasText: /^Out for signature$/ }).waitFor();
+  await page.screenshot({ path: `${SP}/shots/signature-in-list.png` });
+  // Withdrawn while the list is open: the pill goes without a reload; sent again, it is back.
+  const lease = (await api(page, 'GET', '/signatures?status=pending')).body.sent.find((x) => x.title === 'Lease');
+  await api(page, 'POST', `/signatures/${lease.id}/cancel`);
+  await row('Lease').waitFor({ state: 'detached', timeout: 15000 });
+  const again = await api(page, 'POST', '/signatures', { file_id: lease.file_id, signers: ['kim@acme.com'] });
+  if (again.status >= 300) throw new Error(JSON.stringify(again.body));
+  await row('Lease').filter({ hasText: /^Out for signature$/ }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'Grid' }).click();
+  await page.locator('.tile-face', { hasText: 'Supplier NDA' }).locator('.file-signature', { hasText: /^Signed$/ }).waitFor({ timeout: 15000 });
+  await page.getByRole('button', { name: 'List' }).click();
+  // Search, narrowed to what is out for signature.
+  await page.goto(`${B}/drive/search?q=`);
+  await page.getByLabel('Signature', { exact: true }).selectOption('pending');
+  await page.locator('.files tbody tr', { hasText: 'Lease' }).waitFor({ timeout: 15000 });
+  if (await page.locator('.files tbody tr', { hasText: 'Supplier NDA' }).count()) throw new Error('a signed one is listed as out for signature');
+  await page.getByLabel('Signature', { exact: true }).selectOption('complete');
+  await page.locator('.files tbody tr', { hasText: 'Supplier NDA' }).waitFor({ timeout: 15000 });
+  await page.locator('.files tbody tr', { hasText: 'Lease' }).waitFor({ state: 'detached' });
+});
 await step('a day it is needed by: set when sending, said to the signer in her list, on Home and on the signing page; overdue once it has passed', async () => {
   const d5 = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Framework agreement' })).body;
   await page.goto(`${B}/docs/${d5.id}`);
