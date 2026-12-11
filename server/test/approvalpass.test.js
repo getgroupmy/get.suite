@@ -55,7 +55,7 @@ test('a reviewer passes an approval on to a colleague who can open the file', as
   assert.deepEqual((await kim('GET', '/api/approvals')).body.waiting, []);
   assert.deepEqual((await bo('GET', '/api/approvals')).body.waiting.map((x) => x.id), [a.id]);
   const mine = (await ana('GET', '/api/approvals')).body.requested.find((x) => x.id === a.id);
-  assert.deepEqual(mine.reviewers.map((r) => [r.name, r.decision]), [['Bo Lind', null]]);
+  assert.deepEqual(mine.reviewers.map((r) => [r.name, r.decision, r.passed_by]), [['Bo Lind', null, 'Kim Park']]); // and who handed it to him
   const boBell = (await bo('GET', '/api/notifications')).body.items.find((n) => n.title === 'Kim Park passed you Ana Admin’s request to approve “budget.txt”');
   assert.equal(boBell.body, 'I am out until the 20th');
   const anaBell = (await ana('GET', '/api/notifications')).body.items.find((n) => n.title === 'Kim Park passed your approval of “budget.txt” to Bo Lind');
@@ -82,7 +82,11 @@ test('with two reviewers: not to the other one, and not once you have decided', 
   // Kim passes hers with no note: Cy's notification falls back to nothing odd, and Bo's approval stays.
   assert.equal((await kim('POST', `/api/approvals/${a.id}/pass`, { to: cyId })).status, 200);
   const now = (await ana('GET', '/api/approvals')).body.requested.find((x) => x.id === a.id);
-  assert.deepEqual(now.reviewers.map((r) => [r.name, r.decision]), [['Bo Lind', 'approved'], ['Cy Day', null]]);
+  assert.deepEqual(now.reviewers.map((r) => [r.name, r.decision, r.passed_by]), [['Bo Lind', 'approved', undefined], ['Cy Day', null, 'Kim Park']]);
+  // Whoever asked puts someone else in Cy's place: that one was asked by them, not passed on.
+  assert.equal((await ana('POST', `/api/approvals/${a.id}/reviewer`, { from: cyId, to: kimId })).status, 200);
+  assert.equal('passed_by' in (await ana('GET', '/api/approvals')).body.requested.find((x) => x.id === a.id).reviewers.find((r) => r.name === 'Kim Park'), false);
+  assert.equal((await kim('POST', `/api/approvals/${a.id}/pass`, { to: cyId })).status, 200);
   assert.equal(now.status, 'pending');
   // In the Trash it is set aside.
   assert.equal((await ana('PATCH', `/api/files/${f.id}`, { trashed: true })).status, 200);

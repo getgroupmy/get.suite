@@ -1312,7 +1312,7 @@ export const TOOLS = [
       if (a.status != null && !['waiting', 'approved', 'rejected'].includes(a.status)) throw new ToolError('status is waiting, approved or rejected');
       const r = await api('GET', `/approvals${a.status ? `?status=${a.status === 'waiting' ? 'pending&order=pressing' : a.status}` : ''}`); // waiting: the most pressing first, as Drive lists them
       const late = (a) => a.status === 'pending' && a.due && a.due < today() && { overdue: true };
-      const reviewers = (a) => a.reviewers.map((v) => ({ name: v.name, decision: v.decision || 'waiting', ...(v.comment && { comment: v.comment }), ...(v.decided_at && { decided_at: iso(v.decided_at) }), ...(!v.decision && v.reminded_at && { reminded_at: iso(v.reminded_at) }) }));
+      const reviewers = (a) => a.reviewers.map((v) => ({ name: v.name, decision: v.decision || 'waiting', ...(v.comment && { comment: v.comment }), ...(v.decided_at && { decided_at: iso(v.decided_at) }), ...(!v.decision && v.reminded_at && { reminded_at: iso(v.reminded_at) }), ...(v.passed_by && { passed_on_by: v.passed_by }) }));
       return {
         waiting_for_me: r.waiting.map((a) => ({ approval: `approval:${a.id}`, file: `file:${a.file.id}`, name: a.file.name, asked_by: a.requested_by?.name, ...(a.message && { message: a.message }), ...(a.due && { due: a.due }), ...late(a), asked_at: iso(a.created_at), ...waitingDays(a.created_at), url: fileUrl(a.file) })),
         i_asked: r.requested.map((a) => ({ approval: `approval:${a.id}`, file: `file:${a.file.id}`, name: a.file.name, status: a.status === 'pending' ? 'waiting' : a.status, ...(a.message && { message: a.message }), ...(a.due && { due: a.due }), ...late(a), asked_at: iso(a.created_at), ...(a.status === 'pending' && waitingDays(a.created_at)),

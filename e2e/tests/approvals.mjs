@@ -554,8 +554,9 @@ await step('a reviewer passes an approval on to a colleague: he is asked in her 
   await until(async () => (await api(page, 'GET', '/notifications')).body.items.some((n) => n.title === 'Kim Park passed your approval of “Hand-over plan” to Bo Lind'));
   await page.goto(`${B}/drive/approvals`);
   const mine = page.getByRole('listitem', { name: 'Approval: Hand-over plan' });
-  await mine.getByText('Bo Lind').waitFor({ timeout: 15000 });
-  if (await mine.getByText('Kim Park').count()) throw new Error('Kim is still listed as a reviewer');
+  await mine.getByText('Bo Lind · passed on by Kim Park').waitFor({ timeout: 15000 }); // and why he is the one deciding
+  await mine.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/approval-passed-on-by.png` });
   if (!JSON.stringify((await api(page, 'GET', `/files/${f.id}/activity`)).body).includes('"passed":"Bo Lind"')) throw new Error('activity');
   // The bar inside the document offers it too. On a phone Approve and Reject stay side by side, Pass on… stays inside the bar, and the dialog fits.
   await b.setViewportSize({ width: 390, height: 800 });

@@ -34,6 +34,8 @@ q(`CREATE TABLE IF NOT EXISTS approval_reviewers (
 q('CREATE INDEX IF NOT EXISTS approvals_file ON approvals(file_id, created_at)').run();
 // reminded_at: when whoever asked last reminded this reviewer (at most once a day each).
 if (!q('PRAGMA table_info(approval_reviewers)').all().some((c) => c.name === 'reminded_at')) q('ALTER TABLE approval_reviewers ADD COLUMN reminded_at INTEGER').run();
+// passed_by: the reviewer who handed it to this one (Pass on…), so whoever asked can see why someone else is deciding.
+if (!q('PRAGMA table_info(approval_reviewers)').all().some((c) => c.name === 'passed_by')) q('ALTER TABLE approval_reviewers ADD COLUMN passed_by TEXT').run();
 
 const MAX_REVIEWERS = 20;
 const LINK = { doc: (f) => `/docs/${f.id}`, sheet: (f) => `/sheets/${f.id}`, slides: (f) => `/slides/${f.id}` };
@@ -43,8 +45,8 @@ const linkOf = (f) => (LINK[f.kind] ? LINK[f.kind](f) : `/drive?preview=${f.id}`
 export function describe(a) {
   if (!a) return null;
   const f = q('SELECT id, name, kind, updated_at FROM files WHERE id = ?').get(a.file_id);
-  const reviewers = q(`SELECT r.user_id AS id, u.name, u.username, r.decision, r.comment, r.decided_at, r.reminded_at FROM approval_reviewers r JOIN users u ON u.id = r.user_id
-                       WHERE r.approval_id = ? ORDER BY u.name`).all(a.id);
+  const reviewers = q(`SELECT r.user_id AS id, u.name, u.username, r.decision, r.comment, r.decided_at, r.reminded_at, (SELECT name FROM users WHERE id = r.passed_by) AS passed_by FROM approval_reviewers r JOIN users u ON u.id = r.user_id
+                       WHERE r.approval_id = ? ORDER BY u.name`).all(a.id).map(({ passed_by, ...r }) => ({ ...r, ...(passed_by && { passed_by }) })); // passed_by: who handed it to them, when someone did
   const by = q('SELECT id, name FROM users WHERE id = ?').get(a.requested_by);
   return { id: a.id, file: f, message: a.message, due: a.due, status: a.status, created_at: a.created_at, decided_at: a.decided_at,
     let_go: !!a.let_go, // rejected, and whoever asked left it at that (off Home)
@@ -225,7 +227,7 @@ export default function approvalRoutes() {
     if (q('SELECT 1 FROM approval_reviewers WHERE approval_id = ? AND user_id = ?').get(a.id, to)) throw bad(`${next.name} is already one of the reviewers`);
     const f = q('SELECT * FROM files WHERE id = ?').get(a.file_id);
     if (!roleFor(f.id, to)) throw bad(`${next.name} can't open this file yet. Share it with them first.`);
-    q('UPDATE approval_reviewers SET user_id = ?, reminded_at = NULL WHERE approval_id = ? AND user_id = ?').run(to, a.id, from);
+    q('UPDATE approval_reviewers SET user_id = ?, reminded_at = NULL, passed_by = NULL WHERE approval_id = ? AND user_id = ?').run(to, a.id, from);
     recordActivity(f.id, req.user.id, 'approval', { asked: [next.name] });
     bell([to], { kind: 'share', title: `${req.user.name} asked you to approve “${f.name}”`, body: a.message ? a.message.slice(0, 200) : (a.due ? `By ${dayWords(a.due)}` : null), link: linkOf(f), actor: req.user.name });
     bell([from], { kind: 'share', title: `${req.user.name} no longer needs your approval of “${f.name}”`, body: `${next.name} reviews it instead`, link: '/drive/approvals', actor: req.user.name });
@@ -252,7 +254,7 @@ export default function approvalRoutes() {
     const asker = q('SELECT id, name FROM users WHERE id = ?').get(a.requested_by);
     if (!roleFor(f.id, to)) throw bad(`${next.name} can’t open this file. Ask ${asker?.name || 'whoever asked'} to share it with them, or to change the reviewer.`);
     const note = str(req.body?.note ?? '', { max: 300 }) || null;
-    q('UPDATE approval_reviewers SET user_id = ?, reminded_at = NULL WHERE approval_id = ? AND user_id = ?').run(to, a.id, req.user.id);
+    q('UPDATE approval_reviewers SET user_id = ?, reminded_at = NULL, passed_by = ? WHERE approval_id = ? AND user_id = ?').run(to, req.user.id, a.id, req.user.id);
     recordActivity(f.id, req.user.id, 'approval', { passed: next.name });
     bell([to], { kind: 'share', title: `${req.user.name} passed you ${asker?.name ? `${asker.name}’s` : 'a'} request to approve “${f.name}”`, body: note || a.message?.slice(0, 200) || (a.due ? `By ${dayWords(a.due)}` : null), link: linkOf(f), actor: req.user.name });
     bell([a.requested_by], { kind: 'share', title: `${req.user.name} passed your approval of “${f.name}” to ${next.name}`, body: note, link: linkOf(f), actor: req.user.name });

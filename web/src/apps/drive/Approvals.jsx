@@ -135,7 +135,7 @@ function Reviewers({ approval }) {
       {approval.reviewers.map((r) => (
         <li key={r.id} className="row">
           <Avatar name={r.name} size={20} userId={r.id} />
-          <span className="grow">{r.name}{r.comment && <span className="muted small"> · “{r.comment}”</span>}{!r.decision && r.id !== user.id && r.reminded_at > Date.now() - 864e5 && <span className="muted small approval-reminded"> · reminded today</span>}</span>
+          <span className="grow">{r.name}{r.passed_by && <span className="muted small approval-passed"> · passed on by {r.passed_by}</span>}{r.comment && <span className="muted small"> · “{r.comment}”</span>}{!r.decision && r.id !== user.id && r.reminded_at > Date.now() - 864e5 && <span className="muted small approval-reminded"> · reminded today</span>}</span>
           <span className={`pill approval-${r.decision || 'waiting'}`}>{r.decision === 'approved' ? 'Approved' : r.decision === 'rejected' ? 'Rejected' : 'Waiting'}</span>
         </li>
       ))}

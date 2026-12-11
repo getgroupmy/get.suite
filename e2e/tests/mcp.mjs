@@ -631,8 +631,9 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   if (passed.passed_to !== 'Bo Lind' || passed.asked_by !== 'Kim Park' || passed.name !== 'pass-along.txt') throw new Error(JSON.stringify(passed));
   await kim.goto(`${B}/drive/approvals`);
   const passedRow = kim.locator('.approval-row', { hasText: 'pass-along.txt' });
-  await passedRow.getByText('Bo Lind').waitFor({ timeout: 15000 });
-  if (await passedRow.getByText('Olivia Owner').count()) throw new Error('Olivia is still shown as the reviewer');
+  await passedRow.getByText('Bo Lind · passed on by Olivia Owner').waitFor({ timeout: 15000 }); // Bo decides now, and the row says who handed it to him
+  const mineNow = (await api(kim, 'GET', '/approvals')).body.requested.find((x) => x.file.name === 'pass-along.txt').reviewers.map((v) => v.name);
+  if (mineNow.join() !== 'Bo Lind') throw new Error(`reviewers: ${mineNow.join()}`);
   await kim.screenshot({ path: `${SP}/shots/mcp-approval-passed.png` });
   const bo = await mk('bo-passed');
   await signIn(bo, 'bo@acme.com');
