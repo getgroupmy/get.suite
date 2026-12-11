@@ -1908,6 +1908,10 @@ test('list_approvals and decide_approval: what waits for the person and what the
   assert.deepEqual((await call(rw, 'request_approval', { remind: true, approval: again.approval })).structuredContent, { name: 'plan-to-approve.txt', reminded: [], already_today: 1 });
   const remindedRow = (await call(rw, 'list_approvals', {})).structuredContent.i_asked.find((x) => x.approval === again.approval).reviewers[0];
   assert.ok(Math.abs(new Date(remindedRow.reminded_at) - Date.now()) < 60000, JSON.stringify(remindedRow));
+  // fetch says where the file's approval stands.
+  assert.equal((await call(ro, 'fetch', { id: `file:${plan.id}` })).structuredContent.metadata.approval, 'waiting');
+  assert.equal('approval' in (await call(ro, 'fetch', { id: `file:${unsharedPlan.id}` })).structuredContent.metadata, false);
+  assert.equal((await call(ro, 'list_files', {})).structuredContent.files.find((x) => x.name === 'plan-to-approve.txt').approval, 'waiting');
   // find_files narrows to what is waiting for approval, and says so on each.
   const waitingFiles = (await call(ro, 'find_files', { approval: 'waiting' })).structuredContent.files;
   assert.deepEqual(waitingFiles.filter((x) => x.name === 'plan-to-approve.txt').map((x) => x.approval), ['waiting']);

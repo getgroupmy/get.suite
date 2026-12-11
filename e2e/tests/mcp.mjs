@@ -591,6 +591,9 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   const waitingRow = kim.locator('.approval-row', { hasText: 'new-terms.txt' });
   await waitingRow.getByText('new terms ok?').waitFor({ timeout: 15000 });
   await waitingRow.getByRole('button', { name: '✓ Approve' }).waitFor();
+  // Asked whether it is approved yet, the assistant reads it off the file.
+  const read = (await rpc('tools/call', { name: 'fetch', arguments: { id: `file:${mineF.id}` } })).result.structuredContent;
+  if (read.metadata.approval !== 'waiting') throw new Error(JSON.stringify(read.metadata));
   // Asked to chase it, the assistant reminds her: a second notification about the file reaches her bell.
   const nudged = (await rpc('tools/call', { name: 'request_approval', arguments: { remind: true, approval: req.approval } })).result.structuredContent;
   if (JSON.stringify(nudged.reminded) !== '["Kim Park"]') throw new Error(JSON.stringify(nudged));
