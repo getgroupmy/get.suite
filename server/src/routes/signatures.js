@@ -186,7 +186,7 @@ export default function signatureRoutes() {
   r.get('/', (req, res) => {
     const inTrash = trashChecker(); // a document in the Trash (itself, or with its folder) is left out, and is back when restored
     const waiting = q(`SELECT r.*, s.token FROM sign_requests r JOIN sign_signers s ON s.request_id = r.id
-                       WHERE s.user_id = ? AND s.signed_at IS NULL AND r.status = 'pending' ORDER BY r.due IS NULL, r.due, r.created_at DESC`).all(req.user.id) // soonest-needed first
+                       WHERE s.user_id = ? AND s.signed_at IS NULL AND r.status = 'pending' ORDER BY r.due IS NULL, r.due, r.created_at`).all(req.user.id) // soonest-needed first, then the longest waiting
       .filter((x) => !inTrash(x.file_id) && turnOf(x).some((t) => t.token === x.token))
       .map(({ token, ...x }) => ({ ...describe(x), link: `/sign/${token}` }));
     // ?status=pending|complete|declined narrows what you sent, so one still waiting isn't lost behind 50 newer ones.

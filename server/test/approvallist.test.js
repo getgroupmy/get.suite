@@ -255,3 +255,21 @@ test('what came back: rejected and not asked again since, for Home', async () =>
   assert.deepEqual(await back(), []);
   assert.equal((await ana('POST', `/api/approvals/${second.body.id}/let-go`)).status, 400, 'not while it waits');
 });
+
+test('what waits for you: soonest needed first, then the longest waiting', async () => {
+  const kimId = id('kim@acme.com');
+  const ask = async (name, due) => {
+    const f = (await ana('POST', `/api/files/upload?name=${name}`, 'x', true)).body;
+    await ana('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+    const r = await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [kimId], ...(due && { due }) });
+    assert.equal(r.status, 201);
+    return r.body;
+  };
+  const [o1, o2, o3] = [await ask('order-1.txt'), await ask('order-2.txt'), await ask('order-3.txt', '2031-05-01')];
+  // Asked a day apart, so the order doesn't hang on the clock's last digit.
+  q('UPDATE approvals SET created_at = ? WHERE id = ?').run(Date.now() - 2 * 864e5, o1.id);
+  q('UPDATE approvals SET created_at = ? WHERE id = ?').run(Date.now() - 864e5, o2.id);
+  const names = (await kim('GET', '/api/approvals')).body.waiting.map((x) => x.file.name).filter((n) => n.startsWith('order-'));
+  assert.deepEqual(names, ['order-3.txt', 'order-1.txt', 'order-2.txt']); // the one with a day leads; of the rest, the one asked first
+  for (const o of [o1, o2, o3]) assert.equal((await ana('POST', `/api/approvals/${o.id}/cancel`)).status, 200);
+});

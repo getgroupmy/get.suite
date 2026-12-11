@@ -619,6 +619,11 @@ await step('with more than six waiting for you, Home counts the rest and says wh
   await approve.getByText(`and ${toApprove - 6} more in`).waitFor({ timeout: 15000 });
   await sign.getByText(`and ${toSign - 6} more in`).waitFor({ timeout: 15000 });
   if ((await approve.locator('li').count()) !== 6 || (await sign.locator('li').count()) !== 6) throw new Error('not six lines each');
+  // With no needed-by day the longest waiting come first, so the newest are the ones counted as “more”.
+  const shown = await approve.locator('li a').evaluateAll((as) => as.map((a) => a.textContent)).then((t) => t.filter((n) => n.startsWith('Stock count')));
+  if (shown[0] !== 'Stock count 1' || shown.join() !== [...shown].sort((x, y) => x.localeCompare(y, undefined, { numeric: true })).join()) throw new Error(`order: ${shown.join(', ')}`);
+  const notes = await sign.locator('li a').evaluateAll((as) => as.map((a) => a.textContent)).then((t) => t.filter((n) => n.startsWith('Delivery note')));
+  if (notes.length > 1 && notes[0] !== 'Delivery note 1') throw new Error(`order: ${notes.join(', ')}`);
   await sign.scrollIntoViewIfNeeded();
   await kim.screenshot({ path: `${SP}/shots/home-waiting-for-you-more.png` });
   await sign.getByRole('link', { name: 'Signatures', exact: true }).click();

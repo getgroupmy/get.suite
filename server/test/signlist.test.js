@@ -297,3 +297,18 @@ test('order=pressing on what you sent: the earliest needed-by day first, then th
   assert.deepEqual(await titles(''), ['Press soon', 'Press late', 'Press none']);
   assert.equal((await ana('GET', '/api/signatures?status=pending&order=pressing&limit=1')).body.sent[0].title, 'Press late');
 });
+
+test('what waits for your signature: soonest needed first, then the longest waiting', async () => {
+  const send = async (name, due) => {
+    const doc = (await ana('POST', '/api/files/new', { kind: 'doc', name })).body;
+    const made = await ana('POST', '/api/signatures', { file_id: doc.id, signers: ['kim@acme.com'], ...(due && { due }) });
+    assert.ok(made.status < 300, JSON.stringify(made.body));
+    return doc.id;
+  };
+  const [d1, d2] = [await send('Order one'), await send('Order two')];
+  await send('Order three', '2031-05-01');
+  q('UPDATE sign_requests SET created_at = ? WHERE file_id = ?').run(Date.now() - 2 * 864e5, d1);
+  q('UPDATE sign_requests SET created_at = ? WHERE file_id = ?').run(Date.now() - 864e5, d2);
+  const titles = (await kim('GET', '/api/signatures')).body.waiting.map((x) => x.title).filter((t) => t.startsWith('Order '));
+  assert.deepEqual(titles, ['Order three', 'Order one', 'Order two']);
+});

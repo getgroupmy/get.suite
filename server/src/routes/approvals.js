@@ -156,7 +156,7 @@ export default function approvalRoutes() {
     // A file in the Trash (itself, or with a folder it is in) can't be opened, so its requests are left out, and come back if it is restored.
     const inTrash = trashChecker();
     const forMe = q(`SELECT a.* FROM approvals a JOIN approval_reviewers r ON r.approval_id = a.id
-                     WHERE r.user_id = ? AND a.status = 'pending' AND r.decision IS NULL ORDER BY a.due IS NULL, a.due, a.created_at DESC`).all(req.user.id);
+                     WHERE r.user_id = ? AND a.status = 'pending' AND r.decision IS NULL ORDER BY a.due IS NULL, a.due, a.created_at`).all(req.user.id); // soonest-needed first, then the longest waiting
     // ?status=pending|approved|rejected narrows what you asked for, so an old request still waiting isn't lost behind 50 newer ones.
     const status = ['pending', 'approved', 'rejected'].includes(req.query.status) ? req.query.status : null;
     const limit = Math.min(500, Math.max(1, Math.trunc(Number(req.query.limit)) || 50)); // the newest 50 unless more are asked for (Show all)
