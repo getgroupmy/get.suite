@@ -2079,6 +2079,7 @@ a.home-item:hover, button.home-item:hover { text-decoration: underline; }
 
 /* Approvals */
 .approval-banner { margin: 0 16px 8px; display: flex; flex-direction: column; gap: 6px; }
+.approval-banner > .row > span.grow { flex-basis: 9em; } /* “0 of 1 approved”: on a phone it takes its own line instead of being squeezed to a word a line beside the heading */
 .approval-banner.approval-approved { background: #e6f4ea; color: #0d652d; }
 .approval-banner.approval-rejected { background: #fce8e6; color: #a50e0e; }
 .lock-banner { margin: 0 16px 8px; gap: 8px; align-items: center; }

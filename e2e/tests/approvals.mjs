@@ -557,7 +557,31 @@ await step('a reviewer passes an approval on to a colleague: he is asked in her 
   await mine.getByText('Bo Lind').waitFor({ timeout: 15000 });
   if (await mine.getByText('Kim Park').count()) throw new Error('Kim is still listed as a reviewer');
   if (!JSON.stringify((await api(page, 'GET', `/files/${f.id}/activity`)).body).includes('"passed":"Bo Lind"')) throw new Error('activity');
-  await brow.getByRole('button', { name: '✓ Approve' }).click();
+  // The bar inside the document offers it too. On a phone Approve and Reject stay side by side, Pass on… stays inside the bar, and the dialog fits.
+  await b.setViewportSize({ width: 390, height: 800 });
+  await b.goto(`${B}/docs/${f.id}`);
+  const bar = b.getByRole('region', { name: 'Approval' });
+  await bar.getByRole('button', { name: 'Pass on…' }).waitFor({ timeout: 15000 });
+  await b.waitForTimeout(700);
+  const fit = await bar.evaluate((el) => {
+    const r = el.getBoundingClientRect(), btn = (t) => [...el.querySelectorAll('button')].find((x) => x.textContent.includes(t)).getBoundingClientRect();
+    const a = btn('Approve'), j = btn('Reject'), p = btn('Pass on');
+    return { page: document.documentElement.scrollWidth, together: Math.abs(a.top - j.top) < 4, inside: p.right <= r.right + 1 && p.left >= r.left - 1, count: Math.round(el.querySelector('.row > .grow').getBoundingClientRect().height) };
+  });
+  if (fit.page > 390 || !fit.together || !fit.inside) throw new Error(`the bar on a phone: ${JSON.stringify(fit)}`);
+  if (fit.count > 30) throw new Error(`“0 of 1 approved” is squeezed over ${fit.count}px of lines`); // one line, not a word a line
+  await b.screenshot({ path: `${SP}/shots/approval-bar-pass-on-phone.png` });
+  await bar.getByRole('button', { name: 'Pass on…' }).click();
+  const bdlg = b.getByRole('dialog');
+  await until(async () => (await bdlg.getByLabel('Pass to').locator('option').allTextContents()).includes('Kim Park')); // Kim is no longer a reviewer, so she can be asked again
+  await bdlg.getByLabel('Pass to').selectOption({ label: 'Kim Park' });
+  const box = await bdlg.boundingBox();
+  if (box.x < 0 || box.x + box.width > 390 || (await b.evaluate(() => document.documentElement.scrollWidth)) > 390) throw new Error(`the dialog on a phone: ${JSON.stringify(box)}`);
+  await b.screenshot({ path: `${SP}/shots/approval-pass-on-phone.png` });
+  await bdlg.getByRole('button', { name: 'Pass on', exact: true }).click();
+  await b.getByText('Passed to Kim Park', { exact: true }).waitFor({ timeout: 15000 });
+  await bar.getByRole('button', { name: 'Pass on…' }).waitFor({ state: 'detached', timeout: 15000 }); // no longer his: the bar stops asking him
+  if ((await api(k, 'POST', `/approvals/${asked.body.id}/decide`, { decision: 'approved' })).status !== 200) throw new Error('Kim decides after all');
   await until(async () => (await api(page, 'GET', '/approvals')).body.requested.find((x) => x.id === asked.body.id)?.status === 'approved');
   await k.context().close(); await b.context().close();
 });
