@@ -375,11 +375,14 @@ await step('whoever asked swaps a reviewer who has not decided for a colleague: 
   if (head !== 'none') throw new Error(`the window's title is ${head}`); // the list's section-heading style must not reach into it
   await page.screenshot({ path: `${SP}/shots/approval-change-reviewer.png` });
   await dlg.getByRole('button', { name: 'Change', exact: true }).click();
-  // Bo can't open it yet: said, and nothing changes.
-  await page.getByText('Bo Lind can\'t open this file yet. Share it with them first.').waitFor({ timeout: 15000 });
-  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [kimId, bo.id].map((user_id) => ({ user_id, role: 'viewer' })) });
-  await dlg.getByRole('button', { name: 'Change', exact: true }).click();
-  await page.getByText('Bo Lind reviews it instead').waitFor({ timeout: 15000 });
+  // Bo can't open it yet: said, nothing changes, and it offers to share it with him to view.
+  await dlg.getByRole('alert').getByText('Bo Lind can’t open this file yet. Share it with them to view, and ask them?').waitFor({ timeout: 15000 });
+  if ((await api(page, 'GET', `/approvals/file/${f.id}`)).body.current?.reviewers?.[0]?.name === 'Bo Lind') throw new Error('changed before it was shared');
+  await page.screenshot({ path: `${SP}/shots/approval-change-share.png` });
+  await dlg.getByRole('button', { name: 'Share to view and change' }).click();
+  await page.getByText('Bo Lind reviews it instead · shared with them to view').waitFor({ timeout: 15000 });
+  const shares = (await api(page, 'GET', `/files/${f.id}/shares`)).body.map((s) => `${s.user_id === bo.id ? 'bo' : s.user_id === kimId ? 'kim' : '?'}:${s.role}`).sort();
+  if (shares.join() !== 'bo:viewer,kim:viewer') throw new Error(shares.join()); // Kim keeps her access; Bo can view
   await mine.getByText('Bo Lind').waitFor({ timeout: 15000 });
   if (await mine.getByText('Kim Park').count()) throw new Error('Kim is still shown as a reviewer');
   await page.screenshot({ path: `${SP}/shots/approval-reviewer-changed.png` });

@@ -181,22 +181,36 @@ function ChangeReviewer({ approval: a, onClose, onDone }) {
   const [to, setTo] = useState('');
   const [people, setPeople] = useState([]);
   useEffect(() => { get('/users/directory').then((l) => setPeople(l.filter((p) => p.id !== user.id && !a.reviewers.some((r) => r.id === p.id)))).catch(() => {}); }, [user.id, a.reviewers]);
-  const change = async () => {
-    try { await post(`/approvals/${a.id}/reviewer`, { from, to }); toast(`${people.find((p) => p.id === to)?.name || 'They'} reviews it instead`); onDone(); onClose(); }
-    catch (e) { toast(e.message, 'error'); }
+  const [blocked, setBlocked] = useState(null); // the new reviewer can't open the file yet: { name, can_share }
+  const change = async (share) => {
+    const name = people.find((p) => p.id === to)?.name || 'They';
+    try {
+      // Checked first, as when asking: nothing changes while the new reviewer couldn't open the file.
+      const c = await post('/approvals/check', { file_id: a.file.id, reviewers: [to] });
+      if (c.cant_open.length && !(share && c.can_share)) { setBlocked({ name, can_share: c.can_share }); return; }
+      if (c.cant_open.length) {
+        const current = await get(`/files/${a.file.id}/shares`); // shared with them to view, keeping everyone it is already shared with
+        await put(`/files/${a.file.id}/shares`, { shares: [...current.map((s) => ({ user_id: s.user_id, role: s.role, ...(s.expires_at && { expires_at: s.expires_at }) })), { user_id: to, role: 'viewer' }] });
+      }
+      await post(`/approvals/${a.id}/reviewer`, { from, to });
+      toast(`${name} reviews it instead${c.cant_open.length ? ' · shared with them to view' : ''}`); onDone(); onClose();
+    } catch (e) { toast(e.message, 'error'); }
   };
   return (
     <Modal title={`Change a reviewer: ${a.file.name}`} onClose={onClose} footer={<>
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
-      <button type="button" className="btn primary" disabled={!from || !to} onClick={change}>Change</button></>}>
+      {blocked?.can_share
+        ? <button type="button" className="btn primary" onClick={() => change(true)}>Share to view and change</button>
+        : <button type="button" className="btn primary" disabled={!from || !to || !!blocked} onClick={() => change(false)}>Change</button>}</>}>
       <div className="stack">
         <p className="muted small" style={{ margin: 0 }}>For someone who is away, or when it went to the wrong person. Both are told; decisions already made stay.</p>
         <label className="stack-tight">Instead of
           <select value={from} onChange={(e) => setFrom(e.target.value)}>{waiting.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
         </label>
         <label className="stack-tight">Ask
-          <select value={to} onChange={(e) => setTo(e.target.value)}><option value="">Choose a colleague…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <select value={to} onChange={(e) => { setTo(e.target.value); setBlocked(null); }}><option value="">Choose a colleague…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
         </label>
+        {blocked && <p className="small" role="alert" style={{ margin: 0 }}>{blocked.name} can’t open this file yet. {blocked.can_share ? 'Share it with them to view, and ask them?' : 'Ask its owner to share it with them first, or choose someone else.'}</p>}
       </div>
     </Modal>
   );
