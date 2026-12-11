@@ -130,6 +130,33 @@ export function ApprovalBanner({ fileId }) {
   );
 }
 
+/** In a file's Details: every approval request it has had, newest first, with who decided what. */
+export function ApprovalHistory({ fileId }) {
+  const [list, setList] = useState([]);
+  const [all, setAll] = useState(false);
+  const load = useCallback(() => get(`/approvals/file/${fileId}`).then((r) => setList(r.history || [])).catch(() => setList([])), [fileId]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => onLive((m) => { if (m.type === 'approvals-changed' && m.file_id === fileId) load(); }), [fileId, load]);
+  if (!list.length) return null;
+  const said = { approved: 'approved it', rejected: 'rejected it' };
+  return (
+    <section className="stack-tight approval-history" aria-label="Approvals">
+      <span className="muted small">Approvals</span>
+      <ul className="approval-history-list">
+        {(all ? list : list.slice(0, 3)).map((a) => (
+          <li key={a.id}>
+            <div className="row wrap"><span className={`pill approval-${a.status === 'cancelled' ? 'waiting' : a.status}`}>{a.status === 'cancelled' ? 'Withdrawn' : STATUS_TEXT[a.status]}</span>
+              <span className="muted small grow">{a.requested_by?.name || 'Someone'} asked {formatDate(a.created_at)}{a.status === 'pending' && <NeededBy approval={a} />}{a.changed_since ? ' · changed since it was approved' : ''}</span></div>
+            {a.message && <div className="small">“{a.message}”</div>}
+            {a.reviewers.map((r) => <div key={r.id} className="small">{r.name} {said[r.decision] || (a.status === 'pending' ? 'hasn’t decided yet' : 'didn’t decide')}{r.comment && <span className="muted">: “{r.comment}”</span>}</div>)}
+          </li>
+        ))}
+      </ul>
+      {list.length > 3 && !all && <button type="button" className="link-btn small" onClick={() => setAll(true)}>Show all {list.length}</button>}
+    </section>
+  );
+}
+
 /** Drive → Approvals: waiting for you, and what you asked for. */
 export function ApprovalsView() {
   const navigate = useNavigate();

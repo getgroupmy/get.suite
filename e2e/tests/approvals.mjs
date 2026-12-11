@@ -220,6 +220,19 @@ await step('a rejection from Drive → Approvals', async () => {
   await banner(page).getByText('✕ Rejected').waitFor();
   // My Drive says Rejected, in the list and on the tile in grid view.
   await page.goto(`${B}/drive`);
+  // Its Details keep the whole story: rejected now, withdrawn or approved before, with each comment.
+  await page.getByRole('button', { name: 'Actions for Supplier contract' }).click();
+  await page.getByRole('menuitem', { name: 'Details' }).click();
+  const hist = page.getByRole('region', { name: 'Approvals' });
+  await hist.getByText('Kim Park rejected it: “Clause 5 is wrong”').waitFor({ timeout: 15000 });
+  await hist.getByText('Kim Park approved it: “Looks good”').waitFor();
+  const pills = await hist.locator('.pill').allTextContents();
+  if (pills[0] !== 'Rejected' || pills.at(-1) !== 'Approved') throw new Error(pills.join('|'));
+  await hist.scrollIntoViewIfNeeded();
+  // The activity under it says the moved day in words, not as 2026-12-12.
+  await page.getByText(/Olivia Owner now needs it approved by [A-Z][a-z]{2},? /).first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/approval-history.png` });
+  await page.keyboard.press('Escape');
   await page.locator('.files tbody tr', { hasText: 'Supplier contract' }).locator('.file-approval', { hasText: /^Rejected$/ }).waitFor({ timeout: 15000 });
   await page.getByRole('button', { name: 'Grid' }).click();
   await page.locator('.tile-face', { hasText: 'Supplier contract' }).locator('.file-approval', { hasText: /^Rejected$/ }).waitFor({ timeout: 15000 });

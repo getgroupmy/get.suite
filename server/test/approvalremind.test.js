@@ -188,6 +188,11 @@ test('Drive lists say where each file stands: waiting, approved, rejected, chang
   assert.deepEqual([(await row()).approval, !!(await row()).approval_changed], ['rejected', false]);
   assert.equal((await ana('GET', '/api/files?view=mine')).body.find((x) => x.id === plain.id).approval, null);
   assert.equal((await ana('GET', `/api/files/${f.id}`)).body.approval, 'rejected');
+  // The file's history keeps every request, newest first, the withdrawn one too, with who decided what.
+  const hist = (await ana('GET', `/api/approvals/file/${f.id}`)).body.history;
+  assert.deepEqual(hist.map((x) => x.status), ['rejected', 'cancelled', 'approved']);
+  assert.deepEqual(hist[0].reviewers.map((r) => [r.name, r.decision]), [['Kim Park', 'rejected']]);
+  assert.equal(hist[2].requested_by.name, 'Ana Admin');
   // Search filters by it, with or without words; Kim finds it too; a bad value is refused.
   const found = async (c, qs) => (await c('GET', `/api/files?view=search&${qs}`)).body.map((x) => x.name);
   assert.deepEqual(await found(ana, 'q=status&approval=rejected'), ['status.txt']);
