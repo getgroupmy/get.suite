@@ -235,9 +235,10 @@ test('what came back: rejected and not asked again since, for Home', async () =>
   assert.equal((await kim('POST', `/api/approvals/${first.id}/let-go`)).status, 403);
   assert.deepEqual((await ana('POST', `/api/approvals/${first.id}/let-go`)).body, { ok: true, let_go: true });
   assert.deepEqual(await back(), []);
-  assert.equal((await ana('GET', '/api/approvals?status=rejected&limit=500')).body.requested.some((x) => x.id === first.id), true, 'still in Drive → Approvals');
+  assert.equal((await ana('GET', '/api/approvals?status=rejected&limit=500')).body.requested.find((x) => x.id === first.id).let_go, true, 'still in Drive → Approvals, marked');
   assert.deepEqual((await ana('POST', `/api/approvals/${first.id}/let-go`, { undo: true })).body, { ok: true, let_go: false });
   assert.equal((await back()).length, 1);
+  assert.equal((await ana('GET', '/api/approvals?status=rejected&limit=500')).body.requested.find((x) => x.id === first.id).let_go, false);
   assert.equal((await ana('POST', '/api/approvals/nope/let-go')).status, 404);
   // In the Trash it is set aside; restored, it is back.
   assert.equal((await ana('PATCH', `/api/files/${f.id}`, { trashed: true })).status, 200);

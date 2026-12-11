@@ -270,6 +270,10 @@ export function ApprovalsView() {
             try { await post('/approvals', { file_id: a.file.id, reviewers: a.reviewers.map((r) => r.id), message: a.message || '', due: keptDay(a.due) || null }); toast(`Asked ${a.reviewers.map((r) => r.name).join(', ')} again`); load(); }
             catch (e) { toast(e.message, 'error'); }
           }}>Ask again</button>
+          {/* Taken off Home's "Came back to you" earlier: said here, with the way back. */}
+          {a.let_go && <span className="muted small approval-letgo">left as it is · <button type="button" className="link-btn small" aria-label={`Put ${a.file.name} back on Home`} onClick={async () => {
+            try { await post(`/approvals/${a.id}/let-go`, { undo: true }); toast('Back on Home, under “Came back to you”'); load(); } catch (e) { toast(e.message, 'error'); }
+          }}>Put back on Home</button></span>}
         </div>
       )}
       {/* Whoever asked can remind those still to decide, once a day each. */}

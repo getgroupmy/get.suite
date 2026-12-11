@@ -270,7 +270,7 @@ test('what came back: declined and not sent again since, for Home', async () => 
   assert.equal((await kim('POST', `/api/signatures/${made.body.id}/let-go`)).status, 403);
   assert.deepEqual((await ana('POST', `/api/signatures/${made.body.id}/let-go`)).body, { ok: true, let_go: true });
   assert.deepEqual(await back(), [], 'left as it is');
-  assert.equal((await ana('GET', '/api/signatures?status=declined&limit=500')).body.sent.some((x) => x.id === made.body.id), true, 'still in Drive → Signatures');
+  assert.equal((await ana('GET', '/api/signatures?status=declined&limit=500')).body.sent.find((x) => x.id === made.body.id).let_go, true, 'still in Drive → Signatures, marked');
   assert.deepEqual((await ana('POST', `/api/signatures/${made.body.id}/let-go`, { undo: true })).body, { ok: true, let_go: false });
   assert.equal((await back()).length, 1);
   assert.equal((await ana('PATCH', `/api/files/${doc.id}`, { trashed: true })).status, 200);

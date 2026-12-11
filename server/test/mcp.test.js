@@ -1998,6 +1998,13 @@ test('list_signatures: what waits for the person’s signature and what they sen
   assert.equal(sent('Sig Lease').status, 'signed'); assert.equal(sent('Sig Lease').signers[0].signed, true); assert.ok(sent('Sig Lease').finished_at);
   assert.equal(sent('Sig Offer').status, 'declined'); assert.equal(sent('Sig Offer').decline_reason, 'Wrong salary'); assert.ok(sent('Sig Offer').declined_by);
   assert.equal(sent('Sig Offer').sent_again, false); assert.equal('sent_again' in sent('Sig NDA'), false);
+  // Left as it is on Home: the assistant says so on the request and drops it from what came back; put back, both are as before.
+  const offerId = (await owner('GET', '/api/signatures?status=declined')).body.sent.find((x) => x.title === 'Sig Offer').id;
+  assert.equal((await owner('POST', `/api/signatures/${offerId}/let-go`)).status, 200);
+  const left = (await call(ro, 'list_signatures', {})).structuredContent;
+  assert.deepEqual([left.i_sent.find((x) => x.name === 'Sig Offer').left_as_is, left.came_back.length], [true, 0]);
+  assert.equal((await owner('POST', `/api/signatures/${offerId}/let-go`, { undo: true })).status, 200);
+  assert.equal('left_as_is' in (await call(ro, 'list_signatures', {})).structuredContent.i_sent.find((x) => x.name === 'Sig Offer'), false);
   assert.deepEqual(mine.came_back.map(({ declined_at: at, url, declined_by: by, ...x }) => [x, !!at, !!by, !!url]), [[{ file: sent('Sig Offer').file, name: 'Sig Offer', decline_reason: 'Wrong salary' }, true, true, true]]);
   assert.equal(JSON.stringify(mine).includes('token'), false);
   // Narrowed to waiting, the most pressing leads: the overdue one before anything newer without a day.

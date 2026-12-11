@@ -158,6 +158,7 @@ export function describe(r, { forUser = null } = {}) {
   return { id: r.id, file_id: r.file_id, title: r.title, message: r.message, due: r.due || null, status: r.status, hash: r.hash, created_at: r.created_at, completed_at: r.completed_at, requested_by: by,
     changed_since: curHash !== r.hash, // the document isn't what was signed any more
     pdf: isPdf, signed_file_id: r.signed_file_id || null, boxes: r.fields ? JSON.parse(r.fields).length : 0,
+    let_go: !!r.let_go, // declined, and the sender left it at that (off Home)
     reminded_at: r.reminded_at || null, // when the sender last reminded those still to sign (at most once an hour)
     in_order: !!r.in_order, declined_by: r.declined_by || null, decline_reason: r.decline_reason || null,
     sent_again: !!q("SELECT 1 FROM sign_requests WHERE file_id = ? AND created_at > ? AND status != 'cancelled'").get(r.file_id, r.created_at), // a later request took its place

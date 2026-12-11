@@ -472,6 +472,37 @@ await step('Home lists what came back to you: a declined signature and a rejecte
   await card.getByRole('link', { name: 'Catering contract' }).click();
   await page.getByRole('region', { name: 'Signatures' }).getByRole('button', { name: 'Send again…' }).waitFor({ timeout: 15000 });
 });
+await step('what was left as it is says so in Drive, where it can be put back on Home', async () => {
+  // “Offer letter” was taken off Home in the step before: its row in Drive → Signatures says so.
+  await page.goto(`${B}/drive/signatures`);
+  const row = page.getByRole('region', { name: 'Sent for signature' }).locator('li', { hasText: 'Offer letter' });
+  await row.getByText('left as it is ·').waitFor({ timeout: 15000 });
+  await row.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/sign-left-as-it-is.png` });
+  await row.getByRole('button', { name: 'Put Offer letter back on Home' }).click();
+  await page.getByText('Back on Home, under “Came back to you”').waitFor({ timeout: 15000 });
+  await row.getByText('left as it is ·').waitFor({ state: 'detached', timeout: 15000 });
+  await row.getByRole('button', { name: 'Send Offer letter again' }).waitFor(); // still there to send again
+  // The same for a rejected approval.
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Stage plan' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId] });
+  if ((await api(kim, 'POST', `/approvals/${asked.body.id}/decide`, { decision: 'rejected', comment: 'no ramp' })).status !== 200) throw new Error('decide');
+  if ((await api(page, 'POST', `/approvals/${asked.body.id}/let-go`)).status !== 200) throw new Error('let go');
+  await page.goto(`${B}/drive/approvals`);
+  const arow = page.getByRole('listitem', { name: 'Approval: Stage plan' });
+  await arow.getByText('left as it is ·').waitFor({ timeout: 15000 });
+  await arow.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/approval-left-as-it-is.png` });
+  await arow.getByRole('button', { name: 'Put Stage plan back on Home' }).click();
+  await arow.getByText('left as it is ·').waitFor({ state: 'detached', timeout: 15000 });
+  // Home has both again.
+  await page.goto(`${B}/home`);
+  const card = page.getByRole('region', { name: 'Came back to you' });
+  await card.getByText('Offer letter').waitFor({ timeout: 15000 });
+  await card.getByText('Kim Park rejected it: “no ramp”').waitFor();
+}, kim);
 await step('Home lists what you are waiting on others for, overdue first, and lets go of each as it is finished', async () => {
   const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
   const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
