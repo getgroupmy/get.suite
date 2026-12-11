@@ -115,3 +115,33 @@ test('what you asked for can be narrowed to waiting, approved or rejected, with 
   assert.deepEqual(await names('pending'), ['d.txt']);
   assert.deepEqual((await ana('GET', '/api/approvals')).body.counts, { pending: 1, approved: 52, rejected: 1 });
 });
+
+test('whoever asked swaps a reviewer who has not decided for a colleague', async () => {
+  await ana('POST', '/api/users', { local: 'bo', domain: 'acme.com', name: 'Bo Lind', password: 'password123' });
+  await ana('POST', '/api/users', { local: 'cy', domain: 'acme.com', name: 'Cy Moss', password: 'password123' });
+  const bo = client(); await bo('POST', '/api/auth/login', { username: 'bo@acme.com', password: 'password123' });
+  const [kimId, boId, cyId] = [id('kim@acme.com'), id('bo@acme.com'), id('cy@acme.com')];
+  const f = (await ana('POST', '/api/files/upload?name=swap.txt', 'x', true)).body;
+  assert.equal((await ana('PUT', `/api/files/${f.id}/shares`, { shares: [kimId, boId].map((user_id) => ({ user_id, role: 'viewer' })) })).status, 200);
+  const a = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [kimId], message: 'ok to send?', due: '2031-03-04' })).body;
+  const swap = (body, cl = ana) => cl('POST', `/api/approvals/${a.id}/reviewer`, body);
+  assert.equal((await swap({ from: kimId, to: boId }, kim)).status, 403);
+  assert.match((await swap({ from: boId, to: cyId })).body.error, /isn’t one of the reviewers/);
+  assert.match((await swap({ from: kimId, to: kimId })).body.error, /already one of the reviewers/);
+  assert.match((await swap({ from: kimId, to: cyId })).body.error, /Cy Moss can't open this file yet/);
+  assert.match((await swap({ from: kimId, to: 'nobody' })).body.error, /colleagues you can share with/);
+  const done = await swap({ from: kimId, to: boId });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.deepEqual(done.body.reviewers.map((r) => [r.name, r.decision]), [['Bo Lind', null]]);
+  assert.deepEqual([done.body.status, done.body.due, done.body.message], ['pending', '2031-03-04', 'ok to send?']);
+  // It has left Kim's list and is in Bo's; each is told.
+  assert.equal((await kim('GET', '/api/approvals')).body.waiting.some((x) => x.id === a.id), false);
+  assert.deepEqual((await bo('GET', '/api/approvals')).body.waiting.map((x) => x.id), [a.id]);
+  const bells = async (cl) => (await cl('GET', '/api/notifications')).body.items.map((n) => `${n.title} | ${n.body || ''}`);
+  assert.ok((await bells(bo)).includes('Ana Admin asked you to approve “swap.txt” | ok to send?'));
+  assert.ok((await bells(kim)).includes('Ana Admin no longer needs your approval of “swap.txt” | Bo Lind reviews it instead'));
+  // Kim can't decide it any more; Bo can, and then he can't be swapped.
+  assert.equal((await kim('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' })).status, 403);
+  assert.equal((await bo('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' })).status, 200);
+  assert.match((await swap({ from: boId, to: kimId })).body.error, /already finished/);
+});

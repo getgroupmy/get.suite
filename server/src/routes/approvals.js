@@ -183,6 +183,29 @@ export default function approvalRoutes() {
     res.status(201).json(describe(a));
   });
 
+  // A reviewer who hasn't decided can be swapped for a colleague (they're away, it went to the wrong person): { from, to }, both user ids.
+  r.post('/:id/reviewer', (req, res) => {
+    const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);
+    if (!a) throw notFound('Approval not found');
+    if (a.requested_by !== req.user.id) throw forbidden('Only the person who asked can change the reviewers');
+    if (a.status !== 'pending') throw bad('This approval is already finished');
+    const from = String(req.body?.from || ''), to = String(req.body?.to || '');
+    const old = q('SELECT r.*, u.name FROM approval_reviewers r JOIN users u ON u.id = r.user_id WHERE r.approval_id = ? AND r.user_id = ?').get(a.id, from);
+    if (!old) throw bad('That person isn’t one of the reviewers');
+    if (old.decision) throw bad(`${old.name} has already decided`);
+    const next = q('SELECT id, name FROM users WHERE id = ? AND disabled = 0').get(to);
+    if (!next || to === req.user.id || !canReach(req.user, to)) throw bad('You can only ask colleagues you can share with');
+    if (q('SELECT 1 FROM approval_reviewers WHERE approval_id = ? AND user_id = ?').get(a.id, to)) throw bad(`${next.name} is already one of the reviewers`);
+    const f = q('SELECT * FROM files WHERE id = ?').get(a.file_id);
+    if (!roleFor(f.id, to)) throw bad(`${next.name} can't open this file yet. Share it with them first.`);
+    q('UPDATE approval_reviewers SET user_id = ?, reminded_at = NULL WHERE approval_id = ? AND user_id = ?').run(to, a.id, from);
+    recordActivity(f.id, req.user.id, 'approval', { asked: [next.name] });
+    bell([to], { kind: 'share', title: `${req.user.name} asked you to approve “${f.name}”`, body: a.message ? a.message.slice(0, 200) : (a.due ? `By ${dayWords(a.due)}` : null), link: linkOf(f), actor: req.user.name });
+    bell([from], { kind: 'share', title: `${req.user.name} no longer needs your approval of “${f.name}”`, body: `${next.name} reviews it instead`, link: '/drive/approvals', actor: req.user.name });
+    sendTo([...everyone(a), from], { type: 'approvals-changed', file_id: a.file_id });
+    res.json(describe(a));
+  });
+
   // Approve or reject: { decision: 'approved' | 'rejected', comment }.
   r.post('/:id/decide', (req, res) => {
     const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);

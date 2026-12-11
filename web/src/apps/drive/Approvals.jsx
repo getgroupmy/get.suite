@@ -172,9 +172,40 @@ export function ApprovalHistory({ fileId }) {
 }
 
 /** Drive → Approvals: waiting for you, and what you asked for. */
+/** Whoever asked swaps a reviewer who hasn't decided for a colleague: who goes, and who reviews instead. */
+function ChangeReviewer({ approval: a, onClose, onDone }) {
+  const toast = useToast();
+  const { user } = useAuth();
+  const waiting = a.reviewers.filter((r) => !r.decision);
+  const [from, setFrom] = useState(waiting[0]?.id || '');
+  const [to, setTo] = useState('');
+  const [people, setPeople] = useState([]);
+  useEffect(() => { get('/users/directory').then((l) => setPeople(l.filter((p) => p.id !== user.id && !a.reviewers.some((r) => r.id === p.id)))).catch(() => {}); }, [user.id, a.reviewers]);
+  const change = async () => {
+    try { await post(`/approvals/${a.id}/reviewer`, { from, to }); toast(`${people.find((p) => p.id === to)?.name || 'They'} reviews it instead`); onDone(); onClose(); }
+    catch (e) { toast(e.message, 'error'); }
+  };
+  return (
+    <Modal title={`Change a reviewer: ${a.file.name}`} onClose={onClose} footer={<>
+      <button type="button" className="btn" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn primary" disabled={!from || !to} onClick={change}>Change</button></>}>
+      <div className="stack">
+        <p className="muted small" style={{ margin: 0 }}>For someone who is away, or when it went to the wrong person. Both are told; decisions already made stay.</p>
+        <label className="stack-tight">Instead of
+          <select value={from} onChange={(e) => setFrom(e.target.value)}>{waiting.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+        </label>
+        <label className="stack-tight">Ask
+          <select value={to} onChange={(e) => setTo(e.target.value)}><option value="">Choose a colleague…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        </label>
+      </div>
+    </Modal>
+  );
+}
+
 export function ApprovalsView() {
   const navigate = useNavigate();
   const toast = useToast();
+  const [changing, setChanging] = useState(null); // the id of a request whose reviewer is being changed
   const [data, setData] = useState(null);
   const [show, setShow] = useState(''); // which of what you asked for: '' (all), pending, approved or rejected
   const load = useCallback(() => get(`/approvals${show ? `?status=${show}` : ''}`).then(setData).catch(() => setData({ waiting: [], requested: [] })), [show]);
@@ -202,6 +233,8 @@ export function ApprovalsView() {
               catch (e) { toast(e.message, 'error'); }
             }}><Icon name="bell" size={16} /> Remind</button>
           )}
+          <button type="button" className="btn small" aria-label={`Change a reviewer of ${a.file.name}`} onClick={() => setChanging(a.id)}>Change a reviewer…</button>
+          {changing === a.id && <ChangeReviewer approval={a} onClose={() => setChanging(null)} onDone={load} />}
           {/* …and move the day it's needed by; those still to decide are told. */}
           <label className="row small muted approval-due">Needed by
             <input type="date" aria-label={`Needed by, for ${a.file.name}`} value={a.due || ''} onChange={async (e) => {

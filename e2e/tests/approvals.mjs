@@ -355,6 +355,43 @@ await step('an approved file that goes to the Trash and back is still just Appro
   await banner(page).getByText('Approved').first().waitFor({ timeout: 15000 });
   if (await banner(page).getByText(/changed since/i).count()) throw new Error('the banner says it changed');
 });
+await step('whoever asked swaps a reviewer who has not decided for a colleague: it leaves one list and joins the other', async () => {
+  const bo = (await api(page, 'POST', '/users', { local: 'bo', domain: 'acme.com', name: 'Bo Lind', password: 'password123' })).body;
+  if (!bo.id) throw new Error(JSON.stringify(bo));
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Holiday rota' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId], message: 'before Friday' });
+  if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
+  await kim.goto(`${B}/drive/approvals`);
+  const hers = kim.getByRole('listitem', { name: 'Approval: Holiday rota' });
+  await hers.waitFor({ timeout: 15000 });
+  await page.goto(`${B}/drive/approvals`);
+  const mine = page.getByRole('listitem', { name: 'Approval: Holiday rota' });
+  await mine.getByRole('button', { name: 'Change a reviewer of Holiday rota' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Change a reviewer: Holiday rota' });
+  await dlg.getByLabel('Ask').selectOption({ label: 'Bo Lind' });
+  const head = await dlg.getByRole('heading', { name: /Change a reviewer/ }).evaluate((h) => getComputedStyle(h).textTransform);
+  if (head !== 'none') throw new Error(`the window's title is ${head}`); // the list's section-heading style must not reach into it
+  await page.screenshot({ path: `${SP}/shots/approval-change-reviewer.png` });
+  await dlg.getByRole('button', { name: 'Change', exact: true }).click();
+  // Bo can't open it yet: said, and nothing changes.
+  await page.getByText('Bo Lind can\'t open this file yet. Share it with them first.').waitFor({ timeout: 15000 });
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [kimId, bo.id].map((user_id) => ({ user_id, role: 'viewer' })) });
+  await dlg.getByRole('button', { name: 'Change', exact: true }).click();
+  await page.getByText('Bo Lind reviews it instead').waitFor({ timeout: 15000 });
+  await mine.getByText('Bo Lind').waitFor({ timeout: 15000 });
+  if (await mine.getByText('Kim Park').count()) throw new Error('Kim is still shown as a reviewer');
+  await page.screenshot({ path: `${SP}/shots/approval-reviewer-changed.png` });
+  // Kim's list lets go of it without a reload, and she is told who reviews instead; Bo finds it waiting.
+  await hers.waitFor({ state: 'detached', timeout: 15000 });
+  await until(async () => (await api(kim, 'GET', '/notifications')).body.items.some((n) => n.title === 'Olivia Owner no longer needs your approval of “Holiday rota”' && n.body === 'Bo Lind reviews it instead'));
+  const boPage = await mk('bo');
+  await signIn(boPage, 'bo@acme.com');
+  await boPage.goto(`${B}/drive/approvals`);
+  await boPage.getByRole('listitem', { name: 'Approval: Holiday rota' }).getByText('“before Friday”').waitFor({ timeout: 15000 });
+  await boPage.context().close();
+}, kim);
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();
