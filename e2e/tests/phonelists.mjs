@@ -488,8 +488,42 @@ await step('Signatures at phone width: what you sent (with its day and Remind), 
   const w = await hers.evaluate((li) => { const r = (el) => el.getBoundingClientRect(); const text = li.querySelector('.grow'), sign = li.querySelector('a.btn'); return { row: r(li).width, text: r(text).width, signRight: r(sign).right, rowRight: r(li).right }; });
   if (w.text < w.row * 0.6) throw new Error(`what is to be signed has ${Math.round(w.text)}px of ${Math.round(w.row)}px`);
   if (w.signRight > w.rowRight + 1) throw new Error('Sign runs past the row');
+  // Her signing page on the phone: everything within the screen, the pad and the buttons usable, declining too.
+  const link = (await kim.evaluate(async () => (await (await fetch('/api/signatures', { headers: { 'x-requested-with': 'nas-workspace' } })).json()))).waiting.find((x) => /Framework agreement/.test(x.title)).link;
+  await kim.goto(`${B}${link}`);
+  await kim.getByRole('heading', { name: /Framework agreement/ }).waitFor({ timeout: 15000 });
+  await kim.getByText(/Overdue: it was needed by /).waitFor();
+  if ((await kim.locator('.sign-who').textContent()) !== 'To sign: kim@acme.com') throw new Error(await kim.locator('.sign-who').textContent()); // the line of names says what it is
+  const fits = async (shot) => {
+    await kim.waitForTimeout(400);
+    await kim.screenshot({ path: `${SP}/shots/${shot}.png`, fullPage: true });
+    const m = await kim.evaluate(() => ({ side: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      out: [...document.querySelectorAll('body *')].filter((c) => { const r = c.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.right > innerWidth + 1 || r.left < -1); }).slice(0, 4).map((c) => `${c.tagName.toLowerCase()}.${String(c.className).slice(0, 30)} ${Math.round(c.getBoundingClientRect().left)}…${Math.round(c.getBoundingClientRect().right)}`) }));
+    if (m.side > 1) throw new Error(`${shot}: the page scrolls sideways by ${m.side}px`);
+    if (m.out.length) throw new Error(`${shot}: past the screen's edge: ${m.out.join('; ')}`);
+  };
+  await fits('phone-sign-page');
+  const pad = await kim.locator('.sign-box canvas').first().boundingBox();
+  if (!pad || pad.width < 280) throw new Error(`the pad to draw on is ${pad ? Math.round(pad.width) : 0}px wide`);
+  const name = await kim.getByLabel('Your full name').boundingBox();
+  if (name.width < 300) throw new Error(`the name box is ${Math.round(name.width)}px wide`);
+  await kim.getByRole('tab', { name: 'Type' }).click();
+  await kim.getByLabel('Your full name').fill('Kim Park');
+  await fits('phone-sign-page-typed');
+  await kim.getByRole('button', { name: 'Decline to sign…' }).click();
+  await kim.getByLabel(/Why\?/).fill('Clause 7 still has last year’s liability cap, which we agreed to raise.');
+  await fits('phone-sign-page-decline');
+  const why = await kim.getByLabel(/Why\?/).boundingBox();
+  if (why.width < 300) throw new Error(`the reason box is ${Math.round(why.width)}px wide`);
+  await kim.getByRole('button', { name: 'Decline', exact: true }).click();
+  await kim.getByText(/Declined.*Clause 7 still has/).waitFor({ timeout: 15000 });
+  await fits('phone-sign-page-declined');
   await kim.context().close();
-  await api('POST', `/signatures/${sent.body.id}/cancel`);
+  // Declined, as the sender sees it on the phone: who and why, with nothing to remind about.
+  await page.goto(`${B}/drive/signatures`);
+  await row.getByText(/declined by Kim Park: “Clause 7 still has/).waitFor({ timeout: 15000 });
+  await pageFits('phone-signatures-declined', null);
+  if (await row.getByRole('button', { name: 'Remind' }).count()) throw new Error('Remind is offered for a declined request');
 });
 
 // Home on wider screens, for both people: nothing cut short that has room, nothing past the edge.

@@ -135,7 +135,7 @@ export function SignPage({ token }) {
       <header className="sign-head">
         <h1>{d.title}</h1>
         <p className="muted">{d.requested_by ? `${d.requested_by} has asked you (${d.me.email}) to sign this document.` : `For ${d.me.email} to sign.`}{d.message && <><br />“{d.message}”</>}{d.due && !d.me.signed_at && d.status === 'pending' && (() => { const l = dueLabel(d.due); const day = /^(Today|Tomorrow|Yesterday)/.test(l.text) ? l.text.toLowerCase() : l.text; const late = l.tone === 'late' && day !== 'today'; return <><br /><span className={`sign-due${late ? ' approval-late' : ''}`}>{late ? `Overdue: it was needed by ${day}.` : `Needed by ${day}.`}</span></>; })()}</p>
-        <p className="small">{d.signers.map((x) => `${x.name || x.email}${x.signed ? ' ✓' : ''}`).join(' · ')}</p>
+        <p className="small sign-who"><span className="muted">{d.signers.length === 1 ? 'To sign: ' : `To sign${d.in_order ? ', in this order' : ''}: `}</span>{d.signers.map((x) => `${x.name || x.email}${x.signed ? ' ✓' : ''}`).join(' · ')}</p>
       </header>
       {d.content?.pdf ? <Suspense fallback={<p className="muted">Opening the PDF…</p>}><PdfPages url={`/api/public/sign/${token}/pdf`} boxes={(d.me.signed_at || d.status !== 'pending' ? [] : d.my_boxes || []).map((b, i) => ({ ...b, key: `b${i}`, label: b.type === 'date' ? 'Date (filled in when you sign)' : 'Your signature goes here', className: 'mine' }))} /></Suspense> : <DocPreview content={d.content} />}
       <section className="sign-box card stack" aria-label="Sign">

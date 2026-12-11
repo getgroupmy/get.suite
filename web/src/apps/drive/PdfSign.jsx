@@ -76,7 +76,9 @@ export default function PdfSignDialog({ file, onClose, onDone }) {
     d.moved = true;
     setItems((l) => l.map((x) => (x.id === d.id ? { ...x, x: nx, y: ny } : x)));
   };
-  const endDrag = () => { setTimeout(() => { drag.current = null; }, 0); };
+  // Cleared a moment later (so the click that ends a drag doesn't also place something), but only if no new drag has begun
+  // meanwhile: on a busy machine the timer could fire after the next press and silently cancel that drag.
+  const endDrag = () => { const d = drag.current; setTimeout(() => { if (drag.current === d) drag.current = null; }, 0); };
 
   const today = new Date().toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
   const save = async () => {
