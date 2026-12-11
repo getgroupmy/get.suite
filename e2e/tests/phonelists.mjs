@@ -459,6 +459,39 @@ await step('Approvals at phone width: what you asked for, and what is asked of y
   await kim.context().close();
 });
 
+// Signatures with something in it, for who sent it and who is to sign, on the phone.
+await step('Signatures at phone width: what you sent (with its day and Remind), and what waits for you', async () => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  const doc = (await api('POST', '/files/new', { kind: 'doc', name: 'Framework agreement for haulage and warehousing services in the northern region 2027' })).body;
+  const sent = await api('POST', '/signatures', { file_id: doc.id, signers: ['kim@acme.com'], message: 'Please read clause 7 on liability carefully before you sign; it changed since the draft.', due: '2026-01-05' });
+  if (sent.status >= 300) throw new Error(`signature: ${sent.status} ${JSON.stringify(sent.body)}`);
+  await page.goto(`${B}/drive/signatures`);
+  const row = page.getByRole('region', { name: 'Sent for signature' }).locator('.approval-list > li', { hasText: 'Framework agreement' });
+  await row.waitFor({ timeout: 15000 });
+  await row.locator('.approval-late', { hasText: 'overdue: was needed by' }).waitFor();
+  await pageFits('phone-signatures-sent', null);
+  // The name and what it is waiting for have the row's width; the day and Remind sit under them, not squeezing them.
+  const m = await row.evaluate((li) => { const r = (el) => el.getBoundingClientRect(); const text = li.querySelector('.grow'), btn = [...li.querySelectorAll('button')].find((b) => b.textContent === 'Remind'), day = li.querySelector('input[type=date]');
+    return { row: r(li).width, text: r(text).width, textBottom: r(text).bottom, btnTop: r(btn).top, dayTop: r(day).top, btnRight: r(btn).right, rowRight: r(li).right }; });
+  if (m.text < m.row * 0.9) throw new Error(`the text has ${Math.round(m.text)}px of ${Math.round(m.row)}px`);
+  if (m.btnTop < m.textBottom - 2 || m.dayTop < m.textBottom - 2) throw new Error('the day and Remind are beside the text, not under it');
+  if (Math.abs(m.btnTop - m.dayTop) > 12) throw new Error('the day and Remind are on different lines');
+  if (m.btnRight > m.rowRight + 1) throw new Error('Remind runs past the row');
+  const kim = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage();
+  kim.on('pageerror', (e) => errors.push(`kim: ${e.message}`));
+  await kim.goto(B);
+  await kim.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  await kim.goto(`${B}/drive/signatures`);
+  const hers = kim.getByRole('region', { name: 'Waiting for your signature' }).locator('.approval-list > li', { hasText: 'Framework agreement' });
+  await hers.waitFor({ timeout: 15000 });
+  await pageFits('phone-signatures-waiting', null, kim);
+  const w = await hers.evaluate((li) => { const r = (el) => el.getBoundingClientRect(); const text = li.querySelector('.grow'), sign = li.querySelector('a.btn'); return { row: r(li).width, text: r(text).width, signRight: r(sign).right, rowRight: r(li).right }; });
+  if (w.text < w.row * 0.6) throw new Error(`what is to be signed has ${Math.round(w.text)}px of ${Math.round(w.row)}px`);
+  if (w.signRight > w.rowRight + 1) throw new Error('Sign runs past the row');
+  await kim.context().close();
+  await api('POST', `/signatures/${sent.body.id}/cancel`);
+});
+
 // Home on wider screens, for both people: nothing cut short that has room, nothing past the edge.
 await step('Home at desktop widths, for the sharer and the person shared with', async () => {
   const cutShort = (pg) => pg.evaluate(() => [...document.querySelectorAll('.home-waiting-who')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent));
