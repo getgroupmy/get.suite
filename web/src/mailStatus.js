@@ -1,13 +1,11 @@
 import { useEffect, useState } from 'react';
 import { get } from './api.js';
+import { statusWatcher } from './mailstatuscore.js';
 
-let cached = null;
+const watcher = statusWatcher(() => get('/mail/status'));
 /** { enabled, address, identities } — fetched once per page load. */
 export function useMailStatus() {
-  const [status, setStatus] = useState(cached);
-  useEffect(() => {
-    if (cached) return;
-    get('/mail/status').then((s) => { cached = s; setStatus(s); }).catch(() => setStatus({ enabled: false }));
-  }, []);
+  const [status, setStatus] = useState(watcher.now());
+  useEffect(() => watcher.watch(setStatus), []);
   return status;
 }
