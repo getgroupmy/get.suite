@@ -1346,7 +1346,7 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: { file: { type: 'string', description: 'file:… from search or list_files' }, reviewers: { type: 'array', items: { type: 'string' }, description: 'Colleagues’ email addresses' }, message: { type: 'string', description: 'A short note to them' }, due: { type: 'string', description: 'A day, YYYY-MM-DD (optional)' },
-        cancel: { type: 'boolean', description: 'Withdraw a waiting request instead' }, remind: { type: 'boolean', description: 'Remind the reviewers still to decide instead' },
+        cancel: { type: 'boolean', description: 'Withdraw a waiting request instead' }, remind: { type: 'boolean', description: 'Remind the reviewers still to decide instead: of one approval, or with no approval, of everything the person asked for that still waits (requests counts how many)' },
         replace: { type: 'object', description: 'With an approval: swap a reviewer who has not decided for a colleague (both by email address). The new reviewer is asked with the same message and day and must already be able to open the file; the one taken off is told.', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
         approval: { type: 'string', description: 'approval:… from list_approvals (with cancel, remind, replace, or due alone)' } },
     },
@@ -1372,6 +1372,10 @@ export const TOOLS = [
         if (!next) throw new ToolError(`Not a colleague in the person’s company: ${to}`);
         const r = await api('POST', `/approvals/${encodeURIComponent(id)}/reviewer`, { from: old.id, to: next.id });
         return { name: mine.file.name, replaced: old.name, with: next.name, reviewers: r.reviewers.map((v) => v.name) };
+      }
+      if (a.remind && !a.approval) { // everything the person asked for that still waits, in one go
+        const r = await api('POST', '/approvals/remind-all');
+        return { requests: r.requests, reminded: r.reminded, ...(r.already_today && { already_today: r.already_today }) };
       }
       if (a.remind) {
         const id = String(a.approval || '').replace(/^approval:/, '');
@@ -1407,14 +1411,18 @@ export const TOOLS = [
     name: 'send_for_signature', title: 'Send a document for signature', readOnly: false,
     description: 'Send a document or PDF the person can edit for signature, as with Send for signature… in Workspace: each signer (by email address; colleagues, or people outside the company if the company allows it) gets a private link to read and sign it, and the document is locked until it is signed, declined or withdrawn. Only when the person asked for exactly this: it emails the signers. Optional message, due day and in_order (one after another). For a request the person already sent and that is still waiting (list_signatures → i_sent), give its file with remind: true (those still to sign, at most once an hour), due alone (move the needed-by day, or "" for none; colleagues still to sign are told) replace: {from, to} (someone who has not signed yet is swapped for someone else, by email address: the old link stops working and the new person is asked in their place) or cancel: true (withdraw it and unlock the document). It cannot sign: that is each signer’s to do on their own page.',
     inputSchema: {
-      type: 'object', required: ['file'],
-      properties: { file: { type: 'string', description: 'file:… from search, list_files or list_signatures' }, signers: { type: 'array', items: { type: 'string' }, description: 'Email addresses, in signing order' }, message: { type: 'string', description: 'A short note to them' },
+      type: 'object',
+      properties: { file: { type: 'string', description: 'file:… from search, list_files or list_signatures (not needed with remind alone)' }, signers: { type: 'array', items: { type: 'string' }, description: 'Email addresses, in signing order' }, message: { type: 'string', description: 'A short note to them' },
         due: { type: 'string', description: 'The day it is needed by, YYYY-MM-DD (optional)' }, in_order: { type: 'boolean', description: 'Each is asked once the one before has signed' },
-        remind: { type: 'boolean', description: 'Remind those still to sign instead' },
+        remind: { type: 'boolean', description: 'Remind those still to sign instead: on one file, or with no file, on everything the person sent that still waits (each request at most once an hour; recently counts those left alone)' },
         replace: { type: 'object', description: 'Swap a signer who has not signed for someone else', properties: { from: { type: 'string', description: 'Email address of the signer to take off' }, to: { type: 'string', description: 'Email address of who signs instead' } }, required: ['from', 'to'] }, cancel: { type: 'boolean', description: 'Withdraw the waiting request instead' } },
     },
     async run(api, a) {
       const id = String(a.file || '').replace(/^file:/, '');
+      if (a.remind && !id) { // everything the person sent that still waits, in one go
+        const r = await api('POST', '/signatures/remind-all');
+        return { requests: r.requests, people_reminded: r.reminded, ...(r.recently && { recently: r.recently }) };
+      }
       if (!id) throw new ToolError('Say which file (file:… from search, list_files or list_signatures)');
       if (a.due != null && a.due !== '' && !/^\d{4}-\d{2}-\d{2}$/.test(String(a.due))) throw new ToolError('due is a day, YYYY-MM-DD');
       const emails = [...new Set((Array.isArray(a.signers) ? a.signers : []).map((e) => String(e).trim().toLowerCase()).filter(Boolean))];

@@ -1920,6 +1920,13 @@ test('list_approvals and decide_approval: what waits for the person and what the
   assert.equal((await call(ro, 'request_approval', { remind: true, approval: again.approval })).isError, true, 'read-only');
   assert.deepEqual((await call(rw, 'request_approval', { remind: true, approval: again.approval })).structuredContent, { name: 'plan-to-approve.txt', reminded: ['Ava Assignee'] });
   assert.deepEqual((await call(rw, 'request_approval', { remind: true, approval: again.approval })).structuredContent, { name: 'plan-to-approve.txt', reminded: [], already_today: 1 });
+  // With no approval named it chases everything the person asked for: Ava was reminded today, so nobody is told twice.
+  assert.equal((await call(ro, 'request_approval', { remind: true })).isError, true, 'read-only');
+  const chaseAll = (await call(rw, 'request_approval', { remind: true })).structuredContent;
+  assert.deepEqual([chaseAll.requests, chaseAll.reminded, chaseAll.already_today >= 1], [0, [], true], JSON.stringify(chaseAll));
+  (await import('../src/db.js')).q('UPDATE approval_reviewers SET reminded_at = NULL WHERE approval_id = ?').run(again.approval.replace(/^approval:/, ''));
+  const chased = (await call(rw, 'request_approval', { remind: true })).structuredContent;
+  assert.deepEqual([chased.requests >= 1, chased.reminded.includes('Ava Assignee')], [true, true], JSON.stringify(chased));
   const remindedRow = (await call(rw, 'list_approvals', {})).structuredContent.i_asked.find((x) => x.approval === again.approval).reviewers[0];
   assert.ok(Math.abs(new Date(remindedRow.reminded_at) - Date.now()) < 60000, JSON.stringify(remindedRow));
   // fetch says where the file's approval stands.
@@ -2016,6 +2023,13 @@ test('list_signatures: what waits for the person’s signature and what they sen
   const nudged = (await call(rw, 'send_for_signature', { file: `file:${doc.id}`, remind: true })).structuredContent;
   assert.deepEqual([nudged.reminded, nudged.still_to_sign.length], [1, 1]);
   assert.equal((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, remind: true })).isError, true, 'not again within the hour');
+  // With no file named it chases everything the person sent: this one was reminded a moment ago, so it is left alone and counted.
+  assert.equal((await call(ro, 'send_for_signature', { remind: true })).isError, true, 'read-only');
+  assert.equal((await call(rw, 'send_for_signature', {})).isError, true, 'still needs a file for anything else');
+  const allSig = (await call(rw, 'send_for_signature', { remind: true })).structuredContent;
+  assert.deepEqual(allSig, { requests: 0, people_reminded: 0, recently: 1 });
+  (await import('../src/db.js')).q('UPDATE sign_requests SET reminded_at = NULL WHERE file_id = ?').run(doc.id);
+  assert.deepEqual((await call(rw, 'send_for_signature', { remind: true })).structuredContent, { requests: 1, people_reminded: 1 });
   // replace: Ava is swapped for the sender and back; someone who isn't a signer, or half an instruction, is an error said plainly.
   const self = me.username;
   assert.equal((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, replace: { from: 'ava@acme.com' } })).isError, true);

@@ -686,6 +686,45 @@ await step('an assistant lists what waits for your signature, with the link to y
   await page.reload();
   await page.getByRole('region', { name: 'Signatures' }).getByText(/Out for signature/).waitFor({ state: 'detached', timeout: 15000 });
 });
+await step('asked to chase everything, an assistant reminds everyone still to sign and still to approve in one go: it reaches Kim’s bell', async () => {
+  const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
+  const call = async (name, args) => (await rpc('tools/call', { name, arguments: args })).result;
+  const kim = await mk('kim-chased');
+  await signIn(kim, 'kim@acme.com');
+  const kimId = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
+  // Two documents out for Kim's signature and one file waiting for her approval.
+  for (const name of ['Lease renewal', 'Supplier pledge']) {
+    const d = (await api(page, 'POST', '/files/new', { kind: 'doc', name })).body;
+    const s = await api(page, 'POST', '/signatures', { file_id: d.id, signers: ['kim@acme.com'] });
+    if (s.status >= 300) throw new Error(JSON.stringify(s.body));
+  }
+  const f = await page.evaluate(async () => (await fetch('/api/files/upload?name=chase-me.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'x\n' })).json());
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const asked = (await call('request_approval', { file: `file:${f.id}`, reviewers: ['kim@acme.com'] })).structuredContent;
+  if (!asked.approval) throw new Error(JSON.stringify(asked));
+  // One call each, with nothing named: every request counted, Kim counted once.
+  const sig = (await call('send_for_signature', { remind: true })).structuredContent;
+  if (!(sig.requests >= 2) || !(sig.people_reminded >= 1) || sig.people_reminded >= sig.requests + 1) throw new Error(JSON.stringify(sig));
+  const app = (await call('request_approval', { remind: true })).structuredContent;
+  if (!(app.requests >= 1) || !app.reminded.includes('Kim Park')) throw new Error(JSON.stringify(app));
+  // Asked again straight away it reminds nobody twice, and says how many were left alone.
+  const sig2 = (await call('send_for_signature', { remind: true })).structuredContent;
+  if (sig2.requests !== 0 || sig2.people_reminded !== 0 || !(sig2.recently >= 2)) throw new Error(JSON.stringify(sig2));
+  const app2 = (await call('request_approval', { remind: true })).structuredContent;
+  if (app2.requests !== 0 || app2.reminded.length || !(app2.already_today >= 1)) throw new Error(JSON.stringify(app2));
+  // Kim's bell has each of them.
+  await kim.goto(`${B}/drive/signatures`);
+  await kim.getByRole('button', { name: /Notifications/ }).first().click();
+  await kim.getByText('Reminder: Olivia Owner is waiting for you to sign “Lease renewal”').first().waitFor({ timeout: 15000 });
+  await kim.getByText('Reminder: Olivia Owner is waiting for you to sign “Supplier pledge”').first().waitFor();
+  await kim.getByText('Olivia Owner is waiting for your approval of “chase-me.txt”').first().waitFor();
+  await kim.screenshot({ path: `${SP}/shots/chased-by-assistant.png` });
+  await kim.keyboard.press('Escape');
+  // Olivia's own lists say so: the approval row shows Kim as reminded.
+  await page.goto(`${B}/drive/approvals`);
+  await page.locator('li', { hasText: 'chase-me.txt' }).getByText(/reminded/i).first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/chased-approvals-list.png` });
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();
