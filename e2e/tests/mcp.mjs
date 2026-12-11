@@ -716,6 +716,18 @@ await step('asked to chase everything, an assistant reminds everyone still to si
   // Its list says when they were reminded and when it could remind again; Drive → Signatures shows the same time on the row.
   const row = (await call('list_signatures', { status: 'waiting' })).structuredContent.i_sent.find((x) => x.name === 'Lease renewal');
   if (!(Math.abs(Date.parse(row.reminded_at) - Date.now()) < 120000) || Date.parse(row.remind_again_after) - Date.parse(row.reminded_at) !== 3600e3) throw new Error(JSON.stringify(row));
+  // Sent days ago (set in the database, then put back): the assistant says how long it has waited, as Home does; fresh, it says nothing.
+  if ('waiting_days' in row) throw new Error(`fresh, yet ${JSON.stringify(row)}`);
+  {
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(`${SP}/data/workspace.db`, { timeout: 5000 });
+    const was = db.prepare("SELECT id, created_at FROM sign_requests WHERE title = 'Lease renewal' AND status = 'pending'").get();
+    db.prepare('UPDATE sign_requests SET created_at = ? WHERE id = ?').run(Date.now() - 6.3 * 864e5, was.id);
+    const old = (await call('list_signatures', { status: 'waiting' })).structuredContent.i_sent.find((x) => x.name === 'Lease renewal');
+    db.prepare('UPDATE sign_requests SET created_at = ? WHERE id = ?').run(was.created_at, was.id);
+    db.close();
+    if (old.waiting_days !== 6) throw new Error(JSON.stringify(old));
+  }
   await page.goto(`${B}/drive/signatures`);
   const mineRow = page.getByRole('region', { name: 'Sent for signature' }).locator('li', { hasText: 'Lease renewal' });
   const shown = await mineRow.locator('.sign-reminded').innerText({ timeout: 15000 });

@@ -1899,6 +1899,16 @@ test('list_approvals and decide_approval: what waits for the person and what the
   const againForAva = (await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.name === 'plan-to-approve.txt');
   assert.deepEqual([againForAva.approval, againForAva.message, againForAva.due], [again.approval, 'fixed the total', '2030-02-15']);
   assert.equal('overdue' in againForAva, false);
+  // Asked days ago: both sides' assistants say how long it has waited (nothing while it is fresh).
+  assert.equal('waiting_days' in againForAva, false);
+  {
+    const { q: dbq } = await import('../src/db.js');
+    const aid = again.approval.replace('approval:', ''), was = dbq('SELECT created_at FROM approvals WHERE id = ?').get(aid).created_at;
+    dbq('UPDATE approvals SET created_at = ? WHERE id = ?').run(Date.now() - 4.5 * 864e5, aid);
+    assert.equal((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.approval === again.approval).waiting_days, 4);
+    assert.equal((await call(rw, 'list_approvals', { status: 'waiting' })).structuredContent.i_asked.find((x) => x.approval === again.approval).waiting_days, 4);
+    dbq('UPDATE approvals SET created_at = ? WHERE id = ?').run(was, aid);
+  }
   // Once its day has passed, both sides' assistants say it is overdue.
   (await import('../src/db.js')).q('UPDATE approvals SET due = ? WHERE id = ?').run('2020-01-01', again.approval.replace('approval:', ''));
   assert.equal((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.approval === again.approval).overdue, true);
@@ -2041,6 +2051,15 @@ test('list_signatures: what waits for the person’s signature and what they sen
   assert.deepEqual([made.name, made.sent_to, made.due, made.locked], ['Sig By Assistant', ['ava@acme.com'], '2031-06-02', true]);
   const avaSees = (await call(avaRead, 'list_signatures', {})).structuredContent.waiting_for_me.find((x) => x.name === 'Sig By Assistant');
   assert.deepEqual([avaSees.message, avaSees.due], ['for the board', '2031-06-02']);
+  assert.equal('waiting_days' in avaSees, false);
+  {
+    const { q: dbq } = await import('../src/db.js');
+    const was = dbq("SELECT created_at FROM sign_requests WHERE file_id = ? AND status = 'pending'").get(doc.id).created_at;
+    dbq("UPDATE sign_requests SET created_at = ? WHERE file_id = ? AND status = 'pending'").run(Date.now() - 3.1 * 864e5, doc.id);
+    assert.equal((await call(avaRead, 'list_signatures', {})).structuredContent.waiting_for_me.find((x) => x.name === 'Sig By Assistant').waiting_days, 3);
+    assert.equal((await call(rw, 'list_signatures', {})).structuredContent.i_sent.find((x) => x.file === `file:${doc.id}`).waiting_days, 3);
+    dbq("UPDATE sign_requests SET created_at = ? WHERE file_id = ? AND status = 'pending'").run(was, doc.id);
+  }
   assert.equal((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, signers: ['ava@acme.com'] })).isError, true, 'already out');
   const moved = (await call(rw, 'send_for_signature', { file: `file:${doc.id}`, due: '2031-06-09' })).structuredContent;
   assert.deepEqual(moved, { name: 'Sig By Assistant', due: '2031-06-09', was: '2031-06-02', told: ['Ava Assignee'] });
