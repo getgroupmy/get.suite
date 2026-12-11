@@ -161,7 +161,10 @@ export default function approvalRoutes() {
       .filter((a) => !inTrash(a.file_id)).slice(0, limit);
     const counts = { pending: 0, approved: 0, rejected: 0 };
     for (const c of q("SELECT status, file_id FROM approvals WHERE requested_by = ? AND status != 'cancelled'").all(req.user.id)) if (!inTrash(c.file_id)) counts[c.status]++;
-    res.json({ waiting: forMe.filter((a) => !inTrash(a.file_id)).map(describe).filter((a) => a.file), requested: mine.map(describe).filter((a) => a.file), counts });
+    // came_back: rejected in the last 30 days and not asked again since: yours to fix and send round again (Home lists them).
+    const cameBack = q("SELECT * FROM approvals WHERE requested_by = ? AND status = 'rejected' AND decided_at > ? ORDER BY decided_at DESC").all(req.user.id, Date.now() - 30 * 864e5)
+      .filter((a) => !inTrash(a.file_id)).map(describe).filter((a) => a.file && !a.asked_again).slice(0, 20);
+    res.json({ waiting: forMe.filter((a) => !inTrash(a.file_id)).map(describe).filter((a) => a.file), requested: mine.map(describe).filter((a) => a.file), counts, came_back: cameBack });
   });
 
   // Before asking: which of these reviewers can't open the file yet, and whether whoever asks could share it with them.

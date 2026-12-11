@@ -408,6 +408,49 @@ await step('Remind all waiting in Drive → Signatures: each request once, and n
   await page.getByRole('button', { name: 'Remind all waiting' }).click();
   await page.getByText('All of them were reminded less than an hour ago').waitFor({ timeout: 15000 });
 });
+await step('Home lists what came back to you: a declined signature and a rejected approval, until each is sent round again', async () => {
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const d = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Catering contract' })).body;
+  const sent = await api(page, 'POST', '/signatures', { file_id: d.id, signers: ['kim@acme.com'] });
+  if (sent.status >= 300) throw new Error(JSON.stringify(sent.body));
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Seating plan' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId] });
+  if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
+  await page.goto(`${B}/home`);
+  await page.getByRole('region', { name: "Today's events" }).waitFor({ timeout: 15000 });
+  const card = page.getByRole('region', { name: 'Came back to you' });
+  const mine = card.locator('li').filter({ hasText: /Catering contract|Seating plan/ });
+  await page.waitForTimeout(1500);
+  if (await mine.count()) throw new Error('listed while they still wait');
+  // Kim declines one and rejects the other: both arrive on Olivia's Home without a reload, the latest first.
+  const link = (await api(kim, 'GET', '/signatures')).body.waiting.find((x) => x.title === 'Catering contract').link;
+  const declined = await api(kim, 'POST', `/public/sign/${link.split('/').pop()}/decline`, { reason: 'No vegetarian menu' });
+  if (declined.status !== 200) throw new Error(JSON.stringify(declined.body));
+  await card.getByText('Kim Park declined to sign: “No vegetarian menu”').waitFor({ timeout: 15000 });
+  if ((await api(kim, 'POST', `/approvals/${asked.body.id}/decide`, { decision: 'rejected', comment: 'table 4 is too close to the door' })).status !== 200) throw new Error('decide');
+  await card.getByText('Kim Park rejected it: “table 4 is too close to the door”').waitFor({ timeout: 15000 });
+  const order = await mine.evaluateAll((els) => els.map((li) => li.querySelector('a').textContent));
+  if (order.join('|') !== 'Seating plan|Catering contract') throw new Error(order.join('|'));
+  await card.scrollIntoViewIfNeeded();
+  const under = await mine.first().evaluate((li) => li.querySelector('span').getBoundingClientRect().top >= li.querySelector('a').getBoundingClientRect().bottom - 1);
+  if (!under) throw new Error('the reason is beside the name, not under it');
+  await page.screenshot({ path: `${SP}/shots/home-came-back.png` });
+  // Kim asked for neither: her Home has nothing of them.
+  await kim.goto(`${B}/home`);
+  await kim.getByRole('region', { name: "Today's events" }).waitFor({ timeout: 15000 });
+  await kim.waitForTimeout(1000);
+  if (await kim.getByRole('region', { name: 'Came back to you' }).getByText(/Catering contract|Seating plan/).count()) throw new Error('shown to the reviewer');
+  // Each opens the document, where it can be sent round again; once it is, it leaves the card.
+  await card.getByRole('link', { name: 'Seating plan' }).click();
+  await page.getByRole('region', { name: 'Approval' }).getByRole('button', { name: 'Ask again' }).click();
+  await page.getByText('Asked Kim Park again', { exact: true }).waitFor({ timeout: 15000 });
+  await page.goto(`${B}/home`);
+  await card.getByText('Catering contract').waitFor({ timeout: 15000 });
+  if (await card.getByText('Seating plan').count()) throw new Error('still listed after asking again');
+  await card.getByRole('link', { name: 'Catering contract' }).click();
+  await page.getByRole('region', { name: 'Signatures' }).getByRole('button', { name: 'Send again…' }).waitFor({ timeout: 15000 });
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

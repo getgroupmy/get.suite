@@ -194,7 +194,10 @@ export default function signatureRoutes() {
       .filter((x) => !inTrash(x.file_id)).slice(0, limit).map((x) => describe(x));
     const counts = { pending: 0, complete: 0, declined: 0 };
     for (const c of q("SELECT status, file_id FROM sign_requests WHERE requested_by = ? AND status != 'cancelled'").all(req.user.id)) if (c.status in counts && !inTrash(c.file_id)) counts[c.status]++;
-    res.json({ waiting, sent, counts });
+    // came_back: declined in the last 30 days and not sent again since: yours to fix and send out again (Home lists them).
+    const cameBack = q("SELECT * FROM sign_requests WHERE requested_by = ? AND status = 'declined' AND completed_at > ? ORDER BY completed_at DESC").all(req.user.id, now() - 30 * 864e5)
+      .filter((x) => !inTrash(x.file_id)).map((x) => describe(x)).filter((x) => !x.sent_again).slice(0, 20);
+    res.json({ waiting, sent, counts, came_back: cameBack });
   });
 
   // Move the day it is needed by (or take it away): { due }. Colleagues still to sign are told.

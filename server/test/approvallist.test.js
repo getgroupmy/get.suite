@@ -199,3 +199,28 @@ test('a rejected request says whether it has been asked again since', async () =
   const hist = (await ana('GET', `/api/approvals/file/${f.id}`)).body.history;
   assert.deepEqual(hist.map((x) => [x.status, x.asked_again]), [['cancelled', false], ['rejected', false]]);
 });
+
+test('what came back: rejected and not asked again since, for Home', async () => {
+  const kimId = id('kim@acme.com');
+  const f = (await ana('POST', '/api/files/upload?name=cameback.txt', 'x', true)).body;
+  assert.equal((await ana('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] })).status, 200);
+  const back = async (who = ana) => (await who('GET', '/api/approvals')).body.came_back.filter((x) => x.file.id === f.id);
+  const first = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [kimId] })).body;
+  assert.deepEqual(await back(), [], 'still waiting');
+  assert.equal((await kim('POST', `/api/approvals/${first.id}/decide`, { decision: 'rejected', comment: 'wrong total' })).status, 200);
+  const got = await back();
+  assert.deepEqual(got.map((x) => [x.status, x.reviewers[0].name, x.reviewers[0].comment]), [['rejected', 'Kim Park', 'wrong total']]);
+  assert.deepEqual(await back(kim), [], 'only for whoever asked');
+  // In the Trash it is set aside; restored, it is back.
+  assert.equal((await ana('PATCH', `/api/files/${f.id}`, { trashed: true })).status, 200);
+  assert.deepEqual(await back(), []);
+  assert.equal((await ana('PATCH', `/api/files/${f.id}`, { trashed: false })).status, 200);
+  assert.equal((await back()).length, 1);
+  // More than 30 days ago: not any more.
+  q('UPDATE approvals SET decided_at = ? WHERE id = ?').run(Date.now() - 31 * 864e5, first.id);
+  assert.deepEqual(await back(), []);
+  q('UPDATE approvals SET decided_at = ? WHERE id = ?').run(Date.now(), first.id);
+  // Asked again: it is being dealt with.
+  assert.equal((await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [kimId] })).status, 201);
+  assert.deepEqual(await back(), []);
+});

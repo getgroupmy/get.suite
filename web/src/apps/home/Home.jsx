@@ -42,7 +42,7 @@ export const lateOk = (e, now) => !e.all_day && e.my_status !== 'no' && now >= e
   && ((e.guests?.length || 0) > 0 || e.my_status != null); // guests on yours, or you're a guest
 const SLOW_MS = 10000;
 export const CARD_NAMES = { events: "Today's events", tasks: 'Tasks for today', unread: 'Unread', approvals: 'Waiting for your approval', out: "Who's out",
-  signing: 'Waiting for your signature', apps: 'Company apps', recent: 'Recent files', notes: 'Pinned notes', dates: 'Birthdays and dates', touch: 'Keep in touch', office: 'In the office today', followups: 'Waiting for a reply', nudges: 'Not answered yet', people: 'People you email most', comments: 'Comments for you', suggestions: 'Suggestions to review', accessrequests: 'Access requests', saved: 'Saved in Chat', waitingopen: 'Waiting to be opened', askedofyou: 'Asked of you', reminders: 'Chat reminders', notereminders: 'Note reminders', notecomments: 'New note comments', meetings: 'Recent video meetings', sharedwithyou: 'Shared with you', writing: 'Writing this week', tasktime: 'Time this week', kudos: 'Thanks', daily: 'Today’s note', changed: 'Changed since you opened them' };
+  signing: 'Waiting for your signature', apps: 'Company apps', recent: 'Recent files', notes: 'Pinned notes', dates: 'Birthdays and dates', touch: 'Keep in touch', office: 'In the office today', followups: 'Waiting for a reply', nudges: 'Not answered yet', people: 'People you email most', comments: 'Comments for you', suggestions: 'Suggestions to review', accessrequests: 'Access requests', saved: 'Saved in Chat', waitingopen: 'Waiting to be opened', askedofyou: 'Asked of you', reminders: 'Chat reminders', notereminders: 'Note reminders', notecomments: 'New note comments', meetings: 'Recent video meetings', sharedwithyou: 'Shared with you', writing: 'Writing this week', tasktime: 'Time this week', kudos: 'Thanks', daily: 'Today’s note', changed: 'Changed since you opened them', cameback: 'Came back to you' };
 const DEFAULT_LAYOUT = { order: Object.keys(CARD_NAMES), hidden: [] };
 
 export default function Home() {
@@ -122,6 +122,9 @@ export default function Home() {
       notes: notes.filter((n) => n.pinned).slice(0, 4),
       approvals: approvals.waiting,
       signing: signing.waiting,
+      // Rejected or declined, and not sent round again yet: the asker's to fix.
+      cameback: [...(approvals.came_back || []).map((a) => ({ key: `a${a.id}`, at: a.decided_at, name: a.file.name, to: FILE_LINK[a.file.kind]?.(a.file) || `/drive?preview=${a.file.id}`, said: (() => { const r = a.reviewers.find((x) => x.decision === 'rejected'); return `${r?.name || 'A reviewer'} rejected it${r?.comment ? `: “${r.comment}”` : ''}`; })() })),
+        ...(signing.came_back || []).map((s) => ({ key: `s${s.id}`, at: s.completed_at, name: s.title, to: s.pdf ? '/drive/signatures' : `/docs/${s.file_id}`, said: `${s.declined_by || 'A signer'} declined to sign${s.decline_reason ? `: “${s.decline_reason}”` : ''}` }))].sort((x, y) => (y.at || 0) - (x.at || 0)),
       where: where.days?.[localToday()] || null,
       unread: unread?.unseen ?? null,
       away,
@@ -307,6 +310,18 @@ export default function Home() {
                 {data.away.out.length === 0 && data.away.waiting === 0 && <li className="muted small">Everyone's in today.</li>}
                 {data.away.holiday && <li className="small">🏳 {data.away.holiday.date === localToday() ? 'Today' : dayText(data.away.holiday.date)}: {data.away.holiday.name}</li>}
               </ul>
+            </section>
+          )}
+          {data.cameback?.length > 0 && (
+            <section className="card home-card" aria-label="Came back to you" {...cardProps('cameback')}>
+              <h2><Icon name="refresh" size={18} /> Came back to you</h2>
+              <ul className="home-list">
+                {data.cameback.slice(0, 6).map((c) => (
+                  <li key={c.key} className="home-cameback"><Link className="home-item" to={c.to}>{c.name}</Link>
+                    <span className="muted small grow">{c.said}</span></li>
+                ))}
+              </ul>
+              {data.cameback.length > 6 && <p className="muted small" style={{ margin: '6px 0 0' }}>and {data.cameback.length - 6} more in <Link to="/drive/approvals">Approvals</Link> and <Link to="/drive/signatures">Signatures</Link></p>}
             </section>
           )}
           {data.signing?.length > 0 && (
