@@ -1864,6 +1864,27 @@ test('list_approvals and decide_approval: what waits for the person and what the
   // Ava's assistant: read-only can list but not decide; a wrong id or decision is refused; then she rejects with a comment.
   const forAva = (await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.name === 'plan-to-approve.txt');
   assert.deepEqual([forAva.asked_by, forAva.message, forAva.due], [(await owner('GET', '/api/auth/me')).body.user.name, 'ok to send?', '2030-01-31']);
+  // Not hers to judge: asked to, her assistant passes another request on to Kim, who can open the file; whoever asked is told.
+  {
+    const kimId = (await owner('GET', '/api/users/directory')).body.find((u) => u.username === 'kim@acme.com').id;
+    const p = (await owner('POST', '/api/files/upload?name=pass-me.txt', null, Buffer.from('p\n'))).body;
+    assert.equal((await owner('PUT', `/api/files/${p.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }, { user_id: kimId, role: 'viewer' }] })).status, 200);
+    const req = await owner('POST', '/api/approvals', { file_id: p.id, reviewers: [avaId] });
+    assert.ok([200, 201].includes(req.status));
+    const mineP = (await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.name === 'pass-me.txt');
+    assert.equal((await call(avaRead, 'decide_approval', { approval: mineP.approval, pass_to: 'kim@acme.com' })).isError, true, 'read-only');
+    assert.equal((await call(avaWrite, 'decide_approval', { approval: mineP.approval, pass_to: 'nobody@acme.com' })).isError, true);
+    assert.equal((await call(avaWrite, 'decide_approval', { approval: mineP.approval, pass_to: 'kim@acme.com', decision: 'approved' })).isError, true, 'one or the other');
+    const toAsker = await call(avaWrite, 'decide_approval', { approval: mineP.approval, pass_to: (await owner('GET', '/api/auth/me')).body.user.username });
+    assert.equal(toAsker.isError, true);
+    assert.match(toAsker.content[0].text, /asked for it/);
+    const passed = (await call(avaWrite, 'decide_approval', { approval: mineP.approval, pass_to: 'Kim@acme.com', note: 'not mine to judge' })).structuredContent;
+    assert.deepEqual({ ...passed, url: undefined }, { name: 'pass-me.txt', passed_to: 'Kim Park', asked_by: ownerName, url: undefined });
+    assert.equal((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.some((x) => x.name === 'pass-me.txt'), false);
+    assert.deepEqual((await call(ro, 'list_approvals', {})).structuredContent.i_asked.find((x) => x.name === 'pass-me.txt').reviewers.map((v) => v.name), ['Kim Park']);
+    assert.equal((await call(avaWrite, 'decide_approval', { approval: mineP.approval, pass_to: 'kim@acme.com' })).isError, true, 'no longer hers');
+    assert.equal((await owner('POST', `/api/approvals/${req.body.id}/cancel`)).status, 200);
+  }
   assert.equal((await call(avaRead, 'decide_approval', { approval: forAva.approval, decision: 'approved' })).isError, true, 'read-only');
   assert.equal((await call(avaWrite, 'decide_approval', { approval: 'approval:nope', decision: 'approved' })).isError, true);
   assert.equal((await call(avaWrite, 'decide_approval', { approval: forAva.approval, decision: 'maybe' })).isError, true);

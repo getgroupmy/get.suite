@@ -622,6 +622,23 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   if (gone.withdrawn !== true) throw new Error(JSON.stringify(gone));
   await kim.reload();
   await kim.getByText('Nothing to approve.').waitFor({ timeout: 15000 });
+  // Asked to pass one on instead of deciding, the assistant hands it to Bo: Kim's page shows him as the reviewer, and he is told why.
+  const g = await kim.evaluate(async () => (await fetch('/api/files/upload?name=pass-along.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'x\n' })).json());
+  await api(kim, 'PUT', `/files/${g.id}/shares`, { shares: [{ user_id: me, role: 'viewer' }, { user_id: boId, role: 'viewer' }] });
+  if (![200, 201].includes((await api(kim, 'POST', '/approvals', { file_id: g.id, reviewers: [me] })).status)) throw new Error('ask');
+  const toPass = (await rpc('tools/call', { name: 'list_approvals', arguments: {} })).result.structuredContent.waiting_for_me.find((x) => x.name === 'pass-along.txt');
+  const passed = (await rpc('tools/call', { name: 'decide_approval', arguments: { approval: toPass.approval, pass_to: 'bo@acme.com', note: 'Bo runs pricing now' } })).result.structuredContent;
+  if (passed.passed_to !== 'Bo Lind' || passed.asked_by !== 'Kim Park' || passed.name !== 'pass-along.txt') throw new Error(JSON.stringify(passed));
+  await kim.goto(`${B}/drive/approvals`);
+  const passedRow = kim.locator('.approval-row', { hasText: 'pass-along.txt' });
+  await passedRow.getByText('Bo Lind').waitFor({ timeout: 15000 });
+  if (await passedRow.getByText('Olivia Owner').count()) throw new Error('Olivia is still shown as the reviewer');
+  await kim.screenshot({ path: `${SP}/shots/mcp-approval-passed.png` });
+  const bo = await mk('bo-passed');
+  await signIn(bo, 'bo@acme.com');
+  const told = (await api(bo, 'GET', '/notifications')).body.items.find((n) => n.title === 'Olivia Owner passed you Kim Park’s request to approve “pass-along.txt”');
+  if (told?.body !== 'Bo runs pricing now') throw new Error(JSON.stringify(told));
+  await bo.context().close();
   await kim.context().close();
 });
 await step('an assistant lists what waits for your signature, with the link to your signing page, and where what you sent stands', async () => {

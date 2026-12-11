@@ -1470,16 +1470,25 @@ export const TOOLS = [
   },
   {
     name: 'decide_approval', title: 'Approve or reject a file', readOnly: false,
-    description: 'Record the person’s decision on an approval that is waiting for them (from list_approvals): approved or rejected, with an optional comment the colleague who asked sees. The colleague is told, as when deciding in Drive; one rejection ends the request, and it is approved once every reviewer has approved. Only on the person’s say-so: never decide for them unasked.',
+    description: 'Record the person’s decision on an approval that is waiting for them (from list_approvals): approved or rejected, with an optional comment the colleague who asked sees. The colleague is told, as when deciding in Drive; one rejection ends the request, and it is approved once every reviewer has approved. Or, with pass_to instead of a decision, pass it on to a colleague (by email address) who can already open the file, with an optional note: they are asked in the person’s place and whoever asked is told, as Pass on… does in Drive. Only on the person’s say-so: never decide or pass on for them unasked.',
     inputSchema: {
-      type: 'object', required: ['approval', 'decision'],
-      properties: { approval: { type: 'string', description: 'approval:… from list_approvals' }, decision: { type: 'string', enum: ['approved', 'rejected'] }, comment: { type: 'string', description: 'A short comment for whoever asked (optional)' } },
+      type: 'object', required: ['approval'],
+      properties: { approval: { type: 'string', description: 'approval:… from list_approvals' }, decision: { type: 'string', enum: ['approved', 'rejected'] }, comment: { type: 'string', description: 'A short comment for whoever asked (optional)' },
+        pass_to: { type: 'string', description: 'Instead of a decision: the email address of the colleague to pass it on to' }, note: { type: 'string', description: 'With pass_to: a short note for them and for whoever asked (optional)' } },
     },
     async run(api, a) {
       const id = String(a.approval || '').replace(/^approval:/, '');
-      if (!['approved', 'rejected'].includes(a.decision)) throw new ToolError('decision is approved or rejected');
+      const passTo = String(a.pass_to || '').trim().toLowerCase();
+      if (passTo && a.decision) throw new ToolError('Either a decision or pass_to, not both');
+      if (!passTo && !['approved', 'rejected'].includes(a.decision)) throw new ToolError('decision is approved or rejected (or pass_to, to hand it to a colleague)');
       const waiting = (await api('GET', '/approvals')).waiting.find((x) => x.id === id);
       if (!waiting) throw new ToolError('That approval isn’t waiting for the person (list_approvals shows what is)');
+      if (passTo) {
+        const next = (await api('GET', '/users/directory')).find((u) => u.username.toLowerCase() === passTo);
+        if (!next) throw new ToolError('pass_to is a colleague’s email address (find_people looks them up)');
+        const r = await api('POST', `/approvals/${encodeURIComponent(id)}/pass`, { to: next.id, ...(a.note && { note: String(a.note).slice(0, 300) }) });
+        return { name: waiting.file.name, passed_to: r.passed_to, asked_by: waiting.requested_by?.name, url: fileUrl(waiting.file) };
+      }
       await api('POST', `/approvals/${encodeURIComponent(id)}/decide`, { decision: a.decision, ...(a.comment && { comment: String(a.comment).slice(0, 1000) }) });
       const now = (await api('GET', `/approvals/file/${encodeURIComponent(waiting.file.id)}`)).current;
       return { name: waiting.file.name, decision: a.decision, asked_by: waiting.requested_by?.name, request_now: now?.status === 'pending' ? 'waiting for the other reviewers' : now?.status || a.decision, url: fileUrl(waiting.file) };
