@@ -328,6 +328,42 @@ await step('a declined request can be sent again from Drive → Signatures: the 
   if (now.status !== 'pending' || !now.in_order || now.message !== 'Fee corrected') throw new Error(JSON.stringify(now));
   await until(async () => (await api(kim, 'GET', '/signatures')).body.waiting.some((x) => x.title === 'Agency terms'));
 }, kim);
+await step('the sender swaps a signer who has not signed for someone else: the old link stops working and the new person is asked', async () => {
+  const made = await api(page, 'POST', '/users', { local: 'bo', domain: 'acme.com', name: 'Bo Lind', password: 'password123' });
+  if (made.status !== 201) throw new Error(JSON.stringify(made.body));
+  const d10 = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Venue hire' })).body;
+  const sent = await api(page, 'POST', '/signatures', { file_id: d10.id, signers: ['kim@acme.com'] });
+  if (sent.status >= 300) throw new Error(JSON.stringify(sent.body));
+  const kimLink = (await api(kim, 'GET', '/signatures')).body.waiting.find((x) => x.title === 'Venue hire').link;
+  await page.goto(`${B}/drive/signatures`);
+  const row = page.getByRole('region', { name: 'Sent for signature' }).locator('li', { hasText: 'Venue hire' });
+  await row.getByRole('button', { name: 'Signers of Venue hire' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Signatures: Venue hire' });
+  await dlg.getByRole('button', { name: 'Change signer Kim Park' }).click();
+  await dlg.getByLabel('Who signs instead of Kim Park').fill('kim@acme.com');
+  await dlg.getByRole('button', { name: 'Change', exact: true }).click();
+  await page.getByText('kim@acme.com is already one of the signers').waitFor({ timeout: 15000 }); // said, nothing changed
+  await dlg.getByLabel('Who signs instead of Kim Park').fill('bo@acme.com');
+  await page.screenshot({ path: `${SP}/shots/sign-change-signer.png` });
+  await dlg.getByRole('button', { name: 'Change', exact: true }).click();
+  await page.getByText('bo@acme.com signs instead').waitFor({ timeout: 15000 });
+  await dlg.getByRole('list', { name: 'Signers' }).getByText('Bo Lind').first().waitFor({ timeout: 15000 }); // the window follows
+  if (await dlg.getByRole('list', { name: 'Signers' }).getByText('Kim Park').count()) throw new Error('Kim is still listed');
+  await dlg.getByRole('button', { name: 'Close' }).last().click();
+  await row.getByText(/waiting for Bo Lind \(not opened yet\)/).waitFor({ timeout: 15000 });
+  // Kim's old link says it's no longer valid; she is told why, and it has left her list.
+  await kim.goto(`${B}${kimLink}`);
+  await kim.getByText(/no longer valid/).first().waitFor({ timeout: 15000 });
+  await kim.screenshot({ path: `${SP}/shots/sign-old-link.png` });
+  await until(async () => (await api(kim, 'GET', '/notifications')).body.items.some((n) => n.title === 'Olivia Owner no longer needs you to sign “Venue hire”' && n.body === 'Bo Lind signs instead'));
+  if ((await api(kim, 'GET', '/signatures')).body.waiting.some((x) => x.title === 'Venue hire')) throw new Error('still in Kim’s list');
+  // Bo finds it waiting for him.
+  const bo = await mk('bo');
+  await signIn(bo, 'bo@acme.com');
+  await bo.goto(`${B}/drive/signatures`);
+  await bo.getByRole('region', { name: 'Waiting for your signature' }).getByText('Venue hire').waitFor({ timeout: 15000 });
+  await bo.context().close();
+}, kim);
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

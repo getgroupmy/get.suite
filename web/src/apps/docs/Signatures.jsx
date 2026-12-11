@@ -88,14 +88,21 @@ export function SignatureBanner({ fileId, me, onChanged }) {
       <button type="button" className="btn small" onClick={() => setRecord(true)}>{s.status === 'complete' ? 'Signature record' : 'Details'}</button>
       {s.status === 'pending' && s.requested_by?.id === me?.id && <button type="button" className="btn small" onClick={cancel}>Cancel</button>}
       {s.status === 'declined' && s.requested_by?.id === me?.id && <button type="button" className="btn small primary" onClick={() => setAgain(true)}>Send again…</button>}
-      {record && <SignatureRecord s={s} onClose={() => setRecord(false)} />}
+      {record && <SignatureRecord s={s} canChange={s.requested_by?.id === me?.id} onClose={() => setRecord(false)} />}
       {again && <SendForSignature file={fileOf(s)} again={s} onClose={(sent) => { setAgain(false); if (sent) { load(); onChanged?.(); } }} />}
     </div>
   );
 }
 
 /** Who signed, when, from where, with their signatures, and the document's fingerprint. */
-function SignatureRecord({ s, onClose }) {
+function SignatureRecord({ s, onClose, canChange = false }) {
+  const toast = useToast();
+  const [swap, setSwap] = useState(null); // the signer being changed: { from, to }
+  const change = async (e) => {
+    e.preventDefault();
+    try { await post(`/signatures/${s.id}/signer`, swap); toast(`${swap.to.trim()} signs instead`); setSwap(null); }
+    catch (err) { toast(err.message, 'error'); }
+  };
   return (
     <Modal title={`Signatures: ${s.title}`} onClose={onClose} footer={<><button type="button" className="btn" onClick={() => window.print()}>Print</button><button type="button" className="btn primary" onClick={onClose}>Close</button></>}>
       <div className="stack sign-record">
@@ -104,7 +111,15 @@ function SignatureRecord({ s, onClose }) {
           {s.signers.map((x) => (
             <li key={x.email}>
               <div className="sign-mark">{x.signed_at ? (x.image ? <img src={x.image} alt={`Signature of ${x.name}`} /> : <span className="sign-typed">{x.name}</span>) : <span className="muted">{s.status !== 'pending' ? 'Not signed' : x.opened_at ? 'Opened, not signed yet' : 'Not opened yet'}</span>}</div>
-              <div className="small"><strong>{x.name || x.email}</strong> · {x.email}{x.signed_at ? <><br />Signed {when(x.signed_at)}{x.ip ? ` from ${x.ip}` : ''} · {x.image ? 'drawn' : 'typed'}</> : x.opened_at ? <><br />Opened {when(x.opened_at)}</> : null}</div>
+              <div className="small"><strong>{x.name || x.email}</strong> · {x.email}{x.signed_at ? <><br />Signed {when(x.signed_at)}{x.ip ? ` from ${x.ip}` : ''} · {x.image ? 'drawn' : 'typed'}</> : x.opened_at ? <><br />Opened {when(x.opened_at)}</> : null}
+                {/* Whoever sent it can swap someone who hasn't signed (away, or the wrong person) for someone else. */}
+                {canChange && !x.signed_at && s.status === 'pending' && (swap?.from === x.email ? (
+                  <form className="row wrap sign-swap" onSubmit={change}>
+                    <input type="email" required autoFocus aria-label={`Who signs instead of ${x.name || x.email}`} placeholder="Their email address" value={swap.to} onChange={(e) => setSwap({ from: x.email, to: e.target.value })} />
+                    <button type="submit" className="btn small primary">Change</button>
+                    <button type="button" className="btn small" onClick={() => setSwap(null)}>Cancel</button>
+                  </form>
+                ) : <> · <button type="button" className="link-btn" aria-label={`Change signer ${x.name || x.email}`} onClick={() => setSwap({ from: x.email, to: '' })}>Change…</button></>)}</div>
             </li>
           ))}
         </ul>
@@ -184,6 +199,7 @@ export function SignaturesView() {
   const [d, setD] = useState(null);
   const [show, setShow] = useState(''); // which of what you sent: '' (all), pending, complete or declined
   const [again, setAgain] = useState(null); // a declined one being sent again
+  const [signersOf, setSignersOf] = useState(null); // the id of a waiting one whose signers are shown (and can be changed)
   const load = useCallback(() => get(`/signatures${show ? `?status=${show}` : ''}`).then(setD).catch(() => setD({ waiting: [], sent: [] })), [show]);
   useEffect(() => { load(); return onLive((m) => { if (m.type === 'signatures-changed' || m.type === 'files-changed' || m.type === 'live-connected') load(); }); }, [load]); // files too: one put in the Trash leaves the lists
   if (!d) return <p className="muted">Loading…</p>;
@@ -224,12 +240,14 @@ export function SignaturesView() {
                     }} />
                   </label>
                 )}
+                {s.status === 'pending' && <button type="button" className="btn small" aria-label={`Signers of ${s.title}`} onClick={() => setSignersOf(s.id)}>Signers…</button>}
                 {s.status === 'pending' && <button type="button" className="btn small" onClick={() => remind(s)}>Remind</button>}
                 {s.status === 'declined' && !s.sent_again && <button type="button" className="btn small" aria-label={`Send ${s.title} again`} onClick={() => setAgain(s)}>Send again…</button>}</li>
             );
           })}</ul>
         )}
       </section>
+      {signersOf && d.sent.some((x) => x.id === signersOf) && <SignatureRecord s={d.sent.find((x) => x.id === signersOf)} canChange onClose={() => setSignersOf(null)} />}
       {again && <SendForSignature file={fileOf(again)} again={again} onClose={(sent) => { setAgain(null); if (sent) load(); }} />}
     </div>
   );

@@ -470,12 +470,12 @@ await step('Signatures at phone width: what you sent (with its day and Remind), 
   await row.waitFor({ timeout: 15000 });
   await row.locator('.approval-late', { hasText: 'overdue: was needed by' }).waitFor();
   await pageFits('phone-signatures-sent', null);
-  // The name and what it is waiting for have the row's width; the day and Remind sit under them, not squeezing them.
-  const m = await row.evaluate((li) => { const r = (el) => el.getBoundingClientRect(); const text = li.querySelector('.grow'), btn = [...li.querySelectorAll('button')].find((b) => b.textContent === 'Remind'), day = li.querySelector('input[type=date]');
-    return { row: r(li).width, text: r(text).width, textBottom: r(text).bottom, btnTop: r(btn).top, dayTop: r(day).top, btnRight: r(btn).right, rowRight: r(li).right }; });
+  // The name and what it is waiting for have the row's width; the day sits under them, and Signers… and Remind under that.
+  const m = await row.evaluate((li) => { const r = (el) => el.getBoundingClientRect(); const text = li.querySelector('.grow'), by = (t) => [...li.querySelectorAll('button')].find((b) => b.textContent === t), btn = by('Remind'), who = by('Signers…'), day = li.querySelector('input[type=date]');
+    return { row: r(li).width, text: r(text).width, textBottom: r(text).bottom, btnTop: r(btn).top, whoTop: r(who).top, dayTop: r(day).top, dayBottom: r(day).bottom, btnRight: r(btn).right, rowRight: r(li).right }; });
   if (m.text < m.row * 0.9) throw new Error(`the text has ${Math.round(m.text)}px of ${Math.round(m.row)}px`);
   if (m.btnTop < m.textBottom - 2 || m.dayTop < m.textBottom - 2) throw new Error('the day and Remind are beside the text, not under it');
-  if (Math.abs(m.btnTop - m.dayTop) > 12) throw new Error('the day and Remind are on different lines');
+  if (m.btnTop < m.dayBottom - 2 || Math.abs(m.btnTop - m.whoTop) > 4) throw new Error('Signers… and Remind are not together on a line under the day');
   if (m.btnRight > m.rowRight + 1) throw new Error('Remind runs past the row');
   const kim = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage();
   kim.on('pageerror', (e) => errors.push(`kim: ${e.message}`));

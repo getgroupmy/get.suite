@@ -59,4 +59,14 @@ test('a PDF sent again after a decline keeps the boxes placed last time, for the
   const none = await ana('POST', '/api/signatures', { file_id: f.id, signers: ['bo@acme.com'], again_of: 'nope' });
   assert.equal(none.status, 201);
   assert.deepEqual(fieldsOf(none.body.id), []);
+  // A signer swapped for someone else: the boxes placed for them go to the new person.
+  const third = (await ana('POST', '/api/files/upload?name=Third.pdf', Buffer.from(await d.save()), true)).body;
+  const t = await ana('POST', '/api/signatures', { file_id: third.id, signers: ['kim@acme.com', 'ana@acme.com'], fields: [box('kim@acme.com', 0.2), box('ana@acme.com', 0.4)] });
+  assert.equal(t.status, 201, JSON.stringify(t.body));
+  const sw = await ana('POST', `/api/signatures/${t.body.id}/signer`, { from: 'kim@acme.com', to: 'bo@acme.com' });
+  assert.equal(sw.status, 200, JSON.stringify(sw.body));
+  assert.deepEqual(fieldsOf(t.body.id), [['bo@acme.com', 0.2, 'signature'], ['ana@acme.com', 0.4, 'signature']]);
+  assert.deepEqual(sw.body.signers.map((g) => g.email), ['bo@acme.com', 'ana@acme.com']); // in Kim's place in the order
+  const boTok = q("SELECT token FROM sign_signers WHERE request_id = ? AND email = 'bo@acme.com'").get(t.body.id).token;
+  assert.equal((await anon('GET', `/api/public/sign/${boTok}`)).body.my_boxes.length, 1);
 });

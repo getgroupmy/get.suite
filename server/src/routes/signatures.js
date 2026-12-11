@@ -136,6 +136,16 @@ const MAX_SIGNERS = 20, MAX_IMAGE = 300 * 1024;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const baseUrl = (req) => (process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
 
+/** Someone to sign, by address: a colleague the sender can reach, or (where the company allows it and email works) someone outside. With a link of their own. */
+function signerFor(sender, email, outsideOk) {
+  if (!EMAIL.test(email)) throw bad(`“${email}” isn't an email address`);
+  const u = q('SELECT id, name, username, org_id FROM users WHERE username = ? COLLATE NOCASE AND disabled = 0').get(email);
+  if (u && !canReach(sender, u.id)) throw bad(`You can't send to ${email}`);
+  if (!u && !outsideOk) throw forbidden('Your company has turned off links for people outside it, so only colleagues can sign');
+  if (!u && !mailEnabled()) throw bad(`${email} isn't on this server, and email is off, so they couldn't be sent the link`);
+  return { email, user: u || null, token: crypto.randomBytes(18).toString('base64url') };
+}
+
 /** A request as the people on the document see it (tokens left out). */
 export function describe(r, { forUser = null } = {}) {
   if (!r) return null;
@@ -250,14 +260,7 @@ export default function signatureRoutes() {
     if (due && (!/^\d{4}-\d{2}-\d{2}$/.test(due) || Number.isNaN(Date.parse(due)))) throw bad('The needed-by day isn’t a date');
     if (emails.length > MAX_SIGNERS) throw bad(`Up to ${MAX_SIGNERS} signers`);
     const outsideOk = !!q('SELECT allow_links FROM orgs WHERE id = ?').get(req.user.org_id)?.allow_links;
-    const people = emails.map((email) => {
-      if (!EMAIL.test(email)) throw bad(`“${email}” isn't an email address`);
-      const u = q('SELECT id, name, username, org_id FROM users WHERE username = ? COLLATE NOCASE AND disabled = 0').get(email);
-      if (u && !canReach(req.user, u.id)) throw bad(`You can't send to ${email}`);
-      if (!u && !outsideOk) throw forbidden('Your company has turned off links for people outside it, so only colleagues can sign');
-      if (!u && !mailEnabled()) throw bad(`${email} isn't on this server, and email is off, so they couldn't be sent the link`);
-      return { email, user: u || null, token: crypto.randomBytes(18).toString('base64url') };
-    });
+    const people = emails.map((email) => signerFor(req.user, email, outsideOk));
     let content, hash, fields = null;
     if (isPdf) { // a frozen copy of the PDF as sent: what's signed, whatever happens to the file
       const bytes = fs.readFileSync(path.join(FILES_DIR, f.storage));
@@ -302,6 +305,33 @@ export default function signatureRoutes() {
     for (const p of turnOf(made)) await askToSign(req.user, made, p, baseUrl(req));
     tell(made);
     res.status(201).json(describe(made, { forUser: req.user.id }));
+  });
+
+  // Someone who hasn't signed can be swapped for someone else (they're away, it went to the wrong person): { from, to } by address.
+  // Their link stops working, the new person gets one of their own in the same place in the order, and a PDF's boxes go to them.
+  r.post('/:id/signer', async (req, res) => {
+    const s = q('SELECT * FROM sign_requests WHERE id = ?').get(req.params.id);
+    if (!s) throw notFound('Not found');
+    if (s.requested_by !== req.user.id) throw forbidden('Only the person who sent it can change who signs');
+    if (s.status !== 'pending') throw bad('It is already finished');
+    const from = String(req.body?.from || '').trim().toLowerCase(), to = String(req.body?.to || '').trim().toLowerCase();
+    const old = q('SELECT * FROM sign_signers WHERE request_id = ? AND email = ?').get(s.id, from);
+    if (!old) throw bad(`${from || 'That person'} isn’t one of the signers`);
+    if (old.signed_at) throw bad(`${old.name || from} has already signed`);
+    if (q('SELECT 1 FROM sign_signers WHERE request_id = ? AND email = ?').get(s.id, to)) throw bad(`${to} is already one of the signers`);
+    const p = signerFor(req.user, to, !!q('SELECT allow_links FROM orgs WHERE id = ?').get(req.user.org_id)?.allow_links);
+    tx(() => {
+      q('UPDATE sign_signers SET email = ?, user_id = ?, token = ?, name = NULL, opened_at = NULL WHERE request_id = ? AND email = ?').run(p.email, p.user?.id || null, p.token, s.id, from);
+      if (s.fields) q('UPDATE sign_requests SET fields = ? WHERE id = ?').run(JSON.stringify(JSON.parse(s.fields).map((b) => (b.email === from ? { ...b, email: p.email } : b))), s.id);
+    });
+    if (old.user_id && old.user_id !== req.user.id) {
+      bell([old.user_id], { kind: 'share', title: `${req.user.name} no longer needs you to sign “${s.title}”`, body: `${p.user?.name || p.email} signs instead`, link: '/drive/signatures', actor: req.user.name });
+      sendTo(new Set([old.user_id]), { type: 'signatures-changed', file_id: s.file_id });
+    }
+    const mine = turnOf(s).find((t) => t.token === p.token); // their turn already (always, unless it's signed in order and someone is before them)
+    if (mine) await askToSign(req.user, s, mine, baseUrl(req));
+    tell(s);
+    res.json(describe(q('SELECT * FROM sign_requests WHERE id = ?').get(s.id), { forUser: req.user.id }));
   });
 
   // Whoever sent it can call it off while it's waiting: the document is unlocked again.

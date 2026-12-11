@@ -68,6 +68,28 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   assert.equal(JSON.stringify(hD).includes('token') || JSON.stringify(hA).includes('"ip"') || JSON.stringify(hA).includes('image'), false);
   assert.equal((await hist(kim, fileOf(d))) === undefined, true); // she can't open the document itself: not hers to see
   assert.equal((await kim('GET', `/api/signatures/file/${fileOf(d)}`)).status, 404);
+  // The sender swaps a signer who hasn't signed for someone else: the old link dies, the new person is asked, in the same place.
+  await ana('POST', '/api/users', { local: 'bo', domain: 'acme.com', name: 'Bo Lind', password: 'password123' });
+  const bo = client(); await bo('POST', '/api/auth/login', { username: 'bo@acme.com', password: 'password123' });
+  const oldTok = q('SELECT token FROM sign_signers WHERE request_id = ?').get(again.id).token;
+  await anon('GET', `/api/public/sign/${oldTok}`); // Kim had a look
+  const swap = (body, cl = ana) => cl('POST', `/api/signatures/${again.id}/signer`, body);
+  assert.equal((await swap({ from: 'kim@acme.com', to: 'bo@acme.com' }, kim)).status, 403);
+  assert.match((await swap({ from: 'nobody@acme.com', to: 'bo@acme.com' })).body.error, /isn’t one of the signers/);
+  assert.match((await swap({ from: 'kim@acme.com', to: 'kim@acme.com' })).body.error, /already one of the signers/);
+  assert.match((await swap({ from: 'kim@acme.com', to: 'not an address' })).body.error, /isn't an email address/);
+  const swapped = await swap({ from: 'Kim@acme.com', to: ' Bo@acme.com ' });
+  assert.equal(swapped.status, 200, JSON.stringify(swapped.body));
+  assert.deepEqual(swapped.body.signers.map((g) => [g.email, g.name, g.opened_at, g.signed_at]), [['bo@acme.com', 'Bo Lind', null, null]]);
+  assert.equal((await anon('GET', `/api/public/sign/${oldTok}`)).status, 404); // Kim's link is dead
+  assert.equal((await kim('GET', '/api/signatures')).body.waiting.some((x) => x.id === again.id), false);
+  assert.deepEqual((await bo('GET', '/api/signatures')).body.waiting.map((x) => x.id), [again.id]);
+  const bells = async (cl) => (await cl('GET', '/api/notifications')).body.items.map((n) => `${n.title} | ${n.body || ''}`);
+  assert.ok((await bells(bo)).some((t) => /^Ana Admin asked you to sign “D”/.test(t)));
+  assert.ok((await bells(kim)).includes('Ana Admin no longer needs you to sign “D” | Bo Lind signs instead'));
+  // Swapped back, for what follows; someone who has signed can't be swapped (A is finished anyway).
+  assert.equal((await swap({ from: 'bo@acme.com', to: 'kim@acme.com' })).status, 200);
+  assert.match((await ana('POST', `/api/signatures/${a.id}/signer`, { from: 'kim@acme.com', to: 'bo@acme.com' })).body.error, /already finished/);
   // Opening the signing link is noted once, for the sender: “hasn't looked” is told from “looked, hasn't signed”.
   const sentD = async () => (await ana('GET', '/api/signatures?status=pending')).body.sent.find((x) => x.id === again.id).signers[0];
   assert.equal((await sentD()).opened_at, null);
