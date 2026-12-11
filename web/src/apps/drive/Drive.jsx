@@ -18,7 +18,7 @@ import { Menu, Modal, PromptModal, ConfirmModal, Empty, useToast, Avatar, useDat
 import { REQUEST_KINDS, requestSummary } from './requestkinds.js';
 import SendInChat from '../../components/SendInChat.jsx';
 import { useAuth } from '../../App.jsx';
-import { ApprovalsView, RequestApproval } from './Approvals.jsx';
+import { ApprovalsView, RequestApproval, ApprovalBanner } from './Approvals.jsx';
 import { SignaturesView, SendForSignature } from '../docs/Signatures.jsx';
 import { CommentsPanel, useComments, NewCount } from '../comments.jsx';
 import OfficePreview from '../OfficePreview.jsx';
@@ -1681,6 +1681,8 @@ function Preview({ file, onClose: close, onOpenAs, comment = null, line = null, 
         {officeAs(file) && <button type="button" className="btn primary" title="Workspace makes an editable copy next to it; the original stays as it is" onClick={onOpenAs}><Icon name={officeAs(file).icon} size={18} /> Open as {officeAs(file).what}</button>}
         {viewOnly(file) ? <span className="muted small">View only: downloading is turned off</span> : <a className={`btn ${officeAs(file) || isZip ? '' : 'primary'}`} href={`${src}?download`}><Icon name="download" size={18} /> Download</a>}
       </>}>
+        {/* Asked to approve an uploaded file (a PDF, a picture): decide here, with it in view. */}
+        <ApprovalBanner fileId={file.id} />
         {changedNote && (
           <div className="row wrap code-since preview-changed" role="status" style={{ marginBottom: 8 }}>
             <span className="grow">{changedByWords(file)} changed this file since you last opened it ({new Date(file.updated_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}).</span>

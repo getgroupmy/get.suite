@@ -175,6 +175,26 @@ await step('asking someone who cannot open the file yet: the window says so and 
   if (!mine) throw new Error('not waiting for Kim');
   await api(kim, 'POST', `/approvals/${mine.id}/decide`, { decision: 'approved' });
 });
+await step('an uploaded file (not a document) opens in its preview from Drive → Approvals, and is approved there', async () => {
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const f = await page.evaluate(async () => (await fetch('/api/files/upload?name=signed-terms.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'Terms as signed.\n' })).json());
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const r = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId], message: 'as signed?' });
+  if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  await kim.goto(`${B}/drive/approvals`);
+  await kim.getByRole('listitem', { name: 'Approval: signed-terms.txt' }).getByRole('button', { name: 'signed-terms.txt' }).click();
+  const d = kim.getByRole('dialog');
+  await d.getByText('Terms as signed.').first().waitFor({ timeout: 15000 });
+  await d.getByRole('region', { name: 'Approval' }).getByText('Olivia Owner asked you to approve this').waitFor({ timeout: 15000 });
+  await kim.screenshot({ path: `${SP}/shots/approval-in-preview.png` });
+  await d.getByLabel('Comment (optional)').fill('matches the paper copy');
+  await d.getByRole('button', { name: '✓ Approve' }).click();
+  await d.getByText('✓ Approved').waitFor({ timeout: 15000 });
+  await until(async () => (await api(page, 'GET', `/approvals/file/${f.id}`)).body.current.status === 'approved', 15000);
+  // Her notification about it leads to the same preview.
+  const n = (await api(kim, 'GET', '/notifications')).body.items.find((x) => x.title === 'Olivia Owner asked you to approve “signed-terms.txt”');
+  if (n?.link !== `/drive?preview=${f.id}`) throw new Error(JSON.stringify(n));
+});
 await step('a rejection from Drive → Approvals', async () => {
   await kim.goto(`${B}/drive/approvals`);
   const row = kim.getByRole('listitem', { name: 'Approval: Supplier contract' });

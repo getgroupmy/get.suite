@@ -23,6 +23,7 @@ function client() {
 }
 const ana = client(), kim = client(), lee = client();
 const id = (u) => q('SELECT id FROM users WHERE username = ?').get(u).id;
+const c0Items = async (c) => (await c('GET', '/api/notifications')).body.items;
 
 test('whoever asked for an approval can remind the reviewers still to decide, once a day each', async () => {
   await ana('POST', '/api/auth/setup', { org_name: 'Acme', domain: 'acme.com', name: 'Ana Admin', local: 'ana', password: 'password123' });
@@ -45,6 +46,8 @@ test('whoever asked for an approval can remind the reviewers still to decide, on
   assert.equal(got.length, 1);
   assert.equal(got[0].title, 'Ana Admin is waiting for your approval of “contract.txt”');
   assert.equal(got[0].body, 'Needed by Fri 1 Mar 2030 · “clause 4”');
+  // An uploaded file's notifications open its preview in Drive, where it can be decided.
+  assert.equal((await c0Items(lee)).find((n) => /approv/.test(n.title)).link, `/drive?preview=${f.id}`);
   // The list says when; a second go the same day reminds nobody.
   const mine = (await ana('GET', '/api/approvals')).body.requested.find((x) => x.id === a.id);
   const leeRow = mine.reviewers.find((r) => r.name === 'Lee Later');

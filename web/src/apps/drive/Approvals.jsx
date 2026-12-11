@@ -143,7 +143,7 @@ export function ApprovalsView() {
     <li key={a.id} className="card approval-row" aria-label={`Approval: ${a.file.name}`}>
       <div className="row">
         <Icon name={fileIcon(a.file)} />
-        <button type="button" className="link-btn grow approval-file" onClick={() => navigate(OPEN[a.file.kind]?.(a.file) || '/drive/recent')}>{a.file.name}</button>
+        <button type="button" className="link-btn grow approval-file" onClick={() => navigate(OPEN[a.file.kind]?.(a.file) || `/drive?preview=${a.file.id}`)}>{a.file.name}</button>
         <span className={`pill approval-${a.status}`}>{STATUS_TEXT[a.status]}</span>
       </div>
       <p className="muted small" style={{ margin: 0 }}>{mine ? 'You asked' : `${a.requested_by?.name} asked`} {formatDate(a.created_at)}<NeededBy approval={a} />{a.message ? ` · “${a.message}”` : ''}{a.changed_since ? ' · changed since it was approved' : ''}</p>

@@ -227,7 +227,7 @@ export default function Home() {
               <ul className="home-list">
                 {data.approvals.slice(0, 6).map((a) => (
                   <li key={a.id}><Icon name={{ doc: 'doc', sheet: 'sheet', slides: 'slides' }[a.file.kind] || 'file'} size={16} />
-                    <Link className="grow home-item" to={FILE_LINK[a.file.kind]?.(a.file) || '/drive/approvals'}>{a.file.name}</Link>
+                    <Link className="grow home-item" to={FILE_LINK[a.file.kind]?.(a.file) || `/drive?preview=${a.file.id}`}>{a.file.name}</Link>
                     <span className="muted small nowrap">{a.requested_by?.name}<NeededBy approval={{ ...a, status: 'pending' }} short /></span></li>
                 ))}
               </ul>

@@ -36,7 +36,7 @@ if (!q('PRAGMA table_info(approval_reviewers)').all().some((c) => c.name === 're
 
 const MAX_REVIEWERS = 20;
 const LINK = { doc: (f) => `/docs/${f.id}`, sheet: (f) => `/sheets/${f.id}`, slides: (f) => `/slides/${f.id}` };
-const linkOf = (f) => (LINK[f.kind] ? LINK[f.kind](f) : `/drive/approvals`);
+const linkOf = (f) => (LINK[f.kind] ? LINK[f.kind](f) : `/drive?preview=${f.id}`); // an uploaded file: Drive with its preview open, where the banner is
 
 /** An approval with its reviewers, and whether the file has changed since it was decided. */
 export function describe(a) {
