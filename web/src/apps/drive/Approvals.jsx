@@ -23,7 +23,9 @@ const OPEN = { doc: (f) => `/docs/${f.id}`, sheet: (f) => `/sheets/${f.id}`, sli
 export const STATUS_TEXT = { pending: 'Waiting for approval', approved: 'Approved', rejected: 'Rejected' };
 
 /** Ask colleagues (who can open the file) to approve it. */
-export function RequestApproval({ file, onClose, onDone }) {
+export function RequestApproval({ file, files, onClose, onDone }) {
+  const all = files?.length ? files : [file]; // one file from its menu, or several picked in Drive
+  const one = all.length === 1 ? all[0] : null;
   const toast = useToast();
   const { user } = useAuth();
   const [people, setPeople] = useState([]);
@@ -31,26 +33,32 @@ export function RequestApproval({ file, onClose, onDone }) {
   const [message, setMessage] = useState('');
   const [due, setDue] = useState('');
   useEffect(() => { get('/users/directory').then((l) => setPeople(l.filter((p) => p.id !== user.id))).catch(() => {}); }, [user.id]);
-  const [blocked, setBlocked] = useState(null); // reviewers who can't open the file yet: { cant_open, can_share }
+  const [blocked, setBlocked] = useState(null); // reviewers who can't open a file yet: { cant_open, can_share, files }
   const names = (l) => (l.length < 3 ? l.join(' and ') : `${l.slice(0, -1).join(', ')} and ${l.at(-1)}`);
   const send = async (share) => {
     try {
-      const check = await post('/approvals/check', { file_id: file.id, reviewers: [...chosen] });
-      if (check.cant_open.length && !(share && check.can_share)) { setBlocked(check); return; }
-      if (check.cant_open.length) {
+      // Each file is checked first: nothing is sent while a reviewer can't open one of them.
+      const checks = [];
+      for (const f of all) checks.push({ f, ...(await post('/approvals/check', { file_id: f.id, reviewers: [...chosen] })) });
+      const short = checks.filter((c) => c.cant_open.length);
+      const cant = [...new Map(short.flatMap((c) => c.cant_open).map((u) => [u.id, u])).values()];
+      const canShare = short.every((c) => c.can_share);
+      if (short.length && !(share && canShare)) { setBlocked({ cant_open: cant, can_share: canShare, files: short.length }); return; }
+      for (const c of short) {
         // Share it with them to view, keeping everyone it is already shared with.
-        const current = await get(`/files/${file.id}/shares`);
-        await put(`/files/${file.id}/shares`, { shares: [...current.filter((s) => s.direct !== false).map((s) => ({ user_id: s.user_id, role: s.role, ...(s.expires_at && { expires_at: s.expires_at }) })), ...check.cant_open.map((u) => ({ user_id: u.id, role: 'viewer' }))] });
+        const current = await get(`/files/${c.f.id}/shares`);
+        await put(`/files/${c.f.id}/shares`, { shares: [...current.map((s) => ({ user_id: s.user_id, role: s.role, ...(s.expires_at && { expires_at: s.expires_at }) })), ...c.cant_open.map((u) => ({ user_id: u.id, role: 'viewer' }))] });
       }
-      await post('/approvals', { file_id: file.id, reviewers: [...chosen], message, due: due || null });
-      toast(`Asked ${chosen.size === 1 ? '1 person' : `${chosen.size} people`} to approve “${file.name}”${check.cant_open.length ? ` · shared with ${names(check.cant_open.map((u) => u.name))} to view` : ''}`); onDone?.(); onClose();
-    } catch (e) { toast(e.message, 'error'); }
+      for (const f of all) await post('/approvals', { file_id: f.id, reviewers: [...chosen], message, due: due || null });
+      toast(`Asked ${chosen.size === 1 ? '1 person' : `${chosen.size} people`} to approve ${one ? `“${one.name}”` : `${all.length} files`}${cant.length ? ` · shared with ${names(cant.map((u) => u.name))} to view` : ''}`); onDone?.(); onClose();
+    } catch (e) { toast(e.message, 'error'); onDone?.(); }
   };
   return (
-    <Modal title={`Request approval: ${file.name}`} onClose={onClose}
+    <Modal title={one ? `Request approval: ${one.name}` : `Request approval: ${all.length} files`} onClose={onClose}
       footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="button" className="btn primary" disabled={!chosen.size} onClick={() => send(false)}>Send request</button></>}>
       <div className="stack">
-        <p className="muted small" style={{ margin: 0 }}>Each reviewer approves or rejects it. It's approved when everyone has approved, and rejected if anyone rejects it. They need to be able to open the file (share it with them first).</p>
+        {!one && <p className="small approval-many" style={{ margin: 0 }}>{names(all.map((f) => f.name))}</p>}
+        <p className="muted small" style={{ margin: 0 }}>Each reviewer approves or rejects {one ? 'it' : 'each file on its own'}. It's approved when everyone has approved, and rejected if anyone rejects it. They need to be able to open the file (share it with them first).</p>
         <fieldset className="stack-tight" style={{ border: 0, padding: 0, margin: 0 }}>
           <legend className="small"><strong>Reviewers</strong></legend>
           <PeopleTicks people={people} chosen={chosen} label="Reviewers" onToggle={(id, on) => { const n = new Set(chosen); on ? n.add(id) : n.delete(id); setChosen(n); setBlocked(null); }} />
@@ -58,7 +66,7 @@ export function RequestApproval({ file, onClose, onDone }) {
         <label className="field"><span>Message (optional)</span><textarea rows={2} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="What should they look at?" /></label>
         {blocked && (
           <div className="banner approval-cant-open" role="alert">
-            <span className="grow">{names(blocked.cant_open.map((u) => u.name))} can’t open this file yet.{!blocked.can_share && ' Ask its owner to share it with them first.'}</span>
+            <span className="grow">{names(blocked.cant_open.map((u) => u.name))} can’t open {one ? 'this file' : blocked.files === all.length ? 'these files' : `${blocked.files} of these files`} yet.{!blocked.can_share && (one ? ' Ask its owner to share it with them first.' : ' Ask the owners to share them first.')}</span>
             {blocked.can_share && <button type="button" className="btn small" onClick={() => send(true)}>Share to view and send</button>}
           </div>
         )}

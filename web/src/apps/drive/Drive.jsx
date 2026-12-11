@@ -867,6 +867,7 @@ export default function Drive() {
               <button className="btn small" onClick={() => setDialog({ type: 'bulk-label', files: picked })}><span aria-hidden="true">🏷</span> Label…</button>
               {picked.every(pdfPart) && <button className="btn small" onClick={() => setDialog({ type: 'pdf-combine', files: picked })}><Icon name="pdf" size={16} /> Combine into PDF</button>}
               {picked.length === 2 && picked.every(comparableFile) && <button className="btn small" title="What's different between them, line by line" onClick={() => setDialog({ type: 'compare', files: picked })}><Icon name="copy" size={16} /> Compare</button>}
+              {picked.length > 1 && picked.length <= 20 && picked.every((f) => f.kind !== 'folder' && !f.shortcut_id && (f.role === 'owner' || f.role === 'editor')) && <button className="btn small" title="Ask the same colleagues to approve each of these" onClick={() => setDialog({ type: 'approval', files: picked })}><Icon name="check" size={16} /> Request approval…</button>}
               {picked.length > 1 && picked.every((f) => !f.is_drive) && <button className="btn small" onClick={() => copyMany(picked)}><Icon name="copy" size={16} /> Make a copy</button>}
               {picked.length > 1 && picked.every((f) => !f.is_drive) && <button className="btn small" onClick={() => setDialog({ type: 'copyto', files: picked })}><Icon name="copy" size={16} /> Copy to</button>}
               {route.view === 'sharedbyme' && picked.every((f) => f.can_tell || f.auto_days) && (() => {
@@ -1040,7 +1041,7 @@ export default function Drive() {
           onClose={() => setDialog(null)} onConfirm={async () => { await post('/files/empty-trash'); load(); }} />
       )}
       {dialog?.type === 'share' && <ShareDialog file={dialog.file} onClose={() => setDialog(null)} />}
-      {dialog?.type === 'approval' && <RequestApproval file={dialog.file} onClose={() => setDialog(null)} />}
+      {dialog?.type === 'approval' && <RequestApproval file={dialog.file} files={dialog.files} onClose={() => setDialog(null)} onDone={() => { if (dialog.files) { setChecked(new Set()); load(); } }} />}
       {dialog?.type === 'move' && <MoveDialog files={dialog.files} onClose={() => setDialog(null)} onMoved={(moved) => { setChecked(new Set()); load(); if (moved?.length) toast(moved.length === 1 ? 'Moved' : `Moved ${moved.length} items`, 'info', { action: { label: 'Undo', onClick: undoMove(moved) } }); }} />}
       {dialog?.type === 'pdf-combine' && <PdfCombineDialog files={dialog.files} onClose={() => setDialog(null)} onDone={() => { setDialog(null); setChecked(new Set()); load(); }} />}
       {dialog?.type === 'pdf-sign' && <Suspense fallback={null}><PdfSignDialog file={dialog.files[0]} onClose={() => setDialog(null)} onDone={() => { setDialog(null); load(); }} /></Suspense>}

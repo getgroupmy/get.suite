@@ -223,6 +223,29 @@ await step('an uploaded file (not a document) opens in its preview from Drive �
   const n = (await api(kim, 'GET', '/notifications')).body.items.find((x) => x.title === 'Olivia Owner asked you to approve “signed-terms.txt”');
   if (n?.link !== `/drive?preview=${f.id}`) throw new Error(JSON.stringify(n));
 });
+await step('several files picked in Drive go for approval together: one window, one note, each file its own request', async () => {
+  for (const name of ['Batch A', 'Batch B']) await api(page, 'POST', '/files/new', { kind: 'doc', name });
+  await page.goto(`${B}/drive`);
+  for (const name of ['Batch A', 'Batch B']) await page.getByLabel(`Select ${name}`, { exact: true }).check();
+  await page.getByRole('toolbar', { name: 'Selected files' }).getByRole('button', { name: 'Request approval…' }).click();
+  const d = page.getByRole('dialog', { name: 'Request approval: 2 files' });
+  await d.getByText('Batch A and Batch B').waitFor();
+  await d.getByRole('list', { name: 'Reviewers' }).getByLabel(/Kim Park/).check();
+  await d.getByLabel('Message (optional)').fill('both for Monday');
+  await d.getByRole('button', { name: 'Send request' }).click();
+  // Kim can't open either yet: nothing is sent until it is shared.
+  await d.getByRole('alert').getByText('Kim Park can’t open these files yet.').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/approval-many.png` });
+  if ((await api(kim, 'GET', '/approvals')).body.waiting.some((x) => /^Batch/.test(x.file.name))) throw new Error('sent before sharing');
+  await d.getByRole('button', { name: 'Share to view and send' }).click();
+  await page.getByText('Asked 1 person to approve 2 files · shared with Kim Park to view', { exact: true }).waitFor({ timeout: 15000 });
+  // The list says both are waiting, and the selection is cleared.
+  for (const name of ['Batch A', 'Batch B']) await page.locator('.files tbody tr', { hasText: name }).locator('.file-approval', { hasText: 'Waiting for approval' }).waitFor({ timeout: 15000 });
+  if (await page.getByRole('toolbar', { name: 'Selected files' }).count()) throw new Error('still selected');
+  const waiting = (await api(kim, 'GET', '/approvals')).body.waiting.filter((x) => /^Batch/.test(x.file.name));
+  if (waiting.length !== 2 || waiting.some((x) => x.message !== 'both for Monday')) throw new Error(JSON.stringify(waiting.map((x) => [x.file.name, x.message])));
+  for (const a of waiting) await api(kim, 'POST', `/approvals/${a.id}/decide`, { decision: 'approved' });
+});
 await step('a rejection from Drive → Approvals', async () => {
   await kim.goto(`${B}/drive/approvals`);
   const row = kim.getByRole('listitem', { name: 'Approval: Supplier contract' });
