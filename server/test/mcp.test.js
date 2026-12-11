@@ -2000,6 +2000,13 @@ test('list_signatures: what waits for the person’s signature and what they sen
   assert.equal(sent('Sig Offer').sent_again, false); assert.equal('sent_again' in sent('Sig NDA'), false);
   assert.deepEqual(mine.came_back.map(({ declined_at: at, url, declined_by: by, ...x }) => [x, !!at, !!by, !!url]), [[{ file: sent('Sig Offer').file, name: 'Sig Offer', decline_reason: 'Wrong salary' }, true, true, true]]);
   assert.equal(JSON.stringify(mine).includes('token'), false);
+  // Narrowed to waiting, the most pressing leads: the overdue one before anything newer without a day.
+  const press = (await owner('POST', '/api/files/new', { kind: 'doc', name: 'Sig Later' })).body;
+  assert.equal((await owner('POST', '/api/signatures', { file_id: press.id, signers: ['ava@acme.com'] })).status, 201);
+  const waitingNames = (await call(ro, 'list_signatures', { status: 'waiting' })).structuredContent.i_sent.map((x) => x.name);
+  assert.deepEqual([waitingNames[0], waitingNames.at(-1)], ['Sig NDA', 'Sig Later'], waitingNames.join('|'));
+  assert.equal((await call(ro, 'list_signatures', {})).structuredContent.i_sent[0].name, 'Sig Later', 'newest first otherwise');
+  await owner('POST', `/api/signatures/${(await owner('GET', `/api/signatures/file/${press.id}`)).body.current.id}/cancel`);
   const c = mine.i_sent_counts;
   assert.ok(c.waiting >= 1 && c.signed >= 1 && c.declined >= 1);
   for (const s of ['waiting', 'signed', 'declined']) {

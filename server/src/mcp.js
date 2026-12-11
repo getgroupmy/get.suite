@@ -1308,7 +1308,7 @@ export const TOOLS = [
     inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['waiting', 'approved', 'rejected'], description: 'Only the approvals the person asked for that stand like this (i_asked); waiting_for_me is not narrowed' } } },
     async run(api, a) {
       if (a.status != null && !['waiting', 'approved', 'rejected'].includes(a.status)) throw new ToolError('status is waiting, approved or rejected');
-      const r = await api('GET', `/approvals${a.status ? `?status=${a.status === 'waiting' ? 'pending' : a.status}` : ''}`);
+      const r = await api('GET', `/approvals${a.status ? `?status=${a.status === 'waiting' ? 'pending&order=pressing' : a.status}` : ''}`); // waiting: the most pressing first, as Drive lists them
       const late = (a) => a.status === 'pending' && a.due && a.due < today() && { overdue: true };
       const reviewers = (a) => a.reviewers.map((v) => ({ name: v.name, decision: v.decision || 'waiting', ...(v.comment && { comment: v.comment }), ...(v.decided_at && { decided_at: iso(v.decided_at) }), ...(!v.decision && v.reminded_at && { reminded_at: iso(v.reminded_at) }) }));
       return {
@@ -1325,11 +1325,11 @@ export const TOOLS = [
   {
     name: 'list_signatures', title: 'Signatures waiting and sent for', readOnly: true,
     description: 'Drive → Signatures: the documents and PDFs colleagues sent the person to sign and it is their turn for (waiting_for_me, soonest-needed first: who sent it, their message, the due day if one was set, overdue: true once that day has passed, and sign_url: the person’s own signing page — signing is theirs to do there, there is no tool for it), and what the person sent for signature (i_sent, with reminded_at once those still to sign were reminded and remind_again_after while a new reminder would be refused, sent_again on a declined one (true once it has been sent out again), and came_back (what Home lists as “Came back to you”: declined in the last 30 days and still to be dealt with — fix it and send again with send_for_signature, or leave it); newest 50: waiting, signed or declined, who has signed and who is still to, who declined and why; with status only those that stand so; i_sent_counts says how many of each there are in all). Documents in the Trash are left out.',
-    inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['waiting', 'signed', 'declined'], description: 'Only what the person sent that stands like this (i_sent); waiting_for_me is not narrowed' } } },
+    inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['waiting', 'signed', 'declined'], description: 'Only what the person sent that stands like this (i_sent); waiting_for_me is not narrowed. With waiting, i_sent is most pressing first: overdue, then the soonest due day, then the oldest' } } },
     async run(api, a) {
       const STATUS = { waiting: 'pending', signed: 'complete', declined: 'declined' };
       if (a.status != null && !STATUS[a.status]) throw new ToolError('status is waiting, signed or declined');
-      const r = await api('GET', `/signatures${a.status ? `?status=${STATUS[a.status]}` : ''}`);
+      const r = await api('GET', `/signatures${a.status ? `?status=${STATUS[a.status]}${a.status === 'waiting' ? '&order=pressing' : ''}` : ''}`); // waiting: the most pressing first, as Drive lists them
       const late = (s) => s.status === 'pending' && s.due && s.due < today() && { overdue: true };
       const word = (s) => ({ pending: 'waiting', complete: 'signed' })[s.status] || s.status;
       return {

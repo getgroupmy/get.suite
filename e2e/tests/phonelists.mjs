@@ -595,6 +595,24 @@ await step('Home at desktop widths, for the sharer and the person shared with', 
   await kim.context().close();
 });
 
+await step('Home at phone width: what you are waiting on others for, and what came back to you', async () => {
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`${B}/home`);
+  const waiting = page.getByRole('region', { name: 'Waiting on others' });
+  await waiting.locator('li').first().waitFor({ timeout: 15000 });
+  // The overdue request with the long name leads; its name wraps inside the card, with who and the day under it.
+  const first = waiting.locator('li').first();
+  await first.getByText(/Kim Park to approve · overdue: /).waitFor();
+  const fit = await waiting.evaluate((c) => { const r = c.getBoundingClientRect(); const h = c.querySelector('h2'); const i = h.querySelector('svg').getBoundingClientRect(), b = h.querySelector('button').getBoundingClientRect();
+    return { inside: [...c.querySelectorAll('li a, li span, h2 button')].every((e) => e.getBoundingClientRect().right <= r.right + 1), headOneLine: Math.abs((i.top + i.bottom) / 2 - (b.top + b.bottom) / 2) < 6, tap: b.height }; });
+  if (!fit.inside || !fit.headOneLine) throw new Error(`Waiting on others on a phone: ${JSON.stringify(fit)}`);
+  await pageFits('phone-home-waiting-on', waiting);
+  const back = page.getByRole('region', { name: 'Came back to you' });
+  await back.getByText(/Kim Park rejected it: “too few bays for the vans”/).waitFor({ timeout: 15000 });
+  const x = await back.locator('li').first().evaluate((li) => { const c = li.closest('section').getBoundingClientRect(), b = li.querySelector('button').getBoundingClientRect(), t = li.querySelector('.home-cameback-text').getBoundingClientRect(); return { inside: b.right <= c.right + 1, beside: b.left >= t.right - 1 }; });
+  if (!x.inside || !x.beside) throw new Error(`Came back to you on a phone: ${JSON.stringify(x)}`);
+  await pageFits('phone-home-came-back', back);
+});
 if (errors.length) { console.log('PAGE ERRORS', errors.slice(0, 5)); failed++; }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();
