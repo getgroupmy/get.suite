@@ -103,6 +103,10 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
     assert.equal((await kim('GET', '/api/notifications')).body.items.filter((n) => /^Reminder: /.test(n.title)).length, before + pend.length - 1);
     assert.deepEqual((await ana('POST', '/api/signatures/remind-all')).body, { requests: 0, reminded: 0, recently: pend.length });
     assert.deepEqual((await kim('POST', '/api/signatures/remind-all')).body, { requests: 0, reminded: 0, recently: 0 });
+    // The list says when each was reminded, so the page can show the time instead of offering a reminder that would be refused.
+    const reminded = (await ana('GET', '/api/signatures?status=pending')).body.sent;
+    assert.ok(reminded.length && reminded.every((x) => Math.abs(x.reminded_at - Date.now()) < 60000), JSON.stringify(reminded.map((x) => x.reminded_at)));
+    assert.ok(Math.abs((await ana('GET', `/api/signatures/file/${reminded[0].file_id}`)).body.current.reminded_at - Date.now()) < 60000);
     q('UPDATE sign_requests SET reminded_at = NULL').run();
   }
   // Opening the signing link is noted once, for the sender: “hasn't looked” is told from “looked, hasn't signed”.

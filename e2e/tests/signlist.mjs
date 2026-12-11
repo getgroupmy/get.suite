@@ -62,8 +62,10 @@ await step('Olivia sees it sent, waiting for Kim, and reminds her once', async (
   await s.getByText(/0 of 1 signed · waiting for Kim Park \((not opened yet|opened it)\)/).waitFor();
   await s.getByRole('button', { name: 'Remind' }).click();
   await page.getByText('Reminded 1 person').waitFor();
-  await s.getByRole('button', { name: 'Remind' }).click();
-  await page.getByText('A reminder was sent less than an hour ago').waitFor();
+  // No second reminder within the hour: the row says when she was reminded where the button was.
+  await s.getByText(/^reminded \d/).waitFor({ timeout: 15000 });
+  if (await s.getByRole('button', { name: 'Remind' }).count()) throw new Error('Remind is still offered');
+  await page.screenshot({ path: `${SP}/shots/sign-row-reminded.png` });
   await until(async () => (await api(kim, 'GET', '/notifications')).body.items.some((n) => /Reminder: .* is waiting for you to sign “Supplier NDA”/.test(n.title)));
 });
 await step('once signed, it leaves Kim\'s list and shows as signed for Olivia', async () => {

@@ -14,6 +14,9 @@ export { SignaturePad };
 const PdfPages = lazy(() => import('../drive/PdfPages.jsx')); // pdf.js only for PDFs
 const PdfBoxesDialog = lazy(() => import('../drive/PdfBoxes.jsx'));
 
+/** Reminded within the hour: no second reminder yet, so the time is said where the button would be. */
+const remindedJust = (s) => s.reminded_at > Date.now() - 3600e3;
+const clock = (t) => new Date(t).toLocaleTimeString([], { timeStyle: 'short' });
 const when = (t) => new Date(t).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const api = async (method, url, body) => {
   const r = await fetch(`/api${url}`, { method, headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
@@ -76,6 +79,9 @@ export function SignatureBanner({ fileId, me, onChanged }) {
   const signed = s.signers.filter((x) => x.signed_at).length;
   const mine = s.signers.find((x) => x.my_link);
   const cancel = async () => { try { await post(`/signatures/${s.id}/cancel`); toast('Cancelled; the document is unlocked'); load(); onChanged?.(); } catch (e) { toast(e.message, 'error'); } };
+  const sender = s.requested_by?.id === me?.id;
+  const others = s.signers.filter((x) => !x.signed_at && x.user_id !== me?.id); // still to sign, besides the sender
+  const remind = async () => { try { const r = await post(`/signatures/${s.id}/remind`); toast(r.reminded ? `Reminded ${r.reminded} ${r.reminded === 1 ? 'person' : 'people'}` : 'Nobody else to remind'); load(); } catch (e) { toast(e.message, 'error'); } };
   return (
     <div className={`banner sign-banner row wrap ${s.status}`} role="region" aria-label="Signatures">
       <span aria-hidden="true">✍️</span>
@@ -83,10 +89,11 @@ export function SignatureBanner({ fileId, me, onChanged }) {
         ? <><strong>Declined</strong> by {s.declined_by}{s.decline_reason ? `: “${s.decline_reason}”` : ''} · it can be sent again</>
         : s.status === 'complete'
         ? <><strong>Signed by everyone</strong> · {when(s.completed_at)}{s.changed_since && <> · <strong className="error">changed since it was signed</strong></>}</>
-        : <><strong>Out for signature</strong>{s.in_order ? ' in order' : ''} · {signed} of {s.signers.length} signed<NeededBy approval={s} />{s.requested_by ? ` · sent by ${s.requested_by.id === me?.id ? 'you' : s.requested_by.name}` : ''}</>}</span>
+        : <><strong>Out for signature</strong>{s.in_order ? ' in order' : ''} · {signed} of {s.signers.length} signed<NeededBy approval={s} />{s.requested_by ? ` · sent by ${s.requested_by.id === me?.id ? 'you' : s.requested_by.name}` : ''}{sender && remindedJust(s) ? ` · reminded ${clock(s.reminded_at)}` : ''}</>}</span>
       {mine && <a className="btn small primary" href={mine.my_link}>Sign now</a>}
       <button type="button" className="btn small" onClick={() => setRecord(true)}>{s.status === 'complete' ? 'Signature record' : 'Details'}</button>
-      {s.status === 'pending' && s.requested_by?.id === me?.id && <button type="button" className="btn small" onClick={cancel}>Cancel</button>}
+      {s.status === 'pending' && sender && others.length > 0 && !remindedJust(s) && <button type="button" className="btn small" onClick={remind}>Remind</button>}
+      {s.status === 'pending' && sender && <button type="button" className="btn small" onClick={cancel}>Cancel</button>}
       {s.status === 'declined' && s.requested_by?.id === me?.id && <button type="button" className="btn small primary" onClick={() => setAgain(true)}>Send again…</button>}
       {record && <SignatureRecord s={s} canChange={s.requested_by?.id === me?.id} onClose={() => setRecord(false)} />}
       {again && <SendForSignature file={fileOf(s)} again={s} onClose={(sent) => { setAgain(false); if (sent) { load(); onChanged?.(); } }} />}
@@ -213,7 +220,7 @@ export function SignaturesView() {
       toast(r.requests ? `Reminded ${r.reminded} ${r.reminded === 1 ? 'person' : 'people'} about ${r.requests} ${r.requests === 1 ? 'request' : 'requests'}${r.recently ? ` · ${r.recently} reminded less than an hour ago left alone` : ''}` : r.recently ? 'All of them were reminded less than an hour ago' : 'Nobody else to remind');
     } catch (e) { toast(e.message, 'error'); }
   };
-  const remind = async (s) => { try { const r = await post(`/signatures/${s.id}/remind`); toast(r.reminded ? `Reminded ${r.reminded} ${r.reminded === 1 ? 'person' : 'people'}` : 'Nobody else to remind'); } catch (e) { toast(e.message, 'error'); } };
+  const remind = async (s) => { try { const r = await post(`/signatures/${s.id}/remind`); toast(r.reminded ? `Reminded ${r.reminded} ${r.reminded === 1 ? 'person' : 'people'}` : 'Nobody else to remind'); load(); } catch (e) { toast(e.message, 'error'); } };
   return (
     <div className="stack">
       <section aria-label="Waiting for your signature">
@@ -252,7 +259,7 @@ export function SignaturesView() {
                   </label>
                 )}
                 {s.status === 'pending' && <button type="button" className="btn small" aria-label={`Signers of ${s.title}`} onClick={() => setSignersOf(s.id)}>Signers…</button>}
-                {s.status === 'pending' && <button type="button" className="btn small" onClick={() => remind(s)}>Remind</button>}
+                {s.status === 'pending' && (remindedJust(s) ? <span className="muted small sign-reminded">reminded {clock(s.reminded_at)}</span> : <button type="button" className="btn small" onClick={() => remind(s)}>Remind</button>)}
                 {s.status === 'declined' && !s.sent_again && <button type="button" className="btn small" aria-label={`Send ${s.title} again`} onClick={() => setAgain(s)}>Send again…</button>}</li>
             );
           })}</ul>
