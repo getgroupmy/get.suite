@@ -56,7 +56,7 @@ test('the handshake: initialize, the initialized notification, ping, tools/list'
   assert.equal((await rpc(rw, 'notifications/initialized', undefined, null)).status, 202);
   assert.deepEqual((await rpc(rw, 'ping')).body.result, {});
   const tools = (await rpc(rw, 'tools/list')).body.result.tools;
-  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'list_approvals', 'request_approval', 'decide_approval', 'share_file', 'stop_sharing', 'remind_unopened', 'dismiss_ask', 'remind_automatically', 'tell_when_opened', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'who_has_seen', 'who_has_access', 'asked_of_me', 'find_files', 'compare_file_versions', 'read_text_lines', 'who_changed_line', 'replace_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
+  assert.deepEqual(tools.map((t) => t.name), ['search', 'fetch', 'list_events', 'create_event', 'list_tasks', 'keep_in_touch', 'task_workload', 'update_event', 'cancel_event', 'answer_invitation', 'create_task', 'complete_task', 'read_task_comments', 'comment_on_task', 'update_task', 'list_mail', 'read_email_conversation', 'update_email', 'set_status', 'set_out_of_office', 'draft_email', 'create_note', 'read_note_comments', 'comment_on_note', 'react_to_comment', 'update_note', 'create_contact', 'add_contacts', 'update_contact', 'create_document', 'create_spreadsheet', 'create_presentation', 'presentation_from_document', 'document_from_presentation', 'add_slides', 'append_to_document', 'replace_in_document', 'resolve_suggestions', 'create_folder', 'move_file', 'list_comments', 'comments_for_me', 'list_notifications', 'mark_notifications_read', 'comment_on_file', 'resolve_comment', 'request_access', 'list_access_requests', 'answer_access_request', 'list_approvals', 'list_signatures', 'request_approval', 'decide_approval', 'share_file', 'stop_sharing', 'remind_unopened', 'dismiss_ask', 'remind_automatically', 'tell_when_opened', 'add_sheet_rows', 'update_sheet_cells', 'find_people', 'find_free_time', 'list_files', 'who_has_seen', 'who_has_access', 'asked_of_me', 'find_files', 'compare_file_versions', 'read_text_lines', 'who_changed_line', 'replace_text_lines', 'write_text_file', 'list_chat_conversations', 'read_chat', 'remind_me', 'send_chat_message', 'list_forms', 'form_summary_document', 'form_summary_presentation', 'read_form_responses', 'create_form', 'list_time_off', 'request_time_off', 'track_time', 'time_on_tasks', 'book_focus_time', 'add_to_todays_note', 'thank_colleague', 'recent_thanks']);
   assert.equal(tools.find((t) => t.name === 'search').annotations.readOnlyHint, true);
   assert.equal(tools.find((t) => t.name === 'create_event').annotations.readOnlyHint, false);
   assert.equal((await rpc(rw, 'nonsense/method')).body.error.code, -32601);
@@ -1938,4 +1938,51 @@ test('list_approvals and decide_approval: what waits for the person and what the
   // The owner approves Ava's through theirs: approved, as the only reviewer.
   const ok = (await call(rw, 'decide_approval', { approval: w.approval, decision: 'approved' })).structuredContent;
   assert.deepEqual([ok.decision, ok.request_now, ok.asked_by], ['approved', 'approved', 'Ava Assignee']);
+});
+
+test('list_signatures: what waits for the person’s signature and what they sent, narrowed by how it stands', async () => {
+  const ava = client(); assert.equal((await ava('POST', '/api/auth/login', { username: 'ava@acme.com', password: 'password123' })).status, 200);
+  const avaRead = (await ava('POST', '/api/tokens', { password: 'password123', name: 'Ava reads signatures', scope: 'read', days: 30 })).body.token;
+  const me = (await owner('GET', '/api/auth/me')).body.user;
+  const send = async (who, name, signers, extra = {}) => {
+    const doc = (await who('POST', '/api/files/new', { kind: 'doc', name })).body;
+    const made = await who('POST', '/api/signatures', { file_id: doc.id, signers, ...extra });
+    assert.ok(made.status < 300, JSON.stringify(made.body));
+    return { ...made.body, doc };
+  };
+  const nda = await send(owner, 'Sig NDA', ['ava@acme.com'], { message: 'please', due: '2020-01-06' });
+  const lease = await send(owner, 'Sig Lease', ['ava@acme.com']);
+  const offer = await send(owner, 'Sig Offer', ['ava@acme.com']);
+  await send(ava, 'Sig From Ava', [me.username], { due: '2031-02-03' });
+  const tokenOf = async (title) => (await ava('GET', '/api/signatures')).body.waiting.find((x) => x.title === title).link.split('/sign/')[1];
+  const anon = client();
+  assert.equal((await anon('POST', `/api/public/sign/${await tokenOf('Sig Lease')}`, { name: 'Ava', image: null, agree: true })).status, 200);
+  assert.equal((await anon('POST', `/api/public/sign/${await tokenOf('Sig Offer')}/decline`, { reason: 'Wrong salary' })).status, 200);
+
+  const mine = (await call(ro, 'list_signatures', {})).structuredContent;
+  const w = mine.waiting_for_me.find((x) => x.name === 'Sig From Ava');
+  assert.equal(w.due, '2031-02-03'); assert.equal(w.overdue, undefined); assert.match(w.sign_url, /\/sign\/[\w-]+$/); assert.equal(w.file.startsWith('file:'), true);
+  const sent = (n) => mine.i_sent.find((x) => x.name === n);
+  assert.equal(sent('Sig NDA').status, 'waiting'); assert.equal(sent('Sig NDA').overdue, true); assert.equal(sent('Sig NDA').message, 'please');
+  assert.deepEqual(sent('Sig NDA').signers.map((g) => [g.email, g.signed]), [['ava@acme.com', false]]);
+  assert.equal(sent('Sig Lease').status, 'signed'); assert.equal(sent('Sig Lease').signers[0].signed, true); assert.ok(sent('Sig Lease').finished_at);
+  assert.equal(sent('Sig Offer').status, 'declined'); assert.equal(sent('Sig Offer').decline_reason, 'Wrong salary'); assert.ok(sent('Sig Offer').declined_by);
+  assert.equal(JSON.stringify(mine).includes('token'), false);
+  const c = mine.i_sent_counts;
+  assert.ok(c.waiting >= 1 && c.signed >= 1 && c.declined >= 1);
+  for (const s of ['waiting', 'signed', 'declined']) {
+    const got = (await call(ro, 'list_signatures', { status: s })).structuredContent;
+    assert.ok(got.i_sent.length >= 1 && got.i_sent.every((x) => x.status === s), s);
+    assert.deepEqual(got.i_sent_counts, c);
+    assert.ok(got.waiting_for_me.some((x) => x.name === 'Sig From Ava'));
+  }
+  assert.equal((await call(ro, 'list_signatures', { status: 'complete' })).isError, true);
+  // Ava's assistant: the NDA waits for her, overdue, with who sent it; in the Trash it is left out.
+  const hers = (await call(avaRead, 'list_signatures', {})).structuredContent.waiting_for_me.find((x) => x.name === 'Sig NDA');
+  assert.equal(hers.sent_by, me.name); assert.equal(hers.overdue, true); assert.equal(hers.message, 'please');
+  assert.equal((await owner('PATCH', `/api/files/${nda.doc.id}`, { trashed: true })).status, 200);
+  assert.equal((await call(avaRead, 'list_signatures', {})).structuredContent.waiting_for_me.some((x) => x.name === 'Sig NDA'), false);
+  assert.equal((await call(ro, 'list_signatures', {})).structuredContent.i_sent.some((x) => x.name === 'Sig NDA'), false);
+  assert.match((await rpc(rw, 'prompts/get', { name: 'catch_me_up' })).body.result.messages[0].content.text, /list_signatures for documents waiting for my signature/);
+  assert.ok(lease.id && offer.id);
 });

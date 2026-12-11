@@ -613,6 +613,33 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   await kim.getByText('Nothing to approve.').waitFor({ timeout: 15000 });
   await kim.context().close();
 });
+await step('an assistant lists what waits for your signature, with the link to your signing page, and where what you sent stands', async () => {
+  const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
+  const kim = await mk('kim-signature');
+  await signIn(kim, 'kim@acme.com');
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const doc = (await api(kim, 'POST', '/files/new', { kind: 'doc', name: 'Reseller terms' })).body;
+  const sent = await api(kim, 'POST', '/signatures', { file_id: doc.id, signers: ['olivia@acme.com'], message: 'before the launch', due: day(-2) });
+  if (sent.status >= 300) throw new Error(JSON.stringify(sent.body));
+  const mineDoc = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Agency contract' })).body;
+  await api(page, 'POST', '/signatures', { file_id: mineDoc.id, signers: ['kim@acme.com'], due: day(3) });
+  const list = (await rpc('tools/call', { name: 'list_signatures', arguments: {} })).result.structuredContent;
+  const w = list.waiting_for_me.find((x) => x.name === 'Reseller terms');
+  if (!w || w.sent_by !== 'Kim Park' || w.message !== 'before the launch' || w.overdue !== true || w.due !== day(-2)) throw new Error(JSON.stringify(list.waiting_for_me));
+  const s = list.i_sent.find((x) => x.name === 'Agency contract');
+  if (!s || s.status !== 'waiting' || s.due !== day(3) || s.overdue || s.signers[0].email !== 'kim@acme.com' || s.signers[0].signed) throw new Error(JSON.stringify(list.i_sent));
+  // The link it gives is the person's own signing page, which says the same.
+  await page.goto(`${B}${new URL(w.sign_url, B).pathname}`);
+  await page.getByRole('heading', { name: 'Reseller terms' }).waitFor({ timeout: 15000 });
+  await page.getByText(/Overdue: it was needed by /).waitFor();
+  await page.getByRole('button', { name: 'Sign', exact: true }).waitFor();
+  // Drive → Signatures agrees with the counts it reports.
+  await page.goto(`${B}/drive/signatures`);
+  const seg = page.getByRole('group', { name: 'Show what you sent for signature' });
+  await seg.getByRole('button', { name: `Waiting ${list.i_sent_counts.waiting}` }).waitFor({ timeout: 15000 });
+  const only = (await rpc('tools/call', { name: 'list_signatures', arguments: { status: 'waiting' } })).result.structuredContent;
+  if (only.i_sent.length !== list.i_sent_counts.waiting || only.i_sent.some((x) => x.status !== 'waiting')) throw new Error(JSON.stringify(only.i_sent));
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();
