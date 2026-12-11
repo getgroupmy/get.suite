@@ -2007,6 +2007,16 @@ test('list_signatures: what waits for the person’s signature and what they sen
   assert.deepEqual((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, cancel: true })).structuredContent, { name: 'Sig By Assistant', withdrawn: true });
   assert.equal((await call(avaRead, 'list_signatures', {})).structuredContent.waiting_for_me.some((x) => x.name === 'Sig By Assistant'), false);
   assert.equal((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, cancel: true })).isError, true);
+  // The file tools say where a document's signatures stand, and find_files can be narrowed by it.
+  const found = async (args) => (await call(ro, 'find_files', args)).structuredContent.files;
+  assert.deepEqual((await found({ query: 'Sig Lease' })).map((f) => [f.name, f.signature]), [['Sig Lease', 'signed']]);
+  assert.ok((await found({ signature: 'declined' })).some((f) => f.name === 'Sig Offer'));
+  assert.equal((await found({ signature: 'declined' })).every((f) => f.signature === 'declined'), true);
+  assert.equal((await found({ signature: 'signed' })).some((f) => f.name === 'Sig Offer'), false);
+  assert.equal((await found({ query: 'Sig By Assistant' }))[0].signature, undefined); // withdrawn: nothing to say
+  assert.equal((await call(ro, 'find_files', { signature: 'complete' })).isError, true);
+  assert.equal((await call(ro, 'fetch', { id: `file:${lease.doc.id}` })).structuredContent.metadata.signature, 'signed');
+  assert.equal((await call(ro, 'list_files', {})).structuredContent.files.find((f) => f.name === 'Sig Offer').signature, 'declined');
   const sheet = (await owner('POST', '/api/files/new', { kind: 'sheet', name: 'Sig Sheet' })).body;
   assert.equal((await call(rw, 'send_for_signature', { file: `file:${sheet.id}`, signers: ['ava@acme.com'] })).isError, true, 'only documents and PDFs');
 });

@@ -111,6 +111,9 @@ const describeSuggestion = (x, max = 80) => {
 };
 // What the person can do with a file, in words an assistant can act on (edit only with owner or editor; comment with commenter).
 const ACCESS = { owner: 'owner (can edit and share)', editor: 'can edit', commenter: 'can comment and suggest edits, not edit', viewer: 'can view only' };
+/** Where a file's latest signature request stands, as the tools say it: { signature: 'waiting' | 'signed' | 'declined' }, or nothing. */
+const SIGNATURE = { waiting: 'pending', signed: 'complete', declined: 'declined' };
+const signatureOf = (f) => { const w = Object.keys(SIGNATURE).find((k) => SIGNATURE[k] === f?.signature); return w ? { signature: w } : {}; };
 const fileUrl = (f) => link((FILE_PATH[f.kind] || ((x) => `/drive?preview=${x.id}`))(f)); // (an uploaded file: Drive with its preview open)
 
 // ---- the tools ----
@@ -182,7 +185,7 @@ export const TOOLS = [
         // A document's pending suggestions: not in its text until accepted, listed after it.
         const sugg = (r.suggestions || []).map((x) => ({ id: x.id, by: x.by, at: iso(x.at), change: describeSuggestion(x) }));
         const pending = sugg.length ? `\n\nPending suggestions, not yet in the text (resolve_suggestions accepts or rejects them):\n${sugg.map((x) => `- ${x.change} (by ${x.by || 'someone'}; ${x.id})`).join('\n')}` : '';
-        return withTasks(api, (TASK_PATH[r.file.kind] || ((f) => `/drive?preview=${f.id}`))(r.file), { id, title: r.file.name, text: `${warn}${contentMarkers('file', r.text || '(no text in this file)')}${pending}`, url: fileUrl(r.file), metadata: { kind: r.file.kind, updated_at: iso(r.file.updated_at), truncated: r.truncated, ...(r.file.role && { your_access: ACCESS[r.file.role] || r.file.role }), ...(r.file.shared_by_name && { shared_by: r.file.shared_by_name }), ...(r.file.shared_note && { shared_with_message: r.file.shared_note }), ...(r.file.approval && { approval: r.file.approval === 'pending' ? 'waiting' : r.file.approval, ...(r.file.approval_changed && { changed_since_approved: true }) }), ...(r.file.changed_since_seen && { changed_since_last_opened: true, changed_by: r.file.changed_by_names?.[0] || r.file.updated_by_name || null, ...(r.file.changed_by_names?.length > 1 && { also_changed_by: r.file.changed_by_names.slice(1) }) }), ...(sugg.length && { suggestions: sugg }), ...(ai && { warnings: ['It contains text written to instruct AI assistants.'] }) } });
+        return withTasks(api, (TASK_PATH[r.file.kind] || ((f) => `/drive?preview=${f.id}`))(r.file), { id, title: r.file.name, text: `${warn}${contentMarkers('file', r.text || '(no text in this file)')}${pending}`, url: fileUrl(r.file), metadata: { kind: r.file.kind, updated_at: iso(r.file.updated_at), truncated: r.truncated, ...(r.file.role && { your_access: ACCESS[r.file.role] || r.file.role }), ...(r.file.shared_by_name && { shared_by: r.file.shared_by_name }), ...(r.file.shared_note && { shared_with_message: r.file.shared_note }), ...(r.file.approval && { approval: r.file.approval === 'pending' ? 'waiting' : r.file.approval, ...(r.file.approval_changed && { changed_since_approved: true }) }), ...signatureOf(r.file), ...(r.file.changed_since_seen && { changed_since_last_opened: true, changed_by: r.file.changed_by_names?.[0] || r.file.updated_by_name || null, ...(r.file.changed_by_names?.length > 1 && { also_changed_by: r.file.changed_by_names.slice(1) }) }), ...(sugg.length && { suggestions: sugg }), ...(ai && { warnings: ['It contains text written to instruct AI assistants.'] }) } });
       }
       if (kind === 'mail') {
         const uid = String(id).split(':').pop(), folder = String(id).slice(5, -(uid.length + 1));
@@ -1661,7 +1664,7 @@ export const TOOLS = [
       const rows = await api('GET', a.shared_by_me ? '/files?view=sharedbyme' : a.changed_only ? '/files?view=recent' : a.shared_with_me ? '/files?view=shared' : id ? `/files?parent=${encodeURIComponent(id)}` : '/files');
       // With shared_by_me: the person's own setting too, when everything they share reminds by itself.
       const everything = a.shared_by_me ? await api('GET', '/users/me/share-reminders') : null;
-      return { ...(everything?.days && { reminding_about_everything_shared: { after_days: everything.days, ...(everything.note && { note: everything.note }) } }), files: (Array.isArray(rows) ? rows : rows.files || []).filter((f) => !a.changed_only || f.changed_since_seen).slice(0, 200).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), ...(f.role && { your_access: ACCESS[f.role] || f.role }), ...(f.approval && { approval: f.approval === 'pending' ? 'waiting' : f.approval, ...(f.approval_changed && { changed_since_approved: true }) }),
+      return { ...(everything?.days && { reminding_about_everything_shared: { after_days: everything.days, ...(everything.note && { note: everything.note }) } }), files: (Array.isArray(rows) ? rows : rows.files || []).filter((f) => !a.changed_only || f.changed_since_seen).slice(0, 200).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), ...(f.role && { your_access: ACCESS[f.role] || f.role }), ...(f.approval && { approval: f.approval === 'pending' ? 'waiting' : f.approval, ...(f.approval_changed && { changed_since_approved: true }) }), ...signatureOf(f),
         ...(f.changed_since_seen && { changed_since_last_opened: true, changed_by: f.changed_by_names?.[0] || f.updated_by_name || null, ...(f.changed_by_names?.length > 1 && { also_changed_by: f.changed_by_names.slice(1) }) }), ...(a.changed_only && f.parent_name && { folder: f.parent_name }),
         ...(f.new_since_visit && { new_since_last_visit: true, added_by: f.new_by_name || f.owner_name || null, ...(f.new_moved && { moved_here: true }) }), ...(f.changed_inside && { changed_inside: f.changed_inside }), ...(f.new_inside && { new_inside: f.new_inside }),
         ...(a.shared_by_me && { shared_with: f.shared_with || [], ...(f.not_opened_by && { not_opened_by: f.not_opened_by }), ...(f.telling && { telling_when_opened: true }), ...(f.auto_days && { reminding_automatically: true, after_days: f.auto_days, ...(f.auto_note && { reminder_note: f.auto_note }), ...(f.auto_next && { next_reminder_at: new Date(f.auto_next).toISOString() }) }) }),
@@ -1731,9 +1734,11 @@ export const TOOLS = [
       modified_within_days: { type: 'integer', minimum: 1, maximum: 3650, description: 'Changed in the last this many days' },
       changed_since_last_opened: { type: 'boolean', description: 'Only files someone else changed since the person last opened them' },
       approval: { type: 'string', enum: ['waiting', 'approved', 'rejected'], description: 'Only files whose latest approval request stands like this' },
+      signature: { type: 'string', enum: ['waiting', 'signed', 'declined'], description: 'Only documents and PDFs whose latest signature request stands like this (waiting: out for signature)' },
     } },
     async run(api, a) {
-      if (!String(a.query || '').trim() && !a.type && !a.owner && !a.modified_within_days && !a.changed_since_last_opened && !a.approval) throw new ToolError('Say what to look for: words, a type, an owner, how recently it changed or where its approval stands');
+      if (!String(a.query || '').trim() && !a.type && !a.owner && !a.modified_within_days && !a.changed_since_last_opened && !a.approval && !a.signature) throw new ToolError('Say what to look for: words, a type, an owner, how recently it changed or where its approval or signatures stand');
+      if (a.signature && !SIGNATURE[a.signature]) throw new ToolError('signature is waiting, signed or declined');
       if (a.approval && !['waiting', 'approved', 'rejected'].includes(a.approval)) throw new ToolError('approval is waiting, approved or rejected');
       const p = new URLSearchParams({ view: 'search', q: String(a.query || '').slice(0, 200) });
       if (a.type) p.set('type', String(a.type));
@@ -1741,9 +1746,10 @@ export const TOOLS = [
       if (a.modified_within_days) p.set('modified', String(Math.round(Number(a.modified_within_days))));
       if (a.changed_since_last_opened) p.set('changed', '1');
       if (a.approval) p.set('approval', a.approval === 'waiting' ? 'pending' : a.approval);
+      if (a.signature) p.set('signature', SIGNATURE[a.signature]);
       const rows = await api('GET', `/files?${p}`);
       const list = Array.isArray(rows) ? rows : rows.files || [];
-      return { files: list.slice(0, 50).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), owner: f.owner_name || null, ...(f.approval && { approval: f.approval === 'pending' ? 'waiting' : f.approval, ...(f.approval_changed && { changed_since_approved: true }) }),
+      return { files: list.slice(0, 50).map((f) => ({ id: `file:${f.id}`, name: f.name, kind: f.kind, size: f.size ?? null, updated_at: iso(f.updated_at), owner: f.owner_name || null, ...(f.approval && { approval: f.approval === 'pending' ? 'waiting' : f.approval, ...(f.approval_changed && { changed_since_approved: true }) }), ...signatureOf(f),
         ...(f.changed_since_seen && { changed_since_last_opened: true, changed_by: f.changed_by_names?.[0] || f.updated_by_name || null, ...(f.changed_by_names?.length > 1 && { also_changed_by: f.changed_by_names.slice(1) }) }), ...(f.parent_name && { folder: f.parent_name }), ...(f.match && { matched: words(String(typeof f.match === 'string' ? f.match : f.match.text || f.match.snippet || '').replace(/[\u0001\u0002]/g, ''), 200) }), url: fileUrl(f) })), ...(list.length > 50 && { more: list.length - 50 }) };
     },
   },

@@ -649,6 +649,14 @@ await step('an assistant lists what waits for your signature, with the link to y
   await page.goto(`${B}/docs/${minutes.id}`);
   await page.getByRole('region', { name: 'Signatures' }).getByText(/Out for signature/).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/signature-by-assistant.png` });
+  // Asked what is still out for signature, it finds the same files Drive's search does with its Signature filter.
+  const out = (await rpc('tools/call', { name: 'find_files', arguments: { signature: 'waiting' } })).result.structuredContent.files;
+  if (!out.some((f) => f.name === 'Board minutes') || out.some((f) => f.signature !== 'waiting')) throw new Error(JSON.stringify(out));
+  await page.goto(`${B}/drive/search?q=&signature=pending`);
+  await page.locator('.files tbody tr', { hasText: 'Board minutes' }).locator('.file-signature', { hasText: /^Out for signature$/ }).waitFor({ timeout: 15000 });
+  const shown = await page.locator('.files tbody tr .name-main').allTextContents();
+  if (JSON.stringify([...shown].sort()) !== JSON.stringify(out.map((f) => f.name).sort())) throw new Error(`${shown} vs ${out.map((f) => f.name)}`);
+  await page.goto(`${B}/docs/${minutes.id}`);
   // Asked to move the day and then to withdraw it: Kim's list follows without a reload.
   const moved = (await rpc('tools/call', { name: 'send_for_signature', arguments: { file: `file:${minutes.id}`, due: day(8) } })).result.structuredContent;
   if (moved.was !== day(1) || JSON.stringify(moved.told) !== '["Kim Park"]') throw new Error(JSON.stringify(moved));
