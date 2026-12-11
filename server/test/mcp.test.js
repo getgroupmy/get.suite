@@ -2022,6 +2022,15 @@ test('list_signatures: what waits for the person’s signature and what they sen
   assert.equal((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, due: '' })).structuredContent.due, null);
   const nudged = (await call(rw, 'send_for_signature', { file: `file:${doc.id}`, remind: true })).structuredContent;
   assert.deepEqual([nudged.reminded, nudged.still_to_sign.length], [1, 1]);
+  // The list says when, and until when a second reminder would be refused; once the hour is over only the time remains.
+  const sentRow = async () => (await call(rw, 'list_signatures', { status: 'waiting' })).structuredContent.i_sent.find((x) => x.file === `file:${doc.id}`);
+  const fresh = await sentRow();
+  assert.ok(Math.abs(new Date(fresh.reminded_at) - Date.now()) < 60000, JSON.stringify(fresh));
+  assert.equal(new Date(fresh.remind_again_after) - new Date(fresh.reminded_at), 3600e3);
+  (await import('../src/db.js')).q('UPDATE sign_requests SET reminded_at = ? WHERE file_id = ?').run(Date.now() - 2 * 3600e3, doc.id);
+  const older = await sentRow();
+  assert.deepEqual([!!older.reminded_at, 'remind_again_after' in older], [true, false]);
+  (await import('../src/db.js')).q('UPDATE sign_requests SET reminded_at = ? WHERE file_id = ?').run(Date.now(), doc.id);
   assert.equal((await call(rw, 'send_for_signature', { file: `file:${doc.id}`, remind: true })).isError, true, 'not again within the hour');
   // With no file named it chases everything the person sent: this one was reminded a moment ago, so it is left alone and counted.
   assert.equal((await call(ro, 'send_for_signature', { remind: true })).isError, true, 'read-only');

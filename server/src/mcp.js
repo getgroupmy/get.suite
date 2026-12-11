@@ -1321,7 +1321,7 @@ export const TOOLS = [
   },
   {
     name: 'list_signatures', title: 'Signatures waiting and sent for', readOnly: true,
-    description: 'Drive → Signatures: the documents and PDFs colleagues sent the person to sign and it is their turn for (waiting_for_me, soonest-needed first: who sent it, their message, the due day if one was set, overdue: true once that day has passed, and sign_url: the person’s own signing page — signing is theirs to do there, there is no tool for it), and what the person sent for signature (i_sent, newest 50: waiting, signed or declined, who has signed and who is still to, who declined and why; with status only those that stand so; i_sent_counts says how many of each there are in all). Documents in the Trash are left out.',
+    description: 'Drive → Signatures: the documents and PDFs colleagues sent the person to sign and it is their turn for (waiting_for_me, soonest-needed first: who sent it, their message, the due day if one was set, overdue: true once that day has passed, and sign_url: the person’s own signing page — signing is theirs to do there, there is no tool for it), and what the person sent for signature (i_sent, with reminded_at once those still to sign were reminded and remind_again_after while a new reminder would be refused; newest 50: waiting, signed or declined, who has signed and who is still to, who declined and why; with status only those that stand so; i_sent_counts says how many of each there are in all). Documents in the Trash are left out.',
     inputSchema: { type: 'object', properties: { status: { type: 'string', enum: ['waiting', 'signed', 'declined'], description: 'Only what the person sent that stands like this (i_sent); waiting_for_me is not narrowed' } } },
     async run(api, a) {
       const STATUS = { waiting: 'pending', signed: 'complete', declined: 'declined' };
@@ -1333,6 +1333,8 @@ export const TOOLS = [
         waiting_for_me: r.waiting.map((s) => ({ name: s.title, file: `file:${s.file_id}`, sent_by: s.requested_by?.name, ...(s.message && { message: s.message }), ...(s.due && { due: s.due }), ...late(s), sent_at: iso(s.created_at), sign_url: link(s.link) })),
         i_sent: r.sent.map((s) => ({ name: s.title, file: `file:${s.file_id}`, status: word(s), ...(s.message && { message: s.message }), ...(s.due && { due: s.due }), ...late(s), sent_at: iso(s.created_at),
           ...(s.completed_at && { finished_at: iso(s.completed_at) }), ...(s.in_order && { in_order: true }),
+          // When those still to sign were last reminded, and, within the hour that follows, when a reminder can go out again.
+          ...(s.status === 'pending' && s.reminded_at && { reminded_at: iso(s.reminded_at), ...(s.reminded_at + 3600e3 > Date.now() && { remind_again_after: iso(s.reminded_at + 3600e3) }) }),
           ...(s.status === 'declined' && { declined_by: s.declined_by, ...(s.decline_reason && { decline_reason: s.decline_reason }) }),
           signers: s.signers.map((g) => ({ ...(g.name && { name: g.name }), email: g.email, signed: !!g.signed_at, ...(g.signed_at && { signed_at: iso(g.signed_at) }), ...(!g.signed_at && s.status === 'pending' && { opened: !!g.opened_at }) })),
           url: link(s.pdf ? '/drive/signatures' : `/docs/${s.file_id}`) })),

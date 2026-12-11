@@ -712,6 +712,17 @@ await step('asked to chase everything, an assistant reminds everyone still to si
   if (sig2.requests !== 0 || sig2.people_reminded !== 0 || !(sig2.recently >= 2)) throw new Error(JSON.stringify(sig2));
   const app2 = (await call('request_approval', { remind: true })).structuredContent;
   if (app2.requests !== 0 || app2.reminded.length || !(app2.already_today >= 1)) throw new Error(JSON.stringify(app2));
+  // Its list says when they were reminded and when it could remind again; Drive → Signatures shows the same time on the row.
+  const row = (await call('list_signatures', { status: 'waiting' })).structuredContent.i_sent.find((x) => x.name === 'Lease renewal');
+  if (!(Math.abs(Date.parse(row.reminded_at) - Date.now()) < 120000) || Date.parse(row.remind_again_after) - Date.parse(row.reminded_at) !== 3600e3) throw new Error(JSON.stringify(row));
+  await page.goto(`${B}/drive/signatures`);
+  const mineRow = page.getByRole('region', { name: 'Sent for signature' }).locator('li', { hasText: 'Lease renewal' });
+  const shown = await mineRow.locator('.sign-reminded').innerText({ timeout: 15000 });
+  const expect = new Date(row.reminded_at).toLocaleTimeString([], { timeStyle: 'short' });
+  if (shown.replace(/\s/g, ' ') !== `reminded ${expect}`.replace(/\s/g, ' ')) throw new Error(`the row says “${shown}”, the assistant ${expect}`);
+  if (await mineRow.getByRole('button', { name: 'Remind' }).count()) throw new Error('Remind is offered within the hour');
+  await mineRow.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/chased-signatures-list.png` });
   // Kim's bell has each of them.
   await kim.goto(`${B}/drive/signatures`);
   await kim.getByRole('button', { name: /Notifications/ }).first().click();
