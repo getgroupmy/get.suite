@@ -736,6 +736,31 @@ await step('asked to chase everything, an assistant reminds everyone still to si
   await page.locator('li', { hasText: 'chase-me.txt' }).getByText(/reminded/i).first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/chased-approvals-list.png` });
 });
+await step('what came back rejected: the assistant names it with who and why, as Home does; left as it is on Home, the assistant drops it too', async () => {
+  const rpc = async (method, params) => (await (await fetch(`${B}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }) })).json());
+  const list = async () => (await rpc('tools/call', { name: 'list_approvals', arguments: {} })).result.structuredContent;
+  const kim = await mk('kim-rejects');
+  await signIn(kim, 'kim@acme.com');
+  const mine = (await list()).i_asked.find((x) => x.name === 'chase-me.txt' && x.status === 'waiting');
+  if ((await list()).came_back.some((x) => x.name === 'chase-me.txt')) throw new Error('listed while it still waits');
+  const said = await api(kim, 'POST', `/approvals/${mine.approval.replace('approval:', '')}/decide`, { decision: 'rejected', comment: 'nothing in it yet' });
+  if (said.status !== 200) throw new Error(JSON.stringify(said.body));
+  const back = (await list()).came_back.find((x) => x.name === 'chase-me.txt');
+  if (!back || back.rejected_by !== 'Kim Park' || back.comment !== 'nothing in it yet' || back.approval !== mine.approval) throw new Error(JSON.stringify(back));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`${B}/home`);
+  const card = page.getByRole('region', { name: 'Came back to you' });
+  const line = card.locator('li', { hasText: 'chase-me.txt' });
+  await line.getByText('Kim Park rejected it: “nothing in it yet”').waitFor({ timeout: 15000 });
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/came-back-home-and-assistant.png` });
+  await line.getByRole('button', { name: 'Leave chase-me.txt as it is' }).click();
+  await line.waitFor({ state: 'detached', timeout: 15000 });
+  const after = await list();
+  if (after.came_back.some((x) => x.name === 'chase-me.txt')) throw new Error('the assistant still lists it');
+  if (!after.i_asked.some((x) => x.name === 'chase-me.txt' && x.status === 'rejected' && x.asked_again === false)) throw new Error('gone from what was asked for');
+  await kim.context().close();
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();

@@ -1876,6 +1876,10 @@ test('list_approvals and decide_approval: what waits for the person and what the
   const after = (await call(ro, 'list_approvals', {})).structuredContent.i_asked.find((x) => x.name === 'plan-to-approve.txt');
   assert.equal(after.status, 'rejected');
   assert.equal(after.asked_again, false, 'nothing has gone round since');
+  // It is what Home lists as having come back, with who and why; whoever rejected it has nothing of the kind.
+  const cameBack = (await call(ro, 'list_approvals', {})).structuredContent.came_back.filter((x) => x.name === 'plan-to-approve.txt');
+  assert.deepEqual(cameBack.map(({ rejected_at: at, url, ...x }) => [x, !!at, /^https:\/\/work\.acme\.com\//.test(url)]), [[{ approval: after.approval, file: after.file, name: 'plan-to-approve.txt', rejected_by: 'Ava Assignee', comment: 'the total is off' }, true, true]]);
+  assert.deepEqual((await call(avaRead, 'list_approvals', {})).structuredContent.came_back, []);
   assert.deepEqual(after.reviewers.map(({ decided_at: at, ...x }) => [x, !!at]), [[{ name: 'Ava Assignee', decision: 'rejected', comment: 'the total is off' }, true]]);
   // request_approval: the owner's assistant asks Ava again about the plan, by address; refused read-only, for a stranger, a bad day, or someone who can't open it.
   assert.equal((await call(ro, 'request_approval', { file: `file:${plan.id}`, reviewers: ['ava@acme.com'] })).isError, true, 'read-only');
@@ -1890,6 +1894,7 @@ test('list_approvals and decide_approval: what waits for the person and what the
   // The rejected one now says it was asked again; the new one, still waiting, doesn't carry the word at all.
   const both = (await call(ro, 'list_approvals', {})).structuredContent.i_asked.filter((x) => x.name === 'plan-to-approve.txt');
   assert.deepEqual(both.map((x) => [x.status, x.asked_again]), [['waiting', undefined], ['rejected', true]]);
+  assert.equal((await call(ro, 'list_approvals', {})).structuredContent.came_back.some((x) => x.name === 'plan-to-approve.txt'), false, 'asked again: dealt with');
   assert.deepEqual({ ...again, approval: undefined, url: undefined }, { approval: undefined, name: 'plan-to-approve.txt', asked: ['Ava Assignee'], due: '2030-02-15', url: undefined });
   const againForAva = (await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.name === 'plan-to-approve.txt');
   assert.deepEqual([againForAva.approval, againForAva.message, againForAva.due], [again.approval, 'fixed the total', '2030-02-15']);
@@ -1993,6 +1998,7 @@ test('list_signatures: what waits for the person’s signature and what they sen
   assert.equal(sent('Sig Lease').status, 'signed'); assert.equal(sent('Sig Lease').signers[0].signed, true); assert.ok(sent('Sig Lease').finished_at);
   assert.equal(sent('Sig Offer').status, 'declined'); assert.equal(sent('Sig Offer').decline_reason, 'Wrong salary'); assert.ok(sent('Sig Offer').declined_by);
   assert.equal(sent('Sig Offer').sent_again, false); assert.equal('sent_again' in sent('Sig NDA'), false);
+  assert.deepEqual(mine.came_back.map(({ declined_at: at, url, declined_by: by, ...x }) => [x, !!at, !!by, !!url]), [[{ file: sent('Sig Offer').file, name: 'Sig Offer', decline_reason: 'Wrong salary' }, true, true, true]]);
   assert.equal(JSON.stringify(mine).includes('token'), false);
   const c = mine.i_sent_counts;
   assert.ok(c.waiting >= 1 && c.signed >= 1 && c.declined >= 1);
