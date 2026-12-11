@@ -155,3 +155,28 @@ test('whoever asked swaps a reviewer who has not decided for a colleague', async
   assert.equal((await bo('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' })).status, 200);
   assert.match((await swap({ from: boId, to: kimId })).body.error, /already finished/);
 });
+
+test('remind all: every reviewer still to decide on what you asked for, once a day each, leaving out the Trash', async () => {
+  const [kimId, boId] = [id('kim@acme.com'), id('bo@acme.com')];
+  q("UPDATE approvals SET status = 'cancelled' WHERE status = 'pending'").run(); // a clean slate
+  const ask = async (name, reviewers) => {
+    const f = (await ana('POST', `/api/files/upload?name=${name}`, 'x', true)).body;
+    await ana('PUT', `/api/files/${f.id}/shares`, { shares: [kimId, boId].map((user_id) => ({ user_id, role: 'viewer' })) });
+    return (await ana('POST', '/api/approvals', { file_id: f.id, reviewers })).body;
+  };
+  const one = await ask('r1.txt', [kimId, boId]), two = await ask('r2.txt', [kimId]), three = await ask('r3.txt', [boId]);
+  assert.equal((await ana('PATCH', `/api/files/${three.file.id}`, { trashed: true })).status, 200); // set aside
+  assert.equal((await ana('POST', `/api/approvals/${two.id}/remind`)).status, 200); // Kim was reminded of r2 already today
+  const bo = client(); await bo('POST', '/api/auth/login', { username: 'bo@acme.com', password: 'password123' });
+  const count = async (cl, re) => (await cl('GET', '/api/notifications')).body.items.filter((n) => re.test(n.title)).length;
+  const all = await ana('POST', '/api/approvals/remind-all');
+  assert.equal(all.status, 200);
+  assert.deepEqual(all.body, { requests: 1, reminded: ['Bo Lind', 'Kim Park'], already_today: 1 });
+  assert.equal(await count(bo, /is waiting for your approval of “r1.txt”/), 1);
+  assert.equal(await count(bo, /is waiting for your approval of “r3.txt”/), 0); // in the Trash: left out
+  assert.equal(await count(kim, /is waiting for your approval of “r2.txt”/), 1); // not twice
+  // Again at once: nobody is told twice in a day. Someone else's requests are theirs to chase.
+  assert.deepEqual((await ana('POST', '/api/approvals/remind-all')).body, { requests: 0, reminded: [], already_today: 3 });
+  assert.deepEqual((await kim('POST', '/api/approvals/remind-all')).body, { requests: 0, reminded: [], already_today: 0 });
+  assert.ok(one.id);
+});

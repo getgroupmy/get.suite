@@ -90,6 +90,21 @@ test('what you sent for signature can be narrowed to waiting, signed or declined
   // Swapped back, for what follows; someone who has signed can't be swapped (A is finished anyway).
   assert.equal((await swap({ from: 'bo@acme.com', to: 'kim@acme.com' })).status, 200);
   assert.match((await ana('POST', `/api/signatures/${a.id}/signer`, { from: 'kim@acme.com', to: 'bo@acme.com' })).body.error, /already finished/);
+  // Remind all: everything still waiting that wasn't reminded within the hour, leaving out what is in the Trash.
+  {
+    q('UPDATE sign_requests SET reminded_at = NULL').run();
+    const pend = q("SELECT id, file_id FROM sign_requests WHERE requested_by = (SELECT id FROM users WHERE username = 'ana@acme.com') AND status = 'pending'").all();
+    assert.ok(pend.length >= 2, `${pend.length} pending`);
+    q('UPDATE sign_requests SET reminded_at = ? WHERE id = ?').run(Date.now(), pend[0].id); // one was reminded just now
+    const before = (await kim('GET', '/api/notifications')).body.items.filter((n) => /^Reminder: /.test(n.title)).length;
+    const all = await ana('POST', '/api/signatures/remind-all');
+    assert.equal(all.status, 200);
+    assert.deepEqual(all.body, { requests: pend.length - 1, reminded: 1, recently: 1 }); // Kim, counted once however many wait for her
+    assert.equal((await kim('GET', '/api/notifications')).body.items.filter((n) => /^Reminder: /.test(n.title)).length, before + pend.length - 1);
+    assert.deepEqual((await ana('POST', '/api/signatures/remind-all')).body, { requests: 0, reminded: 0, recently: pend.length });
+    assert.deepEqual((await kim('POST', '/api/signatures/remind-all')).body, { requests: 0, reminded: 0, recently: 0 });
+    q('UPDATE sign_requests SET reminded_at = NULL').run();
+  }
   // Opening the signing link is noted once, for the sender: “hasn't looked” is told from “looked, hasn't signed”.
   const sentD = async () => (await ana('GET', '/api/signatures?status=pending')).body.sent.find((x) => x.id === again.id).signers[0];
   assert.equal((await sentD()).opened_at, null);

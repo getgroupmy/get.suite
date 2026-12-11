@@ -395,6 +395,27 @@ await step('whoever asked swaps a reviewer who has not decided for a colleague: 
   await boPage.getByRole('listitem', { name: 'Approval: Holiday rota' }).getByText('“before Friday”').waitFor({ timeout: 15000 });
   await boPage.context().close();
 }, kim);
+await step('Remind all waiting: every reviewer still to decide is reminded once, and not again the same day', async () => {
+  const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  for (const name of ['Stock count', 'Fire drill plan']) {
+    const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name })).body;
+    await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+    const r = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId] });
+    if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  }
+  const bells = async () => (await api(kim, 'GET', '/notifications')).body.items.filter((n) => /^Olivia Owner is waiting for your approval of “(Stock count|Fire drill plan)”$/.test(n.title)).length;
+  if (await bells()) throw new Error('reminded before asking');
+  await page.goto(`${B}/drive/approvals`);
+  await page.getByRole('button', { name: 'Remind all waiting' }).click();
+  await page.getByText(/^Reminded .*Kim Park.* about \d+ requests$/).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/approvals-remind-all.png` });
+  await until(async () => (await bells()) === 2);
+  // The rows' own Remind buttons go (reminded today), and asking again tells nobody twice.
+  await until(async () => !(await page.getByRole('listitem', { name: 'Approval: Stock count' }).getByRole('button', { name: /^Remind the reviewers/ }).count()));
+  await page.getByRole('button', { name: 'Remind all waiting' }).click();
+  await page.getByText('Everyone still to decide was reminded today').waitFor({ timeout: 15000 });
+  if ((await bells()) !== 2) throw new Error('reminded twice');
+}, kim);
 await step('with more than 50 requests asked for, the newest 50 are listed and Show all brings the rest', async () => {
   const kimId = (await api(kim, 'GET', '/auth/me')).body.user.id;
   const before = (await api(page, 'GET', '/approvals')).body.counts;

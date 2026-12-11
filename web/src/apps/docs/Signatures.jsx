@@ -206,6 +206,13 @@ export function SignaturesView() {
   if (!d) return <p className="muted">Loading…</p>;
   const counts = d.counts || { pending: 0, complete: 0, declined: 0 };
   const total = counts.pending + counts.complete + counts.declined;
+  // Everything still waiting, in one go (each request at most once an hour, as with Remind).
+  const remindAll = async () => {
+    try {
+      const r = await post('/signatures/remind-all');
+      toast(r.requests ? `Reminded ${r.reminded} ${r.reminded === 1 ? 'person' : 'people'} about ${r.requests} ${r.requests === 1 ? 'request' : 'requests'}${r.recently ? ` · ${r.recently} reminded less than an hour ago left alone` : ''}` : r.recently ? 'All of them were reminded less than an hour ago' : 'Nobody else to remind');
+    } catch (e) { toast(e.message, 'error'); }
+  };
   const remind = async (s) => { try { const r = await post(`/signatures/${s.id}/remind`); toast(r.reminded ? `Reminded ${r.reminded} ${r.reminded === 1 ? 'person' : 'people'}` : 'Nobody else to remind'); } catch (e) { toast(e.message, 'error'); } };
   return (
     <div className="stack">
@@ -221,10 +228,13 @@ export function SignaturesView() {
       <section aria-label="Sent for signature">
         <h2 className="small">Sent for signature</h2>
         {total > 0 && (
-          <div className="seg approval-show" role="group" aria-label="Show what you sent for signature" style={{ margin: '6px 0 10px' }}>
+          <div className="row wrap approval-tools">
+          <div className="seg approval-show" role="group" aria-label="Show what you sent for signature">
             {[['', 'All', total], ['pending', 'Waiting', counts.pending], ['complete', 'Signed', counts.complete], ['declined', 'Declined', counts.declined]].map(([k, label, n]) => (
               <button key={k} type="button" className={show === k ? 'on' : ''} aria-pressed={show === k} onClick={() => setShow(k)}>{label} <span className="muted">{n}</span></button>
             ))}
+          </div>
+          {counts.pending > 1 && <button type="button" className="btn small" onClick={remindAll}>Remind all waiting</button>}
           </div>
         )}
         {!d.sent.length && show ? <p className="muted small">{{ pending: 'Nothing you sent is waiting.', complete: 'Nothing you sent has been signed by everyone yet.', declined: 'Nothing you sent was declined.' }[show]}</p>

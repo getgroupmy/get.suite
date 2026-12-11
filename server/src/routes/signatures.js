@@ -217,6 +217,23 @@ export default function signatureRoutes() {
     res.json({ due, told });
   });
 
+  // Everything you sent that is still waiting, in one go: those whose turn it is are reminded, unless that request was reminded within the hour.
+  r.post('/remind-all', async (req, res) => {
+    const inTrash = trashChecker();
+    let requests = 0, recent = 0;
+    const people = new Set(); // each person counted once, however many requests wait for them
+    for (const s of q("SELECT * FROM sign_requests WHERE requested_by = ? AND status = 'pending' ORDER BY created_at").all(req.user.id)) {
+      if (inTrash(s.file_id)) continue;
+      if (s.reminded_at && now() - s.reminded_at < 3600e3) { recent++; continue; }
+      const left = turnOf(s).filter((p) => p.user_id !== req.user.id);
+      if (!left.length) continue;
+      q('UPDATE sign_requests SET reminded_at = ? WHERE id = ?').run(now(), s.id);
+      for (const p of left) await askToSign(req.user, s, p, baseUrl(req), { reminder: true });
+      requests++; left.forEach((p) => people.add(p.email.toLowerCase()));
+    }
+    res.json({ requests, reminded: people.size, recently: recent });
+  });
+
   // Remind the people who haven't signed yet (at most once an hour).
   r.post('/:id/remind', async (req, res) => {
     const s = q('SELECT * FROM sign_requests WHERE id = ?').get(req.params.id);

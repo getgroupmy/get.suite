@@ -364,6 +364,16 @@ await step('the sender swaps a signer who has not signed for someone else: the o
   await bo.getByRole('region', { name: 'Waiting for your signature' }).getByText('Venue hire').waitFor({ timeout: 15000 });
   await bo.context().close();
 }, kim);
+await step('Remind all waiting in Drive → Signatures: each request once, and not again within the hour', async () => {
+  await page.goto(`${B}/drive/signatures`);
+  const pending = (await api(page, 'GET', '/signatures')).body.counts.pending;
+  if (pending < 2) throw new Error(`only ${pending} waiting`);
+  await page.getByRole('button', { name: 'Remind all waiting' }).click();
+  await page.getByText(new RegExp(`^Reminded 2 people about ${pending} requests$`)).waitFor({ timeout: 15000 }); // Kim and Bo, each counted once
+  await page.screenshot({ path: `${SP}/shots/signatures-remind-all.png` });
+  await page.getByRole('button', { name: 'Remind all waiting' }).click();
+  await page.getByText('All of them were reminded less than an hour ago').waitFor({ timeout: 15000 });
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

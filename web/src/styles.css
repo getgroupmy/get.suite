@@ -2101,6 +2101,7 @@ a.home-item:hover, button.home-item:hover { text-decoration: underline; }
 .approvals-view > h2 { /* its own section headings only, not a window opened from a request */ margin: 6px 0 0; text-transform: uppercase; letter-spacing: .06em; }
 .approval-show { align-self: flex-start; max-width: 100%; }
 /* What you sent for signature, on a phone: the name and where it stands take the row; the day and Remind go under them. */
+.approval-tools { gap: 8px 12px; margin: 6px 0 10px; } .approval-tools > .seg { margin: 0; }
 @media (max-width: 640px) { .sign-sent { flex-wrap: wrap; row-gap: 6px; } .sign-sent > .grow { flex-basis: 100%; } .sign-sent > .approval-due { flex-basis: 100%; } } /* the day has a line of its own; Signers… and Remind sit under it */
 .approval-show button { white-space: nowrap; }
 

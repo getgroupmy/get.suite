@@ -229,6 +229,14 @@ export function ApprovalsView() {
   if (!data) return null;
   const counts = data.counts || { pending: 0, approved: 0, rejected: 0 };
   const asked = counts.pending + counts.approved + counts.rejected;
+  // Everything still waiting, in one go (each reviewer at most once a day, as with Remind).
+  const remindAll = async () => {
+    try {
+      const r = await post('/approvals/remind-all');
+      toast(r.reminded.length ? `Reminded ${r.reminded.join(', ')} about ${r.requests} ${r.requests === 1 ? 'request' : 'requests'}` : 'Everyone still to decide was reminded today');
+      load();
+    } catch (e) { toast(e.message, 'error'); }
+  };
   const row = (a, mine) => (
     <li key={a.id} className="card approval-row" aria-label={`Approval: ${a.file.name}`}>
       <div className="row">
@@ -267,10 +275,13 @@ export function ApprovalsView() {
       {data.waiting.length ? <ul className="approval-list">{data.waiting.map((a) => row(a, false))}</ul> : <p className="muted small">Nothing to approve.</p>}
       <h2 className="small muted">You asked</h2>
       {asked > 0 && (
+        <div className="row wrap approval-tools">
         <div className="seg approval-show" role="group" aria-label="Show requests you asked for">
           {[['', 'All', asked], ['pending', 'Waiting', counts.pending], ['approved', 'Approved', counts.approved], ['rejected', 'Rejected', counts.rejected]].map(([k, label, n]) => (
             <button key={k} type="button" className={show === k ? 'on' : ''} aria-pressed={show === k} onClick={() => setShow(k)}>{label} <span className="muted">{n}</span></button>
           ))}
+        </div>
+        {counts.pending > 1 && <button type="button" className="btn small" onClick={remindAll}><Icon name="bell" size={16} /> Remind all waiting</button>}
         </div>
       )}
       {data.requested.length ? <><ul className="approval-list">{data.requested.map((a) => row(a, true))}</ul>

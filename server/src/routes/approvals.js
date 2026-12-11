@@ -121,6 +121,23 @@ function loadFile(id, user) {
 const everyone = (a) => [a.requested_by, ...q('SELECT user_id FROM approval_reviewers WHERE approval_id = ?').all(a.id).map((r) => r.user_id)].filter(Boolean);
 const tell = (a) => sendTo(everyone(a), { type: 'approvals-changed', file_id: a.file_id });
 
+/** Remind the reviewers of one waiting request who haven't decided and weren't reminded in the last day. */
+function remindOne(user, a) {
+  const f = q('SELECT * FROM files WHERE id = ?').get(a.file_id);
+  const waiting = q(`SELECT r.user_id, r.reminded_at, u.name FROM approval_reviewers r JOIN users u ON u.id = r.user_id
+                     WHERE r.approval_id = ? AND r.decision IS NULL AND u.disabled = 0 ORDER BY u.name`).all(a.id);
+  const t = now();
+  const due = waiting.filter((w) => !w.reminded_at || w.reminded_at <= t - 864e5);
+  if (due.length) {
+    q(`UPDATE approval_reviewers SET reminded_at = ? WHERE approval_id = ? AND user_id IN (${due.map(() => '?').join(', ')})`).run(t, a.id, ...due.map((w) => w.user_id));
+    bell(due.map((w) => w.user_id), { kind: 'share', title: `${user.name} is waiting for your approval of “${f.name}”`,
+      body: [a.due && `Needed by ${dayWords(a.due)}`, a.message && `“${String(a.message).slice(0, 200)}”`].filter(Boolean).join(' · ') || null, link: linkOf(f), actor: user.name });
+    recordActivity(f.id, user.id, 'approval', { reminded: due.map((w) => w.name) });
+    tell(a);
+  }
+  return { reminded: due.map((w) => w.name), already_today: waiting.length - due.length };
+}
+
 export default function approvalRoutes() {
   const r = Router();
 
@@ -245,19 +262,22 @@ export default function approvalRoutes() {
     if (a.requested_by !== req.user.id) throw forbidden('Only the person who asked can remind the reviewers');
     if (a.status !== 'pending') throw bad('This approval is already finished');
     if (trashChecker()(a.file_id)) throw bad('It’s in the Trash, where it can’t be approved: take it back out first');
-    const f = q('SELECT * FROM files WHERE id = ?').get(a.file_id);
-    const waiting = q(`SELECT r.user_id, r.reminded_at, u.name FROM approval_reviewers r JOIN users u ON u.id = r.user_id
-                       WHERE r.approval_id = ? AND r.decision IS NULL AND u.disabled = 0 ORDER BY u.name`).all(a.id);
-    const t = now();
-    const due = waiting.filter((w) => !w.reminded_at || w.reminded_at <= t - 864e5);
-    if (due.length) {
-      q(`UPDATE approval_reviewers SET reminded_at = ? WHERE approval_id = ? AND user_id IN (${due.map(() => '?').join(', ')})`).run(t, a.id, ...due.map((w) => w.user_id));
-      bell(due.map((w) => w.user_id), { kind: 'share', title: `${req.user.name} is waiting for your approval of “${f.name}”`,
-        body: [a.due && `Needed by ${dayWords(a.due)}`, a.message && `“${String(a.message).slice(0, 200)}”`].filter(Boolean).join(' · ') || null, link: linkOf(f), actor: req.user.name });
-      recordActivity(f.id, req.user.id, 'approval', { reminded: due.map((w) => w.name) });
-      tell(a);
+    res.json(remindOne(req.user, a));
+  });
+
+  // Everything you asked for that is still waiting, in one go: each reviewer still to decide is reminded (once a day each, as above).
+  r.post('/remind-all', (req, res) => {
+    const inTrash = trashChecker();
+    const names = new Set();
+    let requests = 0, already = 0;
+    for (const a of q("SELECT * FROM approvals WHERE requested_by = ? AND status = 'pending' ORDER BY created_at").all(req.user.id)) {
+      if (inTrash(a.file_id)) continue;
+      const r1 = remindOne(req.user, a);
+      if (r1.reminded.length) requests++;
+      r1.reminded.forEach((n) => names.add(n));
+      already += r1.already_today;
     }
-    res.json({ reminded: due.map((w) => w.name), already_today: waiting.length - due.length });
+    res.json({ requests, reminded: [...names].sort(), already_today: already });
   });
 
   // Whoever asked moves (or drops) the day it's needed by while it waits; those still to decide are told.
