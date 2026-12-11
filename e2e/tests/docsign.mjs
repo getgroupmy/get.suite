@@ -59,7 +59,7 @@ await step('send a document for signature: it is locked and says who is to sign'
 await step('the sender reminds from the document itself: Kim is told, and the bar says when instead of offering it again', async () => {
   const banner = page.getByRole('region', { name: 'Signatures' });
   await banner.getByRole('button', { name: 'Remind' }).click();
-  await page.getByText('Reminded 1 person', { exact: true }).waitFor({ timeout: 15000 }); // Kim; Olivia doesn't remind herself
+  await page.getByText('Reminded Kim Park', { exact: true }).waitFor({ timeout: 15000 }); // Kim; Olivia doesn't remind herself
   await banner.getByText(/· reminded \d/).waitFor({ timeout: 15000 });
   if (await banner.getByRole('button', { name: 'Remind' }).count()) throw new Error('Remind is still offered within the hour');
   await page.screenshot({ path: `${SP}/shots/sign-banner-reminded.png` });

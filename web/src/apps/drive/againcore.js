@@ -8,3 +8,11 @@ export function keptDay(due, now = new Date()) {
   const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
   return due >= today ? due : '';
 }
+
+/** Who was reminded, for a message: one or two by name, more as a count; without names, the count alone ("2 people"). */
+export function whoSaying(names = [], count = names.length) {
+  const who = [...new Set(names)];
+  if (who.length && who.length <= 2) return who.join(' and ');
+  const n = who.length || count || 0;
+  return n === 1 ? '1 person' : `${n} people`;
+}

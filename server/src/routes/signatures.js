@@ -225,6 +225,8 @@ export default function signatureRoutes() {
   });
 
   // Everything you sent that is still waiting, in one go: those whose turn it is are reminded, unless that request was reminded within the hour.
+  /** What a signer is called: their account's name, else the name or address they were sent it under. */
+  const nameOf = (p) => (p.user_id && q('SELECT name FROM users WHERE id = ?').get(p.user_id)?.name) || p.name || p.email;
   r.post('/remind-all', async (req, res) => {
     const inTrash = trashChecker();
     let requests = 0, recent = 0;
@@ -236,7 +238,7 @@ export default function signatureRoutes() {
       if (!left.length) continue;
       q('UPDATE sign_requests SET reminded_at = ? WHERE id = ?').run(now(), s.id);
       for (const p of left) await askToSign(req.user, s, p, baseUrl(req), { reminder: true });
-      requests++; left.forEach((p) => people.set(p.email.toLowerCase(), (p.user_id && q('SELECT name FROM users WHERE id = ?').get(p.user_id)?.name) || p.name || p.email));
+      requests++; left.forEach((p) => people.set(p.email.toLowerCase(), nameOf(p)));
     }
     res.json({ requests, reminded: people.size, names: [...people.values()].sort(), recently: recent });
   });
@@ -253,7 +255,8 @@ export default function signatureRoutes() {
     const left = turnOf(s);
     q('UPDATE sign_requests SET reminded_at = ? WHERE id = ?').run(now(), s.id);
     for (const p of left) await askToSign(req.user, s, p, baseUrl(req), { reminder: true });
-    res.json({ reminded: left.filter((p) => p.user_id !== req.user.id).length });
+    const others = left.filter((p) => p.user_id !== req.user.id);
+    res.json({ reminded: others.length, names: others.map(nameOf).sort() });
   });
 
   r.get('/file/:fileId', (req, res) => {

@@ -9,7 +9,7 @@ import { SignaturePad } from '../../components/SignaturePad.jsx';
 import { NeededBy } from '../drive/Approvals.jsx';
 import { dueLabel } from '../tasks/taskmath.js';
 import { useAuth } from '../../App.jsx';
-import { keptDay } from '../drive/againcore.js';
+import { keptDay, whoSaying } from '../drive/againcore.js';
 
 export { SignaturePad };
 
@@ -83,7 +83,7 @@ export function SignatureBanner({ fileId, me, onChanged }) {
   const cancel = async () => { try { await post(`/signatures/${s.id}/cancel`); toast('Cancelled; the document is unlocked'); load(); onChanged?.(); } catch (e) { toast(e.message, 'error'); } };
   const sender = s.requested_by?.id === me?.id;
   const others = s.signers.filter((x) => !x.signed_at && x.user_id !== me?.id); // still to sign, besides the sender
-  const remind = async () => { try { const r = await post(`/signatures/${s.id}/remind`); toast(r.reminded ? `Reminded ${r.reminded} ${r.reminded === 1 ? 'person' : 'people'}` : 'Nobody else to remind'); load(); } catch (e) { toast(e.message, 'error'); } };
+  const remind = async () => { try { const r = await post(`/signatures/${s.id}/remind`); toast(r.reminded ? `Reminded ${whoSaying(r.names, r.reminded)}` : 'Nobody else to remind'); load(); } catch (e) { toast(e.message, 'error'); } };
   return (
     <div className={`banner sign-banner row wrap ${s.status}`} role="region" aria-label="Signatures">
       <span aria-hidden="true">✍️</span>
@@ -219,10 +219,10 @@ export function SignaturesView() {
   const remindAll = async () => {
     try {
       const r = await post('/signatures/remind-all');
-      toast(r.requests ? `Reminded ${r.reminded} ${r.reminded === 1 ? 'person' : 'people'} about ${r.requests} ${r.requests === 1 ? 'request' : 'requests'}${r.recently ? ` · ${r.recently} reminded less than an hour ago left alone` : ''}` : r.recently ? 'All of them were reminded less than an hour ago' : 'Nobody else to remind');
+      toast(r.requests ? `Reminded ${whoSaying(r.names, r.reminded)} about ${r.requests} ${r.requests === 1 ? 'request' : 'requests'}${r.recently ? ` · ${r.recently} reminded less than an hour ago left alone` : ''}` : r.recently ? 'All of them were reminded less than an hour ago' : 'Nobody else to remind');
     } catch (e) { toast(e.message, 'error'); }
   };
-  const remind = async (s) => { try { const r = await post(`/signatures/${s.id}/remind`); toast(r.reminded ? `Reminded ${r.reminded} ${r.reminded === 1 ? 'person' : 'people'}` : 'Nobody else to remind'); load(); } catch (e) { toast(e.message, 'error'); } };
+  const remind = async (s) => { try { const r = await post(`/signatures/${s.id}/remind`); toast(r.reminded ? `Reminded ${whoSaying(r.names, r.reminded)}` : 'Nobody else to remind'); load(); } catch (e) { toast(e.message, 'error'); } };
   return (
     <div className="stack">
       <section aria-label="Waiting for your signature">

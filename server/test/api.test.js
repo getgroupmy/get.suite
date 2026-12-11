@@ -8970,7 +8970,9 @@ test('signatures: waiting for you and sent by you, and reminders at most hourly'
   assert.match(w.waiting[0].link, /^\/sign\/[\w-]+$/);
   assert.ok((await kay('GET', '/api/signatures')).body.sent.some((x) => x.id === made.id));
   assert.equal((await rae('POST', `/api/signatures/${made.id}/remind`)).status, 403);
-  assert.equal((await kay('POST', `/api/signatures/${made.id}/remind`)).body.reminded, 1);
+  const reminded = (await kay('POST', `/api/signatures/${made.id}/remind`)).body;
+  assert.equal(reminded.reminded, 1);
+  assert.ok(reminded.names.length === 1 && reminded.names[0].length > 0 && typeof reminded.names[0] === 'string', JSON.stringify(reminded)); // who, for the page to say
   assert.equal((await kay('POST', `/api/signatures/${made.id}/remind`)).status, 429, 'not again so soon');
   assert.ok((await rae('GET', '/api/notifications')).body.items.some((n) => n.title === 'Reminder: Kay Keeper is waiting for you to sign “NDA”' || /is waiting for you to sign “NDA”/.test(n.title)));
   const anon = client();

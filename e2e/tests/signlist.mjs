@@ -61,7 +61,8 @@ await step('Olivia sees it sent, waiting for Kim, and reminds her once', async (
   const s = page.getByRole('region', { name: 'Sent for signature' });
   await s.getByText(/0 of 1 signed · waiting for Kim Park \((not opened yet|opened it)\)/).waitFor();
   await s.getByRole('button', { name: 'Remind' }).click();
-  await page.getByText('Reminded 1 person').waitFor();
+  await page.getByText('Reminded Kim Park', { exact: true }).waitFor(); // by name, not “1 person”
+  await page.screenshot({ path: `${SP}/shots/sign-reminded-who.png` });
   // No second reminder within the hour: the row says when she was reminded where the button was.
   await s.getByText(/^reminded \d/).waitFor({ timeout: 15000 });
   if (await s.getByRole('button', { name: 'Remind' }).count()) throw new Error('Remind is still offered');
@@ -403,7 +404,7 @@ await step('Remind all waiting in Drive → Signatures: each request once, and n
   const pending = (await api(page, 'GET', '/signatures')).body.counts.pending;
   if (pending < 2) throw new Error(`only ${pending} waiting`);
   await page.getByRole('button', { name: 'Remind all waiting' }).click();
-  await page.getByText(new RegExp(`^Reminded 2 people about ${pending} requests$`)).waitFor({ timeout: 15000 }); // Kim and Bo, each counted once
+  await page.getByText(new RegExp(`^Reminded Bo Lind and Kim Park about ${pending} requests$`)).waitFor({ timeout: 15000 }); // Kim and Bo, each counted once
   await page.screenshot({ path: `${SP}/shots/signatures-remind-all.png` });
   await page.getByRole('button', { name: 'Remind all waiting' }).click();
   await page.getByText('All of them were reminded less than an hour ago').waitFor({ timeout: 15000 });
