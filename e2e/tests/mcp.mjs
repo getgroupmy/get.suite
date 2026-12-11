@@ -607,6 +607,17 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   await kim.getByText('Olivia Owner is waiting for your approval of “new-terms.txt”').first().waitFor({ timeout: 15000 });
   await kim.screenshot({ path: `${SP}/shots/approval-reminded-by-assistant.png` });
   await kim.keyboard.press('Escape');
+  // Asked to have Bo review it instead of Kim: it leaves her page without a reload, and is put back.
+  const boId = (await api(page, 'POST', '/users', { local: 'bo', domain: 'acme.com', name: 'Bo Lind', password: 'password123' })).body.id;
+  await api(page, 'PUT', `/files/${mineF.id}/shares`, { shares: [kimId2, boId].map((user_id) => ({ user_id, role: 'viewer' })) });
+  const swap = async (from, to) => (await rpc('tools/call', { name: 'request_approval', arguments: { approval: req.approval, replace: { from, to } } })).result.structuredContent;
+  await kim.goto(`${B}/drive/approvals`);
+  await waitingRow.waitFor({ timeout: 15000 });
+  const swapped = await swap('kim@acme.com', 'bo@acme.com');
+  if (swapped.replaced !== 'Kim Park' || swapped.with !== 'Bo Lind' || JSON.stringify(swapped.reviewers) !== '["Bo Lind"]') throw new Error(JSON.stringify(swapped));
+  await waitingRow.waitFor({ state: 'detached', timeout: 15000 });
+  await swap('bo@acme.com', 'kim@acme.com');
+  await waitingRow.waitFor({ timeout: 15000 });
   const gone = (await rpc('tools/call', { name: 'request_approval', arguments: { cancel: true, approval: req.approval } })).result.structuredContent;
   if (gone.withdrawn !== true) throw new Error(JSON.stringify(gone));
   await kim.reload();

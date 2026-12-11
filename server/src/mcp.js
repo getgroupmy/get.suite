@@ -1346,7 +1346,9 @@ export const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: { file: { type: 'string', description: 'file:… from search or list_files' }, reviewers: { type: 'array', items: { type: 'string' }, description: 'Colleagues’ email addresses' }, message: { type: 'string', description: 'A short note to them' }, due: { type: 'string', description: 'A day, YYYY-MM-DD (optional)' },
-        cancel: { type: 'boolean', description: 'Withdraw a waiting request instead' }, remind: { type: 'boolean', description: 'Remind the reviewers still to decide instead' }, approval: { type: 'string', description: 'approval:… from list_approvals (with cancel, remind, or due alone)' } },
+        cancel: { type: 'boolean', description: 'Withdraw a waiting request instead' }, remind: { type: 'boolean', description: 'Remind the reviewers still to decide instead' },
+        replace: { type: 'object', description: 'With an approval: swap a reviewer who has not decided for a colleague (both by email address). The new reviewer is asked with the same message and day and must already be able to open the file; the one taken off is told.', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
+        approval: { type: 'string', description: 'approval:… from list_approvals (with cancel, remind, replace, or due alone)' } },
     },
     async run(api, a) {
       if (a.cancel) {
@@ -1356,6 +1358,20 @@ export const TOOLS = [
         if (mine.status !== 'pending') throw new ToolError(`That request is already ${mine.status}: there is nothing to withdraw`);
         await api('POST', `/approvals/${encodeURIComponent(id)}/cancel`);
         return { name: mine.file.name, withdrawn: true };
+      }
+      if (a.replace) {
+        const id = String(a.approval || '').replace(/^approval:/, '');
+        const mine = (await api('GET', '/approvals')).requested.find((x) => x.id === id);
+        if (!mine) throw new ToolError('That isn’t an approval the person asked for (list_approvals → i_asked shows them)');
+        if (mine.status !== 'pending') throw new ToolError(`That request is already ${mine.status}: its reviewers can’t change now`);
+        const [from, to] = [a.replace.from, a.replace.to].map((e) => String(e || '').trim().toLowerCase());
+        if (!from || !to) throw new ToolError('replace needs from and to, both colleagues’ email addresses');
+        const old = mine.reviewers.find((r) => r.username.toLowerCase() === from);
+        if (!old) throw new ToolError(`${from} isn’t one of its reviewers (they are ${mine.reviewers.map((r) => r.username).join(', ')})`);
+        const next = (await api('GET', '/users/directory')).find((u) => u.username.toLowerCase() === to);
+        if (!next) throw new ToolError(`Not a colleague in the person’s company: ${to}`);
+        const r = await api('POST', `/approvals/${encodeURIComponent(id)}/reviewer`, { from: old.id, to: next.id });
+        return { name: mine.file.name, replaced: old.name, with: next.name, reviewers: r.reviewers.map((v) => v.name) };
       }
       if (a.remind) {
         const id = String(a.approval || '').replace(/^approval:/, '');

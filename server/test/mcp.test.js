@@ -1901,6 +1901,20 @@ test('list_approvals and decide_approval: what waits for the person and what the
   assert.deepEqual((await call(rw, 'request_approval', { approval: again.approval, due: '2031-01-01' })).structuredContent, { name: 'plan-to-approve.txt', due: '2031-01-01', was: '2020-01-01', told: ['Ava Assignee'] });
   assert.equal((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.approval === again.approval).due, '2031-01-01');
   assert.deepEqual((await call(rw, 'request_approval', { approval: again.approval, due: '' })).structuredContent, { name: 'plan-to-approve.txt', due: null, was: '2031-01-01', told: ['Ava Assignee'] });
+  // …swaps her for a colleague who can open the file, and back: each is told; half an instruction, a stranger or someone who can't open it is an error.
+  const kimRow = (await owner('GET', '/api/users/directory')).body.find((u) => u.username === 'kim@acme.com');
+  const swapFile = (await call(rw, 'list_approvals', {})).structuredContent.i_asked.find((x) => x.approval === again.approval).file.replace(/^file:/, '');
+  assert.equal((await call(rw, 'request_approval', { approval: again.approval, replace: { from: 'ava@acme.com' } })).isError, true);
+  assert.equal((await call(rw, 'request_approval', { approval: again.approval, replace: { from: 'kim@acme.com', to: 'ava@acme.com' } })).isError, true, 'Kim is not a reviewer');
+  assert.equal((await call(rw, 'request_approval', { approval: again.approval, replace: { from: 'ava@acme.com', to: 'nobody@acme.com' } })).isError, true);
+  const cantSwap = await call(rw, 'request_approval', { approval: again.approval, replace: { from: 'ava@acme.com', to: 'kim@acme.com' } });
+  assert.equal(cantSwap.isError, true); assert.match(cantSwap.content[0].text, /Kim Park can't open this file yet/);
+  assert.equal((await call(ro, 'request_approval', { approval: again.approval, replace: { from: 'ava@acme.com', to: 'kim@acme.com' } })).isError, true, 'read-only');
+  const sharedNow = (await owner('GET', `/api/files/${swapFile}/shares`)).body.map((s) => ({ user_id: s.user_id, role: s.role }));
+  assert.equal((await owner('PUT', `/api/files/${swapFile}/shares`, { shares: [...sharedNow, { user_id: kimRow.id, role: 'viewer' }] })).status, 200);
+  assert.deepEqual((await call(rw, 'request_approval', { approval: again.approval, replace: { from: 'Ava@acme.com', to: 'kim@acme.com' } })).structuredContent, { name: 'plan-to-approve.txt', replaced: 'Ava Assignee', with: 'Kim Park', reviewers: ['Kim Park'] });
+  assert.equal((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.some((x) => x.approval === again.approval), false);
+  assert.deepEqual((await call(rw, 'request_approval', { approval: again.approval, replace: { from: 'kim@acme.com', to: 'ava@acme.com' } })).structuredContent.reviewers, ['Ava Assignee']);
   // …reminds her, once a day; her assistant can't, and the list says when.
   assert.equal((await call(avaWrite, 'request_approval', { remind: true, approval: again.approval })).isError, true, 'not hers to remind');
   assert.equal((await call(ro, 'request_approval', { remind: true, approval: again.approval })).isError, true, 'read-only');
