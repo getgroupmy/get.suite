@@ -1,6 +1,6 @@
 // Signatures: sending a document out for signing, the banner on it while it's out (and once it's
 // signed), and the signing page each signer opens from their private link (no account needed).
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { get, post, onLive } from '../../api.js';
 import { Modal, useToast } from '../../components/ui.jsx';
 import AddressInput from '../../components/AddressInput.jsx';
@@ -169,9 +169,12 @@ export function SignPage({ token }) {
 export function SignaturesView() {
   const toast = useToast();
   const [d, setD] = useState(null);
-  const load = () => get('/signatures').then(setD).catch(() => setD({ waiting: [], sent: [] }));
-  useEffect(() => { load(); return onLive((m) => { if (m.type === 'signatures-changed' || m.type === 'live-connected') load(); }); }, []);
+  const [show, setShow] = useState(''); // which of what you sent: '' (all), pending, complete or declined
+  const load = useCallback(() => get(`/signatures${show ? `?status=${show}` : ''}`).then(setD).catch(() => setD({ waiting: [], sent: [] })), [show]);
+  useEffect(() => { load(); return onLive((m) => { if (m.type === 'signatures-changed' || m.type === 'live-connected') load(); }); }, [load]);
   if (!d) return <p className="muted">Loading…</p>;
+  const counts = d.counts || { pending: 0, complete: 0, declined: 0 };
+  const total = counts.pending + counts.complete + counts.declined;
   const remind = async (s) => { try { const r = await post(`/signatures/${s.id}/remind`); toast(r.reminded ? `Reminded ${r.reminded} ${r.reminded === 1 ? 'person' : 'people'}` : 'Nobody else to remind'); } catch (e) { toast(e.message, 'error'); } };
   return (
     <div className="stack">
@@ -186,11 +189,19 @@ export function SignaturesView() {
       </section>
       <section aria-label="Sent for signature">
         <h2 className="small">Sent for signature</h2>
-        {!d.sent.length ? <p className="muted small">Documents and PDFs you send for signature (⋮ → Send for signature… in a document, or on a PDF in Drive) are listed here.</p> : (
+        {total > 0 && (
+          <div className="seg approval-show" role="group" aria-label="Show what you sent for signature" style={{ margin: '6px 0 10px' }}>
+            {[['', 'All', total], ['pending', 'Waiting', counts.pending], ['complete', 'Signed', counts.complete], ['declined', 'Declined', counts.declined]].map(([k, label, n]) => (
+              <button key={k} type="button" className={show === k ? 'on' : ''} aria-pressed={show === k} onClick={() => setShow(k)}>{label} <span className="muted">{n}</span></button>
+            ))}
+          </div>
+        )}
+        {!d.sent.length && show ? <p className="muted small">{{ pending: 'Nothing you sent is waiting.', complete: 'Nothing you sent has been signed by everyone yet.', declined: 'Nothing you sent was declined.' }[show]}</p>
+          : !d.sent.length ? <p className="muted small">Documents and PDFs you send for signature (⋮ → Send for signature… in a document, or on a PDF in Drive) are listed here.</p> : (
           <ul className="approval-list">{d.sent.map((s) => {
             const n = s.signers.filter((x) => x.signed_at).length;
             return (
-              <li key={s.id} className="row"><span className="grow"><a href={s.pdf ? `/api/files/${s.signed_file_id || s.file_id}/raw` : `/docs/${s.file_id}`} {...(s.pdf && { target: '_blank', rel: 'noreferrer' })}><strong>{s.pdf && s.signed_file_id ? `${s.title.replace(/\.pdf$/i, '')} (signed).pdf` : s.title}</strong></a> <span className="muted small">{s.status === 'complete' ? `signed by everyone · ${when(s.completed_at)}` : `${n} of ${s.signers.length} signed · waiting for ${s.signers.filter((x) => !x.signed_at).map((x) => x.name || x.email).join(', ')}`}</span></span>
+              <li key={s.id} className="row"><span className="grow"><a href={s.pdf ? `/api/files/${s.signed_file_id || s.file_id}/raw` : `/docs/${s.file_id}`} {...(s.pdf && { target: '_blank', rel: 'noreferrer' })}><strong>{s.pdf && s.signed_file_id ? `${s.title.replace(/\.pdf$/i, '')} (signed).pdf` : s.title}</strong></a> <span className="muted small">{s.status === 'complete' ? `signed by everyone · ${when(s.completed_at)}` : s.status === 'declined' ? `declined by ${s.declined_by || 'a signer'}${s.decline_reason ? `: “${s.decline_reason}”` : ''} · ${when(s.completed_at)}` : `${n} of ${s.signers.length} signed · waiting for ${s.signers.filter((x) => !x.signed_at).map((x) => x.name || x.email).join(', ')}`}</span></span>
                 {s.status === 'pending' && <button type="button" className="btn small" onClick={() => remind(s)}>Remind</button>}</li>
             );
           })}</ul>

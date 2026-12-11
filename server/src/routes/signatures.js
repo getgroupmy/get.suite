@@ -137,8 +137,12 @@ export default function signatureRoutes() {
                        WHERE s.user_id = ? AND s.signed_at IS NULL AND r.status = 'pending' ORDER BY r.created_at DESC`).all(req.user.id)
       .filter((x) => turnOf(x).some((t) => t.token === x.token))
       .map(({ token, ...x }) => ({ ...describe(x), link: `/sign/${token}` }));
-    const sent = q("SELECT * FROM sign_requests WHERE requested_by = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 50").all(req.user.id).map((x) => describe(x));
-    res.json({ waiting, sent });
+    // ?status=pending|complete|declined narrows what you sent, so one still waiting isn't lost behind 50 newer ones.
+    const status = ['pending', 'complete', 'declined'].includes(req.query.status) ? req.query.status : null;
+    const sent = q(`SELECT * FROM sign_requests WHERE requested_by = ? AND status ${status ? '= ?' : "!= 'cancelled'"} ORDER BY created_at DESC LIMIT 50`).all(...[req.user.id, status].filter(Boolean)).map((x) => describe(x));
+    const counts = { pending: 0, complete: 0, declined: 0 };
+    for (const c of q("SELECT status, COUNT(*) AS n FROM sign_requests WHERE requested_by = ? AND status != 'cancelled' GROUP BY status").all(req.user.id)) if (c.status in counts) counts[c.status] = c.n;
+    res.json({ waiting, sent, counts });
   });
 
   // Remind the people who haven't signed yet (at most once an hour).

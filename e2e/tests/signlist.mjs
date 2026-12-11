@@ -89,6 +89,30 @@ await step('Kim declines with a reason: Olivia sees it on the document, which is
   await page.getByRole('region', { name: 'Signatures' }).getByText(/Declined.*by Kim Park.*The start date is wrong/).waitFor();
   if (await page.getByRole('region', { name: 'Locked' }).count()) throw new Error('still locked');
 }, kim);
+await step('what you sent can be narrowed to Waiting, Signed or Declined, each with its count; a declined one says who and why', async () => {
+  const d4 = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Lease' })).body;
+  await api(page, 'POST', '/signatures', { file_id: d4.id, signers: ['kim@acme.com'] });
+  await page.goto(`${B}/drive/signatures`);
+  const { counts } = (await api(page, 'GET', '/signatures')).body;
+  if (!counts.pending || !counts.complete || !counts.declined) throw new Error(JSON.stringify(counts));
+  const s = page.getByRole('region', { name: 'Sent for signature' });
+  const seg = s.getByRole('group', { name: 'Show what you sent for signature' });
+  const rows = s.locator('.approval-list > li');
+  const total = counts.pending + counts.complete + counts.declined;
+  await seg.getByRole('button', { name: `All ${total}`, pressed: true }).waitFor();
+  await until(async () => (await rows.count()) === total);
+  for (const [label, n, text] of [['Signed', counts.complete, /signed by everyone/], ['Declined', counts.declined, /declined by Kim Park: “The start date is wrong”/], ['Waiting', counts.pending, /0 of 1 signed · waiting for/]]) {
+    await seg.getByRole('button', { name: `${label} ${n}` }).click();
+    await seg.getByRole('button', { name: `${label} ${n}`, pressed: true }).waitFor();
+    await until(async () => { const l = await rows.allTextContents(); return l.length === n && l.every((t) => text.test(t)); });
+    if (label === 'Declined') { await rows.filter({ hasText: 'Offer letter' }).waitFor(); await page.screenshot({ path: `${SP}/shots/signatures-declined.png` }); }
+  }
+  await rows.filter({ hasText: 'Lease' }).waitFor();
+  // Kim sent nothing: no choice to make.
+  await kim.goto(`${B}/drive/signatures`);
+  await kim.getByRole('region', { name: 'Sent for signature' }).waitFor();
+  if (await kim.getByRole('group', { name: 'Show what you sent for signature' }).count()) throw new Error('Kim sent nothing but is offered a choice');
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

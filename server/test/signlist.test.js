@@ -1,0 +1,65 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-signlist-'));
+const { createApp } = await import('../src/app.js');
+const { q } = await import('../src/db.js');
+
+let server, base;
+test.before(async () => { server = createApp().listen(0); await new Promise((r) => server.once('listening', r)); base = `http://127.0.0.1:${server.address().port}`; });
+test.after(() => server.close());
+function client() {
+  let cookie = '';
+  return async (method, url, body) => {
+    const r = await fetch(base + url, { method, headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json', ...(cookie && { cookie }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const set = r.headers.get('set-cookie'); if (set) cookie = set.split(';')[0];
+    const text = await r.text();
+    let json = null; try { json = JSON.parse(text); } catch { /* not JSON */ }
+    return { status: r.status, body: json };
+  };
+}
+const ana = client(), kim = client(), anon = client();
+
+test('what you sent for signature can be narrowed to waiting, signed or declined, with a count of each', async () => {
+  await ana('POST', '/api/auth/setup', { org_name: 'Acme', domain: 'acme.com', name: 'Ana Admin', local: 'ana', password: 'password123' });
+  await ana('POST', '/api/users', { local: 'kim', domain: 'acme.com', name: 'Kim Park', password: 'password123' });
+  await kim('POST', '/api/auth/login', { username: 'kim@acme.com', password: 'password123' });
+  const send = async (name) => {
+    const doc = (await ana('POST', '/api/files/new', { kind: 'doc', name })).body;
+    const made = await ana('POST', '/api/signatures', { file_id: doc.id, signers: ['kim@acme.com'] });
+    assert.ok(made.status < 300, JSON.stringify(made.body));
+    return made.body;
+  };
+  const token = async (title) => (await kim('GET', '/api/signatures')).body.waiting.find((x) => x.title === title).link.split('/sign/')[1];
+  const [a, b, c, d] = [await send('A'), await send('B'), await send('C'), await send('D')];
+  assert.equal((await anon('POST', `/api/public/sign/${await token('A')}`, { name: 'Kim Park', image: null, agree: true })).status, 200);
+  assert.equal((await anon('POST', `/api/public/sign/${await token('B')}/decline`, { reason: 'Wrong date' })).status, 200);
+  assert.equal((await ana('POST', `/api/signatures/${d.id}/cancel`)).status, 200); // withdrawn: counted nowhere
+
+  const all = (await ana('GET', '/api/signatures')).body;
+  assert.deepEqual(all.counts, { pending: 1, complete: 1, declined: 1 });
+  assert.equal(all.sent.length, 3);
+  const titles = async (s) => (await ana('GET', `/api/signatures?status=${s}`)).body.sent.map((x) => x.title);
+  assert.deepEqual(await titles('pending'), ['C']);
+  assert.deepEqual(await titles('complete'), ['A']);
+  assert.deepEqual(await titles('declined'), ['B']);
+  assert.equal((await titles('cancelled')).length, 3); // not something to ask for: everything
+  assert.deepEqual((await ana('GET', '/api/signatures?status=declined')).body.counts, { pending: 1, complete: 1, declined: 1 });
+  // The signer's own lists: what waits for her is not narrowed, and she sent nothing.
+  const hers = (await kim('GET', '/api/signatures?status=complete')).body;
+  assert.deepEqual(hers.waiting.map((x) => x.title), ['C']);
+  assert.deepEqual(hers.sent, []);
+  assert.deepEqual(hers.counts, { pending: 0, complete: 0, declined: 0 });
+  // One still waiting behind 50 newer finished ones is found when narrowed.
+  q('UPDATE sign_requests SET created_at = 1 WHERE id = ?').run(c.id);
+  const row = q('SELECT * FROM sign_requests WHERE id = ?').get(a.id);
+  const cols = Object.keys(row);
+  for (let i = 0; i < 50; i++) q(`INSERT INTO sign_requests (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((k) => (k === 'id' ? `many${i}` : k === 'created_at' ? row.created_at + 1 + i : row[k])));
+  assert.equal((await ana('GET', '/api/signatures')).body.sent.some((x) => x.id === c.id), false);
+  assert.deepEqual(await titles('pending'), ['C']);
+  assert.deepEqual((await ana('GET', '/api/signatures')).body.counts, { pending: 1, complete: 51, declined: 1 });
+  assert.ok(b.id);
+});
