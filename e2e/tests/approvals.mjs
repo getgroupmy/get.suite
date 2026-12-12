@@ -541,6 +541,28 @@ await step('asking someone who is out today says so before the request goes', as
   await ticks.getByLabel(/Kim Park/).uncheck();
   await d.getByText(/is out/).waitFor({ state: 'detached', timeout: 15000 });
   await d.getByRole('button', { name: 'Cancel' }).click();
+  // Change a reviewer… says it too: she is marked in the list of colleagues, and choosing her says when she is back.
+  const dir = (await api(page, 'GET', '/users/directory')).body;
+  const kimId = dir.find((u) => u.name === 'Kim Park').id, boId = dir.find((u) => u.name === 'Bo Lind').id;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }, { user_id: boId, role: 'viewer' }] });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [boId] });
+  if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
+  await page.goto(`${B}/drive/approvals`);
+  await page.getByRole('listitem', { name: 'Approval: Away check' }).getByRole('button', { name: 'Change a reviewer of Away check' }).click();
+  const c = page.getByRole('dialog', { name: 'Change a reviewer: Away check' });
+  await c.getByLabel('Ask').locator('option', { hasText: 'Kim Park (out today)' }).waitFor({ state: 'attached', timeout: 15000 });
+  if (await c.getByText(/is out/).count()) throw new Error('says someone is out before anyone is chosen');
+  if (!(await c.getByLabel('Instead of').locator('option').allTextContents()).includes('Bo Lind')) throw new Error('Bo, who is in, is marked or missing');
+  await c.getByLabel('Ask').selectOption(kimId);
+  await c.getByText(/^Kim Park is out, back \w{3}, \w{3} \d+\. You can still ask them, or choose someone else\.$/).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/approval-change-reviewer-away.png` });
+  // Changed all the same: now she is the one waited on, and the dialog marks her as out there.
+  await c.getByRole('button', { name: 'Change', exact: true }).click();
+  await c.waitFor({ state: 'detached', timeout: 15000 });
+  await page.getByRole('listitem', { name: 'Approval: Away check' }).getByRole('button', { name: 'Change a reviewer of Away check' }).click();
+  await c.getByLabel('Instead of').locator('option', { hasText: 'Kim Park (out today)' }).waitFor({ state: 'attached', timeout: 15000 });
+  await c.getByRole('button', { name: 'Cancel' }).click();
+  await api(page, 'POST', `/approvals/${asked.body.id}/cancel`);
   // Her time off is taken back, so the steps after this one find her in.
   if ((await api(k, 'DELETE', `/time-off/${off.body.id}`)).status >= 300) throw new Error('cancel time off');
   await k.context().close();

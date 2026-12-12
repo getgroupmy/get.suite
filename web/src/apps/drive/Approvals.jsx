@@ -238,6 +238,11 @@ function ChangeReviewer({ approval: a, onClose, onDone }) {
   const [people, setPeople] = useState([]);
   useEffect(() => { get('/users/directory').then((l) => setPeople(l.filter((p) => p.id !== user.id && !a.reviewers.some((r) => r.id === p.id)))).catch(() => {}); }, [user.id, a.reviewers]);
   const [blocked, setBlocked] = useState(null); // the new reviewer can't open the file yet: { name, can_share }
+  // Who is out today: marked in both lists, and said for the colleague chosen, so the request isn't moved to someone who is away too.
+  const [out, setOut] = useState([]);
+  useEffect(() => { get(`/time-off/out?date=${localToday()}`).then((r) => setOut(r.out || [])).catch(() => {}); }, []);
+  const isOut = (id) => (out.some((o) => o.user_id === id) ? ' (out today)' : '');
+  const away = awaySaying(out, new Set(to ? [to] : []));
   const change = async (share) => {
     const name = people.find((p) => p.id === to)?.name || 'They';
     try {
@@ -261,11 +266,12 @@ function ChangeReviewer({ approval: a, onClose, onDone }) {
       <div className="stack">
         <p className="muted small" style={{ margin: 0 }}>For someone who is away, or when it went to the wrong person. Both are told; decisions already made stay.</p>
         <label className="stack-tight">Instead of
-          <select value={from} onChange={(e) => setFrom(e.target.value)}>{waiting.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</select>
+          <select value={from} onChange={(e) => setFrom(e.target.value)}>{waiting.map((r) => <option key={r.id} value={r.id}>{r.name}{isOut(r.id)}</option>)}</select>
         </label>
         <label className="stack-tight">Ask
-          <select value={to} onChange={(e) => { setTo(e.target.value); setBlocked(null); }}><option value="">Choose a colleague…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+          <select value={to} onChange={(e) => { setTo(e.target.value); setBlocked(null); }}><option value="">Choose a colleague…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}{isOut(p.id)}</option>)}</select>
         </label>
+        {away && <p className="small approval-away" role="status" style={{ margin: 0 }}>{away} You can still ask them, or choose someone else.</p>}
         {blocked && <p className="small" role="alert" style={{ margin: 0 }}>{blocked.name} can’t open this file yet. {blocked.can_share ? 'Share it with them to view, and ask them?' : 'Ask its owner to share it with them first, or choose someone else.'}</p>}
       </div>
     </Modal>
