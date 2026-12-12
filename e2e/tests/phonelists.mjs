@@ -613,6 +613,32 @@ await step('Home at phone width: what you are waiting on others for, and what ca
   if (!x.inside || !x.beside) throw new Error(`Came back to you on a phone: ${JSON.stringify(x)}`);
   await pageFits('phone-home-came-back', back);
 });
+await step('with the reviewer out today, the notes saying so fit a phone: Home, Approvals and Signatures', async () => {
+  const kim = await (await browser.newContext({ viewport: { width: 1100, height: 800 } })).newPage();
+  await kim.goto(B);
+  await kim.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'kim@acme.com', password: 'password123' }) }));
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const off = await kim.evaluate(async ([from, to]) => { const r = await fetch('/api/time-off', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ start_date: from, end_date: to }) }); return { status: r.status, body: await r.json().catch(() => null) }; }, [day(0), day(4)]);
+  await kim.context().close();
+  if (off.status >= 300 || (await api('POST', `/time-off/${off.body.id}/decide`, { approve: true })).status >= 300) throw new Error(`time off: ${JSON.stringify(off.body)}`);
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`${B}/home`);
+  const waiting = page.getByRole('region', { name: 'Waiting on others' });
+  await waiting.locator('li').first().getByText(/Kim Park to approve · overdue: .* · out, back \w{3}, \w{3} \d+$/).waitFor({ timeout: 15000 });
+  const inside = await waiting.evaluate((c) => { const r = c.getBoundingClientRect(); return [...c.querySelectorAll('li a, li span, li button')].every((e) => e.getBoundingClientRect().right <= r.right + 1); });
+  if (!inside) throw new Error('a line of Waiting on others runs past the card');
+  await pageFits('phone-home-waiting-on-away', waiting);
+  await page.goto(`${B}/drive/approvals`);
+  const note = page.locator('.approval-out').first();
+  await note.waitFor({ timeout: 15000 });
+  if (!/^ · out, back \w{3}, \w{3} \d+$/.test(await note.textContent())) throw new Error(`the note beside the reviewer: ${await note.textContent()}`);
+  await pageFits('phone-approvals-away', note);
+  await page.goto(`${B}/drive/signatures`);
+  const row = page.getByRole('region', { name: 'Sent for signature' }).locator('.approval-list > li', { hasText: /· out, back \w{3}, \w{3} \d+\)/ }).first();
+  await row.waitFor({ timeout: 15000 });
+  await pageFits('phone-signatures-away', row);
+  if ((await api('POST', `/time-off/${off.body.id}/decide`, { approve: false })).status >= 500) throw new Error('taking the approval back');
+});
 if (errors.length) { console.log('PAGE ERRORS', errors.slice(0, 5)); failed++; }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();
