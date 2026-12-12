@@ -36,7 +36,8 @@ function GoogleWorkspace() {
   const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : []), ...(g.chat_scopes || []), ...(g.forms_scopes || []), ...(g.groups_scope ? [g.groups_scope] : []), ...(g.tasks_scope ? [g.tasks_scope] : []), ...(g.keep_scope ? [g.keep_scope] : []), ...(g.cal_sharing_scope ? [g.cal_sharing_scope] : [])].join(', ');
   const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive', forms: 'forms', tasks: 'tasks', keep: 'notes', mail: 'mail' };
   // The whole company in one go: find the people at Google, make the accounts that are missing, then bring everyone's things.
-  const moveAll = () => run(async () => {
+  // (everyone: also those brought over before, for what is new and changed at Google since)
+  const moveAll = (everyone = again) => run(async () => {
     setDone(null);
     let found = await get('/orgs/current/migration/google/people');
     setPlan(found);
@@ -46,9 +47,9 @@ function GoogleWorkspace() {
       found = await get('/orgs/current/migration/google/people');
       setPlan(found);
     }
-    await post('/orgs/current/migration/google/bring', { again });
+    await post('/orgs/current/migration/google/bring', { again: everyone });
     setG(await get('/orgs/current/migration/google'));
-    toast('Moving everyone over: it carries on in the background');
+    toast(everyone ? 'Bringing over what’s new: it carries on in the background' : 'Moving everyone over: it carries on in the background');
   });
   const tried = g.run ? g.run.people.filter((p) => p.status !== 'skipped') : [];
   const run = async (fn) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(false); };
@@ -96,8 +97,11 @@ function GoogleWorkspace() {
         <>
           <p className="small" style={{ margin: 0 }}>Connected as <strong>{g.client_email}</strong>, reading the list of people as <strong>{g.admin}</strong>.{g.client_id && <span className="muted"> Client ID for domain-wide delegation: <code>{g.client_id}</code>, scopes <code>{scopes}</code>.</span>}</p>
           <div className="stack gws-all">
-            <button type="button" className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={busy || running} onClick={moveAll}>Move the whole company here</button>
-            <p className="muted small" style={{ margin: 0 }}>One click does all of it: makes an account for everyone at Google who has none (their passwords are shown below, once), then brings each person’s calendars, contacts and Drive, the company’s shared drives and everyone’s Chat history{g.mail ? ' and starts copying their mail' : ''}, in the background. Or take it a step at a time:</p>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <button type="button" className="btn primary" disabled={busy || running} onClick={() => moveAll()}>Move the whole company here</button>
+              {g.run && !running && <button type="button" className="btn" disabled={busy} onClick={() => moveAll(true)}>Bring what’s new since</button>}
+            </div>
+            <p className="muted small" style={{ margin: 0 }}>One click does all of it: makes an account for everyone at Google who has none (their passwords are shown below, once), then brings each person’s calendars, contacts and Drive, the company’s shared drives and everyone’s Chat history{g.mail ? ' and starts copying their mail' : ''}, in the background.{g.run && !running ? ' Later (just before you switch over, say), Bring what’s new since does it again for everyone: people new at Google get accounts, and what was added or changed there since comes over, without anything coming twice.' : ''} Or take it a step at a time:</p>
           </div>
           <div className="row wrap">
             <button type="button" className="btn" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>

@@ -329,9 +329,11 @@ await step('a run can be stopped: the person it is on is finished, the rest are 
 });
 await step('run again later for what is new at Google: the new file comes, in a folder of its own, and nothing comes twice', async () => {
   more = true; // Olivia made one more file at Google since
-  if (!(await card.getByLabel(/Include people already brought over/).isChecked())) await card.getByLabel(/Include people already brought over/).check();
-  await card.getByText('files and task lists already here don’t come twice').waitFor();
-  await card.getByRole('button', { name: 'Bring them over' }).click();
+  // One click, whatever the tick box says: everyone again, for what is new and changed.
+  await card.getByLabel(/Include people already brought over/).uncheck();
+  await card.getByText('Bring what’s new since does it again for everyone').waitFor();
+  await card.getByRole('button', { name: 'Bring what’s new since' }).click();
+  await page.getByText('Bringing over what’s new: it carries on in the background').waitFor();
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
   await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 task/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, and her Review moved a week)
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
