@@ -1900,6 +1900,14 @@ test('list_approvals and decide_approval: what waits for the person and what the
     assert.deepEqual(second.out_today.map((o) => o.name), ['Ava Assignee']);
     assert.match(second.out_today[0].back, /^\d{4}-\d{2}-\d{2}$/);
     assert.ok(second.out_today[0].back > day(4));
+    // Sending for signature says it too, for colleagues among the signers; an outside signer, or the sender, adds nothing.
+    const paper = (await owner('POST', '/api/files/new', { kind: 'doc', name: 'Away sig' })).body;
+    const sig = (await call(rw, 'send_for_signature', { file: `file:${paper.id}`, signers: ['Ava@acme.com'] })).structuredContent;
+    assert.deepEqual(sig.out_today, second.out_today);
+    assert.equal((await call(rw, 'send_for_signature', { file: `file:${paper.id}`, cancel: true })).isError, false);
+    const own = (await call(rw, 'send_for_signature', { file: `file:${paper.id}`, signers: ['olivia@acme.com'] })).structuredContent;
+    assert.equal('out_today' in own, false, JSON.stringify(own));
+    assert.equal((await call(rw, 'send_for_signature', { file: `file:${paper.id}`, cancel: true })).isError, false);
     assert.ok((await ava('DELETE', `/api/time-off/${off.body.id}`)).status < 300);
     assert.equal((await call(rw, 'request_approval', { cancel: true, approval: second.approval })).structuredContent.withdrawn, true);
   }

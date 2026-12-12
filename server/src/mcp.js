@@ -80,6 +80,12 @@ function timeOf(v, name) {
 }
 const iso = (t) => (t ? new Date(t).toISOString() : null);
 /** { waiting_days: n } once something has waited two whole days or more, as Home says it (“waiting 3 days”); nothing before. */
+/** Which of these colleagues (user ids) are out today, for an answer's out_today: [{ name, back?, part_of_today? }]; [] when none, or when it can't be told. */
+const outToday = async (api, ids) => {
+  const set = new Set(ids);
+  if (!set.size) return [];
+  return ((await api('GET', '/time-off/out').catch(() => null))?.out || []).filter((o) => set.has(o.user_id)).map((o) => ({ name: o.name, ...(o.back && { back: o.back }), ...(o.half && { part_of_today: true }) }));
+};
 const waitingDays = (at) => { const d = Math.floor((Date.now() - at) / 864e5); return at > 0 && d >= 2 && { waiting_days: d }; };
 const words = (s, n) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
 /** Plain text → a Workspace document (a paragraph per line; "# " lines as headings). */
@@ -1414,14 +1420,13 @@ export const TOOLS = [
       if (unknown.length) throw new ToolError(`Not ${unknown.length === 1 ? 'a colleague' : 'colleagues'} in the person’s company: ${unknown.join(', ')}`);
       const r = await api('POST', '/approvals', { file_id: id, reviewers: found.map((u) => u.id), ...(a.message && { message: String(a.message).slice(0, 1000) }), due: a.due ? String(a.due) : null });
       // Reviewers who are out today (time off, or their vacation reply is on), as the dialog in Drive says before sending: worth telling the person.
-      const ids = new Set(found.map((u) => u.id));
-      const away = ((await api('GET', '/time-off/out').catch(() => null))?.out || []).filter((o) => ids.has(o.user_id)).map((o) => ({ name: o.name, ...(o.back && { back: o.back }), ...(o.half && { part_of_today: true }) }));
+      const away = await outToday(api, found.map((u) => u.id));
       return { approval: `approval:${r.id}`, name: r.file.name, asked: r.reviewers.map((v) => v.name), ...(r.due && { due: r.due }), ...(away.length && { out_today: away }), url: fileUrl(r.file) };
     },
   },
   {
     name: 'send_for_signature', title: 'Send a document for signature', readOnly: false,
-    description: 'Send a document or PDF the person can edit for signature, as with Send for signature… in Workspace: each signer (by email address; colleagues, or people outside the company if the company allows it) gets a private link to read and sign it, and the document is locked until it is signed, declined or withdrawn. Only when the person asked for exactly this: it emails the signers. Optional message, due day and in_order (one after another). For a request the person already sent and that is still waiting (list_signatures → i_sent), give its file with remind: true (those still to sign, at most once an hour), due alone (move the needed-by day, or "" for none; colleagues still to sign are told) replace: {from, to} (someone who has not signed yet is swapped for someone else, by email address: the old link stops working and the new person is asked in their place) or cancel: true (withdraw it and unlock the document). It cannot sign: that is each signer’s to do on their own page.',
+    description: 'Send a document or PDF the person can edit for signature, as with Send for signature… in Workspace: each signer (by email address; colleagues, or people outside the company if the company allows it) gets a private link to read and sign it, and the document is locked until it is signed, declined or withdrawn. Only when the person asked for exactly this: it emails the signers. Optional message, due day and in_order (one after another). If a colleague among the signers is out today the answer says so (out_today, with the day they are back): tell the person. For a request the person already sent and that is still waiting (list_signatures → i_sent), give its file with remind: true (those still to sign, at most once an hour), due alone (move the needed-by day, or "" for none; colleagues still to sign are told) replace: {from, to} (someone who has not signed yet is swapped for someone else, by email address: the old link stops working and the new person is asked in their place) or cancel: true (withdraw it and unlock the document). It cannot sign: that is each signer’s to do on their own page.',
     inputSchema: {
       type: 'object',
       properties: { file: { type: 'string', description: 'file:… from search, list_files or list_signatures (not needed with remind alone)' }, signers: { type: 'array', items: { type: 'string' }, description: 'Email addresses, in signing order' }, message: { type: 'string', description: 'A short note to them' },
@@ -1468,7 +1473,10 @@ export const TOOLS = [
       }
       if (!emails.length) throw new ToolError('Name at least one signer by email address');
       const r = await api('POST', '/signatures', { file_id: id, signers: emails, ...(a.message && { message: String(a.message).slice(0, 1000) }), due: a.due ? String(a.due) : null, in_order: !!a.in_order });
-      return { name: r.title, file: `file:${r.file_id}`, sent_to: r.signers.map((g) => g.email), ...(r.due && { due: r.due }), ...(r.in_order && { in_order: true }), locked: true, url: link(r.pdf ? '/drive/signatures' : `/docs/${r.file_id}`) };
+      // Colleagues among the signers who are out today, as the dialog in Workspace says before sending.
+      const staff = await api('GET', '/users/directory').catch(() => []);
+      const away = await outToday(api, staff.filter((u) => emails.includes(String(u.username).toLowerCase())).map((u) => u.id));
+      return { name: r.title, file: `file:${r.file_id}`, sent_to: r.signers.map((g) => g.email), ...(r.due && { due: r.due }), ...(r.in_order && { in_order: true }), ...(away.length && { out_today: away }), locked: true, url: link(r.pdf ? '/drive/signatures' : `/docs/${r.file_id}`) };
     },
   },
   {

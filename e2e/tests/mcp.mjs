@@ -592,6 +592,11 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   const req = (await rpc('tools/call', { name: 'request_approval', arguments: { file: `file:${mineF.id}`, reviewers: ['kim@acme.com'], message: 'new terms ok?' } })).result.structuredContent;
   if (req.name !== 'new-terms.txt' || JSON.stringify(req.asked) !== '["Kim Park"]') throw new Error(JSON.stringify(req));
   if (req.out_today?.[0]?.name !== 'Kim Park' || !/^\d{4}-\d{2}-\d{2}$/.test(req.out_today[0].back)) throw new Error(`out today: ${JSON.stringify(req)}`);
+  // Sending for signature says it as well (withdrawn again at once).
+  const awayDoc = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Away signing' })).body;
+  const awaySig = (await rpc('tools/call', { name: 'send_for_signature', arguments: { file: `file:${awayDoc.id}`, signers: ['kim@acme.com'] } })).result.structuredContent;
+  if (awaySig.out_today?.[0]?.name !== 'Kim Park' || awaySig.out_today[0].back !== req.out_today[0].back) throw new Error(`signature, out today: ${JSON.stringify(awaySig)}`);
+  await rpc('tools/call', { name: 'send_for_signature', arguments: { file: `file:${awayDoc.id}`, cancel: true } });
   if ((await api(kim, 'DELETE', `/time-off/${off.body.id}`)).status >= 300) throw new Error('taking the time off back');
   await kim.reload();
   const waitingRow = kim.locator('.approval-row', { hasText: 'new-terms.txt' });
