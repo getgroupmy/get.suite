@@ -7,6 +7,8 @@ import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData } from '../mail/googleimport.js';
+import { startImport } from '../mail/importer.js';
+import { mailEnabled } from '../mail/config.js';
 import { broughtIn } from '../migrationstatus.js';
 
 for (const col of ['g_sa_email', 'g_sa_key', 'g_sa_client_id', 'g_sa_admin']) {
@@ -17,6 +19,10 @@ const ADMIN = () => (process.env.GOOGLE_ADMIN_URL || 'https://admin.googleapis.c
 export const DIRECTORY_SCOPE = 'https://www.googleapis.com/auth/admin.directory.user.readonly';
 // To read each person's own calendars, contacts and Drive as them (bringing everyone's things over).
 export const DATA_SCOPES = ['https://www.googleapis.com/auth/calendar.readonly', 'https://www.googleapis.com/auth/contacts.readonly', 'https://www.googleapis.com/auth/drive.readonly'];
+// To copy each person's Gmail into their mailbox here (when this server has mail set up).
+export const MAIL_SCOPE = 'https://mail.google.com/';
+const IMAP_HOST = () => process.env.GOOGLE_IMAP_HOST || 'imap.gmail.com';
+const MAIL_AT_ONCE = 3;
 const MAX_PEOPLE = 5000;
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -35,7 +41,7 @@ export function cleanServiceAccount(text) {
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin FROM orgs WHERE id = ?').get(orgId) || {};
-  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, run: runs.get(orgId) || null };
+  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, run: runs.get(orgId) || null };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -120,12 +126,15 @@ export function directoryPlan(orgId, people) {
 }
 
 /**
- * Everyone's calendars, contacts and Drive from Google, one person after another in the background, each read as
- * that person with the service account (the three read-only scopes must be delegated too). People who already
- * brought an export in from Google are skipped unless `again` (Drive would come in a second time). Someone Google
- * refuses (no account there under that address) is marked and the rest carry on. → the run, as GET …/google gives it.
+ * Everyone's calendars, contacts and Drive from Google, and their mail when this server has mail set up, one person
+ * after another in the background, each read as that person with the service account (the read-only scopes, and
+ * Gmail's for mail, must be delegated too). Someone whose calendars, contacts and Drive already came from Google is
+ * not read again unless `again` (their Drive would come in a second time); someone whose mail was imported or is
+ * importing is not started again. Someone Google refuses (no account there under that address) is marked and the
+ * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
+ * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, bring = bringGoogleData } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -135,27 +144,48 @@ export function bringEveryone(req, { again = false, bring = bringGoogleData } = 
     let d = {}; try { d = JSON.parse(a.details || '{}') || {}; } catch { /* keep {} */ }
     if (d.from === 'Google') done.add(a.target ? byName.get(String(a.target).toLowerCase()) : a.actor_id);
   }
-  const people = q('SELECT * FROM users WHERE org_id = ? AND disabled = 0 ORDER BY name COLLATE NOCASE').all(orgId)
-    .map((u) => ({ id: u.id, name: u.name, email: u.username, status: !again && done.has(u.id) ? 'skipped' : 'waiting', user: u }));
+  const mailed = new Set(q("SELECT DISTINCT m.user_id FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status IN ('running', 'done')").all(orgId).map((m) => m.user_id));
+  const people = q('SELECT * FROM users WHERE org_id = ? AND disabled = 0 ORDER BY name COLLATE NOCASE').all(orgId).map((u) => {
+    const data = again || !done.has(u.id), post = mail && !mailed.has(u.id);
+    return { id: u.id, name: u.name, email: u.username, status: data || post ? 'waiting' : 'skipped', needs: { data, mail: post }, user: u };
+  });
   if (!people.some((p) => p.status === 'waiting')) throw fail('Everyone has already had their things brought over from Google');
-  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, people };
-  const view = { get status() { return run.status; }, get started_at() { return run.started_at; }, get finished_at() { return run.finished_at; }, get error() { return run.error; },
-    get people() { return run.people.map(({ user: _u, ...p }) => p); }, toJSON() { return { status: run.status, started_at: run.started_at, finished_at: run.finished_at, error: run.error, people: this.people }; } };
+  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people };
+  const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
+    toJSON() { return { status: run.status, started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => sendTo(admins, { type: 'migration-run' });
+  const importing = () => q("SELECT COUNT(*) AS n FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status = 'running'").get(orgId).n;
+  const scopesHint = (e, scopes) => `${e.message} For this, the scopes to add are: ${scopes.join(', ')}`;
   (async () => {
+    let mailOn = mail;
     for (const p of run.people) {
       if (p.status !== 'waiting') continue;
       p.status = 'running'; tell();
       try {
-        const token = await tokenFor(sa, p.email, DATA_SCOPES.join(' '));
-        const result = await bring(p.user, token, { calendar: true, contacts: true, drive: true }, (step) => { p.step = step; tell(); });
-        audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });
-        Object.assign(p, { status: 'done', step: null, summary: broughtIn(result) });
+        if (p.needs.data) {
+          const token = await tokenFor(sa, p.email, DATA_SCOPES.join(' '));
+          const result = await bring(p.user, token, { calendar: true, contacts: true, drive: true }, (step) => { p.step = step; tell(); });
+          audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });
+          p.summary = broughtIn(result);
+        }
+        if (p.needs.mail && mailOn) {
+          p.step = 'mail'; tell();
+          try {
+            for (let i = 0; i < 1800 && importing() >= MAIL_AT_ONCE; i++) await pause(2000); // a few mailboxes at a time
+            const token = await tokenFor(sa, p.email, MAIL_SCOPE);
+            await start(p.user, { host: IMAP_HOST(), port: 993, username: p.email, accessToken: token });
+            p.mail = 'started';
+          } catch (e) {
+            // Gmail's scope not delegated: no mailbox will work, so say it once and carry on with the rest.
+            if (/Domain-wide delegation/.test(e.message)) { mailOn = false; run.mail_error = scopesHint(e, [MAIL_SCOPE]); } else p.mail_error = String(e.message || e).slice(0, 300);
+          }
+        }
+        Object.assign(p, { status: 'done', step: null });
       } catch (e) {
         // Not allowed for the domain at all: nobody will work, so stop and say what to set.
-        if (/Domain-wide delegation/.test(e.message)) { p.status = 'waiting'; run.error = `${e.message} For this, the scopes to add are: ${DATA_SCOPES.join(', ')}`; break; }
+        if (/Domain-wide delegation/.test(e.message)) { p.status = 'waiting'; run.error = scopesHint(e, DATA_SCOPES); break; }
         Object.assign(p, { status: 'error', step: null, error: String(e.message || e).slice(0, 300) });
       }
       tell();

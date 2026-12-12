@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [];
-let delegated = true, dataAllowed = true;
+let delegated = true, dataAllowed = true, mailAllowed = true;
 const USERS = [
   { primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
   { primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -31,7 +31,7 @@ const google = http.createServer((req, res) => {
       const claims = JSON.parse(Buffer.from(c, 'base64url'));
       asked.push({ grant: p.get('grant_type'), claims, signed: crypto.verify('RSA-SHA256', Buffer.from(`${h}.${c}`), publicKey, Buffer.from(s, 'base64url')) });
       const forData = /calendar\.readonly/.test(claims.scope);
-      if (!delegated || (forData && !dataAllowed)) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
+      if (!delegated || (forData && !dataAllowed) || (claims.scope === 'https://mail.google.com/' && !mailAllowed)) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
       if (forData && claims.sub === 'lou@acme.com') return send(400, { error: 'invalid_grant', error_description: 'Invalid email or User ID' }); // not at Google
       return send(200, { access_token: `tok:${claims.sub}`, expires_in: 3600 });
     }
@@ -173,4 +173,30 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.match(stopped.error, /Domain-wide delegation.*calendar\.readonly, .*contacts\.readonly, .*drive\.readonly/);
   assert.equal(stopped.people.every((p) => p.status === 'waiting'), true);
   dataAllowed = true;
+});
+
+test('with mail set up here, the run starts each person’s Gmail import too, as them; Gmail’s scope missing is said once', async () => {
+  const { bringEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
+  const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
+  const req = { user: admin, ip: '127.0.0.1' };
+  const settle = async () => { for (let i = 0; i < 200; i++) { const r = googleDomainOf(admin.org_id).run; if (r.status === 'done') return JSON.parse(JSON.stringify(r)); await new Promise((x) => setTimeout(x, 50)); } throw new Error('never finished'); };
+  // Everyone's calendars, contacts and Drive came earlier, so only mail is left to do: nobody's Drive comes twice.
+  const started = [];
+  const files = q('SELECT COUNT(*) AS n FROM files').get().n;
+  bringEveryone(req, { mail: true, start: async (user, o) => { if (user.username === 'bo@acme.com') throw new Error('The mail server didn’t accept the sign-in'); started.push([user.username, o.host, o.port, o.username, o.accessToken]); } });
+  const run = await settle();
+  assert.equal(run.mail, true);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.mail, p.mail_error]), [['Ana Admin', 'done', 'started', undefined], ['Bo Lind', 'done', undefined, 'The mail server didn’t accept the sign-in'], ['Kim Park', 'done', 'started', undefined], ['Lou Local', 'error', undefined, undefined]]);
+  assert.deepEqual(started, [['ana@acme.com', 'imap.gmail.com', 993, 'ana@acme.com', 'tok:ana@acme.com'], ['kim@acme.com', 'imap.gmail.com', 993, 'kim@acme.com', 'tok:kim@acme.com']]);
+  assert.equal(asked.filter((a) => a.claims.sub === 'kim@acme.com').at(-1).claims.scope, 'https://mail.google.com/');
+  assert.equal(q('SELECT COUNT(*) AS n FROM files').get().n, files);
+  // Gmail's scope not delegated: said once with the scope to add, and nobody's mail is tried after the first.
+  mailAllowed = false;
+  const tried = [];
+  bringEveryone(req, { mail: true, start: async (user) => { tried.push(user.username); } });
+  const noMail = await settle();
+  assert.match(noMail.mail_error, /Domain-wide delegation.*https:\/\/mail\.google\.com\//);
+  assert.deepEqual([tried, noMail.error], [[], null]);
+  assert.equal(asked.filter((a) => a.claims.scope === 'https://mail.google.com/').length, 4); // ana, bo, kim before; one refusal now
+  mailAllowed = true;
 });

@@ -32,8 +32,23 @@ function GoogleWorkspace() {
     return () => clearInterval(t);
   }, [running]);
   if (!g) return null;
-  const scopes = [g.scope, ...(g.data_scopes || [])].join(', ');
-  const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive' };
+  const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : [])].join(', ');
+  const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive', mail: 'mail' };
+  // The whole company in one go: find the people at Google, make the accounts that are missing, then bring everyone's things.
+  const moveAll = () => run(async () => {
+    setDone(null);
+    let found = await get('/orgs/current/migration/google/people');
+    setPlan(found);
+    if (found.counts.to_add > 0) {
+      const r = await post('/users/import', { csv: found.csv });
+      setDone(r);
+      found = await get('/orgs/current/migration/google/people');
+      setPlan(found);
+    }
+    await post('/orgs/current/migration/google/bring', { again });
+    setG(await get('/orgs/current/migration/google'));
+    toast('Moving everyone over: it carries on in the background');
+  });
   const tried = g.run ? g.run.people.filter((p) => p.status !== 'skipped') : [];
   const run = async (fn) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(false); };
   const find = () => run(async () => { setDone(null); setPlan(await get('/orgs/current/migration/google/people')); });
@@ -70,8 +85,12 @@ function GoogleWorkspace() {
       ) : (
         <>
           <p className="small" style={{ margin: 0 }}>Connected as <strong>{g.client_email}</strong>, reading the list of people as <strong>{g.admin}</strong>.{g.client_id && <span className="muted"> Client ID for domain-wide delegation: <code>{g.client_id}</code>, scopes <code>{scopes}</code>.</span>}</p>
+          <div className="stack gws-all">
+            <button type="button" className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={busy || running} onClick={moveAll}>Move the whole company here</button>
+            <p className="muted small" style={{ margin: 0 }}>One click does all of it: makes an account for everyone at Google who has none (their passwords are shown below, once), then brings each person’s calendars, contacts and Drive{g.mail ? ' and starts copying their mail' : ''}, in the background. Or take it a step at a time:</p>
+          </div>
           <div className="row wrap">
-            <button type="button" className="btn primary" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
+            <button type="button" className="btn" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
             <button type="button" className="link-btn small" disabled={busy} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { clear: true })); setPlan(null); setDone(null); toast('Disconnected: the key is forgotten'); })}>Disconnect</button>
           </div>
           {plan && (
@@ -86,16 +105,16 @@ function GoogleWorkspace() {
                     {plan.counts.to_add > 50 && <li className="muted">and {plan.counts.to_add - 50} more</li>}
                   </ul>
                   <p className="muted small" style={{ margin: 0 }}>Each gets an account at the same address with a made-up password, shown once below to pass on; they choose their own when they first sign in. Google administrators become administrators here.</p>
-                  <button type="button" className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={add}>Add {plan.counts.to_add} {plan.counts.to_add === 1 ? 'person' : 'people'}</button>
+                  <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={add}>Add {plan.counts.to_add} {plan.counts.to_add === 1 ? 'person' : 'people'}</button>
                 </>
               ) : !done && <p className="muted small" style={{ margin: 0 }}>Everyone at Google has an account here.</p>}
             </div>
           )}
           <div className="stack gws-bring" role="group" aria-label="Calendars, contacts and Drive">
             <h3 style={{ margin: 0 }}>Their calendars, contacts and Drive</h3>
-            <p className="muted small" style={{ margin: 0 }}>Brings each person’s own Google calendars, contacts and the files they own in My Drive into their account here, one person after another in the background (Google Docs, Sheets and Slides as Word, Excel and PowerPoint files, in a <em>From Google</em> folder). People already brought over from Google are skipped. Mail isn’t part of this yet: each person imports theirs in Mail → Import mail.</p>
+            <p className="muted small" style={{ margin: 0 }}>Brings each person’s own Google calendars, contacts and the files they own in My Drive into their account here, one person after another in the background (Google Docs, Sheets and Slides as Word, Excel and PowerPoint files, in a <em>From Google</em> folder). People already brought over from Google are skipped. {g.mail ? 'Each person’s Gmail is copied into their mailbox here too (a few mailboxes at a time; the table below shows how far each has got).' : 'Mail isn’t set up on this server, so mail is left out; once it is, run this again and everyone’s Gmail is copied too.'}</p>
             <div className="row wrap">
-              <button type="button" className="btn primary" disabled={busy || running} onClick={() => run(async () => { await post('/orgs/current/migration/google/bring', { again }); setG(await get('/orgs/current/migration/google')); })}>{running ? 'Bringing them over…' : 'Bring them over'}</button>
+              <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { await post('/orgs/current/migration/google/bring', { again }); setG(await get('/orgs/current/migration/google')); })}>{running ? 'Bringing them over…' : 'Bring them over'}</button>
               <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={again} disabled={running} onChange={(e) => setAgain(e.target.checked)} /> Include people already brought over (their Drive comes in a second time)</label>
             </div>
             {g.run && (
@@ -103,8 +122,9 @@ function GoogleWorkspace() {
                 <p style={{ margin: 0 }}><strong>{tried.filter((p) => p.status === 'done').length}</strong> of {tried.length} done{tried.some((p) => p.status === 'error') && <> · <strong className="error">{tried.filter((p) => p.status === 'error').length}</strong> couldn’t be read</>}{g.run.people.length > tried.length && <> · {g.run.people.length - tried.length} skipped (already brought over)</>}{running ? '' : ' · finished'}</p>
                 {running && <progress max={tried.length || 1} value={tried.filter((p) => p.status === 'done' || p.status === 'error').length} aria-label="People done" />}
                 {g.run.error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.error}</p>}
+                {g.run.mail_error && <p className="error small" role="alert" style={{ margin: 0 }}>Mail wasn’t copied: {g.run.mail_error}</p>}
                 <ul className="gws-people small">
-                  {tried.map((p) => <li key={p.id}>{p.name} {p.status === 'error' ? <span className="error">· {p.error}</span> : <span className="muted">· {p.status === 'done' ? `✓ ${p.summary}` : p.status === 'running' ? `reading their ${STEP[p.step] || 'things'}…` : 'waiting'}</span>}</li>)}
+                  {tried.map((p) => <li key={p.id}>{p.name} {p.status === 'error' ? <span className="error">· {p.error}</span> : <span className="muted">· {p.status === 'done' ? `✓ ${[p.summary, p.mail === 'started' && 'mail importing'].filter(Boolean).join(' · ') || 'nothing new'}${p.mail_error ? ` · mail: ${p.mail_error}` : ''}` : p.status === 'running' ? `reading their ${STEP[p.step] || 'things'}…` : 'waiting'}</span>}</li>)}
                 </ul>
               </div>
             )}
