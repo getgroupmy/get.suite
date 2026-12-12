@@ -127,7 +127,8 @@ export async function googleCalendars(token, { maxEvents = 20000, aclToken = nul
         break;
       }
     }
-    out.push({ name: c.summaryOverride || c.summary || c.id, primary: !!c.primary, events, shared });
+    // (partial: not every event, or not every calendar, was read)
+    out.push({ name: c.summaryOverride || c.summary || c.id, primary: !!c.primary, events, shared, partial: !!page || !!list.nextPageToken });
   }
   return out;
 }

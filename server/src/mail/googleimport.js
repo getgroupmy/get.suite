@@ -223,6 +223,17 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       });
       if (!r.error) { res.added += r.added; res.skipped += r.skipped; if (r.updated) res.updated = (res.updated || 0) + r.updated; if (r.changed_here) res.changed_here = (res.changed_here || 0) + r.changed_here; }
     }
+    // An event brought before that Google no longer has (deleted there since) is removed here too, when it is as it
+    // was brought; one changed here is kept. Only when every calendar was read in full and Google still has events.
+    const still = new Set(cals.flatMap((c) => c.events.map((ev) => ev.iCalUID || `${ev.id}@google.com`)));
+    if (still.size && !cals.some((c) => c.partial)) {
+      for (const [uid, k] of known) {
+        if (still.has(uid) || !k.sig) continue;
+        const row = q('SELECT * FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(user.id, uid);
+        if (row && eventSig(row) === k.sig) { q('DELETE FROM events WHERE id = ? OR recur_parent = ?').run(row.id, row.id); res.removed = (res.removed || 0) + 1; }
+        q('DELETE FROM google_events_brought WHERE user_id = ? AND uid = ?').run(user.id, uid);
+      }
+    }
     out.calendar = res;
     sendTo([user.id], { type: 'events-changed' });
   }

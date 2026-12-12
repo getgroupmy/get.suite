@@ -72,7 +72,7 @@ const g = http.createServer((req, res) => {
   const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
   if (u.pathname === '/calendar/v3/users/me/calendarList') return setTimeout(() => json(200, { items: [{ id: 'main', summary: me, primary: true }, ...(me === 'olivia@acme.com' ? [{ id: 'team', summary: 'Team rota' }] : [])] }), slow);
   // Olivia's Team rota: Kim may change it, Bo sees it.
-  if (u.pathname === '/calendar/v3/calendars/team/events') return json(200, { items: [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }] });
+  if (u.pathname === '/calendar/v3/calendars/team/events') return json(200, { items: more ? [] : [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }] });
   if (u.pathname === '/calendar/v3/calendars/primary/acl') return json(200, { items: [] });
   if (u.pathname === '/calendar/v3/calendars/team/acl') return json(200, { items: [{ scope: { type: 'user', value: 'olivia@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'kim@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'bo@acme.com' }, role: 'reader' }, { scope: { type: 'default' }, role: 'freeBusyReader' }] });
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [more ? { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-06-01T00:00:00Z', start: { dateTime: '2026-12-10T09:00:00Z' }, end: { dateTime: '2026-12-10T10:00:00Z' } }
@@ -335,7 +335,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await card.getByRole('button', { name: 'Bring what’s new since' }).click();
   await page.getByText('Bringing over what’s new: it carries on in the background').waitFor();
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
-  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 task, 1 task ticked off, 1 note updated, 1 new form response/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, her Review moved a week, Book the venue was ticked off there, Bo answered her form there, and her Keep checklist got an item)
+  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 event removed \(gone at Google\), 1 task, 1 task ticked off, 1 note updated, 1 new form response/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, her Review moved a week, her On call was deleted there, Book the venue was ticked off there, Bo answered her form there, and her Keep checklist got an item)
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
   await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files, 1 file updated/).waitFor();
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, and Olivia who joined it there

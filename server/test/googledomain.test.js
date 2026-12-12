@@ -47,7 +47,7 @@ const google = http.createServer((req, res) => {
     const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
     if (url.pathname === '/calendar/v3/users/me/calendarList') return send(200, { items: [{ id: 'main', summary: me, primary: true }, ...(me === 'kim@acme.com' ? [{ id: 'team', summary: 'Team rota' }] : [])] });
     // Kim's Team rota: shared with Bo (to change it), Ana (to see it), the Everyone group, a client, and Lou for free/busy only.
-    if (url.pathname === '/calendar/v3/calendars/team/events') return send(200, { items: [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }] });
+    if (url.pathname === '/calendar/v3/calendars/team/events') return send(200, { items: editedAtGoogle ? [] : [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }] });
     if (/^\/calendar\/v3\/calendars\/[^/]+\/acl$/.test(url.pathname) && !aclReadable) return send(403, { error: { message: 'Request had insufficient authentication scopes.' } });
     if (url.pathname === '/calendar/v3/calendars/primary/acl') return send(200, { items: [] });
     if (url.pathname === '/calendar/v3/calendars/team/acl') return send(200, { items: [{ scope: { type: 'user', value: 'kim@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'Bo@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'ana@acme.com' }, role: 'reader' },
@@ -418,7 +418,9 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   const briefNow = q("SELECT * FROM files WHERE name = 'brief.txt'").get();
   assert.deepEqual([fs.readFileSync(path.join(process.env.DATA_DIR, 'files', briefNow.storage), 'utf8'), briefNow.version, briefNow.updated_at], ['brief, second draft\n', 2, Date.parse('2024-08-08T00:00:00Z')]);
   assert.equal(q("SELECT s.direct_role FROM shares s JOIN files f ON f.id = s.file_id JOIN users u ON u.id = s.user_id WHERE f.name = 'Marketing' AND f.is_drive = 1 AND u.username = 'ana@acme.com'").get().direct_role, 'editor');
-  assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 file updated, 1 event updated', 'no new files, 1 file changed here too (left as here), 1 event changed here too (left as here)', 'no new files, 1 file updated, 1 event updated']);
+  assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 file updated, 1 event updated', 'no new files, 1 file changed here too (left as here), 1 event changed here too (left as here)', 'no new files, 1 file updated, 1 event updated, 1 event removed (gone at Google)']);
+  // Kim's On call was deleted at Google since: gone here too (her Review, still at Google, stays).
+  assert.deepEqual(q('SELECT title FROM events WHERE owner_id = ? ORDER BY title').all(kimId).map((e) => e.title), ['Review for kim@acme.com']);
   assert.deepEqual(['ana@acme.com', 'bo@acme.com', 'kim@acme.com'].map((w) => [text(planOf(w)), planOf(w).version, q('SELECT COUNT(*) AS n FROM file_versions WHERE file_id = ?').get(planOf(w).id).n]),
     [['plan, second draft\n', 2, 1], ['plan\n', 1, 0], ['plan, second draft\n', 2, 1]]);
   const keptVersion = q('SELECT storage FROM file_versions WHERE file_id = ?').get(planOf('kim@acme.com').id);
