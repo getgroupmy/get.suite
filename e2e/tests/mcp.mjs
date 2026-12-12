@@ -619,6 +619,17 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   await page.getByRole('region', { name: 'Waiting on others' }).locator('li', { hasText: 'second-opinion.txt' }).getByText(/^Bo Lind or Kim Park to approve/).waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/mcp-home-either.png` });
   await page.goto(wasAt);
+  // Switched back to everyone, Home stops saying "or"; switched on again, it says it again.
+  const everyone = (await rpc('tools/call', { name: 'request_approval', arguments: { approval: either.approval, any_one: false } })).result.structuredContent;
+  if (everyone.any_one !== false || everyone.request_now !== 'waiting') throw new Error(`switch off: ${JSON.stringify(everyone)}`);
+  await page.goto(`${B}/home`);
+  const homeLine = page.getByRole('region', { name: 'Waiting on others' }).locator('li', { hasText: 'second-opinion.txt' });
+  await homeLine.waitFor({ timeout: 15000 });
+  if (await homeLine.getByText(/^Bo Lind or Kim Park to approve/).count()) throw new Error('Home still says either will do');
+  const oneAgain = (await rpc('tools/call', { name: 'request_approval', arguments: { approval: either.approval, any_one: true } })).result.structuredContent;
+  if (oneAgain.any_one !== true) throw new Error(`switch on: ${JSON.stringify(oneAgain)}`);
+  await homeLine.getByText(/^Bo Lind or Kim Park to approve/).waitFor({ timeout: 15000 }); // without reloading
+  await page.goto(wasAt);
   await rpc('tools/call', { name: 'request_approval', arguments: { cancel: true, approval: either.approval } });
   // Looking people up says it too, so it can be checked before asking.
   const lookedUp = (await rpc('tools/call', { name: 'find_people', arguments: { query: 'kim' } })).result.structuredContent.people.find((x) => x.email === 'kim@acme.com');

@@ -1908,6 +1908,12 @@ test('list_approvals and decide_approval: what waits for the person and what the
     assert.equal((await owner('PUT', `/api/files/${p.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }, { user_id: kimId, role: 'viewer' }] })).status, 200);
     const plain = (await call(rw, 'request_approval', { file: `file:${p.id}`, reviewers: ['ava@acme.com', 'kim@acme.com'] })).structuredContent;
     assert.equal('any_one' in plain, false);
+    // A waiting request is switched either way; only by a key that may write, and only the person's own.
+    assert.deepEqual((await call(rw, 'request_approval', { approval: plain.approval, any_one: true })).structuredContent, { name: 'either.txt', any_one: true, reviewers: ['Ava Assignee', 'Kim Park'], request_now: 'waiting' });
+    assert.equal((await call(ro, 'list_approvals', { status: 'waiting' })).structuredContent.i_asked.find((x) => x.approval === plain.approval).any_one, true);
+    assert.equal((await call(rw, 'request_approval', { approval: plain.approval, any_one: false })).structuredContent.any_one, false);
+    assert.equal('any_one' in (await call(ro, 'list_approvals', { status: 'waiting' })).structuredContent.i_asked.find((x) => x.approval === plain.approval), false);
+    assert.equal((await call(avaWrite, 'request_approval', { approval: plain.approval, any_one: true })).isError, true);
     const either = (await call(rw, 'request_approval', { file: `file:${p.id}`, reviewers: ['ava@acme.com', 'kim@acme.com'], any_one: true })).structuredContent;
     assert.equal(either.any_one, true);
     assert.equal((await call(ro, 'list_approvals', { status: 'waiting' })).structuredContent.i_asked.find((x) => x.approval === either.approval).any_one, true);
