@@ -101,6 +101,12 @@ function GoogleWorkspace() {
               <button type="button" className="btn primary" disabled={busy || running} onClick={() => moveAll()}>Move the whole company here</button>
               {g.run && !running && <button type="button" className="btn" disabled={busy} onClick={() => moveAll(true)}>Bring what’s new since</button>}
             </div>
+            {(g.run || g.nightly) && (
+              <label className="row small" style={{ gap: 6, alignItems: 'baseline' }}>
+                <input type="checkbox" checked={!!g.nightly} disabled={busy} onChange={(e) => { const on = e.target.checked; run(async () => { setG(await put('/orgs/current/migration/google/nightly', { on })); toast(on ? 'What’s new at Google will be brought over every night' : 'Not every night any more'); }); }} />
+                <span>Bring what’s new every night, until this is unticked <span className="muted">(between 1 and 5 in the morning by the server’s clock; people new at Google still need Move the whole company here, which shows their passwords{g.nightly_at ? `; last ran ${new Date(g.nightly_at).toLocaleString()}` : ''})</span></span>
+              </label>
+            )}
             <p className="muted small" style={{ margin: 0 }}>One click does all of it: makes an account for everyone at Google who has none (their passwords are shown below, once), then brings each person’s calendars, contacts and Drive, the company’s shared drives and everyone’s Chat history{g.mail ? ' and starts copying their mail' : ''}, in the background.{g.run && !running ? ' Later (just before you switch over, say), Bring what’s new since does it again for everyone: people new at Google get accounts, and what was added or changed there since comes over, without anything coming twice.' : ''} Or take it a step at a time:</p>
           </div>
           <div className="row wrap">

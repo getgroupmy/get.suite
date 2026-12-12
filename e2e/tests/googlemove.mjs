@@ -419,6 +419,22 @@ await step('a file deleted at Google since goes to the bin here on the next run,
   for (const f of (top.files || top).filter((x) => /^From Google/.test(x.name))) { const l = (await api(page, 'GET', `/files?parent=${f.id}`)).body; plans += (l.files || l).filter((x) => /^Plan of olivia/.test(x.name)).length; }
   if (plans !== 1) throw new Error(`her Plan, still at Google, should stay: ${plans}`);
 });
+await step('Bring what’s new every night can be turned on, stays on after a reload, and can be turned off', async () => {
+  const box = card.getByLabel(/Bring what’s new every night/);
+  await box.click(); // (it shows ticked once the server has said so)
+  await page.getByText('What’s new at Google will be brought over every night').waitFor();
+  await page.reload();
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
+  if (!(await box.isChecked())) throw new Error('not kept after a reload');
+  await axe(page, 'nightly');
+  await box.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/move-nightly.png` });
+  const log = (await api(page, 'GET', '/orgs/current/migration/google')).body;
+  if (log.nightly !== true) throw new Error(`what the server says: ${JSON.stringify(log).slice(0, 200)}`);
+  await box.click();
+  await page.getByText('Not every night any more').waitFor();
+});
 g.close();
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');

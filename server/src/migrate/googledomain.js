@@ -23,6 +23,10 @@ import { bringForms, FORMS_SCOPES } from './googleforms.js';
 for (const col of ['g_sa_email', 'g_sa_key', 'g_sa_client_id', 'g_sa_admin']) {
   if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === col)) q(`ALTER TABLE orgs ADD COLUMN ${col} TEXT`).run();
 }
+// Every night: g_nightly (1 when on), g_nightly_by (the admin who turned it on), g_nightly_at (when it last started).
+for (const [col, type] of [['g_nightly', 'INTEGER'], ['g_nightly_by', 'TEXT'], ['g_nightly_at', 'INTEGER']]) {
+  if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === col)) q(`ALTER TABLE orgs ADD COLUMN ${col} ${type}`).run();
+}
 const TOKEN = () => process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
 const ADMIN = () => (process.env.GOOGLE_ADMIN_URL || 'https://admin.googleapis.com').replace(/\/$/, '');
 export const DIRECTORY_SCOPE = 'https://www.googleapis.com/auth/admin.directory.user.readonly';
@@ -49,8 +53,8 @@ export function cleanServiceAccount(text) {
 
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
-  const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin FROM orgs WHERE id = ?').get(orgId) || {};
-  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
+  const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin, g_nightly, g_nightly_at FROM orgs WHERE id = ?').get(orgId) || {};
+  return { nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -60,7 +64,7 @@ export function saveGoogleDomain(orgId, { key, admin }) {
   return googleDomainOf(orgId);
 }
 export function clearGoogleDomain(orgId) {
-  q('UPDATE orgs SET g_sa_email = NULL, g_sa_key = NULL, g_sa_client_id = NULL, g_sa_admin = NULL WHERE id = ?').run(orgId);
+  q('UPDATE orgs SET g_sa_email = NULL, g_sa_key = NULL, g_sa_client_id = NULL, g_sa_admin = NULL, g_nightly = NULL, g_nightly_by = NULL, g_nightly_at = NULL WHERE id = ?').run(orgId);
   q('DELETE FROM google_runs WHERE org_id = ?').run(orgId);
 }
 // Google's shared drives already brought here (so a later run doesn't bring one twice).
@@ -616,4 +620,38 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     run.status = run.stop ? 'stopped' : 'done'; run.finished_at = Date.now(); tell();
   })();
   return view;
+}
+
+/** Turn "bring what is new from Google every night" on or off for the company (by an admin of it). */
+export function setNightly(orgId, on, userId) {
+  saved(orgId); // (connected first)
+  q('UPDATE orgs SET g_nightly = ?, g_nightly_by = ? WHERE id = ?').run(on ? 1 : 0, on ? userId : null, orgId);
+  return googleDomainOf(orgId);
+}
+/**
+ * For each company that has it on: between 1 and 5 in the morning (the server's clock), once a night, everyone is
+ * run again for what is new and changed at Google since, as the admin who turned it on (another admin if they are
+ * gone). People new at Google aren't given accounts by this: that is done by an admin, who is shown their passwords.
+ * → the companies a run was started for
+ */
+export function runNightly({ now = Date.now(), bring = bringEveryone } = {}) {
+  const hour = new Date(now).getHours();
+  if (hour < 1 || hour >= 5) return [];
+  const started = [];
+  for (const o of q('SELECT id, g_nightly_by, g_nightly_at FROM orgs WHERE g_nightly = 1 AND g_sa_key IS NOT NULL').all()) {
+    if (o.g_nightly_at && now - o.g_nightly_at < 12 * 3600e3) continue; // done tonight
+    const admin = q('SELECT * FROM users WHERE id = ? AND org_id = ? AND is_admin = 1 AND disabled = 0').get(o.g_nightly_by, o.id)
+      || q('SELECT * FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0 ORDER BY created_at').get(o.id);
+    if (!admin) continue;
+    try {
+      const run = bring({ user: admin, ip: null }, { again: true });
+      q('UPDATE orgs SET g_nightly_at = ? WHERE id = ?').run(now, o.id);
+      audit({ user: admin, ip: null }, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people`, details: { nightly: true } });
+      started.push(o.id);
+    } catch (e) { if (e.status !== 409) console.error('[google nightly]', e.message); } // (409: one is running already)
+  }
+  return started;
+}
+export function scheduleGoogleNightly() {
+  setInterval(() => { try { runNightly(); } catch (e) { console.error('[google nightly]', e.message); } }, 20 * 60e3).unref();
 }

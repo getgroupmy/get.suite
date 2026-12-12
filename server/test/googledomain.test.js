@@ -668,6 +668,37 @@ test('Google emptied after the move (accounts cleared out): a later run removes 
   assert.doesNotMatch(JSON.stringify([run.people.map((p) => p.summary), run.drives.map((d) => d.summary)]), /removed|moved to the bin/);
 });
 
+test('every night: once turned on by an admin, what is new at Google is brought once a night, as that admin', async () => {
+  const { runNightly, googleDomainOf } = await import('../src/migrate/googledomain.js');
+  const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
+  const settle = async () => { for (let i = 0; i < 200; i++) { const r = googleDomainOf(admin.org_id).run; if (r.status !== 'running') return JSON.parse(JSON.stringify(r)); await new Promise((x) => setTimeout(x, 50)); } throw new Error('never finished'); };
+  const at = (day, hour) => new Date(2027, 0, day, hour, 30).getTime(); // (the server's own clock)
+  // Off until an admin turns it on; someone who isn't an admin can't.
+  assert.deepEqual(runNightly({ now: at(10, 3) }), []);
+  assert.equal((await kim('PUT', '/api/orgs/current/migration/google/nightly', { on: true })).status, 403);
+  const on = await ana('PUT', '/api/orgs/current/migration/google/nightly', { on: true });
+  assert.deepEqual([on.status, on.body.nightly, on.body.nightly_at], [200, true, null]);
+  // Not in the daytime; at night, once: everyone again, for what is new.
+  assert.deepEqual(runNightly({ now: at(10, 14) }), []);
+  const seen = [];
+  const { bringEveryone } = await import('../src/migrate/googledomain.js');
+  const bring = (req, opts) => { seen.push([req.user.username, opts.again]); return bringEveryone(req, { ...opts, mail: false, chat: null, groups: null, forms: null, tasks: null, keep: null }); };
+  assert.deepEqual(runNightly({ now: at(11, 3), bring }), [admin.org_id]);
+  const run = await settle();
+  assert.deepEqual([seen, run.status, run.error], [[['ana@acme.com', true]], 'done', null]);
+  assert.ok(run.people.every((p) => p.status === 'done' || p.status === 'error')); // nobody skipped: everyone is looked at again
+  assert.equal(googleDomainOf(admin.org_id).nightly_at, at(11, 3));
+  const log = q("SELECT actor_name, details FROM audit_log WHERE action = 'migration.google_bring' ORDER BY at DESC, rowid DESC").get();
+  assert.deepEqual([log.actor_name, JSON.parse(log.details).nightly], ['Ana Admin', true]);
+  assert.deepEqual(runNightly({ now: at(11, 4), bring }), []); // done tonight
+  assert.deepEqual(runNightly({ now: at(12, 2), bring }), [admin.org_id]); // the next night
+  await settle();
+  // Turned off: no more.
+  assert.equal((await ana('PUT', '/api/orgs/current/migration/google/nightly', { on: false })).body.nightly, false);
+  assert.deepEqual(runNightly({ now: at(13, 3), bring }), []);
+  assert.equal(seen.length, 2);
+});
+
 test('a run can be stopped: it finishes the person it is on, leaves the rest waiting, and a later run does them', async () => {
   const { bringEveryone, stopEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
   const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');

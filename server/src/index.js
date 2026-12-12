@@ -10,6 +10,7 @@ import { db, q, DATA_DIR, restored } from './db.js';
 import { audit } from './audit.js';
 import { notify, wakeSnoozed, purgeRemoved } from './notifications.js';
 import { scheduleBackups } from './backup.js';
+import { scheduleGoogleNightly } from './migrate/googledomain.js';
 import { scheduleHealthChecks } from './health.js';
 import { scheduleAnnouncementStarts } from './routes/announcements.js';
 import { scheduleTidy } from './mail/tidy.js';
@@ -51,6 +52,7 @@ scheduleTidy(); // Mail: old Updates to Archive, daily, for those who want it
 scheduleAnnouncementStarts(); // a scheduled announcement shows up in open Workspace tabs when it starts
 scheduleHealthChecks(); // the platform owners hear about problems (disk, snapshots, mail, certificate)
 scheduleBackups();
+scheduleGoogleNightly(); // a move from Google kept in step every night, for companies that asked
 // Just put a snapshot back (Admin → System): say so in the activity log and to the platform owners.
 if (restored) {
   audit(null, 'backup.restore', { target: restored.name, details: { kept: restored.kept, by: restored.by?.name || null }, org: null, actor: null });
