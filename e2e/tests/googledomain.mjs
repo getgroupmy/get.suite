@@ -82,7 +82,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end('docx bytes'); }
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
     { primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
-    { primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
+    { primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }] },
     { primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' }, isAdmin: true },
     { primaryEmail: 'left@acme.com', name: { fullName: 'Lee Left' }, suspended: true },
     { primaryEmail: 'cy@partner.example', name: { fullName: 'Cy Partner' } },
@@ -151,6 +151,8 @@ await step('one click makes everyone’s account: passwords shown once to downlo
   const users = (await api(page, 'GET', '/users')).body; const all = users.users || users;
   const kimRow = all.find((x) => x.username === 'kim@acme.com'), boRow = all.find((x) => x.username === 'bo@acme.com');
   if (!kimRow || kimRow.job_title !== 'Buyer' || !boRow?.is_admin || kimRow.is_admin) throw new Error(JSON.stringify([kimRow, boRow]));
+  // Her work phone and her manager at Google (Bo) came with her.
+  if (kimRow.work_phone !== '+44 20 7946 0002' || kimRow.manager_id !== boRow.id) throw new Error(`her phone and manager: ${JSON.stringify([kimRow.work_phone, kimRow.manager_id, boRow.id])}`);
   // Kim signs in with the password shown and is asked to choose her own.
   const kim = await mk('kim');
   await kim.goto(B);

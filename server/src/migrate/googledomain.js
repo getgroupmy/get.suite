@@ -478,7 +478,10 @@ export async function directoryPeople(orgId) {
       if (!EMAIL.test(email)) continue;
       const org = (u.organizations || []).find((o) => o.primary) || (u.organizations || [])[0] || {};
       people.push({ gid: u.id ? String(u.id) : null, name: String(u.name?.fullName || [u.name?.givenName, u.name?.familyName].filter(Boolean).join(' ') || email.split('@')[0]).slice(0, 100), email,
-        admin: !!u.isAdmin, suspended: !!u.suspended || !!u.archived, job_title: org.title ? String(org.title).slice(0, 100) : null, department: org.department ? String(org.department).slice(0, 100) : null });
+        admin: !!u.isAdmin, suspended: !!u.suspended || !!u.archived, job_title: org.title ? String(org.title).slice(0, 100) : null, department: org.department ? String(org.department).slice(0, 100) : null,
+        // Their work phone (else the first one given), when it is written as a phone number; and who they report to.
+        phone: [((u.phones || []).find((x) => x.type === 'work') || (u.phones || [])[0])?.value].map((v) => String(v || '').trim()).find((v) => v && v.length <= 40 && /^[+()\d\s.\-/x]+$/i.test(v)) || null,
+        manager: [String((u.relations || []).find((x) => x.type === 'manager')?.value || '').toLowerCase()].find((v) => EMAIL.test(v) && v !== email) || null });
     }
     page = j.nextPageToken || '';
   } while (page && people.length < MAX_PEOPLE);
@@ -495,7 +498,9 @@ export function directoryPlan(orgId, people) {
   const domains = new Set(q('SELECT name FROM domains WHERE org_id = ?').all(orgId).map((d) => d.name.toLowerCase()));
   const rows = people.map((p) => ({ ...p, here: have.has(p.email), ...(!domains.has(p.email.split('@')[1]) && { elsewhere: true }) }));
   const add = rows.filter((p) => !p.here && !p.suspended && !p.elsewhere);
-  const csv = [['Name', 'Email', 'Admin', 'Job title', 'Department'], ...add.map((p) => [p.name, p.email, p.admin ? 'yes' : '', p.job_title || '', p.department || ''])].map((l) => l.map((v) => csvCell(v)).join(',')).join('\r\n');
+  // (a manager is named only when they are here or being added too)
+  const known = new Set([...have, ...add.map((p) => p.email)]);
+  const csv = [['Name', 'Email', 'Admin', 'Job title', 'Department', 'Phone', 'Manager'], ...add.map((p) => [p.name, p.email, p.admin ? 'yes' : '', p.job_title || '', p.department || '', p.phone || '', p.manager && known.has(p.manager) ? p.manager : ''])].map((l) => l.map((v) => csvCell(v)).join(',')).join('\r\n');
   return { people: rows, csv, counts: { at_google: rows.length, here: rows.filter((p) => p.here).length, suspended: rows.filter((p) => p.suspended && !p.here).length,
     elsewhere: rows.filter((p) => p.elsewhere && !p.here && !p.suspended).length, elsewhere_domains: [...new Set(rows.filter((p) => p.elsewhere && !p.here && !p.suspended).map((p) => p.email.split('@')[1]))].sort().slice(0, 10), to_add: add.length } };
 }

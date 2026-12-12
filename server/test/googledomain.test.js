@@ -12,7 +12,7 @@ const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
 let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
 const USERS = [
-  { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
+  { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
   { id: '103', primaryEmail: 'ana@acme.com', name: { fullName: 'Ana at Google' }, isAdmin: true },
   { primaryEmail: 'gone@acme.com', name: { fullName: 'Gone Away' }, suspended: true },
@@ -210,6 +210,9 @@ test('an admin connects the company’s Google Workspace and makes everyone’s 
   const bo = q('SELECT is_admin, must_change_password FROM users WHERE username = ?').get('bo@acme.com');
   assert.deepEqual([bo.is_admin, bo.must_change_password], [1, 1]);
   assert.equal(q('SELECT job_title FROM users WHERE username = ?').get('kim@acme.com').job_title, 'Buyer');
+  // Her work phone and who she reports to at Google (Bo, made in the same go) come with her.
+  assert.deepEqual(Object.values(q("SELECT u.work_phone, m.username FROM users u LEFT JOIN users m ON m.id = u.manager_id WHERE u.username = 'kim@acme.com'").get()), ['+44 20 7946 0002', 'bo@acme.com']);
+  assert.equal(made.rows.some((r) => r.warning), false);
   // Asked again, they are here: nothing left to add but the two that can't be.
   assert.deepEqual((await ana('GET', '/api/orgs/current/migration/google/people')).body.counts, { at_google: 6, here: 3, suspended: 1, elsewhere: 1, elsewhere_domains: ['other.example'], to_add: 1 });
   // Only admins; and Google's refusal is passed on in words that say what to do.
