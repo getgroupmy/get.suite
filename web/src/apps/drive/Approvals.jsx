@@ -10,6 +10,20 @@ import { Avatar, Empty, Modal, useToast } from '../../components/ui.jsx';
 import { useAuth } from '../../App.jsx';
 import { keptDay, awaySaying } from './againcore.js';
 import { dueLabel, localToday } from '../tasks/taskmath.js';
+import { outNote } from '../home/waitingon.js';
+
+// Who is out today, asked for once and shared by every list of reviewers on the page (kept a minute).
+let outCache = { at: 0, promise: null };
+function useOutToday() {
+  const [out, setOut] = useState([]);
+  useEffect(() => {
+    if (!outCache.promise || Date.now() - outCache.at > 60000) outCache = { at: Date.now(), promise: get(`/time-off/out?date=${localToday()}`).then((r) => r.out || []).catch(() => []) };
+    let on = true;
+    outCache.promise.then((o) => { if (on) setOut(o); });
+    return () => { on = false; };
+  }, []);
+  return out;
+}
 
 /** "needed by Tomorrow", or in red "overdue: was needed by Mon 7 Dec" while it is still waiting. */
 export function NeededBy({ approval: a, short }) {
@@ -136,12 +150,15 @@ function PassOn({ approval: a, onClose, onDone }) {
 
 function Reviewers({ approval }) {
   const { user } = useAuth();
+  const out = useOutToday();
+  // Someone still to decide who is out today: said beside their name, with the day they are back.
+  const away = (r) => (approval.status === 'pending' && !r.decision && r.id !== user.id ? outNote([r.id], out, undefined, true) : '');
   return (
     <ul className="approval-reviewers">
       {approval.reviewers.map((r) => (
         <li key={r.id} className="row">
           <Avatar name={r.name} size={20} userId={r.id} />
-          <span className="grow">{r.name}{r.passed_by && <span className="muted small approval-passed"> · passed on by {r.passed_by}</span>}{r.comment && <span className="muted small"> · “{r.comment}”</span>}{!r.decision && r.id !== user.id && r.reminded_at > Date.now() - 864e5 && <span className="muted small approval-reminded"> · reminded today</span>}</span>
+          <span className="grow">{r.name}{r.passed_by && <span className="muted small approval-passed"> · passed on by {r.passed_by}</span>}{r.comment && <span className="muted small"> · “{r.comment}”</span>}{away(r) && <span className="muted small approval-out"> · {away(r)}</span>}{!r.decision && r.id !== user.id && r.reminded_at > Date.now() - 864e5 && <span className="muted small approval-reminded"> · reminded today</span>}</span>
           <span className={`pill approval-${r.decision || 'waiting'}`}>{r.decision === 'approved' ? 'Approved' : r.decision === 'rejected' ? 'Rejected' : 'Waiting'}</span>
         </li>
       ))}

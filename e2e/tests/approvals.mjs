@@ -548,6 +548,10 @@ await step('asking someone who is out today says so before the request goes', as
   const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [boId] });
   if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
   await page.goto(`${B}/drive/approvals`);
+  const awayItem = page.getByRole('listitem', { name: 'Approval: Away check' });
+  await awayItem.getByText('Bo Lind').waitFor({ timeout: 15000 });
+  await page.waitForTimeout(600);
+  if (await awayItem.getByText(/· out/).count()) throw new Error('Bo is in, yet the list says he is out');
   await page.getByRole('listitem', { name: 'Approval: Away check' }).getByRole('button', { name: 'Change a reviewer of Away check' }).click();
   const c = page.getByRole('dialog', { name: 'Change a reviewer: Away check' });
   await c.getByLabel('Ask').locator('option', { hasText: 'Kim Park (out today)' }).waitFor({ state: 'attached', timeout: 15000 });
@@ -559,6 +563,10 @@ await step('asking someone who is out today says so before the request goes', as
   // Changed all the same: now she is the one waited on, and the dialog marks her as out there.
   await c.getByRole('button', { name: 'Change', exact: true }).click();
   await c.waitFor({ state: 'detached', timeout: 15000 });
+  // The list of reviewers says so beside her name, here and on the document itself.
+  await awayItem.getByText(/^Kim Park · out, back \w{3}, \w{3} \d+$/).waitFor({ timeout: 15000 });
+  await awayItem.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/approval-reviewer-out-list.png` });
   await page.getByRole('listitem', { name: 'Approval: Away check' }).getByRole('button', { name: 'Change a reviewer of Away check' }).click();
   await c.getByLabel('Instead of').locator('option', { hasText: 'Kim Park (out today)' }).waitFor({ state: 'attached', timeout: 15000 });
   await c.getByRole('button', { name: 'Cancel' }).click();
