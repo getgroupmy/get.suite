@@ -1,4 +1,4 @@
-// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8192/token GOOGLE_ADMIN_URL=http://127.0.0.1:8192 GOOGLE_API_URL=http://127.0.0.1:8192 GOOGLE_PEOPLE_URL=http://127.0.0.1:8192 GOOGLE_CHAT_URL=http://127.0.0.1:8192 GOOGLE_FORMS_URL=http://127.0.0.1:8192 GOOGLE_TASKS_URL=http://127.0.0.1:8192
+// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8192/token GOOGLE_ADMIN_URL=http://127.0.0.1:8192 GOOGLE_API_URL=http://127.0.0.1:8192 GOOGLE_PEOPLE_URL=http://127.0.0.1:8192 GOOGLE_CHAT_URL=http://127.0.0.1:8192 GOOGLE_FORMS_URL=http://127.0.0.1:8192 GOOGLE_TASKS_URL=http://127.0.0.1:8192 GOOGLE_KEEP_URL=http://127.0.0.1:8192
 import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
 const SP = process.argv[2];
@@ -80,6 +80,8 @@ const g = http.createServer((req, res) => {
   // The domain's groups: one, with all three in it and someone outside.
   if (u.pathname === '/admin/directory/v1/groups') return json(200, { groups: [{ id: 'g1', email: 'sales@acme.com', name: 'Sales team', description: 'Everyone who sells' }] });
   if (u.pathname === '/admin/directory/v1/groups/g1/members') return json(200, { members: [{ email: 'olivia@acme.com', type: 'USER' }, { email: 'kim@acme.com', type: 'USER' }, { email: 'bo@acme.com', type: 'USER' }, { email: 'agent@partner.example', type: 'USER' }] });
+  // Google Keep: Olivia has a checklist.
+  if (u.pathname === '/v1/notes') return json(200, me === 'olivia@acme.com' ? { notes: [{ name: 'notes/k1', title: 'Launch day kit', createTime: '2025-04-01T08:00:00Z', updateTime: '2025-04-02T08:00:00Z', body: { list: { listItems: [{ text: { text: 'Banner' }, checked: true }, { text: { text: 'Badges' } }] } } }] } : {});
   // Google Tasks: Olivia has one list with an open task and a done one.
   if (u.pathname === '/tasks/v1/users/@me/lists') return json(200, { items: me === 'olivia@acme.com' ? [{ id: 'L1', title: 'Launch checklist' }] : [] });
   if (u.pathname === '/tasks/v1/lists/L1/tasks') return json(200, { items: [{ id: 't1', title: 'Book the venue', notes: 'Ask for the big room', due: '2027-01-15T00:00:00.000Z', status: 'needsAction', position: '1' }, { id: 't2', title: 'Send invitations', status: 'completed', completed: '2025-06-01T09:00:00.000Z', position: '2' }] });
@@ -138,7 +140,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
-  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 1 event, 1 contact, 2 tasks, 1 form (1 response)').waitFor();
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 1 event, 1 contact, 2 tasks, 1 note, 1 form (1 response)').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact').waitFor();
   // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
@@ -156,7 +158,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, 1 event, 1 contact(, 2 tasks, 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, 1 event, 1 contact(, 2 tasks, 1 note, 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);
@@ -165,11 +167,11 @@ await step('Check what Google allows: everything at first; with the Chat API off
   await card.getByRole('button', { name: 'Check what Google allows' }).click();
   const list = card.getByRole('group', { name: 'What Google allows' });
   await list.getByText('Google allows everything the move uses.').waitFor({ timeout: 20000 });
-  for (const t of ['✓ The list of people', '✓ Groups', '✓ Calendars', '✓ Shared drives', '✓ Google Tasks', '✓ Google Chat history']) await list.getByText(t, { exact: false }).first().waitFor();
+  for (const t of ['✓ The list of people', '✓ Groups', '✓ Calendars', '✓ Shared drives', '✓ Google Tasks', '✓ Google Keep notes', '✓ Google Chat history']) await list.getByText(t, { exact: false }).first().waitFor();
   await list.locator('li', { hasText: 'Gmail' }).getByText('Mail isn’t set up on this server, so mail would be left out').waitFor();
   chatOff = true;
   await card.getByRole('button', { name: 'Check what Google allows' }).click();
-  await list.getByText('of 11 need setting at Google. The rest would still be brought.').waitFor({ timeout: 20000 });
+  await list.getByText('of 12 need setting at Google. The rest would still be brought.').waitFor({ timeout: 20000 });
   await list.locator('li', { hasText: 'Google Chat history' }).getByText(/Google Chat API has not been used.*turn on the Google Chat API, with a Chat app configured/).waitFor();
   chatOff = false;
   await axe(page, 'checks');
@@ -221,6 +223,20 @@ await step('Tasks has the list from Google Tasks, with the open task and its day
   await page.getByText('Launch checklist').first().click();
   await page.getByText('Book the venue').first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/move-tasks.png` });
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
+});
+await step('Notes has the checklist from Google Keep, with what was ticked there ticked here', async () => {
+  await page.goto(`${B}/notes`);
+  const note = page.locator('article.note-card', { hasText: 'Launch day kit' }).first();
+  await note.waitFor({ timeout: 15000 });
+  await note.getByText('Badges').waitFor();
+  await note.getByText('1 ticked item').waitFor(); // (Banner, ticked at Google)
+  const mine = (await api(page, 'GET', '/notes')).body;
+  const n = (mine.notes || mine).find((x) => x.title === 'Launch day kit');
+  if (JSON.stringify((n.items || []).map((i) => [i.text, !!i.done])) !== '[["Banner",true],["Badges",false]]') throw new Error(`the checklist: ${JSON.stringify(n.items)}`);
+  await page.screenshot({ path: `${SP}/shots/move-notes.png` });
   await page.goto(`${B}/admin`);
   await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
   await card.getByText('One click does all of it').waitFor({ timeout: 15000 });

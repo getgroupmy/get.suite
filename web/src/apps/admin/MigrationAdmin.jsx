@@ -33,8 +33,8 @@ function GoogleWorkspace() {
     return () => clearInterval(t);
   }, [running]);
   if (!g) return null;
-  const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : []), ...(g.chat_scopes || []), ...(g.forms_scopes || []), ...(g.groups_scope ? [g.groups_scope] : []), ...(g.tasks_scope ? [g.tasks_scope] : [])].join(', ');
-  const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive', forms: 'forms', tasks: 'tasks', mail: 'mail' };
+  const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : []), ...(g.chat_scopes || []), ...(g.forms_scopes || []), ...(g.groups_scope ? [g.groups_scope] : []), ...(g.tasks_scope ? [g.tasks_scope] : []), ...(g.keep_scope ? [g.keep_scope] : [])].join(', ');
+  const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive', forms: 'forms', tasks: 'tasks', keep: 'notes', mail: 'mail' };
   // The whole company in one go: find the people at Google, make the accounts that are missing, then bring everyone's things.
   const moveAll = () => run(async () => {
     setDone(null);
@@ -122,7 +122,7 @@ function GoogleWorkspace() {
           )}
           <div className="stack gws-bring" role="group" aria-label="Calendars, contacts and Drive">
             <h3 style={{ margin: 0 }}>Their calendars, contacts and Drive</h3>
-            <p className="muted small" style={{ margin: 0 }}>Brings each person’s own Google calendars, contacts and the files they own in My Drive into their account here, one person after another in the background, after the company’s Google groups are made here with their members (Google Docs, Sheets and Slides as Word, Excel and PowerPoint files, in a <em>From Google</em> folder), with who each was shared with and the comments on it, and their Google forms with the responses they got and their Google Tasks lists. People already brought over from Google are skipped. The company’s shared drives come last, each as a shared drive here with the same members, then everyone’s Google Chat history (spaces as private channels, direct messages between colleagues). {g.mail ? 'Each person’s Gmail is copied into their mailbox here too (a few mailboxes at a time; the table below shows how far each has got).' : 'Mail isn’t set up on this server, so mail is left out; once it is, run this again and everyone’s Gmail is copied too.'}</p>
+            <p className="muted small" style={{ margin: 0 }}>Brings each person’s own Google calendars, contacts and the files they own in My Drive into their account here, one person after another in the background, after the company’s Google groups are made here with their members (Google Docs, Sheets and Slides as Word, Excel and PowerPoint files, in a <em>From Google</em> folder), with who each was shared with and the comments on it, and their Google forms with the responses they got and their Google Tasks lists and Google Keep notes. People already brought over from Google are skipped. The company’s shared drives come last, each as a shared drive here with the same members, then everyone’s Google Chat history (spaces as private channels, direct messages between colleagues). {g.mail ? 'Each person’s Gmail is copied into their mailbox here too (a few mailboxes at a time; the table below shows how far each has got).' : 'Mail isn’t set up on this server, so mail is left out; once it is, run this again and everyone’s Gmail is copied too.'}</p>
             <div className="row wrap">
               <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { await post('/orgs/current/migration/google/bring', { again }); setG(await get('/orgs/current/migration/google')); })}>{running ? 'Bringing them over…' : 'Bring them over'}</button>
               {running && <button type="button" className="btn" disabled={busy || g.run.stopping} onClick={() => run(async () => { await post('/orgs/current/migration/google/stop', {}); setG(await get('/orgs/current/migration/google')); })}>{g.run.stopping ? 'Stopping…' : 'Stop'}</button>}
@@ -135,7 +135,7 @@ function GoogleWorkspace() {
                 {g.run.error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.error}</p>}
                 {g.run.mail_error && <p className="error small" role="alert" style={{ margin: 0 }}>Mail wasn’t copied: {g.run.mail_error}</p>}
                 <ul className="gws-people small">
-                  {tried.map((p) => <li key={p.id}>{p.name} {p.status === 'error' ? <span className="error">· {p.error}</span> : <span className="muted">· {p.status === 'done' ? `✓ ${[p.summary, p.mail === 'started' && 'mail importing'].filter(Boolean).join(' · ') || 'nothing new'}${p.mail_error ? ` · mail: ${p.mail_error}` : ''}${p.forms_error ? ` · forms: ${p.forms_error}` : ''}${p.tasks_error ? ` · tasks: ${p.tasks_error}` : ''}` : p.status === 'running' ? `reading their ${STEP[p.step] || 'things'}…` : 'waiting'}</span>}</li>)}
+                  {tried.map((p) => <li key={p.id}>{p.name} {p.status === 'error' ? <span className="error">· {p.error}</span> : <span className="muted">· {p.status === 'done' ? `✓ ${[p.summary, p.mail === 'started' && 'mail importing'].filter(Boolean).join(' · ') || 'nothing new'}${p.mail_error ? ` · mail: ${p.mail_error}` : ''}${p.forms_error ? ` · forms: ${p.forms_error}` : ''}${p.tasks_error ? ` · tasks: ${p.tasks_error}` : ''}${p.keep_error ? ` · notes: ${p.keep_error}` : ''}` : p.status === 'running' ? `reading their ${STEP[p.step] || 'things'}…` : 'waiting'}</span>}</li>)}
                 </ul>
                 {g.run.drives_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.drives_error}</p>}
                 {g.run.groups_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.groups_error}</p>}
@@ -143,6 +143,7 @@ function GoogleWorkspace() {
                   <p style={{ margin: 0 }} aria-label="Groups from Google"><strong>Groups</strong> <span className="muted small">· ✓ {g.run.groups.groups} {g.run.groups.groups === 1 ? 'group' : 'groups'} ({g.run.groups.created} new), {g.run.groups.members} {g.run.groups.members === 1 ? 'member' : 'members'} added{g.run.groups.left_out > 0 && ` · ${g.run.groups.left_out} ${g.run.groups.left_out === 1 ? 'address' : 'addresses'} with no account here left out`}</span></p>
                 )}
                 {g.run.tasks_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.tasks_error}</p>}
+                {g.run.keep_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.keep_error}</p>}
                 {g.run.forms_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.forms_error}</p>}
                 {g.run.chat_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.chat_error}</p>}
                 {g.run.chat && (

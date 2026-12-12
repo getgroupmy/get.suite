@@ -3,6 +3,7 @@
 const API = () => (process.env.GOOGLE_API_URL || 'https://www.googleapis.com').replace(/\/$/, '');
 const PEOPLE = () => (process.env.GOOGLE_PEOPLE_URL || 'https://people.googleapis.com').replace(/\/$/, '');
 const FORMS = () => (process.env.GOOGLE_FORMS_URL || 'https://forms.googleapis.com').replace(/\/$/, '');
+const KEEP = () => (process.env.GOOGLE_KEEP_URL || 'https://keep.googleapis.com').replace(/\/$/, '');
 const TASKS = () => (process.env.GOOGLE_TASKS_URL || 'https://tasks.googleapis.com').replace(/\/$/, '');
 const CHAT = () => (process.env.GOOGLE_CHAT_URL || 'https://chat.googleapis.com').replace(/\/$/, '');
 
@@ -94,6 +95,7 @@ export const googleProbe = (kind, token) => getJson({
   drives: `${API()}/drive/v3/drives?useDomainAdminAccess=true&pageSize=1`,
   chat: `${CHAT()}/v1/spaces?pageSize=1`,
   tasks: `${TASKS()}/tasks/v1/users/@me/lists?maxResults=1`,
+  keep: `${KEEP()}/v1/notes?pageSize=1`,
 }[kind], token);
 
 /** The person's own calendars (not ones only shared to read), each with its events: [{ name, primary, events }]. */
@@ -174,6 +176,18 @@ export async function googleComments(token, fileId, { max = 500 } = {}) {
 }
 
 /** The person's Google Tasks lists with their tasks (done ones too), shaped as Google Takeout's Tasks.json: { items: [{ title, items }] }. */
+/** The person's Google Keep notes that aren't in its bin, as Keep's API gives them (up to `max`). */
+export async function googleKeepNotes(token, { max = 5000 } = {}) {
+  const out = [];
+  let page = null;
+  do {
+    const r = await getJson(`${KEEP()}/v1/notes?pageSize=100&filter=${encodeURIComponent('trashed = false')}${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`, token);
+    out.push(...(r.notes || []));
+    page = r.nextPageToken;
+  } while (page && out.length < max);
+  return out.slice(0, max);
+}
+
 export async function googleTaskLists(token) {
   const paged = async (url, max) => {
     const out = [];

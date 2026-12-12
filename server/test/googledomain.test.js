@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false;
+let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -31,7 +31,7 @@ const google = http.createServer((req, res) => {
       const claims = JSON.parse(Buffer.from(c, 'base64url'));
       asked.push({ grant: p.get('grant_type'), claims, signed: crypto.verify('RSA-SHA256', Buffer.from(`${h}.${c}`), publicKey, Buffer.from(s, 'base64url')) });
       const forData = /calendar\.readonly/.test(claims.scope);
-      if (!delegated || (forData && !dataAllowed) || (claims.scope === 'https://mail.google.com/' && !mailAllowed) || (/chat\.spaces/.test(claims.scope) && !chatAllowed) || (/forms\.body/.test(claims.scope) && !formsAllowed)) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
+      if (!delegated || (forData && !dataAllowed) || (claims.scope === 'https://mail.google.com/' && !mailAllowed) || (/chat\.spaces/.test(claims.scope) && !chatAllowed) || (/forms\.body/.test(claims.scope) && !formsAllowed) || (/keep\.readonly/.test(claims.scope) && !keepAllowed)) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
       if (forData && claims.sub === 'lou@acme.com') return send(400, { error: 'invalid_grant', error_description: 'Invalid email or User ID' }); // not at Google
       return send(200, { access_token: `tok:${claims.sub}`, expires_in: 3600 });
     }
@@ -58,6 +58,13 @@ const google = http.createServer((req, res) => {
         { content: 'Looks good from our side', createdTime: '2025-03-05T10:00:00Z', author: { displayName: 'Chris Client' } },
         { content: 'gone', deleted: true, createdTime: '2025-03-06T10:00:00Z', author: { displayName: 'Bo Lind' } }] });
       return send(403, { error: { message: 'no comments here' } });
+    }
+    // Google Keep: Kim has a text note and a checklist (with an item under an item); one in the bin isn't given.
+    if (url.pathname === '/v1/notes') {
+      if (url.searchParams.get('filter') !== 'trashed = false' && !url.searchParams.get('pageSize')) return send(400, { error: { message: 'bad filter' } });
+      if (me !== 'kim@acme.com') return send(200, {});
+      return send(200, url.searchParams.get('pageToken') ? { notes: [{ name: 'notes/n2', title: 'Offsite packing', createTime: '2025-03-02T10:00:00Z', updateTime: '2025-03-03T10:00:00Z', body: { list: { listItems: [{ text: { text: 'Projector' }, checked: true, childListItems: [{ text: { text: 'HDMI cable' }, checked: false }] }, { text: { text: 'Name tags' } }] } } }] }
+        : { notes: [{ name: 'notes/n1', title: 'Supplier call', createTime: '2025-03-01T10:00:00Z', updateTime: '2025-03-01T11:00:00Z', body: { text: { text: 'Ask about lead times\nand the discount' } } }, { name: 'notes/n0', title: 'Old', trashed: true, body: { text: { text: 'gone' } } }], nextPageToken: 'k2' });
     }
     // Google Tasks: Kim has two lists, one empty; a task with a step under it, and a done one.
     if (url.pathname === '/tasks/v1/users/@me/lists') return send(200, { items: me === 'kim@acme.com' ? [{ id: 'L1', title: 'Purchasing' }, { id: 'L2', title: 'Empty' }] : [] });
@@ -125,6 +132,7 @@ process.env.GOOGLE_API_URL = G;
 process.env.GOOGLE_CHAT_URL = G;
 process.env.GOOGLE_FORMS_URL = G;
 process.env.GOOGLE_TASKS_URL = G;
+process.env.GOOGLE_KEEP_URL = G;
 process.env.GOOGLE_PEOPLE_URL = G;
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-googledomain-'));
 const { createApp } = await import('../src/app.js');
@@ -219,7 +227,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 1 event, 1 contact, 2 tasks, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 1 event, 1 contact, 2 tasks, 2 notes, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -269,7 +277,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/tasks.readonly'));
   // Kim's Google form came with her things: its questions (the file upload left out), and both responses, Bo's as
   // his, at the times they were sent. It has a new link here.
-  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 1 event, 1 contact, 2 tasks, 1 form (2 responses)');
+  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 1 event, 1 contact, 2 tasks, 2 notes, 1 form (2 responses)');
   const form = q("SELECT * FROM forms WHERE title = 'Team lunch'").get();
   assert.deepEqual([form.owner_id, form.description, form.audience], [q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id, 'Pick a day', 'org']);
   assert.deepEqual(JSON.parse(form.questions).map((x) => [x.type, x.title, x.options || x.rows || null, !!x.required, !!x.other]), [
@@ -308,7 +316,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());
   // Admin → Moving here shows it, as done by an admin.
   const row = (await ana('GET', '/api/orgs/current/migration')).body.people.find((p) => p.email === 'kim@acme.com');
-  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 1 event, 1 contact, 2 tasks, 1 form (2 responses)', true]);
+  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 1 event, 1 contact, 2 tasks, 2 notes, 1 form (2 responses)', true]);
   // Shared by name at Google with Bo, as an editor: he has it here the same way. The outside address, the link and the domain are not shares here.
   const boId = q('SELECT id FROM users WHERE username = ?').get('bo@acme.com').id;
   const kimFile = q("SELECT id FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId).id;
@@ -407,8 +415,8 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
 
 test('Check what Google allows: each kind of access is asked for and read once, and what is missing says what to set', async () => {
   const all = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
-  assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['tasks', true], ['forms', true], ['mail', false], ['chat', true]]);
-  assert.deepEqual([all[9].skipped, all[9].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
+  assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['tasks', true], ['keep', true], ['forms', true], ['mail', false], ['chat', true]]);
+  assert.deepEqual([all[10].skipped, all[10].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
   // Chat's scopes not delegated, the Chat API off, and Google not listing groups: each said, the rest still checked.
   chatAllowed = false; groupsOn = false;
   const some = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
@@ -422,7 +430,7 @@ test('Check what Google allows: each kind of access is asked for and read once, 
   // The data scopes not delegated: said once, and the reads that need them aren't tried.
   dataAllowed = false;
   const noData = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
-  assert.deepEqual(noData.map((c) => c.key), ['people', 'groups', 'data', 'tasks', 'forms', 'mail', 'chat']);
+  assert.deepEqual(noData.map((c) => c.key), ['people', 'groups', 'data', 'tasks', 'keep', 'forms', 'mail', 'chat']);
   assert.match(noData[2].problem, /^Not delegated yet\. Scopes to add: .*calendar\.readonly, .*contacts\.readonly, .*drive\.readonly$/);
   dataAllowed = true;
   // Nothing was brought by checking; admins only.
@@ -452,6 +460,41 @@ test('someone brought over before Forms and Tasks were gets just those on the ne
   bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, drives: null, chat: null, groups: null, bring: async () => { brought++; return {}; } });
   const next = await settle();
   assert.deepEqual([next.people.find((p) => p.name === 'Kim Park').status, brought, q('SELECT COUNT(*) AS n FROM task_lists WHERE owner_id = ?').get(kimId).n], ['skipped', 0, 1]);
+});
+
+test('Google Keep notes come into each person’s Notes, once; without its scope the rest still comes and it says which to add', async () => {
+  const { bringEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
+  const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
+  const settle = async () => { for (let i = 0; i < 200; i++) { const r = googleDomainOf(admin.org_id).run; if (r.status !== 'running') return JSON.parse(JSON.stringify(r)); await new Promise((x) => setTimeout(x, 50)); } throw new Error('never finished'); };
+  const kimId = q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id;
+  // The earlier runs brought Kim's two notes (the one in Keep's bin left out), as they were: text, and a checklist.
+  const notes = () => q('SELECT title, body, items, created_at FROM notes WHERE owner_id = ? ORDER BY created_at').all(kimId);
+  assert.deepEqual(notes().map((n) => [n.title, n.body, n.items && JSON.parse(n.items).map((i) => [i.text, i.done]), n.created_at]), [
+    ['Supplier call', 'Ask about lead times\nand the discount', null, Date.parse('2025-03-01T10:00:00Z')],
+    ['Offsite packing', '', [['Projector', true], ['HDMI cable', false], ['Name tags', false]], Date.parse('2025-03-02T10:00:00Z')]]);
+  assert.equal(googleDomainOf(admin.org_id).keep_scope, 'https://www.googleapis.com/auth/keep.readonly');
+  // As it was for her before notes were brought; and Keep's scope not delegated: the run finishes and says which to add.
+  q('DELETE FROM notes WHERE owner_id = ?').run(kimId);
+  q('DELETE FROM google_notes_brought WHERE user_id = ?').run(kimId);
+  q(`UPDATE audit_log SET details = replace(details, '"keep_checked":true', '"was_k":1') WHERE action = 'takeout.restore' AND target = 'kim@acme.com'`).run();
+  const opts = { mail: false, drives: null, chat: null, groups: null, forms: null, tasks: null, bring: async () => { throw new Error('her Drive isn’t read again'); } };
+  keepAllowed = false;
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, opts);
+  const refused = await settle();
+  keepAllowed = true;
+  assert.match(refused.keep_error, /^Google Keep notes weren’t brought\. .*Domain-wide delegation.*keep\.readonly$/);
+  assert.deepEqual([refused.error, refused.people.find((p) => p.name === 'Kim Park').status, notes().length], [null, 'done', 0]);
+  // With it: just her notes come (she is otherwise done), and her line says so.
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, opts);
+  const got = await settle();
+  assert.match(got.people.find((p) => p.name === 'Kim Park').summary, /\b2 notes\b/);
+  assert.deepEqual([got.keep_error, notes().length], [null, 2]);
+  // Looked for once; and including her again later brings no note twice.
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, opts);
+  assert.equal((await settle()).people.find((p) => p.name === 'Kim Park').status, 'skipped');
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, { ...opts, again: true, bring: async () => ({}) });
+  await settle();
+  assert.equal(notes().length, 2);
 });
 
 test('a run can be stopped: it finishes the person it is on, leaves the rest waiting, and a later run does them', async () => {

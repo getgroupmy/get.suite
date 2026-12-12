@@ -9,6 +9,7 @@ import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe } from './googleapi.js';
 import { importGoogleTasks } from '../routes/tasks.js';
+import { KEEP_SCOPE, bringKeep } from './googlekeep.js';
 import { intoDrive } from '../routes/takeout.js';
 import { insertFile } from '../routes/files.js';
 import { sync as syncShares, syncGroups, syncGroupAlias, MAX_GROUPS } from '../groups.js';
@@ -48,7 +49,7 @@ export function cleanServiceAccount(text) {
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin FROM orgs WHERE id = ?').get(orgId) || {};
-  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, run: latestRun(orgId) };
+  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, run: latestRun(orgId) };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -291,6 +292,7 @@ export async function checkGoogle(orgId) {
     await step('drives', 'Shared drives', () => googleProbe('drives', data).catch((e) => { throw fail(`${e.message} (${sa.admin} needs to be a super administrator to list the shared drives)`); }));
   }
   await step('tasks', 'Google Tasks', async () => googleProbe('tasks', await token([TASKS_SCOPE])).catch(api('Google Tasks API')));
+  await step('keep', 'Google Keep notes', async () => googleProbe('keep', await token([KEEP_SCOPE])).catch(api('Google Keep API')));
   await step('forms', 'Google Forms (its scopes only: the Forms API is checked when a form is read)', () => token(FORMS_SCOPES));
   if (mailEnabled()) await step('mail', 'Gmail', () => token([MAIL_SCOPE]));
   else out.push({ key: 'mail', label: 'Gmail', ok: false, skipped: true, problem: 'Mail isn’t set up on this server, so mail would be left out' });
@@ -350,11 +352,11 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
-  const done = new Set(), formsDone = new Set(), tasksDone = new Set(), last = new Map(); // last: what each person's latest bring from Google brought
+  const done = new Set(), formsDone = new Set(), tasksDone = new Set(), keepDone = new Set(), last = new Map(); // last: what each person's latest bring from Google brought
   const byName = new Map(q('SELECT id, username FROM users WHERE org_id = ?').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
   for (const a of q("SELECT actor_id, target, details FROM audit_log WHERE org_id = ? AND action = 'takeout.restore' ORDER BY at").all(orgId)) {
     let d = {}; try { d = JSON.parse(a.details || '{}') || {}; } catch { /* keep {} */ }
@@ -364,19 +366,20 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     last.set(who, d);
     if (d.forms_checked) formsDone.add(who);
     if (d.tasks_checked) tasksDone.add(who);
+    if (d.keep_checked) keepDone.add(who);
   }
   const mailed = new Set(q("SELECT DISTINCT m.user_id FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status IN ('running', 'done')").all(orgId).map((m) => m.user_id));
   const people = q('SELECT * FROM users WHERE org_id = ? AND disabled = 0 ORDER BY name COLLATE NOCASE').all(orgId).map((u) => {
     // (Forms and Tasks are looked for once per person: someone brought over before those were, gets just them.)
     const data = again || !done.has(u.id), post = mail && !mailed.has(u.id);
-    const f = !!forms && (data || !formsDone.has(u.id)), t = !!tasks && (data || !tasksDone.has(u.id));
-    return { id: u.id, name: u.name, email: u.username, status: data || post || f || t ? 'waiting' : 'skipped', needs: { data, mail: post, forms: f, tasks: t }, user: u };
+    const f = !!forms && (data || !formsDone.has(u.id)), t = !!tasks && (data || !tasksDone.has(u.id)), k = !!keep && (data || !keepDone.has(u.id));
+    return { id: u.id, name: u.name, email: u.username, status: data || post || f || t || k ? 'waiting' : 'skipped', needs: { data, mail: post, forms: f, tasks: t, keep: k }, user: u };
   });
   // (With nobody left to do, the run still looks for shared drives not brought yet.)
-  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, stop: false };
+  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, tasks_error: run.tasks_error }; } };
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, tasks_error: run.tasks_error, keep_error: run.keep_error }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -386,7 +389,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const importing = () => q("SELECT COUNT(*) AS n FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status = 'running'").get(orgId).n;
   const scopesHint = (e, scopes) => `${e.message} For this, the scopes to add are: ${scopes.join(', ')}`;
   (async () => {
-    let mailOn = mail, formsOn = !!forms, tasksOn = !!tasks;
+    let mailOn = mail, formsOn = !!forms, tasksOn = !!tasks, keepOn = !!keep;
     // First the company's groups, so what is shared with a group at Google can be shared with it here.
     if (groups) {
       try { run.groups = await groups(req, sa); tell(); }
@@ -397,7 +400,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       if (p.status !== 'waiting') continue;
       p.status = 'running'; tell();
       try {
-        if (p.needs.data || (p.needs.forms && formsOn) || (p.needs.tasks && tasksOn)) {
+        if (p.needs.data || (p.needs.forms && formsOn) || (p.needs.tasks && tasksOn) || (p.needs.keep && keepOn)) {
           // Their calendars, contacts and Drive; or, for someone who has those already, what that brought, to add to.
           const { from: _f, forms: _fo, tasks: _ta, ...before } = last.get(p.id) || {};
           const result = p.needs.data ? await bring(p.user, await tokenFor(sa, p.email, DATA_SCOPES.join(' ')), { calendar: true, contacts: true, drive: true }, (step) => { p.step = step; tell(); })
@@ -426,6 +429,19 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
               if (/Domain-wide delegation/.test(e.message)) { tasksOn = false; run.tasks_error = `Google Tasks weren’t brought. ${scopesHint(e, [TASKS_SCOPE])}`; }
               else if (e.status === 403) { tasksOn = false; run.tasks_error = `Google Tasks weren’t brought: ${String(e.message || e).slice(0, 300)} (the Google Tasks API needs to be turned on in the service account’s project)`; }
               else p.tasks_error = String(e.message || e).slice(0, 300);
+            }
+          }
+          // Their Google Keep notes (its own scope too).
+          if (keepOn && p.needs.keep) {
+            p.step = 'keep'; tell();
+            try {
+              const got = await keep(p.user, await tokenFor(sa, p.email, KEEP_SCOPE));
+              if (got.added) result.notes = got;
+              result.keep_checked = true;
+            } catch (e) {
+              if (/Domain-wide delegation/.test(e.message)) { keepOn = false; run.keep_error = `Google Keep notes weren’t brought. ${scopesHint(e, [KEEP_SCOPE])}`; }
+              else if (e.status === 403) { keepOn = false; run.keep_error = `Google Keep notes weren’t brought: ${String(e.message || e).slice(0, 300)} (the Google Keep API needs to be turned on in the service account’s project)`; }
+              else p.keep_error = String(e.message || e).slice(0, 300);
             }
           }
           audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });
