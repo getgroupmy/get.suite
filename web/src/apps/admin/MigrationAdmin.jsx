@@ -23,6 +23,7 @@ function GoogleWorkspace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [again, setAgain] = useState(false);
+  const [checks, setChecks] = useState(null); // what Google allows, when asked
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
   // While everyone's things are being brought over, the progress is read again every two seconds.
   const running = g?.run?.status === 'running';
@@ -91,8 +92,17 @@ function GoogleWorkspace() {
           </div>
           <div className="row wrap">
             <button type="button" className="btn" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setChecks(null); setChecks((await get('/orgs/current/migration/google/check')).checks); })}>Check what Google allows</button>
             <button type="button" className="link-btn small" disabled={busy} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { clear: true })); setPlan(null); setDone(null); toast('Disconnected: the key is forgotten'); })}>Disconnect</button>
           </div>
+          {checks && (
+            <div className="stack" role="group" aria-label="What Google allows" style={{ gap: 4 }}>
+              <p style={{ margin: 0 }}>{checks.every((c) => c.ok || c.skipped) ? <strong>Google allows everything the move uses.</strong> : <><strong>{checks.filter((c) => !c.ok && !c.skipped).length}</strong> of {checks.length} need setting at Google. The rest would still be brought.</>}</p>
+              <ul className="gws-people small">
+                {checks.map((c) => <li key={c.key}>{c.ok ? '✓' : c.skipped ? '–' : '✗'} {c.label}{!c.ok && <span className={c.skipped ? 'muted' : 'error'}> · {c.problem}</span>}</li>)}
+              </ul>
+            </div>
+          )}
           {plan && (
             <div className="stack" role="status" aria-label="People at Google">
               <p style={{ margin: 0 }}><strong>{plan.counts.at_google}</strong> {plan.counts.at_google === 1 ? 'person' : 'people'} at Google · <strong>{plan.counts.here}</strong> already here{plan.counts.suspended > 0 && <> · <strong>{plan.counts.suspended}</strong> suspended there (left out)</>}</p>

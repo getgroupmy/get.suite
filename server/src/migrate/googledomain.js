@@ -7,7 +7,7 @@ import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle } from '../mail/googleimport.js';
-import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists } from './googleapi.js';
+import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe } from './googleapi.js';
 import { importGoogleTasks } from '../routes/tasks.js';
 import { intoDrive } from '../routes/takeout.js';
 import { insertFile } from '../routes/files.js';
@@ -247,6 +247,48 @@ export async function tokenFor(sa, subject, scope) {
   if (j.error === 'unauthorized_client') throw fail('Google hasn’t allowed this service account to act for your domain yet: in Google Admin → Security → API controls → Domain-wide delegation, add its Client ID with the scope shown here (it can take a few minutes to apply).');
   if (j.error === 'invalid_grant') throw fail(`Google refused: ${j.error_description || 'the key is no longer valid, or the administrator’s address isn’t in your Google Workspace'}`);
   throw fail(`Google refused (${j.error || r.status})${j.error_description ? `: ${j.error_description}` : ''}`);
+}
+
+/**
+ * Before a move: asks Google for each kind of access the move uses, as the administrator, and makes one small read
+ * of each, without bringing anything. → [{ key, label, ok, problem }] in the order the move does them; `problem`
+ * says what to set (the scopes to delegate, or the API to turn on). Forms can only be checked as far as its scopes.
+ */
+export async function checkGoogle(orgId) {
+  const sa = saved(orgId);
+  const out = [];
+  const token = async (scopes) => {
+    try { return await tokenFor(sa, sa.admin, scopes.join(' ')); }
+    catch (e) { throw fail(/Domain-wide delegation/.test(e.message) ? `Not delegated yet. Scopes to add: ${scopes.join(', ')}` : e.message); }
+  };
+  const step = async (key, label, fn) => {
+    try { await fn(); out.push({ key, label, ok: true }); }
+    catch (e) { out.push({ key, label, ok: false, problem: String(e.message || e).slice(0, 400) }); }
+  };
+  const api = (name) => (e) => { throw fail(`${e.message}${e.status === 403 || e.status === 404 ? ` (turn on the ${name} in the service account’s Google Cloud project)` : ''}`); };
+  const admin = async (path, scope, what) => {
+    const t = await token([scope]);
+    let r, j;
+    try { r = await fetch(`${ADMIN()}${path}`, { headers: { authorization: `Bearer ${t}` }, signal: AbortSignal.timeout(30000) }); j = await r.json().catch(() => ({})); }
+    catch { throw fail('Google couldn’t be reached. Try again in a moment.'); }
+    if (!r.ok) throw fail(`${j.error?.message || `Google answered ${r.status}`} (${sa.admin} must be an administrator at Google, and the Admin SDK API turned on, to list ${what})`);
+  };
+  await step('people', 'The list of people', () => admin('/admin/directory/v1/users?customer=my_customer&maxResults=1', DIRECTORY_SCOPE, 'people'));
+  await step('groups', 'Groups', () => admin('/admin/directory/v1/groups?customer=my_customer&maxResults=1', GROUPS_SCOPE, 'groups'));
+  let data = null;
+  await step('data', 'Calendars, contacts and Drive: delegated', async () => { data = await token(DATA_SCOPES); });
+  if (data) {
+    await step('calendar', 'Calendars', () => googleProbe('calendar', data).catch(api('Google Calendar API')));
+    await step('contacts', 'Contacts', () => googleProbe('contacts', data).catch(api('People API')));
+    await step('drive', 'Drive, sharing and comments', () => googleProbe('drive', data).catch(api('Google Drive API')));
+    await step('drives', 'Shared drives', () => googleProbe('drives', data).catch((e) => { throw fail(`${e.message} (${sa.admin} needs to be a super administrator to list the shared drives)`); }));
+  }
+  await step('tasks', 'Google Tasks', async () => googleProbe('tasks', await token([TASKS_SCOPE])).catch(api('Google Tasks API')));
+  await step('forms', 'Google Forms (its scopes only: the Forms API is checked when a form is read)', () => token(FORMS_SCOPES));
+  if (mailEnabled()) await step('mail', 'Gmail', () => token([MAIL_SCOPE]));
+  else out.push({ key: 'mail', label: 'Gmail', ok: false, skipped: true, problem: 'Mail isn’t set up on this server, so mail would be left out' });
+  await step('chat', 'Google Chat history', async () => googleProbe('chat', await token(CHAT_SCOPES)).catch(api('Google Chat API, with a Chat app configured,')));
+  return out;
 }
 
 /**

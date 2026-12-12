@@ -387,6 +387,30 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
   groupsOn = true;
 });
 
+test('Check what Google allows: each kind of access is asked for and read once, and what is missing says what to set', async () => {
+  const all = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
+  assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['tasks', true], ['forms', true], ['mail', false], ['chat', true]]);
+  assert.deepEqual([all[9].skipped, all[9].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
+  // Chat's scopes not delegated, the Chat API off, and Google not listing groups: each said, the rest still checked.
+  chatAllowed = false; groupsOn = false;
+  const some = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
+  assert.deepEqual(some.filter((c) => !c.ok && !c.skipped).map((c) => c.key), ['groups', 'chat']);
+  assert.match(some.find((c) => c.key === 'chat').problem, /^Not delegated yet\. Scopes to add: .*chat\.spaces\.readonly, .*chat\.messages\.readonly$/);
+  assert.match(some.find((c) => c.key === 'groups').problem, /^Not Authorized.*must be an administrator at Google.*to list groups\)$/);
+  chatAllowed = true; groupsOn = true; chatOn = false;
+  const off = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
+  assert.match(off.find((c) => c.key === 'chat').problem, /Google Chat API has not been used.*turn on the Google Chat API, with a Chat app configured, in the service account’s Google Cloud project\)$/);
+  chatOn = true;
+  // The data scopes not delegated: said once, and the reads that need them aren't tried.
+  dataAllowed = false;
+  const noData = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
+  assert.deepEqual(noData.map((c) => c.key), ['people', 'groups', 'data', 'tasks', 'forms', 'mail', 'chat']);
+  assert.match(noData[2].problem, /^Not delegated yet\. Scopes to add: .*calendar\.readonly, .*contacts\.readonly, .*drive\.readonly$/);
+  dataAllowed = true;
+  // Nothing was brought by checking; admins only.
+  assert.equal((await kim('GET', '/api/orgs/current/migration/google/check')).status, 403);
+});
+
 test('someone brought over before Forms and Tasks were gets just those on the next run: their Drive doesn’t come twice', async () => {
   const { bringEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
   const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');

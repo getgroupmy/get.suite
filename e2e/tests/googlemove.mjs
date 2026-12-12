@@ -53,7 +53,7 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 const keyPath = `${SP}/acme-mover-key.json`;
 fs.writeFileSync(keyPath, JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) }));
 fs.writeFileSync(`${SP}/not-a-key.json`, '{"hello":"there"}');
-let delegated = true, slow = 0;
+let delegated = true, slow = 0, chatOff = false;
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const json = (code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
@@ -90,6 +90,7 @@ const g = http.createServer((req, res) => {
     { itemId: 'a2', title: 'Anything we should know?', questionItem: { question: { questionId: 'q2', textQuestion: { paragraph: true } } } }] });
   if (u.pathname === '/v1/forms/form1/responses') return json(200, { responses: [{ createTime: '2025-06-01T10:00:00Z', lastSubmittedTime: '2025-06-01T10:00:00Z', respondentEmail: 'kim@acme.com', answers: { q1: { textAnswers: { answers: [{ value: 'Thursday' }] } }, q2: { textAnswers: { answers: [{ value: 'No nuts for me' }] } } } }] });
   // Google Chat: one space with all three in it, and Olivia's direct messages with Kim.
+  if (u.pathname === '/v1/spaces' && chatOff) return json(403, { error: { message: 'Google Chat API has not been used in project 1234 before or it is disabled' } });
   if (u.pathname === '/v1/spaces') return json(200, { spaces: [{ name: 'spaces/S1', displayName: 'Launch team', spaceType: 'SPACE' }, ...(me === 'bo@acme.com' ? [] : [{ name: 'spaces/D1', spaceType: 'DIRECT_MESSAGE' }])] });
   const human = (id, displayName) => ({ member: { name: `users/${id}`, displayName, type: 'HUMAN' } });
   if (u.pathname === '/v1/spaces/S1/members') return json(200, { memberships: [human(1, 'Olivia Owner'), human(2, 'Kim Park'), human(3, 'Bo Lind')] });
@@ -157,6 +158,21 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);
+});
+await step('Check what Google allows: everything at first; with the Chat API off it says what to turn on', async () => {
+  await card.getByRole('button', { name: 'Check what Google allows' }).click();
+  const list = card.getByRole('group', { name: 'What Google allows' });
+  await list.getByText('Google allows everything the move uses.').waitFor({ timeout: 20000 });
+  for (const t of ['✓ The list of people', '✓ Groups', '✓ Calendars', '✓ Shared drives', '✓ Google Tasks', '✓ Google Chat history']) await list.getByText(t, { exact: false }).first().waitFor();
+  await list.locator('li', { hasText: 'Gmail' }).getByText('Mail isn’t set up on this server, so mail would be left out').waitFor();
+  chatOff = true;
+  await card.getByRole('button', { name: 'Check what Google allows' }).click();
+  await list.getByText('of 11 need setting at Google. The rest would still be brought.').waitFor({ timeout: 20000 });
+  await list.locator('li', { hasText: 'Google Chat history' }).getByText(/Google Chat API has not been used.*turn on the Google Chat API, with a Chat app configured/).waitFor();
+  chatOff = false;
+  await axe(page, 'checks');
+  await list.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/move-checks.png` });
 });
 await step('the comments from Google are on the file here: Kim’s question with the words it was about, and Olivia’s answer', async () => {
   const top = (await api(page, 'GET', '/files')).body;

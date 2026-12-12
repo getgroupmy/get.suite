@@ -58,11 +58,21 @@ export function personToVcard(p) {
 }
 
 const getJson = async (url, token) => {
-  const r = await fetch(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
+  const r = await fetch(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' }, signal: AbortSignal.timeout(120000) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error?.message || `Google answered ${r.status}`), { status: r.status });
   return j;
 };
+
+/** One small read of each kind, to see whether Google's API for it is turned on and answers (throws Google's words if not). */
+export const googleProbe = (kind, token) => getJson({
+  calendar: `${API()}/calendar/v3/users/me/calendarList?maxResults=1`,
+  contacts: `${PEOPLE()}/v1/people/me/connections?personFields=names&pageSize=1`,
+  drive: `${API()}/drive/v3/files?q=${encodeURIComponent('trashed = false')}&pageSize=1&fields=files(id)`,
+  drives: `${API()}/drive/v3/drives?useDomainAdminAccess=true&pageSize=1`,
+  chat: `${CHAT()}/v1/spaces?pageSize=1`,
+  tasks: `${TASKS()}/tasks/v1/users/@me/lists?maxResults=1`,
+}[kind], token);
 
 /** The person's own calendars (not ones only shared to read), each with its events: [{ name, primary, events }]. */
 export async function googleCalendars(token, { maxEvents = 20000 } = {}) {
