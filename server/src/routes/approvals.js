@@ -49,12 +49,15 @@ export function describe(a) {
                        WHERE r.approval_id = ? ORDER BY u.name`).all(a.id).map(({ passed_by, ...r }) => ({ ...r, ...(passed_by && { passed_by }) })); // passed_by: who handed it to them, when someone did
   const by = q('SELECT id, name FROM users WHERE id = ?').get(a.requested_by);
   return { id: a.id, file: f, message: a.message, due: a.due, status: a.status, created_at: a.created_at, decided_at: a.decided_at,
+    ...(a.any_one && { any_one: true }), // one approval is enough
     let_go: !!a.let_go, // rejected, and whoever asked left it at that (off Home)
     asked_again: !!q("SELECT 1 FROM approvals WHERE file_id = ? AND created_at > ? AND status != 'cancelled'").get(a.file_id, a.created_at), // a later request took its place
     requested_by: by, reviewers, changed_since: a.status === 'approved' && f && a.decided_at && f.updated_at > (a.baseline_at ?? a.decided_at) };
 }
 /** The latest approval of a file (any status but cancelled). */
 export const latestFor = (fileId) => describe(q("SELECT * FROM approvals WHERE file_id = ? AND status != 'cancelled' ORDER BY created_at DESC LIMIT 1").get(fileId));
+// any_one: asked of several, and the first approval settles it (a rejection still ends it).
+if (!q('PRAGMA table_info(approvals)').all().some((c) => c.name === 'any_one')) q('ALTER TABLE approvals ADD COLUMN any_one INTEGER NOT NULL DEFAULT 0').run();
 // let_go: rejected, and whoever asked has left it at that (off Home's "Came back to you").
 if (!q('PRAGMA table_info(approvals)').all().some((c) => c.name === 'let_go')) q('ALTER TABLE approvals ADD COLUMN let_go INTEGER NOT NULL DEFAULT 0').run();
 // due_nudged: the needed-by day the reviewers were told about by themselves when it came (a moved day tells again).
@@ -204,6 +207,7 @@ export default function approvalRoutes() {
       q('INSERT INTO approvals (id, file_id, requested_by, message, due, status, created_at, version_at, due_nudged) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
         .run(id, f.id, req.user.id, str(req.body?.message ?? '', { max: 1000 }) || '', due, 'pending', t, f.updated_at, due && due <= new Date(t).toISOString().slice(0, 10) ? due : null);
       for (const u of ids) q('INSERT INTO approval_reviewers (approval_id, user_id) VALUES (?, ?)').run(id, u);
+      if (req.body?.any_one === true && ids.length > 1) q('UPDATE approvals SET any_one = 1 WHERE id = ?').run(id); // one approval is enough: only means something with several asked
     });
     recordActivity(f.id, req.user.id, 'approval', { asked: ids.map((x) => q('SELECT name FROM users WHERE id = ?').get(x)?.name) });
     bell(ids, { kind: 'share', title: `${req.user.name} asked you to approve “${f.name}”`, body: req.body?.message ? String(req.body.message).slice(0, 200) : (due ? `By ${dayWords(due)}` : null), link: linkOf(f), actor: req.user.name });
@@ -317,7 +321,7 @@ export default function approvalRoutes() {
     tx(() => {
       q('UPDATE approval_reviewers SET decision = ?, comment = ?, decided_at = ? WHERE approval_id = ? AND user_id = ?').run(decision, comment, t, a.id, req.user.id);
       const left = q('SELECT COUNT(*) AS n FROM approval_reviewers WHERE approval_id = ? AND decision IS NULL').get(a.id).n;
-      const status = decision === 'rejected' ? 'rejected' : left === 0 ? 'approved' : 'pending';
+      const status = decision === 'rejected' ? 'rejected' : left === 0 || a.any_one ? 'approved' : 'pending'; // one approval is enough, when it was asked that way
       if (status !== 'pending') q('UPDATE approvals SET status = ?, decided_at = ? WHERE id = ?').run(status, t, a.id);
     });
     const after = q('SELECT * FROM approvals WHERE id = ?').get(a.id);

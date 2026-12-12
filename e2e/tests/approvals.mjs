@@ -659,6 +659,46 @@ await step('whoever asked takes a reviewer off a waiting request: they are told,
   await b.screenshot({ path: `${SP}/shots/approval-taken-off-activity.png` });
   await k.context().close(); await b.context().close();
 });
+await step('asked of two with one approval enough: the first approval settles it, and the other is no longer needed', async () => {
+  const dir = (await api(page, 'GET', '/users/directory')).body;
+  const kimId = dir.find((u) => u.name === 'Kim Park').id, boId = dir.find((u) => u.name === 'Bo Lind').id;
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Either of you' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [kimId, boId].map((user_id) => ({ user_id, role: 'viewer' })) });
+  await page.goto(`${B}/docs/${f.id}`);
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Request approval…' }).click();
+  const d = page.getByRole('dialog', { name: /Request approval/ });
+  const ticks = d.getByRole('list', { name: 'Reviewers' });
+  await ticks.getByLabel(/Kim Park/).check();
+  if (await d.getByLabel('One approval is enough').count()) throw new Error('offered with one reviewer');
+  await ticks.getByLabel(/Bo Lind/).check();
+  await d.getByText('It’s approved when everyone has approved, and rejected if anyone rejects it.', { exact: false }).waitFor();
+  await d.getByLabel('One approval is enough').check();
+  await d.getByText('It’s approved as soon as one of them approves, and rejected if anyone rejects it.', { exact: false }).waitFor();
+  await page.screenshot({ path: `${SP}/shots/approval-any-one.png` });
+  await d.getByRole('button', { name: 'Send request' }).click();
+  await page.getByText('Asked 2 people to approve “Either of you”').waitFor({ timeout: 15000 });
+  // Drive → Approvals says how it was asked, for whoever asked and for a reviewer.
+  await page.goto(`${B}/drive/approvals`);
+  const mine = page.getByRole('listitem', { name: 'Approval: Either of you' });
+  await mine.getByText('One approval is enough').waitFor({ timeout: 15000 });
+  const k = await mk('kim-any'), b = await mk('bo-any');
+  await signIn(k, 'kim@acme.com'); await signIn(b, 'bo@acme.com');
+  await k.goto(`${B}/drive/approvals`);
+  const hers = k.getByRole('listitem', { name: 'Approval: Either of you' });
+  await hers.getByText('One approval is enough').waitFor({ timeout: 15000 });
+  // Bo approves: it is approved at once; Kim's row shows she is no longer needed, and she is told.
+  await b.goto(`${B}/drive/approvals`);
+  await b.getByRole('listitem', { name: 'Approval: Either of you' }).getByRole('button', { name: '✓ Approve' }).click();
+  await mine.locator('.approval-reviewers li', { hasText: 'Bo Lind' }).getByText('Approved').waitFor({ timeout: 15000 });
+  await mine.locator('.approval-reviewers li', { hasText: 'Kim Park' }).getByText('Not needed').waitFor();
+  await mine.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/approval-any-one-approved.png` });
+  await hers.waitFor({ state: 'detached', timeout: 15000 }); // nothing left for her to decide
+  await until(async () => (await api(k, 'GET', '/notifications')).body.items.some((n) => n.title === '“Either of you” is approved'));
+  if ((await api(page, 'GET', `/approvals/file/${f.id}`)).body.current.status !== 'approved') throw new Error('not approved');
+  await k.context().close(); await b.context().close();
+});
 await step('a reviewer passes an approval on to a colleague: he is asked in her place, and whoever asked is told', async () => {
   const dir = (await api(page, 'GET', '/users/directory')).body;
   const kimId = dir.find((u) => u.name === 'Kim Park').id, boId = dir.find((u) => u.name === 'Bo Lind').id;

@@ -47,6 +47,7 @@ export function RequestApproval({ file, files, onClose, onDone }) {
   const [chosen, setChosen] = useState(new Set());
   const [message, setMessage] = useState('');
   const [due, setDue] = useState('');
+  const [anyOne, setAnyOne] = useState(false); // asked of several: the first approval settles it
   useEffect(() => { get('/users/directory').then((l) => setPeople(l.filter((p) => p.id !== user.id))).catch(() => {}); }, [user.id]);
   // Who is out today (time off, or their vacation reply is on): said once one of them is ticked, before the request goes out.
   const [out, setOut] = useState([]);
@@ -68,7 +69,7 @@ export function RequestApproval({ file, files, onClose, onDone }) {
         const current = await get(`/files/${c.f.id}/shares`);
         await put(`/files/${c.f.id}/shares`, { shares: [...current.map((s) => ({ user_id: s.user_id, role: s.role, ...(s.expires_at && { expires_at: s.expires_at }) })), ...c.cant_open.map((u) => ({ user_id: u.id, role: 'viewer' }))] });
       }
-      for (const f of all) await post('/approvals', { file_id: f.id, reviewers: [...chosen], message, due: due || null });
+      for (const f of all) await post('/approvals', { file_id: f.id, reviewers: [...chosen], message, due: due || null, ...(anyOne && chosen.size > 1 && { any_one: true }) });
       toast(`Asked ${chosen.size === 1 ? '1 person' : `${chosen.size} people`} to approve ${one ? `“${one.name}”` : `${all.length} files`}${cant.length ? ` · shared with ${names(cant.map((u) => u.name))} to view` : ''}`); onDone?.(); onClose();
     } catch (e) { toast(e.message, 'error'); onDone?.(); }
   };
@@ -77,11 +78,12 @@ export function RequestApproval({ file, files, onClose, onDone }) {
       footer={<><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="button" className="btn primary" disabled={!chosen.size} onClick={() => send(false)}>Send request</button></>}>
       <div className="stack">
         {!one && <p className="small approval-many" style={{ margin: 0 }}>{names(all.map((f) => f.name))}</p>}
-        <p className="muted small" style={{ margin: 0 }}>Each reviewer approves or rejects {one ? 'it' : 'each file on its own'}. It's approved when everyone has approved, and rejected if anyone rejects it. They need to be able to open the file (share it with them first).</p>
+        <p className="muted small" style={{ margin: 0 }}>Each reviewer approves or rejects {one ? 'it' : 'each file on its own'}. {anyOne && chosen.size > 1 ? 'It’s approved as soon as one of them approves' : 'It’s approved when everyone has approved'}, and rejected if anyone rejects it. They need to be able to open the file (share it with them first).</p>
         <fieldset className="stack-tight" style={{ border: 0, padding: 0, margin: 0 }}>
           <legend className="small"><strong>Reviewers</strong></legend>
           <PeopleTicks people={people} chosen={chosen} label="Reviewers" onToggle={(id, on) => { const n = new Set(chosen); on ? n.add(id) : n.delete(id); setChosen(n); setBlocked(null); }} />
         </fieldset>
+        {chosen.size > 1 && <label className="check small"><input type="checkbox" checked={anyOne} onChange={(e) => setAnyOne(e.target.checked)} /> One approval is enough</label>}
         {away && <p className="small approval-away" role="status" style={{ margin: 0 }}>{away} You can still ask; it waits for them, unless they pass it on.</p>}
         <label className="field"><span>Message (optional)</span><textarea rows={2} maxLength={1000} value={message} onChange={(e) => setMessage(e.target.value)} placeholder="What should they look at?" /></label>
         {blocked && (
@@ -164,9 +166,10 @@ function Reviewers({ approval }) {
         <li key={r.id} className="row">
           <Avatar name={r.name} size={20} userId={r.id} />
           <span className="grow">{r.name}{r.passed_by && <span className="muted small approval-passed"> · passed on by {r.passed_by}</span>}{r.comment && <span className="muted small"> · “{r.comment}”</span>}{away(r) && <span className="muted small approval-out"> · {away(r)}</span>}{!r.decision && r.id !== user.id && r.reminded_at > Date.now() - 864e5 && <span className="muted small approval-reminded"> · reminded today</span>}</span>
-          <span className={`pill approval-${r.decision || 'waiting'}`}>{r.decision === 'approved' ? 'Approved' : r.decision === 'rejected' ? 'Rejected' : 'Waiting'}</span>
+          <span className={`pill approval-${r.decision || 'waiting'}`}>{r.decision === 'approved' ? 'Approved' : r.decision === 'rejected' ? 'Rejected' : approval.status === 'approved' ? 'Not needed' : 'Waiting'}</span>
         </li>
       ))}
+      {approval.any_one && approval.reviewers.length > 1 && <li className="muted small approval-anyone">One approval is enough</li>}
     </ul>
   );
 }
