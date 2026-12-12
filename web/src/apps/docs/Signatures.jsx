@@ -117,6 +117,7 @@ export function SignatureBanner({ fileId, me, onChanged }) {
 function SignatureRecord({ s, onClose, canChange = false }) {
   const toast = useToast();
   const [swap, setSwap] = useState(null); // the signer being changed: { from, to }
+  const out = useOutToday(); // a colleague still to sign who is out today: said under their name, where they can be changed for someone else
   const change = async (e) => {
     e.preventDefault();
     try { await post(`/signatures/${s.id}/signer`, swap); toast(`${swap.to.trim()} signs instead`); setSwap(null); }
@@ -131,6 +132,7 @@ function SignatureRecord({ s, onClose, canChange = false }) {
             <li key={x.email}>
               <div className="sign-mark">{x.signed_at ? (x.image ? <img src={x.image} alt={`Signature of ${x.name}`} /> : <span className="sign-typed">{x.name}</span>) : <span className="muted">{s.status !== 'pending' ? 'Not signed' : x.opened_at ? 'Opened, not signed yet' : 'Not opened yet'}</span>}</div>
               <div className="small"><strong>{x.name || x.email}</strong> · {x.email}{x.signed_at ? <><br />Signed {when(x.signed_at)}{x.ip ? ` from ${x.ip}` : ''} · {x.image ? 'drawn' : 'typed'}</> : x.opened_at ? <><br />Opened {when(x.opened_at)}</> : null}
+                {canChange && !x.signed_at && s.status === 'pending' && outNote([x.user_id], out, undefined, true) && <><br /><span className="sign-out">{outNote([x.user_id], out, undefined, true).replace(/^o/, 'O')}</span></>}
                 {/* Whoever sent it can swap someone who hasn't signed (away, or the wrong person) for someone else. */}
                 {canChange && !x.signed_at && s.status === 'pending' && (swap?.from === x.email ? (
                   <form className="row wrap sign-swap" onSubmit={change}>

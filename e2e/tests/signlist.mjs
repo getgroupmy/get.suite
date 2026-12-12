@@ -575,6 +575,13 @@ await step('Home lists what you are waiting on others for, overdue first, and le
   await awayRow.getByText(/waiting for Kim Park \(not opened yet · out, back \w{3}, \w{3} \d+\)/).waitFor({ timeout: 15000 });
   await awayRow.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/signatures-sent-away.png` });
+  // Signers… says it under her name, next to Change…, where she can be swapped for someone who is in.
+  await awayRow.getByRole('button', { name: /Signers/ }).click();
+  const record = page.getByRole('dialog', { name: 'Signatures: Urgent lease' });
+  await record.getByRole('list', { name: 'Signers' }).getByText(/^Out, back \w{3}, \w{3} \d+$/).waitFor({ timeout: 15000 });
+  await record.getByRole('button', { name: 'Change signer Kim Park' }).waitFor();
+  await page.screenshot({ path: `${SP}/shots/signatures-signers-away.png` });
+  await record.getByRole('button', { name: 'Close' }).first().click();
   await page.goto(`${B}/home`);
   await lines.filter({ hasText: 'Fire rota' }).waitFor({ timeout: 15000 });
   if ((await api(kim, 'DELETE', `/time-off/${off.body.id}`)).status >= 300) throw new Error('taking the time off back');
