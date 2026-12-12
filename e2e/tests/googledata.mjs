@@ -1,4 +1,4 @@
-// e2e-env: GOOGLE_AUTH_URL=http://127.0.0.1:8190/auth GOOGLE_TOKEN_URL=http://127.0.0.1:8190/token GOOGLE_API_URL=http://127.0.0.1:8190 GOOGLE_PEOPLE_URL=http://127.0.0.1:8190
+// e2e-env: GOOGLE_AUTH_URL=http://127.0.0.1:8190/auth GOOGLE_TOKEN_URL=http://127.0.0.1:8190/token GOOGLE_API_URL=http://127.0.0.1:8190 GOOGLE_PEOPLE_URL=http://127.0.0.1:8190 GOOGLE_GMAIL_URL=http://127.0.0.1:8190
 import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
 const SP = process.argv[2];

@@ -33,7 +33,7 @@ function GoogleWorkspace() {
     return () => clearInterval(t);
   }, [running]);
   if (!g) return null;
-  const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : []), ...(g.chat_scopes || []), ...(g.forms_scopes || []), ...(g.groups_scope ? [g.groups_scope] : []), ...(g.tasks_scope ? [g.tasks_scope] : []), ...(g.keep_scope ? [g.keep_scope] : []), ...(g.cal_sharing_scope ? [g.cal_sharing_scope] : [])].join(', ');
+  const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : []), ...(g.chat_scopes || []), ...(g.forms_scopes || []), ...(g.groups_scope ? [g.groups_scope] : []), ...(g.tasks_scope ? [g.tasks_scope] : []), ...(g.keep_scope ? [g.keep_scope] : []), ...(g.mail_settings_scope ? [g.mail_settings_scope] : []), ...(g.cal_sharing_scope ? [g.cal_sharing_scope] : [])].join(', ');
   const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive', forms: 'forms', tasks: 'tasks', keep: 'notes', mail: 'mail' };
   // The whole company in one go: find the people at Google, make the accounts that are missing, then bring everyone's things.
   // (everyone: also those brought over before, for what is new and changed at Google since)
@@ -117,7 +117,7 @@ function GoogleWorkspace() {
           {checks && (
             <div className="stack" role="group" aria-label="What Google allows" style={{ gap: 4 }}>
               <p style={{ margin: 0 }}>{checks.every((c) => c.ok || c.skipped) ? <strong>Google allows everything the move uses.</strong> : <><strong>{checks.filter((c) => !c.ok && !c.skipped).length}</strong> of {checks.length} need setting at Google. The rest would still be brought.</>}</p>
-              <ul className="gws-people small">
+              <ul className="gws-people small" style={{ maxHeight: "none" }}>
                 {checks.map((c) => <li key={c.key}>{c.ok ? '✓' : c.skipped ? '–' : '✗'} {c.label}{!c.ok && <span className={c.skipped ? 'muted' : 'error'}> · {c.problem}</span>}</li>)}
               </ul>
             </div>

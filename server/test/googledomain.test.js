@@ -71,6 +71,8 @@ const google = http.createServer((req, res) => {
       return send(403, { error: { message: 'no comments here' } });
     }
     // Google Keep: Kim has a text note and a checklist (with an item under an item); one in the bin isn't given.
+    // Gmail signatures: Kim has one for her own address (with a script in it) and one for an alias of hers.
+    if (url.pathname === '/gmail/v1/users/me/settings/sendAs') return send(200, me === 'kim@acme.com' ? { sendAs: [{ sendAsEmail: 'Kim@acme.com', isPrimary: true, signature: '<div>Kim Park<br><b>Buyer</b><script>alert(1)</script></div>' }, { sendAsEmail: 'kim.park@acme.com', signature: '<i>Kim, purchasing</i>' }, { sendAsEmail: 'kp@other.example', signature: '' }] } : { sendAs: [{ sendAsEmail: me, isPrimary: true, signature: '' }] });
     if (url.pathname === '/v1/notes') {
       if (url.searchParams.get('filter') !== 'trashed = false' && !url.searchParams.get('pageSize')) return send(400, { error: { message: 'bad filter' } });
       if (me !== 'kim@acme.com') return send(200, {});
@@ -148,6 +150,7 @@ process.env.GOOGLE_CHAT_URL = G;
 process.env.GOOGLE_FORMS_URL = G;
 process.env.GOOGLE_TASKS_URL = G;
 process.env.GOOGLE_KEEP_URL = G;
+process.env.GOOGLE_GMAIL_URL = G;
 process.env.GOOGLE_PEOPLE_URL = G;
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-googledomain-'));
 const { createApp } = await import('../src/app.js');
@@ -247,7 +250,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -301,6 +304,14 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(q('SELECT address, targets FROM aliases ORDER BY address').all().map((a) => [a.address, a.targets]), [['all@acme.com', 'ana@acme.com,bo@acme.com,kim@acme.com'], ['buying@acme.com', 'ana@acme.com'], ['kim.park@acme.com', 'kim@acme.com']]);
   assert.equal(run.aliases, 1);
   assert.ok(q("SELECT 1 FROM audit_log WHERE action = 'alias.create' AND target = 'kim.park@acme.com'").get());
+  // Kim's Gmail signatures are her signatures here: her own address's (the script gone), and her alias's.
+  const sigs = q("SELECT s.address, s.html FROM identity_signatures s JOIN users u ON u.id = s.user_id WHERE u.username = 'kim@acme.com' ORDER BY s.address").all();
+  assert.deepEqual(sigs.map((s) => s.address), ['kim.park@acme.com', 'kim@acme.com']);
+  assert.match(sigs[1].html, /Kim Park.*<strong>Buyer<\/strong>/s);
+  assert.doesNotMatch(sigs[1].html, /script|alert/);
+  assert.match(sigs[0].html, /Kim, purchasing/);
+  assert.equal(q('SELECT COUNT(*) AS n FROM identity_signatures').get().n, 2);
+  assert.match(run.people.find((p) => p.email === 'kim@acme.com').summary, /2 email signatures/);
   // Kim's profile photo at Google is hers here (the others have none there); the run says so.
   assert.deepEqual(q('SELECT username FROM users WHERE photo_v IS NOT NULL').all().map((u) => u.username), ['kim@acme.com']);
   assert.deepEqual([...fs.readFileSync(path.join(process.env.DATA_DIR, 'photos', `${q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id}.jpg`))], [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 0xfb, 0xff]);
@@ -313,7 +324,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/tasks.readonly'));
   // Kim's Google form came with her things: its questions (the file upload left out), and both responses, Bo's as
   // his, at the times they were sent. It has a new link here.
-  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 1 form (2 responses)');
+  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)');
   const form = q("SELECT * FROM forms WHERE title = 'Team lunch'").get();
   assert.deepEqual([form.owner_id, form.description, form.audience], [q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id, 'Pick a day', 'org']);
   assert.deepEqual(JSON.parse(form.questions).map((x) => [x.type, x.title, x.options || x.rows || null, !!x.required, !!x.other]), [
@@ -352,7 +363,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());
   // Admin → Moving here shows it, as done by an admin.
   const row = (await ana('GET', '/api/orgs/current/migration')).body.people.find((p) => p.email === 'kim@acme.com');
-  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 1 form (2 responses)', true]);
+  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)', true]);
   // Shared by name at Google with Bo, as an editor: he has it here the same way. The outside address, the link and the domain are not shares here.
   const boId = q('SELECT id FROM users WHERE username = ?').get('bo@acme.com').id;
   const kimFile = q("SELECT id FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId).id;
@@ -539,8 +550,8 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
 
 test('Check what Google allows: each kind of access is asked for and read once, and what is missing says what to set', async () => {
   const all = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
-  assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['calsharing', true], ['tasks', true], ['keep', true], ['forms', true], ['mail', false], ['chat', true]]);
-  assert.deepEqual([all[11].skipped, all[11].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
+  assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['calsharing', true], ['tasks', true], ['signatures', true], ['keep', true], ['forms', true], ['mail', false], ['chat', true]]);
+  assert.deepEqual([all[12].skipped, all[12].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
   // Chat's scopes not delegated, the Chat API off, and Google not listing groups: each said, the rest still checked.
   chatAllowed = false; groupsOn = false;
   const some = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
@@ -554,7 +565,7 @@ test('Check what Google allows: each kind of access is asked for and read once, 
   // The data scopes not delegated: said once, and the reads that need them aren't tried.
   dataAllowed = false;
   const noData = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
-  assert.deepEqual(noData.map((c) => c.key), ['people', 'groups', 'data', 'calsharing', 'tasks', 'keep', 'forms', 'mail', 'chat']);
+  assert.deepEqual(noData.map((c) => c.key), ['people', 'groups', 'data', 'calsharing', 'tasks', 'signatures', 'keep', 'forms', 'mail', 'chat']);
   assert.match(noData[2].problem, /^Not delegated yet\. Scopes to add: .*calendar\.readonly, .*contacts\.readonly, .*drive\.readonly$/);
   dataAllowed = true;
   // Nothing was brought by checking; admins only.

@@ -5,6 +5,7 @@ const PEOPLE = () => (process.env.GOOGLE_PEOPLE_URL || 'https://people.googleapi
 const FORMS = () => (process.env.GOOGLE_FORMS_URL || 'https://forms.googleapis.com').replace(/\/$/, '');
 const KEEP = () => (process.env.GOOGLE_KEEP_URL || 'https://keep.googleapis.com').replace(/\/$/, '');
 const TASKS = () => (process.env.GOOGLE_TASKS_URL || 'https://tasks.googleapis.com').replace(/\/$/, '');
+const GMAIL = () => (process.env.GOOGLE_GMAIL_URL || 'https://gmail.googleapis.com').replace(/\/$/, '');
 const CHAT = () => (process.env.GOOGLE_CHAT_URL || 'https://chat.googleapis.com').replace(/\/$/, '');
 
 import { fieldsToLines } from '../contactfields.js';
@@ -192,6 +193,11 @@ export async function googleComments(token, fileId, { max = 500 } = {}) {
 
 /** The person's Google Tasks lists with their tasks (done ones too), shaped as Google Takeout's Tasks.json: { items: [{ title, items }] }. */
 /** The person's Google Keep notes that aren't in its bin, as Keep's API gives them (up to `max`). */
+/** The person's Gmail signatures, one per address they send as there: [{ address, html }] (those with one). */
+export async function googleSignatures(token) {
+  const r = await getJson(`${GMAIL()}/gmail/v1/users/me/settings/sendAs`, token);
+  return (r.sendAs || []).filter((s) => s && s.sendAsEmail && String(s.signature || '').trim()).slice(0, 50).map((s) => ({ address: String(s.sendAsEmail).toLowerCase(), html: String(s.signature) }));
+}
 export async function googleKeepNotes(token, { max = 5000 } = {}) {
   const out = [];
   let page = null;

@@ -10,7 +10,9 @@ import { notify } from '../notifications.js';
 import { setPhotoOf } from '../routes/users.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
-import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe } from './googleapi.js';
+import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures } from './googleapi.js';
+import { importSignatures } from '../routes/webmail.js';
+import { signatureHtml } from '../mail/forwardhtml.js';
 import { importGoogleTasks, addGoogleTasksTo } from '../routes/tasks.js';
 import { KEEP_SCOPE, bringKeep } from './googlekeep.js';
 import { intoDrive } from '../routes/takeout.js';
@@ -57,7 +59,7 @@ export function cleanServiceAccount(text) {
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin, g_nightly, g_nightly_at FROM orgs WHERE id = ?').get(orgId) || {};
-  return { nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
+  return { nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -240,6 +242,19 @@ export async function bringTasks(user, token) {
     note(l);
   });
   return { lists: made.length, tasks: made.reduce((n, l) => n + l.tasks, 0) + added, ticked };
+}
+
+/** The scope that reads a person's Gmail settings (their signatures). */
+export const MAIL_SETTINGS_SCOPE = 'https://www.googleapis.com/auth/gmail.settings.basic';
+/**
+ * The person's Gmail signatures, as their signatures in Mail here: the one for their own address, and one for each
+ * other address they send as there that is theirs here too (an alias); what isn't theirs here goes to their own
+ * address if that has none. Cleaned as one typed here is (formatting and links only). One already set here is kept.
+ * → how many came
+ */
+export async function bringSignatures(user, token) {
+  const sigs = (await googleSignatures(token)).map((s) => ({ address: s.address, html: signatureHtml(s.html.slice(0, 20000)) }));
+  return sigs.length ? importSignatures(user, sigs).added : 0;
 }
 
 /**
@@ -521,6 +536,7 @@ export async function checkGoogle(orgId) {
     throw fail(`${why.message} (without it, shared calendars come unshared)`);
   });
   await step('tasks', 'Google Tasks', async () => googleProbe('tasks', await token([TASKS_SCOPE])).catch(api('Google Tasks API')));
+  await step('signatures', 'Email signatures', async () => googleSignatures(await token([MAIL_SETTINGS_SCOPE])).catch(api('Gmail API')));
   await step('keep', 'Google Keep notes', async () => googleProbe('keep', await token([KEEP_SCOPE])).catch(api('Google Keep API')));
   await step('forms', 'Google Forms (its scopes only: the Forms API is checked when a form is read)', () => token(FORMS_SCOPES));
   if (mailEnabled()) await step('mail', 'Gmail', () => token([MAIL_SCOPE]));
@@ -588,7 +604,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -625,7 +641,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const importing = () => q("SELECT COUNT(*) AS n FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status = 'running'").get(orgId).n;
   const scopesHint = (e, scopes) => `${e.message} For this, the scopes to add are: ${scopes.join(', ')}`;
   (async () => {
-    let mailOn = mail, formsOn = !!forms, tasksOn = !!tasks, keepOn = !!keep;
+    let mailOn = mail, formsOn = !!forms, tasksOn = !!tasks, keepOn = !!keep, sigOn = !!signatures;
     // First the company's groups, so what is shared with a group at Google can be shared with it here.
     if (groups) {
       try { run.groups = await groups(req, sa); tell(); }
@@ -690,6 +706,11 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
               else if (e.status === 403) { keepOn = false; run.keep_error = `Google Keep notes weren’t brought: ${String(e.message || e).slice(0, 300)} (the Google Keep API needs to be turned on in the service account’s project)`; }
               else p.keep_error = String(e.message || e).slice(0, 300);
             }
+          }
+          // Their Gmail signatures (its own scope: without it, or with the Gmail API off, the rest still comes).
+          if (sigOn && p.needs.data) {
+            try { const n = await signatures(p.user, await tokenFor(sa, p.email, MAIL_SETTINGS_SCOPE)); if (n) result.signatures = n; }
+            catch (e) { if (/Domain-wide delegation/.test(e.message) || e.status === 403) sigOn = false; }
           }
           audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });
           p.summary = broughtIn(result);
