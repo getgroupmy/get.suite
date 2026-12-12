@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true;
+let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -45,6 +45,8 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/admin/directory/v1/groups/g1/members') return send(200, { members: [{ email: 'Kim@acme.com', type: 'USER' }, { email: 'bo@acme.com', type: 'USER' }, { email: 'ana@acme.com', type: 'USER' }, { email: 'client@elsewhere.example', type: 'USER' }, { email: 'sub@acme.com', type: 'GROUP' }] });
     // Each person's own things, read as them.
     const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
+    // (emptied: everyone's calendars and Drives, and the shared drive, have nothing in them any more)
+    if (emptied && (/\/calendars\/[^/]+\/events$/.test(url.pathname) || (url.pathname === '/drive/v3/files' && !/google-apps\.form/.test(url.searchParams.get('q') || '')))) return send(200, { items: [], files: [] });
     if (url.pathname === '/calendar/v3/users/me/calendarList') return send(200, { items: [{ id: 'main', summary: me, primary: true }, ...(me === 'kim@acme.com' ? [{ id: 'team', summary: 'Team rota' }] : [])] });
     // Kim's Team rota: shared with Bo (to change it), Ana (to see it), the Everyone group, a client, and Lou for free/busy only.
     if (url.pathname === '/calendar/v3/calendars/team/events') return send(200, { items: editedAtGoogle ? [] : [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }] });
@@ -648,6 +650,22 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   assert.deepEqual([refused.status, refused.body.csv], [403, undefined]);
   const { runReport } = await import('../src/migrate/googledomain.js');
   assert.equal(runReport('no-such-company'), null);
+});
+
+test('Google emptied after the move (accounts cleared out): a later run removes nothing here', async () => {
+  const { bringEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
+  const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
+  const settle = async () => { for (let i = 0; i < 200; i++) { const r = googleDomainOf(admin.org_id).run; if (r.status !== 'running') return JSON.parse(JSON.stringify(r)); await new Promise((x) => setTimeout(x, 50)); } throw new Error('never finished'); };
+  const state = () => [q("SELECT COUNT(*) AS n FROM events WHERE ical_uid LIKE 'e-%'").get().n, q("SELECT COUNT(*) AS n FROM files WHERE kind = 'file' AND trashed = 0").get().n, q('SELECT COUNT(*) AS n FROM files WHERE trashed = 1').get().n];
+  const before = state();
+  assert.ok(before[0] >= 3 && before[1] >= 4); // everyone's Review and plan, and the shared drive's brief
+  emptied = true;
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true, chat: null, groups: null, forms: null, tasks: null, keep: null });
+  const run = await settle();
+  emptied = false;
+  assert.equal(run.error, null);
+  assert.deepEqual(state(), before);
+  assert.doesNotMatch(JSON.stringify([run.people.map((p) => p.summary), run.drives.map((d) => d.summary)]), /removed|moved to the bin/);
 });
 
 test('a run can be stopped: it finishes the person it is on, leaves the rest waiting, and a later run does them', async () => {
