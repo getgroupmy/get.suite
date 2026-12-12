@@ -77,7 +77,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/calendar/v3/calendars/team/acl') return json(200, { items: [{ scope: { type: 'user', value: 'olivia@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'kim@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'bo@acme.com' }, role: 'reader' }, { scope: { type: 'default' }, role: 'freeBusyReader' }] });
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [more ? { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-06-01T00:00:00Z', start: { dateTime: '2026-12-10T09:00:00Z' }, end: { dateTime: '2026-12-10T10:00:00Z' } }
     : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
-  if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
+  if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(more && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }) }] });
   // One shared drive, listed for the administrator; Kim manages it, Bo edits, and a client outside the company views.
   // Comments: a thread on Olivia's own document (Kim asked, Olivia answered), and one from Bo on the shared drive's file.
   if (u.pathname === '/drive/v3/files/f1/comments') return json(200, { comments: me === 'olivia@acme.com' ? [{ content: 'Can we move the date?', createdTime: '2025-04-01T09:00:00Z', author: { displayName: 'Kim Park' }, quotedFileContent: { value: 'Launch on 3 May' }, replies: [{ content: 'Yes, to the 10th.', createdTime: '2025-04-01T11:00:00Z', author: { displayName: 'Olivia Owner', me: true } }] }] : [] });
@@ -335,7 +335,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await card.getByRole('button', { name: 'Bring what’s new since' }).click();
   await page.getByText('Bringing over what’s new: it carries on in the background').waitFor();
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
-  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 event removed \(gone at Google\), 1 task, 1 task ticked off, 1 note updated, 1 new form response/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, her Review moved a week, her On call was deleted there, Book the venue was ticked off there, Bo answered her form there, and her Keep checklist got an item)
+  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 event removed \(gone at Google\), 1 contact updated, 1 task, 1 task ticked off, 1 note updated, 1 new form response/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, her Review moved a week, her On call was deleted there, her supplier got a phone number, Book the venue was ticked off there, Bo answered her form there, and her Keep checklist got an item)
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
   await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files, 1 file updated/).waitFor();
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, and Olivia who joined it there
@@ -386,7 +386,7 @@ await step('Download report gives the run as a CSV: each person with what came, 
   if (!/^move-from-google-\d{4}-\d\d-\d\d\.csv$/.test(dl.suggestedFilename())) throw new Error(`the file name: ${dl.suggestedFilename()}`);
   const fs = await import('node:fs');
   const text = fs.readFileSync(await dl.path(), 'utf8');
-  for (const want of ['Kind,Name,Email,Result,What came,Problems', 'Person,Olivia Owner,olivia@acme.com,Brought over,"1 new file, 1 file updated', 'Person,Kim Park,kim@acme.com,Brought over,"no new files, 1 file updated, 1 event updated",', 'Shared drive,Marketing,,Brought over,"1 new file, 1 file updated, 1 new member",', 'Chat,Google Chat history,,Brought over,', 'Run,The whole run,,Finished,']) {
+  for (const want of ['Kind,Name,Email,Result,What came,Problems', 'Person,Olivia Owner,olivia@acme.com,Brought over,"1 new file, 1 file updated', 'Person,Kim Park,kim@acme.com,Brought over,"no new files, 1 file updated, 1 event updated, 1 contact updated",', 'Shared drive,Marketing,,Brought over,"1 new file, 1 file updated, 1 new member",', 'Chat,Google Chat history,,Brought over,', 'Run,The whole run,,Finished,']) {
     if (!text.includes(want)) throw new Error(`not in the report: ${want}\n${text.slice(0, 900)}`);
   }
   if (text.charCodeAt(0) !== 0xfeff) throw new Error('no byte-order mark (Excel would misread names with accents)');

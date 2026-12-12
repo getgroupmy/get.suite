@@ -54,7 +54,7 @@ const google = http.createServer((req, res) => {
       { scope: { type: 'group', value: 'all@acme.com' }, role: 'reader' }, { scope: { type: 'user', value: 'client@elsewhere.example' }, role: 'reader' }, { scope: { type: 'user', value: 'lou@acme.com' }, role: 'freeBusyReader' }, { scope: { type: 'default' }, role: 'reader' }, { scope: { type: 'domain', value: 'acme.com' }, role: 'reader' }] });
     if (url.pathname === '/calendar/v3/calendars/main/events') return send(200, { items: [editedAtGoogle ? { id: `e-${me}`, summary: `Review for ${me}`, location: 'Room 4', updated: '2025-06-01T00:00:00Z', start: { dateTime: '2026-12-04T14:00:00Z' }, end: { dateTime: '2026-12-04T15:00:00Z' } }
       : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
-    if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
+    if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(editedAtGoogle && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }) }] });
     // The domain's shared drives: listed and their members read as the administrator, their files as a member.
     if (/^\/drive\/v3\/files\/[^/]+\/comments$/.test(url.pathname)) {
       const id = url.pathname.split('/')[4];
@@ -407,9 +407,13 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Everyone's Review was moved at Google too (to the next day, in Room 4): moved here; Bo renamed his here, so his is left.
   const review = (who) => q("SELECT e.title, e.start, e.location FROM events e JOIN users u ON u.id = e.owner_id WHERE u.username = ? AND e.ical_uid LIKE 'e-%'").get(who);
   q("UPDATE events SET title = 'Review (prep first)' WHERE ical_uid = 'e-bo@acme.com@google.com'").run();
+  // Their supplier got a phone number at Google too; Bo had already written a note on his here.
+  q("UPDATE contacts SET notes = 'Ask for Sam' WHERE owner_id = (SELECT id FROM users WHERE username = 'bo@acme.com')").run();
   editedAtGoogle = true;
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
   const fourth = await finished();
+  assert.deepEqual(q("SELECT u.username, c.phone, c.notes FROM contacts c JOIN users u ON u.id = c.owner_id WHERE c.email = 'supplier@example.com' ORDER BY u.username").all().map((c) => [c.username, c.phone, c.notes]),
+    [['ana@acme.com', '+1 555 0100', null], ['bo@acme.com', null, 'Ask for Sam'], ['kim@acme.com', '+1 555 0100', null]]);
   assert.deepEqual(['ana@acme.com', 'bo@acme.com', 'kim@acme.com'].map((w) => Object.values(review(w))), [
     ['Review for ana@acme.com', Date.parse('2026-12-04T14:00:00Z'), 'Room 4'], ['Review (prep first)', Date.parse('2026-12-03T09:00:00Z'), null], ['Review for kim@acme.com', Date.parse('2026-12-04T14:00:00Z'), 'Room 4']]);
   assert.equal(q("SELECT COUNT(*) AS n FROM events WHERE ical_uid LIKE 'e-%'").get().n, 3); // moved, not added again
@@ -418,7 +422,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   const briefNow = q("SELECT * FROM files WHERE name = 'brief.txt'").get();
   assert.deepEqual([fs.readFileSync(path.join(process.env.DATA_DIR, 'files', briefNow.storage), 'utf8'), briefNow.version, briefNow.updated_at], ['brief, second draft\n', 2, Date.parse('2024-08-08T00:00:00Z')]);
   assert.equal(q("SELECT s.direct_role FROM shares s JOIN files f ON f.id = s.file_id JOIN users u ON u.id = s.user_id WHERE f.name = 'Marketing' AND f.is_drive = 1 AND u.username = 'ana@acme.com'").get().direct_role, 'editor');
-  assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 file updated, 1 event updated', 'no new files, 1 file changed here too (left as here), 1 event changed here too (left as here)', 'no new files, 1 file updated, 1 event updated, 1 event removed (gone at Google)']);
+  assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 file updated, 1 event updated, 1 contact updated', 'no new files, 1 file changed here too (left as here), 1 event changed here too (left as here), 1 contact changed here too (left as here)', 'no new files, 1 file updated, 1 event updated, 1 event removed (gone at Google), 1 contact updated']);
   // Kim's On call was deleted at Google since: gone here too (her Review, still at Google, stays).
   assert.deepEqual(q('SELECT title FROM events WHERE owner_id = ? ORDER BY title').all(kimId).map((e) => e.title), ['Review for kim@acme.com']);
   assert.deepEqual(['ana@acme.com', 'bo@acme.com', 'kim@acme.com'].map((w) => [text(planOf(w)), planOf(w).version, q('SELECT COUNT(*) AS n FROM file_versions WHERE file_id = ?').get(planOf(w).id).n]),

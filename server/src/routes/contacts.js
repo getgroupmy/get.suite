@@ -216,7 +216,8 @@ export function addContactFrom(user, card) {
 }
 
 /** Contacts from a vCard or CSV file's text: those not already there are added. { added, skipped } */
-export function importContacts(user, body) {
+export function importContacts(user, body, { withIds = false } = {}) {
+  const ids = []; // the contact made from each one in the file (null where it was already there)
   const found = contactsFromFile(body);
   if (found.error) throw bad(found.error);
   if (found.contacts.length > MAX_IMPORT) throw bad(`At most ${MAX_IMPORT} contacts can be imported at once`);
@@ -229,9 +230,10 @@ export function importContacts(user, body) {
   for (const c of found.contacts) {
     const email = c.email ? c.email.toLowerCase() : null;
     const key = `${String(c.name).toLowerCase()}|${c.phone || ''}`;
-    if ((email && emails.has(email)) || (c.uid && uids.has(c.uid)) || (!email && namePhone.has(key))) { skipped++; continue; } // already there
+    if ((email && emails.has(email)) || (c.uid && uids.has(c.uid)) || (!email && namePhone.has(key))) { skipped++; ids.push(null); continue; } // already there
     const cut = (v, n) => (v ? String(v).slice(0, n) : null);
     const newId = uid();
+    ids.push(newId);
     q(`INSERT INTO contacts (id, owner_id, name, email, phone, company, title, address, website, notes, birthday, created_at, vcard_uid, vcard_extra, more_emails, more_phones) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(newId, user.id, String(c.name).slice(0, 200), email, cut(c.phone, 50), cut(c.company, 200), cut(c.title, 200), cut(c.address, 500), cut(c.website, 300),
         cut(c.notes, 5000), c.birthday || null, t, c.uid || null, c.vcard_extra || null,
@@ -244,7 +246,7 @@ export function importContacts(user, body) {
     namePhone.add(key);
     added++;
   }
-  return { added, skipped };
+  return { added, skipped, ...(withIds && { ids }) };
 }
 
 /**

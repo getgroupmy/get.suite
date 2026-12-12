@@ -6,7 +6,8 @@
 // Each company makes an OAuth client in Google Cloud once (a "Web application", with this server's
 // /api/mail/import/google/callback as its redirect URI) and gives its ID and secret in Admin → Company
 // settings. The secret is stored on this server and never sent back to the browser.
-import crypto from 'node:crypto';
+import crypto, { createHash } from 'node:crypto';
+import { contactsFromFile } from '../contactfiles.js';
 import { Router } from 'express';
 import { audit } from '../audit.js';
 import fs from 'node:fs';
@@ -114,6 +115,13 @@ export async function finishGoogleSignIn(user, { code, state, error, base }, { s
 // brought (so a later run can tell one changed at Google from one changed here).
 q(`CREATE TABLE IF NOT EXISTS google_events_brought (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, uid TEXT NOT NULL, updated INTEGER, sig TEXT, PRIMARY KEY (user_id, uid))`).run();
+// The Google contacts already brought: the contact here made from each, the card as Google had it (card), and the
+// contact here as the move left it (sig), so one changed at Google since can be updated unless it was changed here too.
+q(`CREATE TABLE IF NOT EXISTS google_contacts_brought (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, contact_id TEXT, card TEXT, sig TEXT, PRIMARY KEY (user_id, gid))`).run();
+const CONTACT_COLS = ['name', 'email', 'phone', 'company', 'title', 'address', 'website', 'notes', 'birthday', 'more_emails', 'more_phones'];
+const contactSig = (c) => JSON.stringify(CONTACT_COLS.map((k) => c[k] ?? null));
+const cardHash = (card) => createHash('sha1').update(card).digest('hex');
 const eventSig = (e) => JSON.stringify([e.title, e.description || '', e.location || '', e.start, e.end, e.all_day ? 1 : 0, e.rrule || '', e.exdates || '[]']);
 // The files of someone's Google Drive already brought here, by their id at Google (so a later run brings only new ones).
 q(`CREATE TABLE IF NOT EXISTS google_files_brought (
@@ -240,8 +248,36 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
   if (contacts) {
     onStep('contacts');
     const people = await googleContacts(token).catch((e) => { throw bad(`Couldn’t read your Google contacts: ${e.message}`); });
-    const cards = people.map(personToVcard).filter(Boolean);
-    out.contacts = cards.length ? importContacts(user, cards.join('\r\n')) : { added: 0, skipped: 0 };
+    const withCard = people.map((p) => ({ gid: p.resourceName ? String(p.resourceName) : null, card: personToVcard(p) })).filter((x) => x.card);
+    const cards = withCard.map((x) => x.card);
+    // A contact brought before and changed at Google since gets its new details, unless it was changed here too.
+    const known = new Map(q('SELECT gid, contact_id, card, sig FROM google_contacts_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r]));
+    let updated = 0, changedHere = 0;
+    for (const x of withCard) {
+      const k = x.gid && known.get(x.gid);
+      if (!k?.contact_id || k.card === cardHash(x.card)) continue;
+      const row = q('SELECT * FROM contacts WHERE id = ? AND owner_id = ?').get(k.contact_id, user.id);
+      const c = row ? contactsFromFile(x.card).contacts?.[0] : null;
+      if (!c) continue;
+      if (contactSig(row) === k.sig) {
+        const cut = (v, n) => (v ? String(v).slice(0, n) : null);
+        q('UPDATE contacts SET name = ?, email = ?, phone = ?, company = ?, title = ?, address = ?, website = ?, notes = ?, birthday = ?, more_emails = ?, more_phones = ? WHERE id = ?')
+          .run(String(c.name).slice(0, 200), c.email ? c.email.toLowerCase() : null, cut(c.phone, 50), cut(c.company, 200), cut(c.title, 200), cut(c.address, 500), cut(c.website, 300), cut(c.notes, 5000), c.birthday || null,
+            c.more_emails?.length ? JSON.stringify(c.more_emails) : null, c.more_phones?.length ? JSON.stringify(c.more_phones) : null, row.id);
+        q('UPDATE google_contacts_brought SET card = ?, sig = ? WHERE user_id = ? AND gid = ?').run(cardHash(x.card), contactSig(q('SELECT * FROM contacts WHERE id = ?').get(row.id)), user.id, x.gid);
+        updated += 1;
+      } else {
+        q('UPDATE google_contacts_brought SET card = ? WHERE user_id = ? AND gid = ?').run(cardHash(x.card), user.id, x.gid); // (said once)
+        changedHere += 1;
+      }
+    }
+    const done = cards.length ? importContacts(user, cards.join('\r\n'), { withIds: true }) : { added: 0, skipped: 0 };
+    if (done.ids?.length === withCard.length) withCard.forEach((x, i) => {
+      if (!x.gid || known.has(x.gid)) return;
+      const row = done.ids[i] ? q('SELECT * FROM contacts WHERE id = ?').get(done.ids[i]) : null;
+      q('INSERT OR REPLACE INTO google_contacts_brought (user_id, gid, contact_id, card, sig) VALUES (?, ?, ?, ?, ?)').run(user.id, x.gid, row?.id || null, cardHash(x.card), row ? contactSig(row) : null);
+    });
+    out.contacts = { added: done.added, skipped: done.skipped, ...(updated && { updated }), ...(changedHere && { changed_here: changedHere }) };
     sendTo([user.id], { type: 'contacts-changed' });
   }
   if (drive) {
