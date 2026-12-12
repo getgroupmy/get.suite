@@ -331,7 +331,7 @@ export function runReport(orgId) {
   if (run.drives_error) rows.push(['Shared drive', 'Shared drives', '', 'Not brought', '', run.drives_error]);
   const c = run.chat;
   if (c || run.chat_error) rows.push(['Chat', 'Google Chat history', '', run.chat_error ? 'Not brought' : 'Brought over',
-    c && !run.chat_error ? `${c.spaces} ${c.spaces === 1 ? 'conversation' : 'conversations'}, ${c.messages} ${c.messages === 1 ? 'message' : 'messages'}${c.skipped ? ` (${c.skipped} already brought over)` : ''}` : '',
+    c && !run.chat_error ? `${c.spaces} ${c.spaces === 1 ? 'conversation' : 'conversations'}, ${c.messages} ${c.messages === 1 ? 'message' : 'messages'}${c.skipped ? ` (${c.skipped} already brought over${c.updated ? `, ${c.updated} with new messages` : ''})` : ''}` : '',
     join(run.chat_error, c?.left_out && `${c.left_out} with people who have no account here left out`)]);
   for (const [what, e] of [['Gmail', run.mail_error], ['Google Forms', run.forms_error], ['Google Tasks', run.tasks_error], ['Google Keep notes', run.keep_error]]) if (e) rows.push(['Everyone', what, '', 'Not brought', '', e]);
   const END = { done: 'Finished', stopped: 'Stopped before the end', interrupted: 'Cut short by a server restart', running: 'Still going' };

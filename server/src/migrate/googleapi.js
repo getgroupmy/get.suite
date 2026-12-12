@@ -269,15 +269,16 @@ export async function googleChatMembers(token, space) {
   return out;
 }
 /** A Chat conversation's messages, oldest first: [{ sender: "users/…", sender_name, text, at, thread, reply }]. */
-export async function googleChatMessages(token, space, { max = 100000 } = {}) {
+/** (since: only messages made after that time, ms) */
+export async function googleChatMessages(token, space, { max = 100000, since = null } = {}) {
   const out = [];
   let page = null;
   do {
-    const r = await getJson(`${CHAT()}/v1/${space}/messages?${new URLSearchParams({ pageSize: '1000', orderBy: 'createTime asc', ...(page && { pageToken: page }) })}`, token);
+    const r = await getJson(`${CHAT()}/v1/${space}/messages?${new URLSearchParams({ pageSize: '1000', orderBy: 'createTime asc', ...(since && { filter: `createTime > "${new Date(since).toISOString()}"` }), ...(page && { pageToken: page }) })}`, token);
     out.push(...(r.messages || []).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), text: String(m.text || ''), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
     page = r.nextPageToken;
   } while (page && out.length < max);
-  return out.sort((a, b) => a.at - b.at);
+  return out.filter((m) => !since || m.at > since).sort((a, b) => a.at - b.at);
 }
 
 export async function googleSharedDrives(token) {

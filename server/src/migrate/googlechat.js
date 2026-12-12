@@ -14,6 +14,7 @@ q(`CREATE TABLE IF NOT EXISTS google_chat_brought (
   org_id TEXT NOT NULL, space TEXT NOT NULL, channel_id TEXT NOT NULL, at INTEGER NOT NULL,
   PRIMARY KEY (org_id, space)
 )`).run();
+try { q('ALTER TABLE google_chat_brought ADD COLUMN upto INTEGER').run(); } catch { /* already there */ } // the time of the last message brought
 
 const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9_ -]/g, '').trim().replace(/\s+/g, '-').slice(0, 50).replace(/^-+|-+$/g, '');
 
@@ -26,7 +27,9 @@ const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a
  *   someone who has no account here is left out (and counted).
  * Messages keep their time, their author (or the author's name, when they have no account here) and their threads.
  * Everything is marked read, so years of history don't show as unread. Attachments are not brought.
- * → { status, spaces, messages, skipped, left_out }
+ * A conversation brought before isn't brought twice: the messages written in it at Google since are added to it here
+ * (a reply to an older thread comes as a message of its own).
+ * → { status, spaces, messages, skipped, left_out, updated (conversations already here that got new messages) }
  */
 export async function bringChat(req, { people, gids, tokenOf, onChange = () => {}, stopped = () => false }) {
   const orgId = req.user.org_id;
@@ -45,8 +48,31 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
       if (stopped()) break;
       if (seen.has(s.name)) continue;
       seen.add(s.name);
-      const had = q('SELECT c.id FROM google_chat_brought b JOIN channels c ON c.id = b.channel_id WHERE b.org_id = ? AND b.space = ?').get(orgId, s.name);
-      if (had) { st.skipped++; continue; }
+      const had = q('SELECT c.id, b.upto, b.at FROM google_chat_brought b JOIN channels c ON c.id = b.channel_id WHERE b.org_id = ? AND b.space = ?').get(orgId, s.name);
+      if (had) {
+        st.skipped++;
+        // What was written in it at Google since it was brought (since its last message brought, or the day it came).
+        const since = had.upto || had.at;
+        let fresh;
+        try { fresh = (await googleChatMessages(token, s.name, { since })).filter((m) => m.text.trim()); } catch { continue; }
+        if (!fresh.length) continue;
+        tx(() => {
+          const threads = new Map();
+          for (const m of fresh) {
+            const id = crypto.randomUUID(), user = idOf(m.sender);
+            const parent = m.thread && m.reply ? threads.get(m.thread) || null : null;
+            if (m.thread && !threads.has(m.thread)) threads.set(m.thread, id);
+            q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+              .run(id, had.id, user, user ? null : (m.sender_name || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent);
+            st.messages++;
+          }
+          q('UPDATE google_chat_brought SET upto = ? WHERE org_id = ? AND space = ?').run(fresh[fresh.length - 1].at, orgId, s.name);
+        });
+        st.updated = (st.updated || 0) + 1;
+        for (const u of q('SELECT user_id FROM channel_members WHERE channel_id = ?').all(had.id)) touched.add(u.user_id);
+        onChange({ ...st });
+        continue;
+      }
       let members, messages;
       try { members = await googleChatMembers(token, s.name); messages = await googleChatMessages(token, s.name); } catch { seen.delete(s.name); continue; }
       messages = messages.filter((m) => m.text.trim());
@@ -86,7 +112,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
           st.messages++;
         }
         for (const u of memberIds) q('INSERT INTO channel_reads (channel_id, user_id, read_at) VALUES (?, ?, ?) ON CONFLICT(channel_id, user_id) DO UPDATE SET read_at = excluded.read_at').run(channelId, u, Date.now());
-        q('INSERT OR REPLACE INTO google_chat_brought (org_id, space, channel_id, at) VALUES (?, ?, ?, ?)').run(orgId, s.name, channelId, Date.now());
+        q('INSERT OR REPLACE INTO google_chat_brought (org_id, space, channel_id, at, upto) VALUES (?, ?, ?, ?, ?)').run(orgId, s.name, channelId, Date.now(), messages[messages.length - 1].at);
         st.spaces++;
         for (const u of memberIds) touched.add(u);
       });

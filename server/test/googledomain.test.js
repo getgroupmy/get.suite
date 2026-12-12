@@ -115,7 +115,7 @@ const google = http.createServer((req, res) => {
         { sender: { name: B }, createTime: at(2), text: 'I’ll book the room', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
         { sender: { name: C }, createTime: at(3), text: 'Thanks all', thread: { name: 'spaces/S1/threads/T2' } },
         { sender: { name: K }, createTime: at(4), text: '', thread: { name: 'spaces/S1/threads/T3' } }] });
-      if (url.pathname === '/v1/spaces/D1/messages') return send(200, { messages: [{ sender: { name: K }, createTime: at(5), text: 'Lunch?' }, { sender: { name: B }, createTime: at(6), text: 'Sure' }] });
+      if (url.pathname === '/v1/spaces/D1/messages') return send(200, { messages: [{ sender: { name: K }, createTime: at(5), text: 'Lunch?' }, { sender: { name: B }, createTime: at(6), text: 'Sure' }, ...(moreAtGoogle ? [{ sender: { name: K }, createTime: '2025-07-01T08:00:00Z', text: 'Same place as last time' }] : [])] });
       if (url.pathname === '/v1/spaces/D2/messages') return send(200, { messages: [{ sender: { name: C }, createTime: at(7), text: 'Invoice attached' }] });
     }
     if (url.pathname === '/drive/v3/drives') return url.searchParams.get('useDomainAdminAccess') === 'true' && me === 'ana@acme.com' ? send(200, { drives: [{ id: 'd1', name: 'Marketing' }, { id: 'd2', name: 'Old/Empty' }] }) : send(403, { error: { message: 'not an admin' } });
@@ -386,6 +386,9 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(q("SELECT t.title, t.done_at FROM tasks t JOIN task_lists l ON l.id = t.list_id WHERE l.owner_id = ? AND l.name = 'Purchasing' AND t.done_at IS NOT NULL ORDER BY t.position").all(kimId).map((t) => t.title), ['Order paper', 'Renew contract']);
   assert.equal(q("SELECT done_at FROM tasks WHERE title = 'Order paper' AND created_by = ?").get(kimId).done_at, Date.parse('2025-07-02T10:00:00.000Z'));
   assert.equal(q('SELECT COUNT(*) AS n FROM forms WHERE owner_id = ?').get(kimId).n, 1); // nor her form
+  // What Kim wrote to Bo in Google Chat since is added to their direct messages here, after what was there; nothing twice.
+  assert.deepEqual(third.chat, { status: 'done', spaces: 0, messages: 1, skipped: 2, left_out: 1, updated: 1 });
+  assert.deepEqual(q("SELECT m.body FROM messages m JOIN channels c ON c.id = m.channel_id WHERE c.dm_key IS NOT NULL ORDER BY m.created_at").all().map((m) => m.body), ['Lunch?', 'Sure', 'Same place as last time']);
   // The response her form got at Google since is added to the form here (Ana's, as Ana); the two it had aren't doubled.
   const lunch = q('SELECT id FROM forms WHERE owner_id = ?').get(kimId).id;
   const got3 = q('SELECT r.answers, u.username FROM form_responses r LEFT JOIN users u ON u.id = r.user_id WHERE r.form_id = ? ORDER BY r.created_at').all(lunch);
