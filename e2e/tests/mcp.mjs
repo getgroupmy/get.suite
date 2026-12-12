@@ -592,6 +592,20 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   const req = (await rpc('tools/call', { name: 'request_approval', arguments: { file: `file:${mineF.id}`, reviewers: ['kim@acme.com'], message: 'new terms ok?' } })).result.structuredContent;
   if (req.name !== 'new-terms.txt' || JSON.stringify(req.asked) !== '["Kim Park"]') throw new Error(JSON.stringify(req));
   if (req.out_today?.[0]?.name !== 'Kim Park' || !/^\d{4}-\d{2}-\d{2}$/.test(req.out_today[0].back)) throw new Error(`out today: ${JSON.stringify(req)}`);
+  // Asked for a second opinion, it adds Bo to the same request: both are reviewers now, and Bo is told.
+  const boId = (await api(page, 'POST', '/users', { local: 'bo', domain: 'acme.com', name: 'Bo Lind', password: 'password123' })).body.id;
+  // (On a request of its own, withdrawn again, so the one above stays Kim's alone.)
+  const kimIdNow = (await api(kim, 'GET', '/auth/me')).body.user.id;
+  const opinionF = await page.evaluate(async () => (await fetch('/api/files/upload?name=second-opinion.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 'x\n' })).json());
+  await api(page, 'PUT', `/files/${opinionF.id}/shares`, { shares: [{ user_id: kimIdNow, role: 'viewer' }, { user_id: boId, role: 'viewer' }] });
+  const first = (await rpc('tools/call', { name: 'request_approval', arguments: { file: `file:${opinionF.id}`, reviewers: ['kim@acme.com'] } })).result.structuredContent;
+  const second = (await rpc('tools/call', { name: 'request_approval', arguments: { approval: first.approval, add: 'bo@acme.com' } })).result.structuredContent;
+  if (second.added !== 'Bo Lind' || [...second.reviewers].sort().join() !== 'Bo Lind,Kim Park' || 'out_today' in second) throw new Error(`add a reviewer: ${JSON.stringify(second)}`);
+  const boTold = await mk('bo-second');
+  await signIn(boTold, 'bo@acme.com');
+  if (!(await api(boTold, 'GET', '/approvals')).body.waiting.some((x) => x.file.name === 'second-opinion.txt')) throw new Error('Bo has nothing waiting');
+  await boTold.context().close();
+  await rpc('tools/call', { name: 'request_approval', arguments: { cancel: true, approval: first.approval } });
   // Looking people up says it too, so it can be checked before asking.
   const lookedUp = (await rpc('tools/call', { name: 'find_people', arguments: { query: 'kim' } })).result.structuredContent.people.find((x) => x.email === 'kim@acme.com');
   if (lookedUp?.out_today !== true || lookedUp.back !== req.out_today[0].back) throw new Error(`find_people, out today: ${JSON.stringify(lookedUp)}`);
@@ -627,7 +641,6 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   await kim.screenshot({ path: `${SP}/shots/approval-reminded-by-assistant.png` });
   await kim.keyboard.press('Escape');
   // Asked to have Bo review it instead of Kim: it leaves her page without a reload, and is put back.
-  const boId = (await api(page, 'POST', '/users', { local: 'bo', domain: 'acme.com', name: 'Bo Lind', password: 'password123' })).body.id;
   await api(page, 'PUT', `/files/${mineF.id}/shares`, { shares: [kimId2, boId].map((user_id) => ({ user_id, role: 'viewer' })) });
   const swap = async (from, to) => (await rpc('tools/call', { name: 'request_approval', arguments: { approval: req.approval, replace: { from, to } } })).result.structuredContent;
   await kim.goto(`${B}/drive/approvals`);

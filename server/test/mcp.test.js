@@ -2008,6 +2008,18 @@ test('list_approvals and decide_approval: what waits for the person and what the
   const sharedNow = (await owner('GET', `/api/files/${swapFile}/shares`)).body.map((s) => ({ user_id: s.user_id, role: s.role }));
   assert.equal((await owner('PUT', `/api/files/${swapFile}/shares`, { shares: [...sharedNow, { user_id: kimRow.id, role: 'viewer' }] })).status, 200);
   assert.deepEqual((await call(rw, 'request_approval', { approval: again.approval, replace: { from: 'Ava@acme.com', to: 'kim@acme.com' } })).structuredContent, { name: 'plan-to-approve.txt', replaced: 'Ava Assignee', with: 'Kim Park', reviewers: ['Kim Park'] });
+  // add: one more reviewer for a second opinion, nobody swapped; not twice, not a stranger, not with a read-only token.
+  assert.equal((await call(ro, 'request_approval', { approval: again.approval, add: 'ava@acme.com' })).isError, true, 'read-only');
+  assert.equal((await call(rw, 'request_approval', { approval: again.approval, add: 'nobody@acme.com' })).isError, true);
+  const dup = await call(rw, 'request_approval', { approval: again.approval, add: 'kim@acme.com' });
+  assert.equal(dup.isError, true);
+  assert.match(dup.content[0].text, /already one of the reviewers/);
+  const added = (await call(rw, 'request_approval', { approval: again.approval, add: 'Ava@acme.com' })).structuredContent;
+  assert.deepEqual({ ...added, reviewers: [...added.reviewers].sort() }, { name: 'plan-to-approve.txt', added: 'Ava Assignee', reviewers: ['Ava Assignee', 'Kim Park'] });
+  assert.ok((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.some((x) => x.name === 'plan-to-approve.txt'));
+  assert.equal((await call(rw, 'request_approval', { approval: again.approval, replace: { from: 'ava@acme.com', to: 'kim@acme.com' } })).isError, true, 'Kim is one already');
+  // Taken off again in the database (there is no way to take a reviewer off), so what follows finds Kim alone.
+  (await import('../src/db.js')).q('DELETE FROM approval_reviewers WHERE approval_id = ? AND user_id = ?').run(again.approval.replace(/^approval:/, ''), avaId);
   assert.equal((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.some((x) => x.approval === again.approval), false);
   assert.deepEqual((await call(rw, 'request_approval', { approval: again.approval, replace: { from: 'kim@acme.com', to: 'ava@acme.com' } })).structuredContent.reviewers, ['Ava Assignee']);
   // …reminds her, once a day; her assistant can't, and the list says when.

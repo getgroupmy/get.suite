@@ -1367,7 +1367,8 @@ export const TOOLS = [
       properties: { file: { type: 'string', description: 'file:… from search or list_files' }, reviewers: { type: 'array', items: { type: 'string' }, description: 'Colleagues’ email addresses' }, message: { type: 'string', description: 'A short note to them' }, due: { type: 'string', description: 'A day, YYYY-MM-DD (optional)' },
         cancel: { type: 'boolean', description: 'Withdraw a waiting request instead' }, remind: { type: 'boolean', description: 'Remind the reviewers still to decide instead: of one approval, or with no approval, of everything the person asked for that still waits (requests counts how many)' },
         replace: { type: 'object', description: 'With an approval: swap a reviewer who has not decided for a colleague (both by email address). The new reviewer is asked with the same message and day and must already be able to open the file; the one taken off is told.', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
-        approval: { type: 'string', description: 'approval:… from list_approvals (with cancel, remind, replace, or due alone)' } },
+        add: { type: 'string', description: 'With an approval: one more reviewer (email address) on a waiting request, for a second opinion. Nobody is swapped; they are asked with the same message and day, must already be able to open the file, and the request is approved once everyone asked has approved.' },
+        approval: { type: 'string', description: 'approval:… from list_approvals (with cancel, remind, replace, add, or due alone)' } },
     },
     async run(api, a) {
       if (a.cancel) {
@@ -1391,6 +1392,18 @@ export const TOOLS = [
         if (!next) throw new ToolError(`Not a colleague in the person’s company: ${to}`);
         const r = await api('POST', `/approvals/${encodeURIComponent(id)}/reviewer`, { from: old.id, to: next.id });
         return { name: mine.file.name, replaced: old.name, with: next.name, reviewers: r.reviewers.map((v) => v.name) };
+      }
+      if (a.add) { // a second opinion: one more reviewer on a waiting request, nobody swapped
+        const id = String(a.approval || '').replace(/^approval:/, '');
+        const mine = (await api('GET', '/approvals')).requested.find((x) => x.id === id);
+        if (!mine) throw new ToolError('That isn’t an approval the person asked for (list_approvals → i_asked shows them)');
+        if (mine.status !== 'pending') throw new ToolError(`That request is already ${mine.status}: its reviewers can’t change now`);
+        const to = String(a.add).trim().toLowerCase();
+        const next = (await api('GET', '/users/directory')).find((u) => u.username.toLowerCase() === to);
+        if (!next) throw new ToolError(`Not a colleague in the person’s company: ${to}`);
+        const r = await api('POST', `/approvals/${encodeURIComponent(id)}/reviewer`, { to: next.id, add: true });
+        const away = await outToday(api, [next.id]);
+        return { name: mine.file.name, added: next.name, reviewers: r.reviewers.map((v) => v.name), ...(away.length && { out_today: away }) };
       }
       if (a.remind && !a.approval) { // everything the person asked for that still waits, in one go
         const r = await api('POST', '/approvals/remind-all');
