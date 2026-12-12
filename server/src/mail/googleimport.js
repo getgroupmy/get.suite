@@ -18,6 +18,7 @@ import { importCalendar } from '../calimport.js';
 import { addCalendar } from '../mycalendars.js';
 import { importContacts } from '../routes/contacts.js';
 import { sendTo } from '../hub.js';
+import { sync as syncShares } from '../groups.js';
 
 for (const col of ['g_client_id', 'g_client_secret']) {
   if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === col)) q(`ALTER TABLE orgs ADD COLUMN ${col} TEXT`).run();
@@ -140,10 +141,42 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     onStep('drive');
     const items = await googleDriveItems(token).catch((e) => { throw bad(`Couldn’t read your Google Drive: ${e.message}`); });
     if (items.some((x) => !x.dir)) {
-      Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}` }));
+      const ids = new Map(); // each one's path → its id here
+      Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids }));
+      if (out.drive) Object.assign(out.drive, shareAsAtGoogle(user, items, ids));
     }
   }
   return out;
+}
+
+/**
+ * Files and folders shared by name at Google are shared the same way here, with colleagues who have an account
+ * (the same address, in the person's company): viewer, commenter or editor. Quietly: nobody is notified of each.
+ * People with no account here (other companies, or colleagues not added yet) are counted, not shared with.
+ * → { shared: files and folders that got someone, not_here: addresses left out }
+ */
+export function shareAsAtGoogle(user, items, ids) {
+  const colleagues = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id).map((u) => [u.username.toLowerCase(), u.id]));
+  const missing = new Set();
+  const touched = new Set();
+  let shared = 0;
+  for (const x of items) {
+    const id = ids.get(x.path);
+    if (!id || !x.shared?.length) continue;
+    let any = false;
+    for (const s of x.shared) {
+      const to = colleagues.get(s.email);
+      if (to === user.id) continue;
+      if (!to) { missing.add(s.email); continue; }
+      q(`INSERT INTO shares (file_id, user_id, role, direct_role, shared_at, shared_by) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(file_id, user_id) DO UPDATE SET direct_role = excluded.direct_role`).run(id, to, s.role, s.role, Date.now(), user.id);
+      touched.add(to);
+      any = true;
+    }
+    if (any) { syncShares(id); shared++; }
+  }
+  if (touched.size) sendTo([...touched], { type: 'files-changed' });
+  return { ...(shared && { shared }), ...(missing.size && { not_here: missing.size }) };
 }
 
 /** Background imports from Google (calendars, contacts, Drive), the latest per person. */

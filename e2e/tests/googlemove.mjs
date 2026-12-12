@@ -73,7 +73,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/calendar/v3/users/me/calendarList') return json(200, { items: [{ id: 'main', summary: me, primary: true }] });
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
-  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document' }] } : { files: [] });
+  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end('docx bytes'); }
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
     { primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
@@ -102,13 +102,15 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // Then everyone's things, the new people's included, without another click.
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
   await prog.getByText('3 of 3 done · finished').waitFor({ timeout: 30000 });
-  for (const name of ['Bo Lind', 'Kim Park', 'Olivia Owner']) await prog.locator('li', { hasText: name }).getByText('✓ 1 file, 1 event, 1 contact').waitFor();
+  // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
+  for (const name of ['Bo Lind', 'Olivia Owner']) await prog.locator('li', { hasText: name }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact').waitFor();
+  await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact').waitFor();
   await card.getByText('5 people at Google · 3 already here').waitFor();
   await axe(page, 'moved');
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText('From Google: 1 file, 1 event, 1 contact').waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?, 1 event, 1 contact/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);

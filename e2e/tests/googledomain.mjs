@@ -73,7 +73,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/calendar/v3/users/me/calendarList') return json(200, { items: [{ id: 'main', summary: me, primary: true }] });
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
-  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document' }] } : { files: [] });
+  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'commenter', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }] }] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end('docx bytes'); }
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
     { primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
@@ -161,6 +161,7 @@ await step('one click brings everyone’s calendars, contacts and Drive, each re
   await group.getByRole('button', { name: 'Bring them over' }).click();
   const prog = group.getByRole('status', { name: 'Bringing everyone over' });
   await prog.getByText('3 of 4 done · 1 couldn’t be read · finished').waitFor({ timeout: 30000 });
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact').waitFor();
   await prog.locator('li', { hasText: 'Lou Local' }).getByText('Google refused: Invalid email or User ID').waitFor();
   await axe(page, 'brought over');
@@ -178,6 +179,11 @@ await step('one click brings everyone’s calendars, contacts and Drive, each re
   await page.getByText(/^From Google \d{4}-\d{2}-\d{2}$/).first().dblclick();
   await page.getByText('Plan of olivia@acme.com.docx').first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/gws-drive.png` });
+  // Shared with Kim to comment at Google: shared with her the same way here.
+  await page.getByRole('link', { name: 'Shared by me' }).click();
+  await page.getByText('Plan of olivia@acme.com.docx').first().waitFor({ timeout: 15000 });
+  await page.getByText(/with Kim Park/).first().waitFor();
+  await page.screenshot({ path: `${SP}/shots/gws-shared.png` });
   const events = (await api(page, 'GET', '/events')).body;
   if (!JSON.stringify(events).includes('Review for olivia@acme.com')) throw new Error(`no event came in: ${JSON.stringify(events).slice(0, 200)}`);
   await page.goto(`${B}/admin`);

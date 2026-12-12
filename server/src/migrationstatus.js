@@ -7,7 +7,7 @@ import { q } from './db.js';
 export function broughtIn(d = {}) {
   const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
   return [
-    d.drive?.files ? n(d.drive.files, 'file', 'files') : null,
+    d.drive?.files ? `${n(d.drive.files, 'file', 'files')}${d.drive.shared ? ` (${d.drive.shared} shared as at Google)` : ''}` : null,
     d.mail?.folders ? `${n(d.mail.folders, 'mail folder', 'mail folders')}${d.mail.started ? '' : ' (not started)'}` : null,
     d.calendar?.added ? n(d.calendar.added, 'event', 'events') : null,
     d.contacts?.added ? n(d.contacts.added, 'contact', 'contacts') : null,

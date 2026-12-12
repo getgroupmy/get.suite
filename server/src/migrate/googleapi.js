@@ -122,18 +122,21 @@ export async function googleDriveItems(token, { max = 20000 } = {}) {
     const items = [];
     let page = null;
     do {
-      const qs = new URLSearchParams({ q: `'${parent}' in parents and trashed = false and 'me' in owners`, fields: 'nextPageToken, files(id, name, mimeType, size)', pageSize: '1000', ...(page && { pageToken: page }) });
+      const qs = new URLSearchParams({ q: `'${parent}' in parents and trashed = false and 'me' in owners`, fields: 'nextPageToken, files(id, name, mimeType, size, permissions(type, role, emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
       const r = await getJson(`${API()}/drive/v3/files?${qs}`, token);
       items.push(...(r.files || []));
       page = r.nextPageToken;
     } while (page);
     return items;
   };
+  // Who it is shared with by name at Google (not the owner, groups, the whole domain or anyone with the link).
+  const ROLE = { reader: 'viewer', commenter: 'commenter', writer: 'editor', fileOrganizer: 'editor', organizer: 'editor' };
+  const sharedWith = (f) => (f.permissions || []).filter((p) => p.type === 'user' && p.emailAddress && ROLE[p.role]).map((p) => ({ email: String(p.emailAddress).toLowerCase(), role: ROLE[p.role] }));
   const walk = async (parent, prefix) => {
     for (const f of await list(parent)) {
       if (out.length >= max) return;
       const base = String(f.name || 'untitled').replace(/[\\/]/g, '_');
-      if (f.mimeType === FOLDER) { const path = prefix ? `${prefix}/${base}` : base; out.push({ path, dir: true }); await walk(f.id, path); continue; }
+      if (f.mimeType === FOLDER) { const path = prefix ? `${prefix}/${base}` : base; out.push({ path, dir: true, shared: sharedWith(f) }); await walk(f.id, path); continue; }
       let url, name = base;
       if (EXPORTS[f.mimeType]) {
         const [mime, ext] = EXPORTS[f.mimeType];
@@ -143,7 +146,7 @@ export async function googleDriveItems(token, { max = 20000 } = {}) {
       else url = `${API()}/drive/v3/files/${encodeURIComponent(f.id)}?alt=media`;
       const get = lazyStream(url, token, name);
       out.push({
-        path: prefix ? `${prefix}/${name}` : name, dir: false, size: Number(f.size) || 0,
+        path: prefix ? `${prefix}/${name}` : name, dir: false, size: Number(f.size) || 0, shared: sharedWith(f),
         stream: () => {
           const s = new Readable({ read() {} });
           get().then(async (body) => { for await (const c of body) s.push(Buffer.from(c)); s.push(null); }).catch((e) => s.destroy(e));

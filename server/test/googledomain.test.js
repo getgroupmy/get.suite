@@ -45,7 +45,7 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/calendar/v3/users/me/calendarList') return send(200, { items: [{ id: 'main', summary: me, primary: true }] });
     if (url.pathname === '/calendar/v3/calendars/main/events') return send(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
     if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
-    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5' }] } : { files: [] });
+    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }] }] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end('plan\n'); }
     send(404, {});
   });
@@ -147,7 +147,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file, 1 event, 1 contact'], ['Bo Lind', 'done', '1 file, 1 event, 1 contact'], ['Kim Park', 'done', '1 file, 1 event, 1 contact'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file, 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   assert.equal(JSON.stringify(run).includes('password'), false); // no user rows in what's sent
   // Read as each person, with the three read-only scopes.
@@ -161,7 +161,14 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());
   // Admin → Moving here shows it, as done by an admin.
   const row = (await ana('GET', '/api/orgs/current/migration')).body.people.find((p) => p.email === 'kim@acme.com');
-  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file, 1 event, 1 contact', true]);
+  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 1 event, 1 contact', true]);
+  // Shared by name at Google with Bo, as an editor: he has it here the same way. The outside address, the link and the domain are not shares here.
+  const boId = q('SELECT id FROM users WHERE username = ?').get('bo@acme.com').id;
+  const kimFile = q("SELECT id FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId).id;
+  assert.deepEqual(q('SELECT user_id, role, direct_role, shared_by FROM shares WHERE file_id = ?').all(kimFile).map((r) => ({ ...r })), [{ user_id: boId, role: 'editor', direct_role: 'editor', shared_by: kimId }]);
+  assert.equal(q("SELECT COUNT(*) AS n FROM shares s JOIN files f ON f.id = s.file_id WHERE f.owner_id = ?").get(boId).n, 0); // his own file: not shared with himself
+  const kept = JSON.parse(q("SELECT details FROM audit_log WHERE action = 'takeout.restore' AND target = 'kim@acme.com'").get().details);
+  assert.deepEqual([kept.drive.shared, kept.drive.not_here], [1, 1]);
   // Again: those done are skipped (their Drive would come twice); only Lou is tried.
   await ana('POST', '/api/orgs/current/migration/google/bring', {});
   assert.deepEqual((await finished()).people.map((p) => p.status), ['skipped', 'skipped', 'skipped', 'error']);
