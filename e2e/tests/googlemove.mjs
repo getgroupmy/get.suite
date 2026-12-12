@@ -1,4 +1,4 @@
-// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8192/token GOOGLE_ADMIN_URL=http://127.0.0.1:8192 GOOGLE_API_URL=http://127.0.0.1:8192 GOOGLE_PEOPLE_URL=http://127.0.0.1:8192
+// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8192/token GOOGLE_ADMIN_URL=http://127.0.0.1:8192 GOOGLE_API_URL=http://127.0.0.1:8192 GOOGLE_PEOPLE_URL=http://127.0.0.1:8192 GOOGLE_CHAT_URL=http://127.0.0.1:8192
 import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
 const SP = process.argv[2];
@@ -77,6 +77,16 @@ const g = http.createServer((req, res) => {
   // Comments: a thread on Olivia's own document (Kim asked, Olivia answered), and one from Bo on the shared drive's file.
   if (u.pathname === '/drive/v3/files/f1/comments') return json(200, { comments: me === 'olivia@acme.com' ? [{ content: 'Can we move the date?', createdTime: '2025-04-01T09:00:00Z', author: { displayName: 'Kim Park' }, quotedFileContent: { value: 'Launch on 3 May' }, replies: [{ content: 'Yes, to the 10th.', createdTime: '2025-04-01T11:00:00Z', author: { displayName: 'Olivia Owner', me: true } }] }] : [] });
   if (u.pathname === '/drive/v3/files/s1/comments') return json(200, { comments: [{ content: 'Add the budget table', createdTime: '2025-04-02T09:00:00Z', author: { displayName: 'Bo Lind' } }] });
+  // Google Chat: one space with all three in it, and Olivia's direct messages with Kim.
+  if (u.pathname === '/v1/spaces') return json(200, { spaces: [{ name: 'spaces/S1', displayName: 'Launch team', spaceType: 'SPACE' }, ...(me === 'bo@acme.com' ? [] : [{ name: 'spaces/D1', spaceType: 'DIRECT_MESSAGE' }])] });
+  const human = (id, displayName) => ({ member: { name: `users/${id}`, displayName, type: 'HUMAN' } });
+  if (u.pathname === '/v1/spaces/S1/members') return json(200, { memberships: [human(1, 'Olivia Owner'), human(2, 'Kim Park'), human(3, 'Bo Lind')] });
+  if (u.pathname === '/v1/spaces/D1/members') return json(200, { memberships: [human(1, 'Olivia Owner'), human(2, 'Kim Park')] });
+  if (u.pathname === '/v1/spaces/S1/messages') return json(200, { messages: [
+    { sender: { name: 'users/2' }, createTime: '2025-05-01T08:00:00Z', text: 'Kickoff is on Monday', thread: { name: 'spaces/S1/threads/T1' } },
+    { sender: { name: 'users/3' }, createTime: '2025-05-01T09:00:00Z', text: 'I will book the room', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
+    { sender: { name: 'users/777', displayName: 'Chris Client' }, createTime: '2025-05-02T09:00:00Z', text: 'Thanks, see you there', thread: { name: 'spaces/S1/threads/T2' } }] });
+  if (u.pathname === '/v1/spaces/D1/messages') return json(200, { messages: [{ sender: { name: 'users/2' }, createTime: '2025-05-03T08:00:00Z', text: 'Lunch on Friday?' }, { sender: { name: 'users/1' }, createTime: '2025-05-03T08:05:00Z', text: 'Yes please' }] });
   if (u.pathname === '/drive/v3/drives') return me === 'olivia@acme.com' ? json(200, { drives: [{ id: 'd1', name: 'Marketing' }] }) : json(403, { error: { message: 'not an admin' } });
   if (u.pathname === '/drive/v3/files/d1/permissions') return json(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }] });
   if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q').startsWith("'d1'") ? [{ id: 's1', name: 'Launch plan.txt', mimeType: 'text/plain', size: '5' }] : [] });
@@ -84,9 +94,9 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end('docx bytes'); }
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
-    { primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
-    { primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
-    { primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' }, isAdmin: true },
+    { id: '1', primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
+    { id: '2', primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
+    { id: '3', primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' }, isAdmin: true },
     { primaryEmail: 'left@acme.com', name: { fullName: 'Lee Left' }, suspended: true },
     { primaryEmail: 'cy@partner.example', name: { fullName: 'Cy Partner' } },
   ] });
@@ -119,6 +129,8 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
   await sd.locator('li', { hasText: 'Marketing' }).getByText('✓ 1 file, 2 members, 1 comment').waitFor({ timeout: 20000 });
   await sd.getByText('1 of 1 here').waitFor();
+  // And the Chat history: the space and Olivia's direct messages with Kim, five messages.
+  await prog.getByLabel('Chat history from Google').getByText('✓ 2 conversations, 5 messages').waitFor({ timeout: 20000 });
   await card.getByText('5 people at Google · 3 already here').waitFor();
   await axe(page, 'moved');
   await card.scrollIntoViewIfNeeded();
@@ -151,6 +163,25 @@ await step('the comments from Google are on the file here: Kim’s question with
   await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
   await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
 });
+await step('Chat has the space from Google as a private channel with its messages and thread, and the direct messages with Kim', async () => {
+  await page.goto(`${B}/chat`);
+  await page.getByText('launch-team').first().click();
+  await page.getByText('Kickoff is on Monday').first().waitFor({ timeout: 15000 });
+  await page.getByText('Thanks, see you there').first().waitFor();
+  await page.getByText('Chris Client').first().waitFor();
+  await page.screenshot({ path: `${SP}/shots/move-chat.png` });
+  const chans = (await api(page, 'GET', '/chat/channels')).body;
+  const list = chans.channels || chans;
+  const space = list.find((c) => c.name === 'launch-team');
+  if (!space || !space.private || space.unread) throw new Error(`the channel: ${JSON.stringify(space)}`);
+  await page.getByText('Kim Park').first().click();
+  await page.getByText('Lunch on Friday?').first().waitFor({ timeout: 15000 });
+  await page.getByText('Yes please').first().waitFor();
+  await page.screenshot({ path: `${SP}/shots/move-chat-dm.png` });
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
+});
 await step('Admin → Shared drives lists the drive from Google: Kim’s, with two people and its file', async () => {
   await page.getByRole('tab', { name: 'Shared drives' }).or(page.getByRole('button', { name: 'Shared drives' })).first().click();
   const row = page.getByRole('table', { name: 'Shared drives' }).locator('tr', { hasText: 'Marketing' });
@@ -168,6 +199,7 @@ await step('a second click brings nothing twice: everyone and the shared drive a
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
   await prog.getByText('3 skipped (already brought over) · finished').waitFor({ timeout: 20000 });
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('already brought over').waitFor({ timeout: 15000 });
+  await prog.getByLabel('Chat history from Google').getByText('✓ 0 conversations, 0 messages · 2 already brought over').waitFor({ timeout: 15000 });
   const twice = (await api(page, 'GET', '/orgs/current/drives')).body;
   if (JSON.stringify(twice).split('"name":"Marketing"').length !== 2) throw new Error(`the shared drive list: ${JSON.stringify(twice).slice(0, 300)}`);
   await page.setViewportSize({ width: 390, height: 800 });

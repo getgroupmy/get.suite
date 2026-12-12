@@ -1,0 +1,100 @@
+// Google Chat history for a whole company: every space, group conversation and direct message its people are in,
+// read as each of them with the company's service account, and put into Chat here once each.
+import crypto from 'node:crypto';
+import { q, tx } from '../db.js';
+import { audit } from '../audit.js';
+import { sendTo } from '../hub.js';
+import { googleChatSpaces, googleChatMembers, googleChatMessages } from './googleapi.js';
+
+/** The read-only scopes for Chat, delegated to the service account beside the others. */
+export const CHAT_SCOPES = ['https://www.googleapis.com/auth/chat.spaces.readonly', 'https://www.googleapis.com/auth/chat.memberships.readonly', 'https://www.googleapis.com/auth/chat.messages.readonly'];
+
+// Google's conversations already brought here (so a later run, or the next person in it, doesn't bring one twice).
+q(`CREATE TABLE IF NOT EXISTS google_chat_brought (
+  org_id TEXT NOT NULL, space TEXT NOT NULL, channel_id TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (org_id, space)
+)`).run();
+
+const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9_ -]/g, '').trim().replace(/\s+/g, '-').slice(0, 50).replace(/^-+|-+$/g, '');
+
+/**
+ * Brings the Chat history of the people in `people` ([{ id, email }], accounts here that are also at Google).
+ * `gids`: Map of Google's id for a person ("users/123") → their address, from the directory (Chat names people by id).
+ * - A named space becomes a private channel here with the same people (those who have an account), its Google name
+ *   as the topic; a group conversation becomes a private channel named after its people.
+ * - A direct message between two people who both have an account lands in their direct messages here; one with
+ *   someone who has no account here is left out (and counted).
+ * Messages keep their time, their author (or the author's name, when they have no account here) and their threads.
+ * Everything is marked read, so years of history don't show as unread. Attachments are not brought.
+ * → { status, spaces, messages, skipped, left_out }
+ */
+export async function bringChat(req, { people, gids, tokenOf, onChange = () => {} }) {
+  const orgId = req.user.org_id;
+  const st = { status: 'running', spaces: 0, messages: 0, skipped: 0, left_out: 0 };
+  const here = new Map(people.map((p) => [p.email.toLowerCase(), p.id]));
+  const idOf = (gname) => here.get(gids.get(gname)) || null;
+  const seen = new Set();
+  const touched = new Set();
+  let listed = 0, refused = null;
+  for (const p of people) {
+    let token, spaces;
+    try { token = await tokenOf(p.email); } catch (e) { if (/Domain-wide delegation/.test(e.message)) throw e; continue; }
+    try { spaces = await googleChatSpaces(token); listed++; } catch (e) { refused = e; continue; }
+    for (const s of spaces) {
+      if (seen.has(s.name)) continue;
+      seen.add(s.name);
+      const had = q('SELECT c.id FROM google_chat_brought b JOIN channels c ON c.id = b.channel_id WHERE b.org_id = ? AND b.space = ?').get(orgId, s.name);
+      if (had) { st.skipped++; continue; }
+      let members, messages;
+      try { members = await googleChatMembers(token, s.name); messages = await googleChatMessages(token, s.name); } catch { seen.delete(s.name); continue; }
+      messages = messages.filter((m) => m.text.trim());
+      if (!messages.length) continue;
+      const memberIds = [...new Set([p.id, ...members.map((m) => idOf(m.id)).filter(Boolean)])];
+      const names = new Map(members.map((m) => [m.id, m.name]));
+      let channelId;
+      tx(() => {
+        if (s.type === 'DIRECT_MESSAGE') {
+          // Only between two people who are both here.
+          if (memberIds.length !== 2 || members.length > 2) { st.left_out++; return; }
+          const key = [...memberIds].sort().join(':');
+          channelId = q('SELECT id FROM channels WHERE dm_key = ?').get(key)?.id;
+          if (!channelId) {
+            channelId = crypto.randomUUID();
+            q('INSERT INTO channels (id, name, dm_key, created_by, created_at) VALUES (?, ?, ?, ?, ?)').run(channelId, 'dm', key, p.id, messages[0].at);
+            for (const u of memberIds) q('INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?)').run(channelId, u);
+          }
+        } else {
+          const title = s.type === 'SPACE' && s.title ? s.title : members.map((m) => String(m.name || '').split(' ')[0]).filter(Boolean).slice(0, 5).join(', ') || 'Group conversation';
+          const base = slug(s.type === 'SPACE' ? s.title : members.map((m) => String(m.name || '').split(' ')[0]).join('-')) || 'google-chat';
+          const taken = (n) => !!q('SELECT 1 FROM channels WHERE org_id = ? AND dm_key IS NULL AND lower(name) = lower(?)').get(orgId, n);
+          let name = base;
+          if (taken(name)) name = `${base}-google`;
+          for (let i = 2; taken(name); i++) name = `${base}-google-${i}`;
+          channelId = crypto.randomUUID();
+          q('INSERT INTO channels (id, org_id, name, created_by, created_at, private, topic) VALUES (?, ?, ?, ?, ?, 1, ?)').run(channelId, orgId, name, p.id, messages[0].at, `From Google Chat: ${title}`.slice(0, 250));
+          for (const u of memberIds) q('INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?)').run(channelId, u);
+        }
+        const threads = new Map(); // Google's thread → the first message of it here
+        for (const m of messages) {
+          const id = crypto.randomUUID(), user = idOf(m.sender);
+          const parent = m.thread && m.reply ? threads.get(m.thread) || null : null;
+          if (m.thread && !threads.has(m.thread)) threads.set(m.thread, id);
+          q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run(id, channelId, user, user ? null : (m.sender_name || names.get(m.sender) || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent);
+          st.messages++;
+        }
+        for (const u of memberIds) q('INSERT INTO channel_reads (channel_id, user_id, read_at) VALUES (?, ?, ?) ON CONFLICT(channel_id, user_id) DO UPDATE SET read_at = excluded.read_at').run(channelId, u, Date.now());
+        q('INSERT OR REPLACE INTO google_chat_brought (org_id, space, channel_id, at) VALUES (?, ?, ?, ?)').run(orgId, s.name, channelId, Date.now());
+        st.spaces++;
+        for (const u of memberIds) touched.add(u);
+      });
+      onChange({ ...st });
+    }
+  }
+  if (!listed && refused) throw refused; // nobody's could be read: the Chat API isn't on, most likely
+  if (touched.size) sendTo([...touched], { type: 'channels-changed' });
+  if (st.spaces) audit(req, 'chat.import', { details: { from: 'Google Chat', channels: st.spaces, messages: st.messages } });
+  st.status = 'done';
+  onChange({ ...st });
+  return st;
+}

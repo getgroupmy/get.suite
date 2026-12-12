@@ -2,6 +2,7 @@
 // they sign in at Google: googleimport.js), turned into an .ics and a vCard for the usual imports.
 const API = () => (process.env.GOOGLE_API_URL || 'https://www.googleapis.com').replace(/\/$/, '');
 const PEOPLE = () => (process.env.GOOGLE_PEOPLE_URL || 'https://people.googleapis.com').replace(/\/$/, '');
+const CHAT = () => (process.env.GOOGLE_CHAT_URL || 'https://chat.googleapis.com').replace(/\/$/, '');
 
 import { fieldsToLines } from '../contactfields.js';
 
@@ -133,6 +134,40 @@ export async function googleComments(token, fileId, { max = 500 } = {}) {
       out.push({ body: String(c.content), ...who(c.author), at: at(c.createdTime), resolved: !!c.resolved, quote: String(c.quotedFileContent?.value || '').trim(),
         replies: (c.replies || []).filter((x) => !x.deleted && String(x.content || '').trim()).map((x) => ({ body: String(x.content), ...who(x.author), at: at(x.createdTime) })) });
     }
+    page = r.nextPageToken;
+  } while (page && out.length < max);
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** The Chat conversations the person is in: [{ name: "spaces/…", title, type: SPACE | GROUP_CHAT | DIRECT_MESSAGE }]. */
+export async function googleChatSpaces(token) {
+  const out = [];
+  let page = null;
+  do {
+    const r = await getJson(`${CHAT()}/v1/spaces?${new URLSearchParams({ pageSize: '1000', ...(page && { pageToken: page }) })}`, token);
+    out.push(...(r.spaces || []).filter((s) => /^spaces\/[\w-]+$/.test(String(s.name))).map((s) => ({ name: s.name, title: String(s.displayName || ''), type: s.spaceType || (s.type === 'DM' ? 'DIRECT_MESSAGE' : 'SPACE') })));
+    page = r.nextPageToken;
+  } while (page && out.length < 5000);
+  return out;
+}
+/** The people in a Chat conversation: [{ id: "users/…", name }] (apps are left out). */
+export async function googleChatMembers(token, space) {
+  const out = [];
+  let page = null;
+  do {
+    const r = await getJson(`${CHAT()}/v1/${space}/members?${new URLSearchParams({ pageSize: '1000', ...(page && { pageToken: page }) })}`, token);
+    out.push(...(r.memberships || []).filter((m) => m.member?.name && m.member.type !== 'BOT').map((m) => ({ id: String(m.member.name), name: String(m.member.displayName || '') })));
+    page = r.nextPageToken;
+  } while (page && out.length < 5000);
+  return out;
+}
+/** A Chat conversation's messages, oldest first: [{ sender: "users/…", sender_name, text, at, thread, reply }]. */
+export async function googleChatMessages(token, space, { max = 100000 } = {}) {
+  const out = [];
+  let page = null;
+  do {
+    const r = await getJson(`${CHAT()}/v1/${space}/messages?${new URLSearchParams({ pageSize: '1000', orderBy: 'createTime asc', ...(page && { pageToken: page }) })}`, token);
+    out.push(...(r.messages || []).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), text: String(m.text || ''), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
     page = r.nextPageToken;
   } while (page && out.length < max);
   return out.sort((a, b) => a.at - b.at);

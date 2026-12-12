@@ -10,11 +10,11 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let delegated = true, dataAllowed = true, mailAllowed = true;
+let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true;
 const USERS = [
-  { primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
-  { primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
-  { primaryEmail: 'ana@acme.com', name: { fullName: 'Ana at Google' }, isAdmin: true },
+  { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
+  { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
+  { id: '103', primaryEmail: 'ana@acme.com', name: { fullName: 'Ana at Google' }, isAdmin: true },
   { primaryEmail: 'gone@acme.com', name: { fullName: 'Gone Away' }, suspended: true },
   { primaryEmail: 'cy@other.example', name: { fullName: 'Cy Elsewhere' } },
   { primaryEmail: '=cmd@acme.com', name: { fullName: '=HYPERLINK("x")' } },
@@ -31,7 +31,7 @@ const google = http.createServer((req, res) => {
       const claims = JSON.parse(Buffer.from(c, 'base64url'));
       asked.push({ grant: p.get('grant_type'), claims, signed: crypto.verify('RSA-SHA256', Buffer.from(`${h}.${c}`), publicKey, Buffer.from(s, 'base64url')) });
       const forData = /calendar\.readonly/.test(claims.scope);
-      if (!delegated || (forData && !dataAllowed) || (claims.scope === 'https://mail.google.com/' && !mailAllowed)) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
+      if (!delegated || (forData && !dataAllowed) || (claims.scope === 'https://mail.google.com/' && !mailAllowed) || (/chat\.spaces/.test(claims.scope) && !chatAllowed)) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
       if (forData && claims.sub === 'lou@acme.com') return send(400, { error: 'invalid_grant', error_description: 'Invalid email or User ID' }); // not at Google
       return send(200, { access_token: `tok:${claims.sub}`, expires_in: 3600 });
     }
@@ -56,6 +56,25 @@ const google = http.createServer((req, res) => {
         { content: 'gone', deleted: true, createdTime: '2025-03-06T10:00:00Z', author: { displayName: 'Bo Lind' } }] });
       return send(403, { error: { message: 'no comments here' } });
     }
+    // Google Chat: a space Kim and Bo are in with a client, their direct messages, and Kim's with the client.
+    if (url.pathname.startsWith('/v1/spaces')) {
+      if (!chatOn) return send(403, { error: { message: 'Google Chat API has not been used in project 1 before or it is disabled' } });
+      const K = 'users/101', B = 'users/102', C = 'users/999';
+      const at = (d) => `2025-05-0${d}T08:00:00Z`;
+      if (url.pathname === '/v1/spaces') return send(200, { spaces: me === 'kim@acme.com' ? [{ name: 'spaces/S1', displayName: 'Launch Team!', spaceType: 'SPACE' }, { name: 'spaces/D1', spaceType: 'DIRECT_MESSAGE' }, { name: 'spaces/D2', spaceType: 'DIRECT_MESSAGE' }]
+        : me === 'bo@acme.com' ? [{ name: 'spaces/S1', displayName: 'Launch Team!', spaceType: 'SPACE' }, { name: 'spaces/D1', spaceType: 'DIRECT_MESSAGE' }] : [] });
+      const human = (name, displayName) => ({ member: { name, displayName, type: 'HUMAN' } });
+      if (url.pathname === '/v1/spaces/S1/members') return send(200, { memberships: [human(K, 'Kim Park'), human(B, 'Bo Lind'), human(C, 'Chris Client'), { member: { name: 'users/app', type: 'BOT' } }] });
+      if (url.pathname === '/v1/spaces/D1/members') return send(200, { memberships: [human(K, 'Kim Park'), human(B, 'Bo Lind')] });
+      if (url.pathname === '/v1/spaces/D2/members') return send(200, { memberships: [human(K, 'Kim Park'), human(C, 'Chris Client')] });
+      if (url.pathname === '/v1/spaces/S1/messages') return send(200, { messages: [
+        { sender: { name: K }, createTime: at(1), text: 'Kickoff is Monday', thread: { name: 'spaces/S1/threads/T1' } },
+        { sender: { name: B }, createTime: at(2), text: 'I’ll book the room', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
+        { sender: { name: C }, createTime: at(3), text: 'Thanks all', thread: { name: 'spaces/S1/threads/T2' } },
+        { sender: { name: K }, createTime: at(4), text: '', thread: { name: 'spaces/S1/threads/T3' } }] });
+      if (url.pathname === '/v1/spaces/D1/messages') return send(200, { messages: [{ sender: { name: K }, createTime: at(5), text: 'Lunch?' }, { sender: { name: B }, createTime: at(6), text: 'Sure' }] });
+      if (url.pathname === '/v1/spaces/D2/messages') return send(200, { messages: [{ sender: { name: C }, createTime: at(7), text: 'Invoice attached' }] });
+    }
     if (url.pathname === '/drive/v3/drives') return url.searchParams.get('useDomainAdminAccess') === 'true' && me === 'ana@acme.com' ? send(200, { drives: [{ id: 'd1', name: 'Marketing' }, { id: 'd2', name: 'Old/Empty' }] }) : send(403, { error: { message: 'not an admin' } });
     if (url.pathname === '/drive/v3/files/d1/permissions') return send(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'commenter', emailAddress: 'ana@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'group', role: 'reader', emailAddress: 'all@acme.com' }] });
     if (url.pathname === '/drive/v3/files/d2/permissions') return send(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'former@acme.com' }] });
@@ -75,6 +94,7 @@ const G = `http://127.0.0.1:${google.address().port}`;
 process.env.GOOGLE_TOKEN_URL = `${G}/token`;
 process.env.GOOGLE_ADMIN_URL = G;
 process.env.GOOGLE_API_URL = G;
+process.env.GOOGLE_CHAT_URL = G;
 process.env.GOOGLE_PEOPLE_URL = G;
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-googledomain-'));
 const { createApp } = await import('../src/app.js');
@@ -199,7 +219,24 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(JSON.stringify(run).includes('password'), false); // no user rows in what's sent
   // Read as each person, with the three read-only scopes.
   // (Her last ask was for the shared drive she manages: Drive's read-only scope alone.)
-  assert.equal(asked.filter((a) => a.claims.sub === 'kim@acme.com').at(-1).claims.scope, 'https://www.googleapis.com/auth/drive.readonly');
+  assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/drive.readonly'));
+  // Google Chat came last: the space as a private channel with Kim and Bo in it, the client's message under their
+  // name, Bo's reply in Kim's thread, at the times they were written, all read; Kim and Bo's direct messages in
+  // theirs here; Kim's with the client (no account here) left out. Read as each person with Chat's read-only scopes.
+  assert.deepEqual(run.chat, { status: 'done', spaces: 2, messages: 5, skipped: 0, left_out: 1 });
+  assert.equal(run.chat_error, null);
+  const ch = q("SELECT * FROM channels WHERE name = 'launch-team'").get();
+  assert.deepEqual([ch.private, ch.topic], [1, 'From Google Chat: Launch Team!']);
+  assert.deepEqual(q('SELECT u.username FROM channel_members m JOIN users u ON u.id = m.user_id WHERE m.channel_id = ? ORDER BY 1').all(ch.id).map((r) => r.username), ['bo@acme.com', 'kim@acme.com']);
+  const ms = q('SELECT m.id, m.body, m.bot, m.parent_id, m.created_at, u.username FROM messages m LEFT JOIN users u ON u.id = m.user_id WHERE m.channel_id = ? ORDER BY m.created_at').all(ch.id);
+  assert.deepEqual(ms.map((m) => [m.username, m.bot, m.body, m.parent_id === ms[0].id]), [['kim@acme.com', null, 'Kickoff is Monday', false], ['bo@acme.com', null, 'I’ll book the room', true], [null, 'Chris Client', 'Thanks all', false]]);
+  assert.equal(ms[0].created_at, Date.parse('2025-05-01T08:00:00Z'));
+  const dm = q('SELECT c.id FROM channels c WHERE c.dm_key IS NOT NULL AND c.id IN (SELECT channel_id FROM google_chat_brought)').get();
+  assert.deepEqual(q('SELECT body FROM messages WHERE channel_id = ? ORDER BY created_at').all(dm.id).map((m) => m.body), ['Lunch?', 'Sure']);
+  assert.equal(q("SELECT COUNT(*) AS n FROM messages WHERE body = 'Invoice attached'").get().n, 0);
+  assert.ok(asked.some((a) => a.claims.sub === 'bo@acme.com' && /chat\.spaces\.readonly .*chat\.memberships\.readonly .*chat\.messages\.readonly/.test(a.claims.scope)));
+  const boChans = (await bo('GET', '/api/chat/channels')).body;
+  assert.ok(JSON.stringify(boChans).includes('launch-team'), JSON.stringify(boChans).slice(0, 300));
   const asKim = asked.filter((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope.includes('calendar')).at(-1);
   assert.deepEqual([asKim.signed, asKim.claims.scope], [true, 'https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/drive.readonly']);
   // Kim has her own event, contact and file (in a "From Google" folder), not anyone else's.
@@ -223,6 +260,8 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   const second = await finished();
   assert.deepEqual(second.people.map((p) => p.status), ['skipped', 'skipped', 'skipped', 'error']);
   assert.deepEqual(second.drives.map((d) => d.status), ['skipped', 'skipped']); // not brought twice
+  assert.deepEqual(second.chat, { status: 'done', spaces: 0, messages: 0, skipped: 2, left_out: 1 }); // nor the conversations
+  assert.equal(q("SELECT COUNT(*) AS n FROM messages WHERE body = 'Lunch?'").get().n, 1);
   assert.equal(q("SELECT COUNT(*) AS n FROM files WHERE name = 'Marketing' AND is_drive = 1").get().n, 1);
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(kimId, 'From Google%').n, 1);
   // The data scopes not delegated: it stops at the first person and says which to add.
@@ -247,7 +286,7 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
   assert.equal(run.mail, true);
   assert.deepEqual(run.people.map((p) => [p.name, p.status, p.mail, p.mail_error]), [['Ana Admin', 'done', 'started', undefined], ['Bo Lind', 'done', undefined, 'The mail server didn’t accept the sign-in'], ['Kim Park', 'done', 'started', undefined], ['Lou Local', 'error', undefined, undefined]]);
   assert.deepEqual(started, [['ana@acme.com', 'imap.gmail.com', 993, 'ana@acme.com', 'tok:ana@acme.com'], ['kim@acme.com', 'imap.gmail.com', 993, 'kim@acme.com', 'tok:kim@acme.com']]);
-  assert.equal(asked.filter((a) => a.claims.sub === 'kim@acme.com').at(-1).claims.scope, 'https://mail.google.com/');
+  assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://mail.google.com/'));
   assert.equal(q('SELECT COUNT(*) AS n FROM files').get().n, files);
   // Gmail's scope not delegated: said once with the scope to add, and nobody's mail is tried after the first.
   mailAllowed = false;
@@ -258,4 +297,15 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
   assert.deepEqual([tried, noMail.error], [[], null]);
   assert.equal(asked.filter((a) => a.claims.scope === 'https://mail.google.com/').length, 4); // ana, bo, kim before; one refusal now
   mailAllowed = true;
+  // Chat's scopes not delegated: the rest is done, and it says which scopes to add. The Chat API off: it says that.
+  chatAllowed = false;
+  bringEveryone(req, { mail: false });
+  const noChat = await settle();
+  assert.match(noChat.chat_error, /^Chat history wasn’t brought\. .*Domain-wide delegation.*chat\.spaces\.readonly, .*chat\.messages\.readonly$/);
+  assert.deepEqual([noChat.chat, noChat.error, noChat.drives.length], [null, null, 2]);
+  chatAllowed = true; chatOn = false;
+  bringEveryone(req, { mail: false });
+  const off = await settle();
+  assert.match(off.chat_error, /^Chat history wasn’t brought: Google Chat API has not been used.*Chat app configured/);
+  chatOn = true;
 });
