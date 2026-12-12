@@ -12,7 +12,7 @@ import { audit } from '../audit.js';
 import { q } from '../db.js';
 import { bad } from '../util.js';
 import { startImport } from './importer.js';
-import { googleCalendars, googleContacts, googleDriveItems, calendarIcs, personToVcard } from '../migrate/googleapi.js';
+import { googleCalendars, googleContacts, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { importCalendar } from '../calimport.js';
 import { addCalendar } from '../mycalendars.js';
@@ -143,7 +143,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     if (items.some((x) => !x.dir)) {
       const ids = new Map(); // each one's path → its id here
       Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids }));
-      if (out.drive) Object.assign(out.drive, shareAsAtGoogle(user, items, ids));
+      if (out.drive) Object.assign(out.drive, shareAsAtGoogle(user, items, ids), await commentsAsAtGoogle(user, token, items, ids));
     }
   }
   return out;
@@ -177,6 +177,47 @@ export function shareAsAtGoogle(user, items, ids) {
   }
   if (touched.size) sendTo([...touched], { type: 'files-changed' });
   return { ...(shared && { shared }), ...(missing.size && { not_here: missing.size }) };
+}
+
+/**
+ * The comments on the files just brought from Google are put on them here, in their threads, at the times they were
+ * written, resolved ones resolved. A comment is by the colleague who wrote it when they have an account here (the
+ * person themselves, or the one colleague with that name: Google gives names, rarely addresses); anyone else's
+ * keeps their name in front of the words. The words a comment was about are quoted above it.
+ * A file whose comments Google won't give is passed over. → { comments: how many (replies included) }
+ */
+export async function commentsAsAtGoogle(user, token, items, ids, { me = user.id, read = googleComments } = {}) {
+  const byName = new Map(), byEmail = new Map();
+  for (const u of q('SELECT id, name, username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id)) {
+    byEmail.set(u.username.toLowerCase(), u.id);
+    const k = String(u.name || '').trim().toLowerCase();
+    if (k) byName.set(k, byName.has(k) ? null : u.id); // two people with one name: nobody's
+  }
+  const by = (c) => (c.me && me ? me : byEmail.get(c.email) || byName.get(c.author.trim().toLowerCase()) || null);
+  const add = q('INSERT INTO file_comments (id, file_id, thread_id, author_id, body, anchor, resolved, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  let comments = 0;
+  const touched = [];
+  for (const x of items) {
+    const fileId = ids.get(x.path);
+    if (!fileId || x.dir || !x.gid) continue;
+    let threads;
+    try { threads = await read(token, x.gid); } catch { continue; }
+    if (!threads.length) continue;
+    for (const t of threads) {
+      const put = (c, threadId, extra = '') => {
+        const author = by(c), id = crypto.randomUUID();
+        const body = `${extra}${author ? '' : `${c.author || 'Someone at Google'}: `}${c.body}`.slice(0, 5000);
+        add.run(id, fileId, threadId, author, body, threadId ? null : '{}', threadId ? 0 : Number(t.resolved), c.at);
+        comments++;
+        return id;
+      };
+      const root = put(t, null, t.quote ? `“${t.quote.slice(0, 300)}”\n` : '');
+      for (const r of t.replies) put(r, root);
+    }
+    touched.push(fileId);
+  }
+  if (touched.length) sendTo([user.id], { type: 'files-changed' });
+  return comments ? { comments } : {};
 }
 
 /** Background imports from Google (calendars, contacts, Drive), the latest per person. */

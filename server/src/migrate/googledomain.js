@@ -6,7 +6,7 @@ import { q } from '../db.js';
 import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
-import { bringGoogleData } from '../mail/googleimport.js';
+import { bringGoogleData, commentsAsAtGoogle } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems } from './googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { insertFile } from '../routes/files.js';
@@ -83,15 +83,17 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}) {
       const members = await googleDriveMembers(adminToken, d.id);
       if (!members.length) throw fail('It has no members to read it as');
       // Read as a member: a manager first.
-      let items = null, last = null;
+      let items = null, last = null, memberToken = null, reader = null;
       for (const m of [...members].sort((a, b) => Number(b.manager) - Number(a.manager)).slice(0, 5)) {
-        try { items = await googleDriveItems(await tokenFor(sa, m.email, DATA_SCOPES[2]), { drive: d.id }); break; } catch (e) { last = e; }
+        try { memberToken = await tokenFor(sa, m.email, DATA_SCOPES[2]); reader = here.get(m.email) || null; items = await googleDriveItems(memberToken, { drive: d.id }); break; } catch (e) { last = e; }
       }
       if (!items) throw last;
       const ownerId = members.filter((m) => m.manager).map((m) => here.get(m.email)).find(Boolean) || req.user.id;
       const owner = q('SELECT * FROM users WHERE id = ?').get(ownerId);
       const name = d.name.replace(/[\\/]/g, '_').slice(0, 200) || 'Shared drive';
-      const out = await intoDrive(owner, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: name });
+      const ids = new Map();
+      const out = await intoDrive(owner, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: name, ids });
+      const noted = out.drive ? (await commentsAsAtGoogle(owner, memberToken, items, ids, { me: reader })).comments || 0 : 0;
       const root = out.drive?.folder_id || insertFile({ owner: owner.id, parentId: null, name, kind: 'folder' }); // (an empty one comes as an empty drive)
       q('UPDATE files SET is_drive = 1 WHERE id = ?').run(root);
       let people = 0;
@@ -107,7 +109,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}) {
       audit(req, 'drive.create', { target: name, details: { from: 'Google', files: out.drive?.files || 0, members: people } });
       sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
       const files = out.drive?.files || 0;
-      Object.assign(d, { status: 'done', summary: `${files} ${files === 1 ? 'file' : 'files'}, ${people + 1} ${people === 0 ? 'member' : 'members'}` });
+      Object.assign(d, { status: 'done', summary: `${files} ${files === 1 ? 'file' : 'files'}, ${people + 1} ${people === 0 ? 'member' : 'members'}${noted ? `, ${noted} ${noted === 1 ? 'comment' : 'comments'}` : ''}` });
     } catch (e) { Object.assign(d, { status: 'error', error: String(e.message || e).slice(0, 300) }); }
     onDrive(drives);
   }

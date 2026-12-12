@@ -74,6 +74,9 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
   // One shared drive, listed for the administrator; Kim manages it, Bo edits, and a client outside the company views.
+  // Comments: a thread on Olivia's own document (Kim asked, Olivia answered), and one from Bo on the shared drive's file.
+  if (u.pathname === '/drive/v3/files/f1/comments') return json(200, { comments: me === 'olivia@acme.com' ? [{ content: 'Can we move the date?', createdTime: '2025-04-01T09:00:00Z', author: { displayName: 'Kim Park' }, quotedFileContent: { value: 'Launch on 3 May' }, replies: [{ content: 'Yes, to the 10th.', createdTime: '2025-04-01T11:00:00Z', author: { displayName: 'Olivia Owner', me: true } }] }] : [] });
+  if (u.pathname === '/drive/v3/files/s1/comments') return json(200, { comments: [{ content: 'Add the budget table', createdTime: '2025-04-02T09:00:00Z', author: { displayName: 'Bo Lind' } }] });
   if (u.pathname === '/drive/v3/drives') return me === 'olivia@acme.com' ? json(200, { drives: [{ id: 'd1', name: 'Marketing' }] }) : json(403, { error: { message: 'not an admin' } });
   if (u.pathname === '/drive/v3/files/d1/permissions') return json(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }] });
   if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q').startsWith("'d1'") ? [{ id: 's1', name: 'Launch plan.txt', mimeType: 'text/plain', size: '5' }] : [] });
@@ -108,21 +111,45 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
   await prog.getByText('3 of 3 done · finished').waitFor({ timeout: 30000 });
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
-  for (const name of ['Bo Lind', 'Olivia Owner']) await prog.locator('li', { hasText: name }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact').waitFor();
+  await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact').waitFor();
+  // Olivia's document had a comment thread at Google: it came with the file.
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 1 event, 1 contact').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact').waitFor();
   // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
-  await sd.locator('li', { hasText: 'Marketing' }).getByText('✓ 1 file, 2 members').waitFor({ timeout: 20000 });
+  await sd.locator('li', { hasText: 'Marketing' }).getByText('✓ 1 file, 2 members, 1 comment').waitFor({ timeout: 20000 });
   await sd.getByText('1 of 1 here').waitFor();
   await card.getByText('5 people at Google · 3 already here').waitFor();
   await axe(page, 'moved');
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?, 1 event, 1 contact/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, 1 event, 1 contact/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);
+});
+await step('the comments from Google are on the file here: Kim’s question with the words it was about, and Olivia’s answer', async () => {
+  const top = (await api(page, 'GET', '/files')).body;
+  const folder = (top.files || top).find((x) => /^From Google/.test(x.name));
+  const mine = (await api(page, 'GET', `/files?parent=${folder.id}`)).body;
+  const f = (mine.files || mine).find((x) => /^Plan of olivia/.test(x.name));
+  if (!f) throw new Error(`no file: ${JSON.stringify(mine).slice(0, 300)}`);
+  const cs = (await api(page, 'GET', `/comments/${f.id}`)).body;
+  const flat = JSON.stringify(cs);
+  if (!flat.includes('“Launch on 3 May”\\nCan we move the date?') || !flat.includes('Yes, to the 10th.') || !flat.includes('Kim Park') || !flat.includes('Olivia Owner')) throw new Error(`the comments: ${flat.slice(0, 500)}`);
+  await page.goto(`${B}/drive`);
+  await page.getByRole('row', { name: /From Google/ }).dblclick();
+  await page.getByRole('row', { name: /Plan of olivia/ }).dblclick();
+  const d = page.getByRole('dialog', { name: /Plan of olivia/ });
+  await d.getByRole('button', { name: /Comments/ }).first().click();
+  await d.getByText('Can we move the date?').first().waitFor({ timeout: 15000 });
+  await d.getByText('Yes, to the 10th.').first().waitFor();
+  await page.screenshot({ path: `${SP}/shots/move-comments.png` });
+  await page.keyboard.press('Escape');
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
 });
 await step('Admin → Shared drives lists the drive from Google: Kim’s, with two people and its file', async () => {
   await page.getByRole('tab', { name: 'Shared drives' }).or(page.getByRole('button', { name: 'Shared drives' })).first().click();

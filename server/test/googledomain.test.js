@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 // A stand-in for Google: the token endpoint (checks the signed request) and the Admin SDK's list of users, in two pages.
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
-const asked = [], driveReads = [];
+const asked = [], driveReads = [], commentReads = [];
 let delegated = true, dataAllowed = true, mailAllowed = true;
 const USERS = [
   { primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
@@ -46,6 +46,16 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/calendar/v3/calendars/main/events') return send(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
     if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
     // The domain's shared drives: listed and their members read as the administrator, their files as a member.
+    if (/^\/drive\/v3\/files\/[^/]+\/comments$/.test(url.pathname)) {
+      const id = url.pathname.split('/')[4];
+      commentReads.push([me, id]);
+      if (id === 'sf') return send(200, { comments: [
+        { content: 'Is the budget final?', createdTime: '2025-03-01T10:00:00Z', resolved: true, author: { displayName: 'Bo Lind' }, quotedFileContent: { value: 'brief' },
+          replies: [{ content: 'Yes, signed off.', createdTime: '2025-03-02T09:00:00Z', author: { displayName: 'Kim Park', me: me === 'kim@acme.com' } }, { content: '', action: 'resolve', createdTime: '2025-03-02T09:01:00Z', author: { displayName: 'Kim Park' } }] },
+        { content: 'Looks good from our side', createdTime: '2025-03-05T10:00:00Z', author: { displayName: 'Chris Client' } },
+        { content: 'gone', deleted: true, createdTime: '2025-03-06T10:00:00Z', author: { displayName: 'Bo Lind' } }] });
+      return send(403, { error: { message: 'no comments here' } });
+    }
     if (url.pathname === '/drive/v3/drives') return url.searchParams.get('useDomainAdminAccess') === 'true' && me === 'ana@acme.com' ? send(200, { drives: [{ id: 'd1', name: 'Marketing' }, { id: 'd2', name: 'Old/Empty' }] }) : send(403, { error: { message: 'not an admin' } });
     if (url.pathname === '/drive/v3/files/d1/permissions') return send(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'commenter', emailAddress: 'ana@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'group', role: 'reader', emailAddress: 'all@acme.com' }] });
     if (url.pathname === '/drive/v3/files/d2/permissions') return send(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'former@acme.com' }] });
@@ -163,13 +173,21 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
-  assert.deepEqual(run.drives.map((d) => [d.name, d.status, d.summary]), [['Marketing', 'done', '1 file, 3 members'], ['Old/Empty', 'done', '0 files, 1 member']]);
+  assert.deepEqual(run.drives.map((d) => [d.name, d.status, d.summary]), [['Marketing', 'done', '1 file, 3 members, 3 comments'], ['Old/Empty', 'done', '0 files, 1 member']]);
   assert.deepEqual(driveReads[0], ['kim@acme.com', 'd1', 'drive', 'true']);
   const mk = q("SELECT f.id, f.is_drive, u.username FROM files f JOIN users u ON u.id = f.owner_id WHERE f.name = 'Marketing' AND f.parent_id IS NULL").get();
   assert.deepEqual([mk.is_drive, mk.username], [1, 'kim@acme.com']);
   assert.deepEqual(q('SELECT u.username, s.role FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = ? ORDER BY u.username').all(mk.id).map((r) => [r.username, r.role]), [['ana@acme.com', 'commenter'], ['bo@acme.com', 'editor']]);
   const inside = q("SELECT c.name AS folder, f.name FROM files f JOIN files c ON c.id = f.parent_id WHERE c.parent_id = ?").get(mk.id);
   assert.deepEqual([inside.folder, inside.name], ['Campaigns', 'brief.txt']);
+  // The comments on its file came with it: Bo's (resolved, with the words it was about) and Kim's reply as theirs,
+  // at the times they were written; the client's, who has no account here, with their name in front.
+  const brief = q("SELECT id FROM files WHERE name = 'brief.txt'").get().id;
+  const cs = q('SELECT c.body, c.thread_id, c.resolved, c.created_at, u.username FROM file_comments c LEFT JOIN users u ON u.id = c.author_id WHERE c.file_id = ? ORDER BY c.created_at').all(brief);
+  assert.deepEqual(cs.map((c) => [c.username, c.body, c.resolved, !!c.thread_id]), [
+    ['bo@acme.com', '“brief”\nIs the budget final?', 1, false], ['kim@acme.com', 'Yes, signed off.', 0, true], [null, 'Chris Client: Looks good from our side', 0, false]]);
+  assert.equal(cs[0].created_at, Date.parse('2025-03-01T10:00:00Z'));
+  assert.deepEqual(commentReads.find((r) => r[1] === 'sf'), ['kim@acme.com', 'sf']);
   const empty = q("SELECT f.is_drive, u.username FROM files f JOIN users u ON u.id = f.owner_id WHERE f.name = 'Old_Empty'").get();
   assert.deepEqual([empty.is_drive, empty.username], [1, 'ana@acme.com']);
   // Bo sees it among his shared drives.

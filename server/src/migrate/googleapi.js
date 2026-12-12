@@ -115,6 +115,29 @@ function lazyStream(url, token, name) {
 }
 
 /** The domain's shared drives, as an administrator sees them: [{ id, name }] (up to 1,000). */
+/**
+ * The comment threads on one file at Google, oldest first:
+ * [{ body, author, email, me, at, resolved, quote, replies: [{ body, author, email, me, at }] }].
+ * Deleted comments and empty replies (a bare "resolved" or "reopened") are left out.
+ */
+export async function googleComments(token, fileId, { max = 500 } = {}) {
+  const who = (a = {}) => ({ author: String(a.displayName || '').slice(0, 100), email: String(a.emailAddress || '').toLowerCase(), me: !!a.me });
+  const at = (t) => Date.parse(t) || Date.now();
+  const out = [];
+  let page = null;
+  do {
+    const qs = new URLSearchParams({ pageSize: '100', fields: 'nextPageToken, comments(content, createdTime, resolved, deleted, author(displayName, emailAddress, me), quotedFileContent(value), replies(content, createdTime, deleted, author(displayName, emailAddress, me)))', ...(page && { pageToken: page }) });
+    const r = await getJson(`${API()}/drive/v3/files/${encodeURIComponent(fileId)}/comments?${qs}`, token);
+    for (const c of r.comments || []) {
+      if (c.deleted || !String(c.content || '').trim()) continue;
+      out.push({ body: String(c.content), ...who(c.author), at: at(c.createdTime), resolved: !!c.resolved, quote: String(c.quotedFileContent?.value || '').trim(),
+        replies: (c.replies || []).filter((x) => !x.deleted && String(x.content || '').trim()).map((x) => ({ body: String(x.content), ...who(x.author), at: at(x.createdTime) })) });
+    }
+    page = r.nextPageToken;
+  } while (page && out.length < max);
+  return out.sort((a, b) => a.at - b.at);
+}
+
 export async function googleSharedDrives(token) {
   const out = [];
   let page = null;
@@ -177,6 +200,7 @@ export async function googleDriveItems(token, { max = 20000, drive = null } = {}
       const get = lazyStream(url, token, name);
       out.push({
         path: prefix ? `${prefix}/${name}` : name, dir: false, size: Number(f.size) || 0, shared: sharedWith(f),
+        gid: String(f.id),
         stream: () => {
           const s = new Readable({ read() {} });
           get().then(async (body) => { for await (const c of body) s.push(Buffer.from(c)); s.push(null); }).catch((e) => s.destroy(e));
