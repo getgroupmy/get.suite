@@ -617,6 +617,48 @@ await step('whoever asked adds a second reviewer to a waiting request: both are 
   await until(async () => (await api(page, 'GET', `/approvals/file/${f.id}`)).body.current.status === 'approved');
   await k.context().close(); await b.context().close();
 });
+await step('whoever asked takes a reviewer off a waiting request: they are told, and the others decide it', async () => {
+  const dir = (await api(page, 'GET', '/users/directory')).body;
+  const kimId = dir.find((u) => u.name === 'Kim Park').id, boId = dir.find((u) => u.name === 'Bo Lind').id;
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Trim the list' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [kimId, boId].map((user_id) => ({ user_id, role: 'viewer' })) });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId, boId] });
+  if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
+  await page.goto(`${B}/drive/approvals`);
+  const mine = page.getByRole('listitem', { name: 'Approval: Trim the list' });
+  await mine.getByRole('button', { name: 'Change a reviewer of Trim the list' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Change a reviewer: Trim the list' });
+  await dlg.getByLabel('Instead of').selectOption({ label: 'Kim Park' });
+  await dlg.getByLabel('Ask').selectOption({ label: 'Nobody: take them off' });
+  await dlg.getByText('They are told it no longer needs them. The others still decide; if everyone left has approved already, it is approved.').waitFor();
+  await page.screenshot({ path: `${SP}/shots/approval-take-off.png` });
+  // Adding and taking off don't go together: choosing to add clears it.
+  await dlg.getByLabel('Instead of').selectOption({ label: 'Nobody: add a reviewer' });
+  if (await dlg.getByLabel('Ask').locator('option', { hasText: 'take them off' }).count()) throw new Error('offers to take nobody off');
+  if (!(await dlg.getByRole('button', { name: 'Ask as well' }).isDisabled())) throw new Error('nobody chosen, yet it can be sent');
+  await dlg.getByLabel('Instead of').selectOption({ label: 'Kim Park' });
+  await dlg.getByLabel('Ask').selectOption({ label: 'Nobody: take them off' });
+  await dlg.getByRole('button', { name: 'Take off' }).click();
+  await page.getByText('Kim Park is no longer asked', { exact: true }).waitFor({ timeout: 15000 });
+  await mine.getByText('Bo Lind').waitFor({ timeout: 15000 });
+  await mine.getByText('Kim Park').waitFor({ state: 'detached', timeout: 15000 });
+  const k = await mk('kim-off'), b = await mk('bo-off');
+  await signIn(k, 'kim@acme.com'); await signIn(b, 'bo@acme.com');
+  await until(async () => (await api(k, 'GET', '/notifications')).body.items.some((n) => n.title === 'Olivia Owner no longer needs your approval of “Trim the list”'));
+  if ((await api(k, 'GET', '/approvals')).body.waiting.some((x) => x.id === asked.body.id)) throw new Error('still waiting for Kim');
+  // With one reviewer left there is nobody to take off: the dialog stops offering it.
+  await mine.getByRole('button', { name: 'Change a reviewer of Trim the list' }).click();
+  await dlg.getByLabel('Ask').locator('option', { hasText: 'Kim Park' }).waitFor({ state: 'attached', timeout: 15000 }); // she can be asked again
+  if (await dlg.getByLabel('Ask').locator('option', { hasText: 'take them off' }).count()) throw new Error('offers to take the only reviewer off');
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  // Bo's approval settles it; Drive → Activity says who was taken off.
+  if ((await api(b, 'POST', `/approvals/${asked.body.id}/decide`, { decision: 'approved' })).status !== 200) throw new Error('Bo approves');
+  await until(async () => (await api(page, 'GET', `/approvals/file/${f.id}`)).body.current.status === 'approved');
+  await b.goto(`${B}/drive/activity`); // Activity lists what others did, so it is Bo who sees Olivia's change
+  await b.getByText(/Olivia Owner no longer asks Kim Park to approve/).first().waitFor({ timeout: 15000 });
+  await b.screenshot({ path: `${SP}/shots/approval-taken-off-activity.png` });
+  await k.context().close(); await b.context().close();
+});
 await step('a reviewer passes an approval on to a colleague: he is asked in her place, and whoever asked is told', async () => {
   const dir = (await api(page, 'GET', '/users/directory')).body;
   const kimId = dir.find((u) => u.name === 'Kim Park').id, boId = dir.find((u) => u.name === 'Bo Lind').id;

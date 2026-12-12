@@ -214,6 +214,8 @@ export default function approvalRoutes() {
 
   // A reviewer who hasn't decided can be swapped for a colleague (they're away, it went to the wrong person): { from, to }, both user ids.
   // With { to, add: true } nobody is swapped: the colleague is asked as well (a second opinion), and must approve too.
+  // With { from, remove: true } the reviewer is taken off and nobody takes their place: only while someone else is still asked;
+  // if everyone left has approved already, that settles it.
   r.post('/:id/reviewer', (req, res) => {
     const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);
     if (!a) throw notFound('Approval not found');
@@ -221,6 +223,25 @@ export default function approvalRoutes() {
     if (a.status !== 'pending') throw bad('This approval is already finished');
     const from = String(req.body?.from || ''), to = String(req.body?.to || '');
     const add = req.body?.add === true && !from;
+    if (req.body?.remove === true && !to) {
+      const gone = q('SELECT r.*, u.name FROM approval_reviewers r JOIN users u ON u.id = r.user_id WHERE r.approval_id = ? AND r.user_id = ?').get(a.id, from);
+      if (!gone) throw bad('That person isn’t one of the reviewers');
+      if (gone.decision) throw bad(`${gone.name} has already decided`);
+      if (q('SELECT COUNT(*) AS n FROM approval_reviewers WHERE approval_id = ?').get(a.id).n < 2) throw bad('They are the only reviewer: change them for someone else, or withdraw the request');
+      const file = q('SELECT * FROM files WHERE id = ?').get(a.file_id);
+      const before = everyone(a);
+      tx(() => {
+        q('DELETE FROM approval_reviewers WHERE approval_id = ? AND user_id = ?').run(a.id, from);
+        if (!q('SELECT COUNT(*) AS n FROM approval_reviewers WHERE approval_id = ? AND decision IS NULL').get(a.id).n) q("UPDATE approvals SET status = 'approved', decided_at = ? WHERE id = ?").run(now(), a.id);
+      });
+      const after = q('SELECT * FROM approvals WHERE id = ?').get(a.id);
+      recordActivity(file.id, req.user.id, 'approval', { taken_off: gone.name });
+      bell([from], { kind: 'share', title: `${req.user.name} no longer needs your approval of “${file.name}”`, body: null, link: '/drive/approvals', actor: req.user.name });
+      if (after.status === 'approved') bell(everyone(after).filter((x) => x !== req.user.id), { kind: 'share', title: `“${file.name}” is approved`, body: null, link: linkOf(file), actor: req.user.name });
+      sendTo(before, { type: 'approvals-changed', file_id: a.file_id });
+      if (after.status !== 'pending') tell(after);
+      return res.json(describe(after));
+    }
     const old = add ? null : q('SELECT r.*, u.name FROM approval_reviewers r JOIN users u ON u.id = r.user_id WHERE r.approval_id = ? AND r.user_id = ?').get(a.id, from);
     if (!add && !old) throw bad('That person isn’t one of the reviewers');
     if (old?.decision) throw bad(`${old.name} has already decided`);

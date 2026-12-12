@@ -66,3 +66,40 @@ test('whoever asked adds another reviewer to a waiting approval: both must appro
   await ana('PUT', `/api/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }, { user_id: boId, role: 'viewer' }, { user_id: cyId, role: 'viewer' }] });
   assert.equal((await add(ana, cyId)).status, 400);
 });
+
+test('whoever asked takes a reviewer off a waiting approval: the rest decide it', async () => {
+  const [kimId, boId, cyId] = ['kim@acme.com', 'bo@acme.com', 'cy@acme.com'].map(id);
+  const f = (await ana('POST', '/api/files/upload?name=rota.txt', 'x', true)).body;
+  await ana('PUT', `/api/files/${f.id}/shares`, { shares: [kimId, boId, cyId].map((user_id) => ({ user_id, role: 'viewer' })) });
+  const a = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [kimId, boId, cyId] })).body;
+  const off = (who, from) => who('POST', `/api/approvals/${a.id}/reviewer`, { from, remove: true });
+  // Only whoever asked; only a reviewer; not one who has decided.
+  assert.equal((await off(kim, boId)).status, 403);
+  assert.equal((await off(ana, 'nobody')).status, 400);
+  assert.equal((await bo('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' })).status, 200);
+  const decided = await off(ana, boId);
+  assert.equal(decided.status, 400);
+  assert.match(decided.body.error, /Bo Lind has already decided/);
+  // Cy is taken off: told, no longer asked, and the request still waits for Kim.
+  const one = await off(ana, cyId);
+  assert.equal(one.status, 200);
+  assert.deepEqual(one.body.reviewers.map((r) => r.name).sort(), ['Bo Lind', 'Kim Park']);
+  assert.equal(one.body.status, 'pending');
+  assert.ok((await cy('GET', '/api/notifications')).body.items.some((n) => n.title === 'Ana Admin no longer needs your approval of “rota.txt”'));
+  assert.equal((await cy('GET', '/api/approvals')).body.waiting.some((x) => x.id === a.id), false);
+  assert.equal((await cy('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' })).status, 403);
+  // Kim, the last one still to decide, is taken off: everyone left has approved, so it is approved, and Bo is told.
+  const two = await off(ana, kimId);
+  assert.equal(two.status, 200);
+  assert.equal(two.body.status, 'approved');
+  assert.deepEqual(two.body.reviewers.map((r) => [r.name, r.decision]), [['Bo Lind', 'approved']]);
+  assert.ok((await bo('GET', '/api/notifications')).body.items.some((n) => n.title === '“rota.txt” is approved'));
+  assert.equal((await off(ana, boId)).status, 400); // finished
+  // The only reviewer can't be taken off: swap them, or withdraw.
+  const g = (await ana('POST', '/api/files/upload?name=solo.txt', 'x', true)).body;
+  await ana('PUT', `/api/files/${g.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const b = (await ana('POST', '/api/approvals', { file_id: g.id, reviewers: [kimId] })).body;
+  const only = await ana('POST', `/api/approvals/${b.id}/reviewer`, { from: kimId, remove: true });
+  assert.equal(only.status, 400);
+  assert.match(only.body.error, /only reviewer/);
+});

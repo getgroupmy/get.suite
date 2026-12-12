@@ -251,7 +251,7 @@ export function ApprovalHistory({ fileId }) {
 
 /** Drive → Approvals: waiting for you, and what you asked for. */
 /** Whoever asked swaps a reviewer who hasn't decided for a colleague: who goes, and who reviews instead. */
-const ADD = '+';
+const ADD = '+', REMOVE = '-';
 function ChangeReviewer({ approval: a, onClose, onDone }) {
   const toast = useToast();
   const { user } = useAuth();
@@ -259,6 +259,7 @@ function ChangeReviewer({ approval: a, onClose, onDone }) {
   const [from, setFrom] = useState(waiting[0]?.id || ADD);
   const adding = from === ADD; // nobody is swapped: the colleague is asked as well
   const [to, setTo] = useState('');
+  const removing = !adding && to === REMOVE; // taken off, with nobody in their place (only while someone else is asked too)
   const [people, setPeople] = useState([]);
   useEffect(() => { get('/users/directory').then((l) => setPeople(l.filter((p) => p.id !== user.id && !a.reviewers.some((r) => r.id === p.id)))).catch(() => {}); }, [user.id, a.reviewers]);
   const [blocked, setBlocked] = useState(null); // the new reviewer can't open the file yet: { name, can_share }
@@ -270,6 +271,11 @@ function ChangeReviewer({ approval: a, onClose, onDone }) {
   const change = async (share) => {
     const name = people.find((p) => p.id === to)?.name || 'They';
     try {
+      if (removing) {
+        await post(`/approvals/${a.id}/reviewer`, { from, remove: true });
+        toast(`${waiting.find((r) => r.id === from)?.name || 'They'} is no longer asked`); onDone(); onClose();
+        return;
+      }
       // Checked first, as when asking: nothing changes while the new reviewer couldn't open the file.
       const c = await post('/approvals/check', { file_id: a.file.id, reviewers: [to] });
       if (c.cant_open.length && !(share && c.can_share)) { setBlocked({ name, can_share: c.can_share }); return; }
@@ -286,14 +292,14 @@ function ChangeReviewer({ approval: a, onClose, onDone }) {
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
       {blocked?.can_share
         ? <button type="button" className="btn primary" onClick={() => change(true)}>{adding ? 'Share to view and ask' : 'Share to view and change'}</button>
-        : <button type="button" className="btn primary" disabled={!from || !to || !!blocked} onClick={() => change(false)}>{adding ? 'Ask as well' : 'Change'}</button>}</>}>
+        : <button type="button" className="btn primary" disabled={!from || !to || !!blocked} onClick={() => change(false)}>{adding ? 'Ask as well' : removing ? 'Take off' : 'Change'}</button>}</>}>
       <div className="stack">
-        <p className="muted small" style={{ margin: 0 }}>{adding ? 'For a second opinion: they are asked as well, and it is approved once everyone asked has approved.' : 'For someone who is away, or when it went to the wrong person. Both are told; decisions already made stay.'}</p>
+        <p className="muted small" style={{ margin: 0 }}>{removing ? 'They are told it no longer needs them. The others still decide; if everyone left has approved already, it is approved.' : adding ? 'For a second opinion: they are asked as well, and it is approved once everyone asked has approved.' : 'For someone who is away, or when it went to the wrong person. Both are told; decisions already made stay.'}</p>
         <label className="stack-tight">Instead of
-          <select value={from} onChange={(e) => setFrom(e.target.value)}>{waiting.map((r) => <option key={r.id} value={r.id}>{r.name}{isOut(r.id)}</option>)}<option value={ADD}>Nobody: add a reviewer</option></select>
+          <select value={from} onChange={(e) => { setFrom(e.target.value); if (e.target.value === ADD && to === REMOVE) setTo(''); }}>{waiting.map((r) => <option key={r.id} value={r.id}>{r.name}{isOut(r.id)}</option>)}<option value={ADD}>Nobody: add a reviewer</option></select>
         </label>
         <label className="stack-tight">Ask
-          <select value={to} onChange={(e) => { setTo(e.target.value); setBlocked(null); }}><option value="">Choose a colleague…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}{isOut(p.id)}</option>)}</select>
+          <select value={to} onChange={(e) => { setTo(e.target.value); setBlocked(null); }}><option value="">Choose a colleague…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}{isOut(p.id)}</option>)}{!adding && a.reviewers.length > 1 && <option value={REMOVE}>Nobody: take them off</option>}</select>
         </label>
         {away && <p className="small approval-away" role="status" style={{ margin: 0 }}>{away} You can still ask them, or choose someone else.</p>}
         {blocked && <p className="small" role="alert" style={{ margin: 0 }}>{blocked.name} can’t open this file yet. {blocked.can_share ? 'Share it with them to view, and ask them?' : 'Ask its owner to share it with them first, or choose someone else.'}</p>}
