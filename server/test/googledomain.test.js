@@ -386,3 +386,28 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
   assert.deepEqual([noGroups.groups, noGroups.error, noGroups.chat.status], [null, null, 'done']);
   groupsOn = true;
 });
+
+test('a run can be stopped: it finishes the person it is on, leaves the rest waiting, and a later run does them', async () => {
+  const { bringEveryone, stopEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
+  const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
+  const req = { user: admin, ip: '127.0.0.1' };
+  const settle = async () => { for (let i = 0; i < 200; i++) { const r = googleDomainOf(admin.org_id).run; if (r.status !== 'running') return JSON.parse(JSON.stringify(r)); await new Promise((x) => setTimeout(x, 50)); } throw new Error('never finished'); };
+  assert.throws(() => stopEveryone(admin.org_id), /Nothing is running/);
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const did = [];
+  let drives = 0, chats = 0;
+  bringEveryone(req, { mail: false, again: true, forms: null, tasks: null, groups: null, bring: async (user) => { did.push(user.username); await held; return {}; }, drives: async () => { drives++; return []; }, chat: async () => { chats++; } });
+  await new Promise((x) => setTimeout(x, 50));
+  // Through the API, as the admin; someone who isn't one can't.
+  assert.equal((await kim('POST', '/api/orgs/current/migration/google/stop', {})).status, 403);
+  const asked2 = await ana('POST', '/api/orgs/current/migration/google/stop', {});
+  assert.deepEqual([asked2.status, asked2.body.status, asked2.body.stopping], [200, 'running', true]);
+  release();
+  const run = await settle();
+  assert.deepEqual([run.status, run.stopping, did], ['stopped', false, ['ana@acme.com']]);
+  assert.deepEqual(run.people.map((p) => p.status), ['done', 'waiting', 'waiting', 'waiting']);
+  assert.deepEqual([drives, chats, run.drives, run.chat], [0, 0, null, null]); // nor the shared drives or Chat
+  assert.equal(q("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'migration.google_stop'").get().n, 1);
+  assert.equal((await ana('POST', '/api/orgs/current/migration/google/stop', {})).status, 409); // nothing running now
+});

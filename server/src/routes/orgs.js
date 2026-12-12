@@ -2,7 +2,7 @@ import { signatureHtml } from '../mail/forwardhtml.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
-import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan, bringEveryone } from '../migrate/googledomain.js';
+import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan, bringEveryone, stopEveryone } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
 import { cleanGoogleApp } from '../mail/googleimport.js';
 import { sweepInboxes } from '../mail/sweep.js';
@@ -363,6 +363,13 @@ export default function orgRoutes() {
     try { run = bringEveryone(req, { again: req.body?.again === true }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
     audit(req, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people` });
     res.status(202).json(run);
+  });
+  // Stop it: the person (or shared drive, or conversation) it is on is finished, and it goes no further.
+  r.post('/current/migration/google/stop', requireAdmin, (req, res) => {
+    let run;
+    try { run = stopEveryone(req.user.org_id); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+    audit(req, 'migration.google_stop');
+    res.json(run);
   });
   // Each person's Drive storage (files, trash, old versions, how many files), biggest first.
   const storagePeople = (orgId) => q(`SELECT u.id, u.name, u.username,

@@ -72,13 +72,14 @@ q(`CREATE TABLE IF NOT EXISTS google_drives_brought (
  * drive's files are read as one of its members. Here it belongs to its first manager with an account, or else
  * to the admin who runs this. One already brought (and still here) is skipped. Each: { name, status, summary|error }.
  */
-export async function bringSharedDrives(req, sa, onDrive = () => {}) {
+export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = () => false) {
   const orgId = req.user.org_id;
   const adminToken = await tokenFor(sa, sa.admin, DATA_SCOPES[2]);
   const drives = (await googleSharedDrives(adminToken)).map((d) => ({ id: d.id, name: d.name, status: 'waiting' }));
   onDrive(drives);
   const here = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
   for (const d of drives) {
+    if (stopped()) break;
     const had = q('SELECT b.file_id FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE b.org_id = ? AND b.drive_id = ? AND f.trashed = 0').get(orgId, d.id);
     if (had) { d.status = 'skipped'; onDrive(drives); continue; }
     d.status = 'running'; onDrive(drives);
@@ -194,6 +195,17 @@ export async function bringGroups(req, sa) {
   return st;
 }
 
+/**
+ * Stop the company's run: it finishes the person, shared drive or conversation it is on and goes no further. What
+ * was brought stays; whoever was still waiting is done by the next run. → the run
+ */
+export function stopEveryone(orgId) {
+  const run = runs.get(orgId);
+  if (!run || run.status !== 'running') throw fail('Nothing is running', 409);
+  run.stop();
+  return run;
+}
+
 /** Each company's latest run of bringing everyone's things over (in memory: a restart forgets a run, not what it brought). */
 const runs = new Map();
 const saved = (orgId) => {
@@ -291,9 +303,10 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     return { id: u.id, name: u.name, email: u.username, status: data || post ? 'waiting' : 'skipped', needs: { data, mail: post }, user: u };
   });
   // (With nobody left to do, the run still looks for shared drives not brought yet.)
-  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null };
+  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
-    toJSON() { return { status: run.status, started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, tasks_error: run.tasks_error }; } };
+    stop() { run.stop = true; tell(); },
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, tasks_error: run.tasks_error }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => sendTo(admins, { type: 'migration-run' });
@@ -307,6 +320,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       catch (e) { run.groups_error = /Domain-wide delegation/.test(e.message) ? `Groups weren’t brought. ${scopesHint(e, [GROUPS_SCOPE])}` : `Groups weren’t brought: ${String(e.message || e).slice(0, 300)}`; }
     }
     for (const p of run.people) {
+      if (run.stop) break; // asked to stop: whoever is waiting stays waiting, for the next run
       if (p.status !== 'waiting') continue;
       p.status = 'running'; tell();
       try {
@@ -361,23 +375,23 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       tell();
     }
     // Then the company's shared drives (once everyone's account and own things are in, so their members are here).
-    if (!run.error && drives) {
-      try { await drives(req, sa, (list) => { run.drives = list.map((d) => ({ ...d })); tell(); }); }
+    if (!run.error && !run.stop && drives) {
+      try { await drives(req, sa, (list) => { run.drives = list.map((d) => ({ ...d })); tell(); }, () => run.stop); }
       catch (e) { run.drives_error = /Domain-wide delegation/.test(e.message) ? scopesHint(e, [DATA_SCOPES[2]]) : `The shared drives couldn’t be listed: ${String(e.message || e).slice(0, 300)} (the Google administrator needs to be a super admin, with the Drive API turned on for the service account’s project)`; }
     }
     // And everyone's Google Chat history: spaces, group conversations and direct messages, once each.
-    if (!run.error && chat) {
+    if (!run.error && !run.stop && chat) {
       try {
         const gids = new Map((await directoryPeople(orgId)).filter((x) => x.gid).map((x) => [`users/${x.gid}`, x.email]));
         const atGoogle = new Set(gids.values());
         await chat(req, { people: run.people.filter((x) => atGoogle.has(x.email.toLowerCase())).map((x) => ({ id: x.id, email: x.email })), gids,
-          tokenOf: (email) => tokenFor(sa, email, CHAT_SCOPES.join(' ')), onChange: (st) => { run.chat = st; tell(); } });
+          tokenOf: (email) => tokenFor(sa, email, CHAT_SCOPES.join(' ')), onChange: (st) => { run.chat = st; tell(); }, stopped: () => run.stop });
       } catch (e) {
         run.chat_error = /Domain-wide delegation/.test(e.message) ? `Chat history wasn’t brought. ${scopesHint(e, CHAT_SCOPES)}`
           : `Chat history wasn’t brought: ${String(e.message || e).slice(0, 300)} (the Google Chat API needs to be turned on, and a Chat app configured, in the service account’s project)`;
       }
     }
-    run.status = 'done'; run.finished_at = Date.now(); tell();
+    run.status = run.stop ? 'stopped' : 'done'; run.finished_at = Date.now(); tell();
   })();
   return view;
 }

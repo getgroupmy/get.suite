@@ -28,7 +28,7 @@ const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a
  * Everything is marked read, so years of history don't show as unread. Attachments are not brought.
  * → { status, spaces, messages, skipped, left_out }
  */
-export async function bringChat(req, { people, gids, tokenOf, onChange = () => {} }) {
+export async function bringChat(req, { people, gids, tokenOf, onChange = () => {}, stopped = () => false }) {
   const orgId = req.user.org_id;
   const st = { status: 'running', spaces: 0, messages: 0, skipped: 0, left_out: 0 };
   const here = new Map(people.map((p) => [p.email.toLowerCase(), p.id]));
@@ -37,10 +37,12 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
   const touched = new Set();
   let listed = 0, refused = null;
   for (const p of people) {
+    if (stopped()) break;
     let token, spaces;
     try { token = await tokenOf(p.email); } catch (e) { if (/Domain-wide delegation/.test(e.message)) throw e; continue; }
     try { spaces = await googleChatSpaces(token); listed++; } catch (e) { refused = e; continue; }
     for (const s of spaces) {
+      if (stopped()) break;
       if (seen.has(s.name)) continue;
       seen.add(s.name);
       const had = q('SELECT c.id FROM google_chat_brought b JOIN channels c ON c.id = b.channel_id WHERE b.org_id = ? AND b.space = ?').get(orgId, s.name);

@@ -53,7 +53,7 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 const keyPath = `${SP}/acme-mover-key.json`;
 fs.writeFileSync(keyPath, JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) }));
 fs.writeFileSync(`${SP}/not-a-key.json`, '{"hello":"there"}');
-let delegated = true;
+let delegated = true, slow = 0;
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const json = (code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
@@ -70,7 +70,7 @@ const g = http.createServer((req, res) => {
   }
   // Each person's own things, read as them.
   const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
-  if (u.pathname === '/calendar/v3/users/me/calendarList') return json(200, { items: [{ id: 'main', summary: me, primary: true }] });
+  if (u.pathname === '/calendar/v3/users/me/calendarList') return setTimeout(() => json(200, { items: [{ id: 'main', summary: me, primary: true }] }), slow);
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
   // One shared drive, listed for the administrator; Kim manages it, Bo edits, and a client outside the company views.
@@ -253,6 +253,24 @@ await step('a second click brings nothing twice: everyone and the shared drive a
   const past = await card.evaluate((c) => { const edge = c.getBoundingClientRect().right; return [...c.querySelectorAll('*')].filter((e) => e.getBoundingClientRect().right > edge + 1).map((e) => e.tagName).slice(0, 3); });
   if (past.length) throw new Error(`runs past the card: ${past.join(', ')}`);
   await page.screenshot({ path: `${SP}/shots/move-phone.png` });
+});
+await step('a run can be stopped: the person it is on is finished, the rest are left for the next run', async () => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  slow = 2500; // Google answers slowly now, so there is time to stop
+  await card.getByLabel(/Include people already brought over/).check();
+  await card.getByRole('button', { name: 'Bring them over' }).click();
+  await card.getByRole('button', { name: 'Stop', exact: true }).click();
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.getByText('stopping once this one is done…').waitFor({ timeout: 10000 });
+  await page.screenshot({ path: `${SP}/shots/move-stopping.png` });
+  await prog.getByText('1 of 3 done · stopped (run it again for the rest)').waitFor({ timeout: 30000 });
+  if (await prog.locator('li', { hasText: 'waiting' }).count() !== 2) throw new Error('two people should still be waiting');
+  if (await card.getByRole('button', { name: 'Stop', exact: true }).count()) throw new Error('Stop is still offered');
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/move-stopped.png`, fullPage: true });
+  slow = 0;
+  const log = JSON.stringify((await api(page, 'GET', '/audit?limit=20')).body);
+  if (!log.includes('migration.google_stop')) throw new Error('not in the activity log');
 });
 g.close();
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
