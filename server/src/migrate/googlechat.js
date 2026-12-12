@@ -14,6 +14,8 @@ q(`CREATE TABLE IF NOT EXISTS google_chat_brought (
   org_id TEXT NOT NULL, space TEXT NOT NULL, channel_id TEXT NOT NULL, at INTEGER NOT NULL,
   PRIMARY KEY (org_id, space)
 )`).run();
+// Google's threads in a brought conversation → the first message of each here (so a later reply lands under it).
+q('CREATE TABLE IF NOT EXISTS google_chat_threads (org_id TEXT NOT NULL, thread TEXT NOT NULL, message_id TEXT NOT NULL, PRIMARY KEY (org_id, thread))').run();
 try { q('ALTER TABLE google_chat_brought ADD COLUMN upto INTEGER').run(); } catch { /* already there */ } // the time of the last message brought
 
 const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9_ -]/g, '').trim().replace(/\s+/g, '-').slice(0, 50).replace(/^-+|-+$/g, '');
@@ -28,8 +30,10 @@ const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a
  * Messages keep their time, their author (or the author's name, when they have no account here) and their threads.
  * Everything is marked read, so years of history don't show as unread. Attachments are not brought.
  * A conversation brought before isn't brought twice: the messages written in it at Google since are added to it here
- * (a reply to an older thread comes as a message of its own).
- * → { status, spaces, messages, skipped, left_out, updated (conversations already here that got new messages) }
+ * (a reply lands under its thread when the thread was remembered), and colleagues who joined a space there since
+ * are added to the channel here; nobody is taken out.
+ * → { status, spaces, messages, skipped, left_out, updated (conversations already here that got new messages),
+ *     joined (people added to conversations already here) }
  */
 export async function bringChat(req, { people, gids, tokenOf, onChange = () => {}, stopped = () => false }) {
   const orgId = req.user.org_id;
@@ -48,20 +52,35 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
       if (stopped()) break;
       if (seen.has(s.name)) continue;
       seen.add(s.name);
-      const had = q('SELECT c.id, b.upto, b.at FROM google_chat_brought b JOIN channels c ON c.id = b.channel_id WHERE b.org_id = ? AND b.space = ?').get(orgId, s.name);
+      const had = q('SELECT c.id, c.dm_key, b.upto, b.at FROM google_chat_brought b JOIN channels c ON c.id = b.channel_id WHERE b.org_id = ? AND b.space = ?').get(orgId, s.name);
       if (had) {
         st.skipped++;
         // What was written in it at Google since it was brought (since its last message brought, or the day it came).
         const since = had.upto || had.at;
+        // Colleagues who joined the space at Google since are added to the channel here (its history read for them).
+        if (!had.dm_key) {
+          let now = [];
+          try { now = await googleChatMembers(token, s.name); } catch { /* as it is */ }
+          const inIt = new Set(q('SELECT user_id FROM channel_members WHERE channel_id = ?').all(had.id).map((r) => r.user_id));
+          for (const u of new Set(now.map((m) => idOf(m.id)).filter((u) => u && !inIt.has(u)))) {
+            q('INSERT OR IGNORE INTO channel_members (channel_id, user_id) VALUES (?, ?)').run(had.id, u);
+            q('INSERT INTO channel_reads (channel_id, user_id, read_at) VALUES (?, ?, ?) ON CONFLICT(channel_id, user_id) DO UPDATE SET read_at = excluded.read_at').run(had.id, u, Date.now());
+            st.joined = (st.joined || 0) + 1;
+            touched.add(u);
+          }
+          if (st.joined) onChange({ ...st });
+        }
         let fresh;
         try { fresh = (await googleChatMessages(token, s.name, { since })).filter((m) => m.text.trim()); } catch { continue; }
         if (!fresh.length) continue;
         tx(() => {
+          const old = (t) => { const id = q('SELECT message_id FROM google_chat_threads WHERE org_id = ? AND thread = ?').get(orgId, t)?.message_id; return id && q('SELECT 1 FROM messages WHERE id = ? AND channel_id = ?').get(id, had.id) ? id : null; };
           const threads = new Map();
           for (const m of fresh) {
             const id = crypto.randomUUID(), user = idOf(m.sender);
+            if (m.thread && !threads.has(m.thread)) { const first = old(m.thread); if (first) threads.set(m.thread, first); }
             const parent = m.thread && m.reply ? threads.get(m.thread) || null : null;
-            if (m.thread && !threads.has(m.thread)) threads.set(m.thread, id);
+            if (m.thread && !threads.has(m.thread)) { threads.set(m.thread, id); q('INSERT OR REPLACE INTO google_chat_threads (org_id, thread, message_id) VALUES (?, ?, ?)').run(orgId, m.thread, id); }
             q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
               .run(id, had.id, user, user ? null : (m.sender_name || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent);
             st.messages++;
@@ -106,7 +125,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
         for (const m of messages) {
           const id = crypto.randomUUID(), user = idOf(m.sender);
           const parent = m.thread && m.reply ? threads.get(m.thread) || null : null;
-          if (m.thread && !threads.has(m.thread)) threads.set(m.thread, id);
+          if (m.thread && !threads.has(m.thread)) { threads.set(m.thread, id); q('INSERT OR REPLACE INTO google_chat_threads (org_id, thread, message_id) VALUES (?, ?, ?)').run(orgId, m.thread, id); }
           q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
             .run(id, channelId, user, user ? null : (m.sender_name || names.get(m.sender) || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent);
           st.messages++;

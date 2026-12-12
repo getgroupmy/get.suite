@@ -107,14 +107,15 @@ const google = http.createServer((req, res) => {
       if (url.pathname === '/v1/spaces') return send(200, { spaces: me === 'kim@acme.com' ? [{ name: 'spaces/S1', displayName: 'Launch Team!', spaceType: 'SPACE' }, { name: 'spaces/D1', spaceType: 'DIRECT_MESSAGE' }, { name: 'spaces/D2', spaceType: 'DIRECT_MESSAGE' }]
         : me === 'bo@acme.com' ? [{ name: 'spaces/S1', displayName: 'Launch Team!', spaceType: 'SPACE' }, { name: 'spaces/D1', spaceType: 'DIRECT_MESSAGE' }] : [] });
       const human = (name, displayName) => ({ member: { name, displayName, type: 'HUMAN' } });
-      if (url.pathname === '/v1/spaces/S1/members') return send(200, { memberships: [human(K, 'Kim Park'), human(B, 'Bo Lind'), human(C, 'Chris Client'), { member: { name: 'users/app', type: 'BOT' } }] });
+      if (url.pathname === '/v1/spaces/S1/members') return send(200, { memberships: [...(moreAtGoogle ? [human('users/103', 'Ana at Google')] : []), human(K, 'Kim Park'), human(B, 'Bo Lind'), human(C, 'Chris Client'), { member: { name: 'users/app', type: 'BOT' } }] });
       if (url.pathname === '/v1/spaces/D1/members') return send(200, { memberships: [human(K, 'Kim Park'), human(B, 'Bo Lind')] });
       if (url.pathname === '/v1/spaces/D2/members') return send(200, { memberships: [human(K, 'Kim Park'), human(C, 'Chris Client')] });
       if (url.pathname === '/v1/spaces/S1/messages') return send(200, { messages: [
         { sender: { name: K }, createTime: at(1), text: 'Kickoff is Monday', thread: { name: 'spaces/S1/threads/T1' } },
         { sender: { name: B }, createTime: at(2), text: 'I’ll book the room', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
         { sender: { name: C }, createTime: at(3), text: 'Thanks all', thread: { name: 'spaces/S1/threads/T2' } },
-        { sender: { name: K }, createTime: at(4), text: '', thread: { name: 'spaces/S1/threads/T3' } }] });
+        { sender: { name: K }, createTime: at(4), text: '', thread: { name: 'spaces/S1/threads/T3' } },
+        ...(moreAtGoogle ? [{ sender: { name: B }, createTime: '2025-07-02T08:00:00Z', text: 'Room is booked', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true }] : [])] });
       if (url.pathname === '/v1/spaces/D1/messages') return send(200, { messages: [{ sender: { name: K }, createTime: at(5), text: 'Lunch?' }, { sender: { name: B }, createTime: at(6), text: 'Sure' }, ...(moreAtGoogle ? [{ sender: { name: K }, createTime: '2025-07-01T08:00:00Z', text: 'Same place as last time' }] : [])] });
       if (url.pathname === '/v1/spaces/D2/messages') return send(200, { messages: [{ sender: { name: C }, createTime: at(7), text: 'Invoice attached' }] });
     }
@@ -387,7 +388,10 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(q("SELECT done_at FROM tasks WHERE title = 'Order paper' AND created_by = ?").get(kimId).done_at, Date.parse('2025-07-02T10:00:00.000Z'));
   assert.equal(q('SELECT COUNT(*) AS n FROM forms WHERE owner_id = ?').get(kimId).n, 1); // nor her form
   // What Kim wrote to Bo in Google Chat since is added to their direct messages here, after what was there; nothing twice.
-  assert.deepEqual(third.chat, { status: 'done', spaces: 0, messages: 1, skipped: 2, left_out: 1, updated: 1 });
+  assert.deepEqual(third.chat, { status: 'done', spaces: 0, messages: 2, skipped: 2, left_out: 1, updated: 2, joined: 1 });
+  // Bo's reply in the space's first thread is under that thread here; and Ana, who joined the space at Google, is in the channel.
+  assert.deepEqual(q("SELECT p.body AS under FROM messages m JOIN messages p ON p.id = m.parent_id WHERE m.body = 'Room is booked'").all().map((r) => r.under), ['Kickoff is Monday']);
+  assert.deepEqual(q("SELECT u.username FROM channel_members cm JOIN users u ON u.id = cm.user_id JOIN channels c ON c.id = cm.channel_id WHERE c.topic LIKE 'From Google Chat: Launch%' ORDER BY 1").all().map((r) => r.username), ['ana@acme.com', 'bo@acme.com', 'kim@acme.com']);
   assert.deepEqual(q("SELECT m.body FROM messages m JOIN channels c ON c.id = m.channel_id WHERE c.dm_key IS NOT NULL ORDER BY m.created_at").all().map((m) => m.body), ['Lunch?', 'Sure', 'Same place as last time']);
   // The response her form got at Google since is added to the form here (Ana's, as Ana); the two it had aren't doubled.
   const lunch = q('SELECT id FROM forms WHERE owner_id = ?').get(kimId).id;

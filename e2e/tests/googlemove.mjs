@@ -105,7 +105,8 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/v1/spaces/S1/messages') return json(200, { messages: [
     { sender: { name: 'users/2' }, createTime: '2025-05-01T08:00:00Z', text: 'Kickoff is on Monday', thread: { name: 'spaces/S1/threads/T1' } },
     { sender: { name: 'users/3' }, createTime: '2025-05-01T09:00:00Z', text: 'I will book the room', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
-    { sender: { name: 'users/777', displayName: 'Chris Client' }, createTime: '2025-05-02T09:00:00Z', text: 'Thanks, see you there', thread: { name: 'spaces/S1/threads/T2' } }] });
+    { sender: { name: 'users/777', displayName: 'Chris Client' }, createTime: '2025-05-02T09:00:00Z', text: 'Thanks, see you there', thread: { name: 'spaces/S1/threads/T2' } },
+    ...(more ? [{ sender: { name: 'users/3' }, createTime: '2025-07-02T08:00:00Z', text: 'Room is booked', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true }] : [])] });
   if (u.pathname === '/v1/spaces/D1/messages') return json(200, { messages: [{ sender: { name: 'users/2' }, createTime: '2025-05-03T08:00:00Z', text: 'Lunch on Friday?' }, { sender: { name: 'users/1' }, createTime: '2025-05-03T08:05:00Z', text: 'Yes please' }, ...(more ? [{ sender: { name: 'users/2' }, createTime: '2025-07-01T08:00:00Z', text: 'Same place as last time' }] : [])] });
   if (u.pathname === '/drive/v3/drives') return me === 'olivia@acme.com' ? json(200, { drives: [{ id: 'd1', name: 'Marketing' }] }) : json(403, { error: { message: 'not an admin' } });
   if (u.pathname === '/drive/v3/files/d1/permissions') return json(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, ...(more ? [{ type: 'user', role: 'writer', emailAddress: 'olivia@acme.com' }] : [])] });
@@ -339,7 +340,13 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
   await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files, 1 file updated/).waitFor();
   // What was written in Google Chat since comes into the conversation already here.
-  await prog.getByLabel('Chat history from Google').getByText('✓ 0 conversations, 1 message · 2 already brought over (1 with new messages)').waitFor({ timeout: 20000 });
+  await prog.getByLabel('Chat history from Google').getByText('✓ 0 conversations, 2 messages · 2 already brought over (2 with new messages)').waitFor({ timeout: 20000 });
+  // Bo's new reply at Google is under the thread it answers here.
+  const chans = (await api(page, 'GET', '/chat/channels')).body;
+  const space = (chans.channels || chans).find((c) => c.name === 'launch-team');
+  const msgs = (await api(page, 'GET', `/chat/channels/${space.id}/messages`)).body;
+  const kick = (msgs.messages || msgs).find((m) => m.body === 'Kickoff is on Monday');
+  if (kick?.reply_count !== 2) throw new Error(`the thread: ${JSON.stringify(kick).slice(0, 300)}`);
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, and Olivia who joined it there
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-new-only.png`, fullPage: true });
