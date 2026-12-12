@@ -421,7 +421,7 @@ export function startNotesScheduler() {
 }
 
 /** Notes from files ({ files: [{ name, text } or { name, base64 } for a .zip] }): { added, skipped } */
-export async function importNotes(user, body) {
+export async function importNotes(user, body, { withIds = false } = {}) {
   // A .zip (sent as base64: a downloaded .zip of notes, or Google Keep's Takeout) is opened here: the note files in it,
   // in any folder, are imported as if chosen one by one.
   const files = [];
@@ -521,6 +521,7 @@ export async function importNotes(user, body) {
   try { tx(() => {
     for (const n of [...notes].reverse()) { // the first file ends up first
       const noteId = uid();
+      n.id = noteId;
       for (const p of n.pictures || []) {
         const storage = uid();
         fs.writeFileSync(path.join(FILES_DIR, storage), p.data);
@@ -536,7 +537,8 @@ export async function importNotes(user, body) {
     for (const p of pics) q('INSERT INTO note_pictures (id, note_id, storage, mime, size, added_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(...p, user.id, t);
   }); } catch (e) { for (const f of written) fs.rmSync(path.join(FILES_DIR, f), { force: true }); throw e; }
   sendTo([user.id], { type: 'notes-changed' });
-  return { added: notes.length, skipped: all.length - notes.length }; // empty ones, and ones in Keep's trash
+  // (ids: the note made from each one read, in the order read; null where none was)
+  return { added: notes.length, skipped: all.length - notes.length, ...(withIds && { ids: all.map((n) => n?.id || null) }) }; // empty ones, and ones in Keep's trash
 }
 
 // Templates: a note kept to start new ones from (a packing list, a 1:1 agenda): its title, text or checklist

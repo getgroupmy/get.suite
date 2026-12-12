@@ -1,6 +1,7 @@
 // Google Keep notes for a company move: each person's notes, read as them (domain-wide delegation), into their Notes.
 import { q } from '../db.js';
-import { importNotes } from '../routes/notes.js';
+import { importNotes, keepNote, cleanItems } from '../routes/notes.js';
+import { sendTo } from '../hub.js';
 import { googleKeepNotes } from './googleapi.js';
 
 /** The read-only scope for someone's Google Keep notes. */
@@ -9,6 +10,9 @@ export const KEEP_SCOPE = 'https://www.googleapis.com/auth/keep.readonly';
 // The Keep notes already brought here, by their name at Google (so a later run brings only new ones).
 q(`CREATE TABLE IF NOT EXISTS google_notes_brought (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, gid))`).run();
+// note_id: the note here made from it; updated: when it was last changed at Google, as last seen; here_at: the note's
+// "last changed" here as the move left it (a later one means it was changed here since).
+for (const col of ['note_id TEXT', 'updated TEXT', 'here_at INTEGER']) { try { q(`ALTER TABLE google_notes_brought ADD COLUMN ${col}`).run(); } catch { /* already there */ } }
 
 /**
  * A note as Google's Keep API gives it → as Keep's Takeout writes one (which Notes' import reads): text or a
@@ -24,17 +28,43 @@ export function keepFromApi(n) {
 
 /**
  * The person's own Google Keep notes (not ones in Keep's bin) as notes of theirs here: text notes and checklists,
- * with their dates. One brought before isn't brought again. Keep's API gives no colours, labels, pins or reminders,
- * and pictures and drawings on a note aren't brought. → { added }
+ * with their dates. One brought before isn't brought again: when it was changed at Google since, the note here gets
+ * its new title and text, unless it was changed here too (then it is left as it is here). Keep's API gives no
+ * colours, labels, pins or reminders, and pictures and drawings on a note aren't brought.
+ * → { added, updated, changed_here }
  */
 export async function bringKeep(user, token) {
-  const had = new Set(q('SELECT gid FROM google_notes_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
-  const fresh = (await googleKeepNotes(token)).filter((n) => n?.name && !n.trashed && !had.has(String(n.name)));
-  let added = 0;
+  const had = new Map(q('SELECT gid, note_id, updated, here_at FROM google_notes_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r]));
+  const all = (await googleKeepNotes(token)).filter((n) => n?.name && !n.trashed);
+  const fresh = all.filter((n) => !had.has(String(n.name)));
+  let added = 0, updated = 0, changedHere = 0;
+  for (const n of all) {
+    const was = had.get(String(n.name));
+    if (!was?.note_id || !was.updated || !n.updateTime || was.updated === String(n.updateTime)) continue;
+    const here = q('SELECT id, updated_at FROM notes WHERE id = ? AND owner_id = ?').get(was.note_id, user.id);
+    if (!here) continue;
+    const k = here.updated_at === was.here_at ? keepNote(keepFromApi(n)) : null;
+    if (k) {
+      const at = k.updated_at || Date.now();
+      q('UPDATE notes SET title = ?, body = ?, items = ?, updated_at = ?, updated_by = ? WHERE id = ?').run(k.title, k.body, k.items ? JSON.stringify(cleanItems(k.items)) : null, at, user.id, here.id);
+      q('UPDATE google_notes_brought SET updated = ?, here_at = ? WHERE user_id = ? AND gid = ?').run(String(n.updateTime), at, user.id, String(n.name));
+      updated += 1;
+    } else {
+      // (said once: the change at Google is counted as seen)
+      q('UPDATE google_notes_brought SET updated = ? WHERE user_id = ? AND gid = ?').run(String(n.updateTime), user.id, String(n.name));
+      changedHere += 1;
+    }
+  }
+  if (updated) sendTo([user.id], { type: 'notes-changed' });
   for (let i = 0; i < fresh.length; i += 1000) {
     const part = fresh.slice(i, i + 1000);
-    added += (await importNotes(user, { files: part.map((n, k) => ({ name: `keep-${i + k}.json`, text: JSON.stringify(keepFromApi(n)) })) })).added;
-    for (const n of part) q('INSERT OR REPLACE INTO google_notes_brought (user_id, gid, at) VALUES (?, ?, ?)').run(user.id, String(n.name), Date.now());
+    const done = await importNotes(user, { files: part.map((n, k) => ({ name: `keep-${i + k}.json`, text: JSON.stringify(keepFromApi(n)) })) }, { withIds: true });
+    added += done.added;
+    part.forEach((n, k) => {
+      const id = done.ids?.length === part.length ? done.ids[k] : null;
+      const at = id ? q('SELECT updated_at FROM notes WHERE id = ?').get(id)?.updated_at ?? null : null;
+      q('INSERT OR REPLACE INTO google_notes_brought (user_id, gid, at, note_id, updated, here_at) VALUES (?, ?, ?, ?, ?, ?)').run(user.id, String(n.name), Date.now(), id, n.updateTime ? String(n.updateTime) : null, at);
+    });
   }
-  return { added };
+  return { added, updated, changed_here: changedHere };
 }

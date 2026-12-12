@@ -70,8 +70,8 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/v1/notes') {
       if (url.searchParams.get('filter') !== 'trashed = false' && !url.searchParams.get('pageSize')) return send(400, { error: { message: 'bad filter' } });
       if (me !== 'kim@acme.com') return send(200, {});
-      return send(200, url.searchParams.get('pageToken') ? { notes: [{ name: 'notes/n2', title: 'Offsite packing', createTime: '2025-03-02T10:00:00Z', updateTime: '2025-03-03T10:00:00Z', body: { list: { listItems: [{ text: { text: 'Projector' }, checked: true, childListItems: [{ text: { text: 'HDMI cable' }, checked: false }] }, { text: { text: 'Name tags' } }] } } }] }
-        : { notes: [{ name: 'notes/n1', title: 'Supplier call', createTime: '2025-03-01T10:00:00Z', updateTime: '2025-03-01T11:00:00Z', body: { text: { text: 'Ask about lead times\nand the discount' } } }, { name: 'notes/n0', title: 'Old', trashed: true, body: { text: { text: 'gone' } } }], nextPageToken: 'k2' });
+      return send(200, url.searchParams.get('pageToken') ? { notes: [{ name: 'notes/n2', title: 'Offsite packing', createTime: '2025-03-02T10:00:00Z', updateTime: moreAtGoogle ? '2025-07-02T10:00:00Z' : '2025-03-03T10:00:00Z', body: { list: { listItems: [{ text: { text: 'Projector' }, checked: true, childListItems: [{ text: { text: 'HDMI cable' }, checked: false }] }, { text: { text: 'Name tags' } }] } } }] }
+        : { notes: [{ name: 'notes/n1', title: 'Supplier call', createTime: '2025-03-01T10:00:00Z', updateTime: moreAtGoogle ? '2025-07-01T11:00:00Z' : '2025-03-01T11:00:00Z', body: { text: { text: moreAtGoogle ? 'Ask about lead times\nand the discount\nCall back Friday' : 'Ask about lead times\nand the discount' } } }, { name: 'notes/n0', title: 'Old', trashed: true, body: { text: { text: 'gone' } } }], nextPageToken: 'k2' });
     }
     // Google Tasks: Kim has two lists, one empty; a task with a step under it, and a done one.
     if (url.pathname === '/tasks/v1/users/@me/lists') return send(200, { items: me === 'kim@acme.com' ? [{ id: 'L1', title: 'Purchasing' }, { id: 'L2', title: 'Empty' }] : [] });
@@ -358,6 +358,8 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(kimId, 'From Google%').n, 1);
   // Including those already brought, later: only what is new at Google comes. Kim's new file, in a folder of its own;
   // the file and the task list she already has don't come twice.
+  // (Kim changed her packing list here in the meantime; at Google both her notes were changed)
+  q("UPDATE notes SET updated_at = ?, title = 'Offsite packing (mine)' WHERE title = 'Offsite packing' AND owner_id = ?").run(Date.now(), kimId);
   moreAtGoogle = true;
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
   const third = await finished();
@@ -388,7 +390,13 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   const lunch = q('SELECT id FROM forms WHERE owner_id = ?').get(kimId).id;
   const got3 = q('SELECT r.answers, u.username FROM form_responses r LEFT JOIN users u ON u.id = r.user_id WHERE r.form_id = ? ORDER BY r.created_at').all(lunch);
   assert.deepEqual([got3.length, got3[2].username, JSON.parse(got3[2].answers).q1], [3, 'ana@acme.com', 'Tuesday']);
-  assert.match(third.people.find((p) => p.email === 'kim@acme.com').summary, /, 1 new form response$/);
+  assert.match(third.people.find((p) => p.email === 'kim@acme.com').summary, /, 1 note updated, 1 note changed here too \(left as here\), 1 new form response$/);
+  // Her Keep note changed at Google since has its new text here, and isn't a second note; the one she changed here is left.
+  assert.deepEqual(q('SELECT title, body, updated_at FROM notes WHERE owner_id = ? ORDER BY title').all(kimId).map((n) => [n.title, n.body]), [['Offsite packing (mine)', ''], ['Supplier call', 'Ask about lead times\nand the discount\nCall back Friday']]);
+  // (her notes put back as they were at Google before, for the tests below)
+  q("UPDATE notes SET title = 'Offsite packing' WHERE title = 'Offsite packing (mine)'").run();
+  q("UPDATE notes SET body = ? WHERE title = 'Supplier call' AND owner_id = ?").run('Ask about lead times\nand the discount', kimId);
+  for (const [gid, was] of [['notes/n1', '2025-03-01T11:00:00Z'], ['notes/n2', '2025-03-03T10:00:00Z']]) q('UPDATE google_notes_brought SET updated = ?, here_at = (SELECT updated_at FROM notes WHERE id = note_id) WHERE user_id = ? AND gid = ?').run(was, kimId, gid);
   const anaId = q("SELECT id FROM users WHERE username = 'ana@acme.com'").get().id;
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(anaId, 'From Google%').n, 1); // nothing new: no second folder
   // A file changed at Google since it was brought: the copy here becomes the newer one, what was here kept as a version.

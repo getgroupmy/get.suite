@@ -553,7 +553,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
             p.step = 'keep'; tell();
             try {
               const got = await keep(p.user, await tokenFor(sa, p.email, KEEP_SCOPE));
-              if (got.added) result.notes = got;
+              if (got.added || got.updated || got.changed_here) result.notes = got;
               result.keep_checked = true;
             } catch (e) {
               if (/Domain-wide delegation/.test(e.message)) { keepOn = false; run.keep_error = `Google Keep notes weren’t brought. ${scopesHint(e, [KEEP_SCOPE])}`; }

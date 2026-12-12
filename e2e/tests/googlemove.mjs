@@ -86,7 +86,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/admin/directory/v1/groups') return json(200, { groups: [{ id: 'g1', email: 'sales@acme.com', name: 'Sales team', description: 'Everyone who sells' }] });
   if (u.pathname === '/admin/directory/v1/groups/g1/members') return json(200, { members: [{ email: 'olivia@acme.com', type: 'USER' }, { email: 'kim@acme.com', type: 'USER' }, { email: 'bo@acme.com', type: 'USER' }, { email: 'agent@partner.example', type: 'USER' }] });
   // Google Keep: Olivia has a checklist.
-  if (u.pathname === '/v1/notes') return json(200, me === 'olivia@acme.com' ? { notes: [{ name: 'notes/k1', title: 'Launch day kit', createTime: '2025-04-01T08:00:00Z', updateTime: '2025-04-02T08:00:00Z', body: { list: { listItems: [{ text: { text: 'Banner' }, checked: true }, { text: { text: 'Badges' } }] } } }] } : {});
+  if (u.pathname === '/v1/notes') return json(200, me === 'olivia@acme.com' ? { notes: [{ name: 'notes/k1', title: 'Launch day kit', createTime: '2025-04-01T08:00:00Z', updateTime: more ? '2025-07-02T08:00:00Z' : '2025-04-02T08:00:00Z', body: { list: { listItems: [{ text: { text: 'Banner' }, checked: true }, { text: { text: 'Badges' }, checked: more }, ...(more ? [{ text: { text: 'Lanyards' } }] : [])] } } }] } : {});
   // Google Tasks: Olivia has one list with an open task and a done one.
   if (u.pathname === '/tasks/v1/users/@me/lists') return json(200, { items: me === 'olivia@acme.com' ? [{ id: 'L1', title: 'Launch checklist' }] : [] });
   if (u.pathname === '/tasks/v1/lists/L1/tasks') return json(200, { items: [{ id: 't1', title: 'Book the venue', notes: 'Ask for the big room', due: '2027-01-15T00:00:00.000Z', status: more ? 'completed' : 'needsAction', position: '1' }, { id: 't2', title: 'Send invitations', status: 'completed', completed: '2025-06-01T09:00:00.000Z', position: '2' }, ...(more ? [{ id: 't3', title: 'Order the banner', status: 'needsAction', position: '3' }] : [])] });
@@ -335,7 +335,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await card.getByRole('button', { name: 'Bring what’s new since' }).click();
   await page.getByText('Bringing over what’s new: it carries on in the background').waitFor();
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
-  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 task, 1 task ticked off, 1 new form response/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, her Review moved a week, Book the venue was ticked off there, and Bo answered her form there)
+  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 task, 1 task ticked off, 1 note updated, 1 new form response/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, her Review moved a week, Book the venue was ticked off there, Bo answered her form there, and her Keep checklist got an item)
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
   await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files, 1 file updated/).waitFor();
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, and Olivia who joined it there
