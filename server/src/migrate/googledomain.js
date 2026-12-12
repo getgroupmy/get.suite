@@ -527,7 +527,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
             p.step = 'forms'; tell();
             try {
               const got = await forms(p.user, await tokenFor(sa, p.email, FORMS_SCOPES.join(' ')));
-              if (got.forms) result.forms = got;
+              if (got.forms || got.new_responses) result.forms = got;
               result.forms_checked = true;
             } catch (e) {
               if (/Domain-wide delegation/.test(e.message)) { formsOn = false; run.forms_error = `Google Forms weren’t brought. ${scopesHint(e, FORMS_SCOPES.slice(1))}`; }

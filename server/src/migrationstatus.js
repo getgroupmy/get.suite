@@ -22,6 +22,7 @@ export function broughtIn(d = {}) {
     d.tasks?.ticked ? `${n(d.tasks.ticked, 'task', 'tasks')} ticked off` : null,
     d.notes?.added ? n(d.notes.added, 'note', 'notes') : null,
     d.forms?.forms ? `${n(d.forms.forms, 'form', 'forms')}${d.forms.responses ? ` (${n(d.forms.responses, 'response', 'responses')})` : ''}` : null,
+    d.forms?.new_responses ? n(d.forms.new_responses, 'new form response', 'new form responses') : null,
   ].filter(Boolean).join(', ') || 'nothing new';
 }
 

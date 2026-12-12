@@ -526,13 +526,15 @@ function formFile(f) {
  *  title and questions) is left as it is. Its spreadsheet, uploads folder and chat aren't brought: those belong to the old one. */
 export function importForms(user, list, { fileFor = () => null } = {}) {
   let added = 0, skipped = 0, responses = 0;
+  const ids = []; // the form made for each one in the list (null where none was)
   const allowLinks = !!q('SELECT allow_links FROM orgs WHERE id = ?').get(user.org_id)?.allow_links;
   for (const raw of (Array.isArray(list) ? list : []).slice(0, 500)) {
     let questions;
-    try { questions = cleanQuestions(raw?.questions || []); } catch { skipped++; continue; }
+    try { questions = cleanQuestions(raw?.questions || []); } catch { skipped++; ids.push(null); continue; }
     const title = String(raw?.title || '').trim().slice(0, 200) || 'Untitled form';
-    if (q('SELECT 1 FROM forms WHERE owner_id = ? AND title = ? AND questions = ?').get(user.id, title, JSON.stringify(questions))) { skipped++; continue; }
+    if (q('SELECT 1 FROM forms WHERE owner_id = ? AND title = ? AND questions = ?').get(user.id, title, JSON.stringify(questions))) { skipped++; ids.push(null); continue; }
     const id = uid(), t = now();
+    ids.push(id);
     const b = (k, d = 0) => (raw[k] === undefined || raw[k] === null ? d : raw[k] ? 1 : 0);
     tx(() => {
       q(`INSERT INTO forms (id, org_id, owner_id, token, title, description, questions, audience, accepting, one_per_person, confirmation, notify, quiz, show_score, created_at, updated_at)
@@ -560,7 +562,7 @@ export function importForms(user, list, { fileFor = () => null } = {}) {
     });
     added++;
   }
-  return { added, skipped, responses };
+  return { added, skipped, responses, ids };
 }
 
 /** The table of responses: a header row, then one row per response. */

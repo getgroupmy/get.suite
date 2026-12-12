@@ -95,8 +95,9 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/v1/forms/form1/responses') {
       const t = (...v) => ({ textAnswers: { answers: v.map((value) => ({ value })) } });
       return send(200, { responses: [
-        { createTime: '2025-06-01T10:00:00Z', lastSubmittedTime: '2025-06-01T10:00:00Z', respondentEmail: 'Bo@acme.com', answers: { q1: t('Thursday'), q2: t('Nuts', 'Gluten'), q3: t('4'), q5: t('Looking forward'), r1: t('Good'), r2: t('Bad'), q8: t('2025-06-12') } },
-        { createTime: '2025-06-02T10:00:00Z', lastSubmittedTime: '2025-06-02T11:00:00Z', answers: { q1: t('Tuesday') } }] });
+        ...(moreAtGoogle ? [{ responseId: 'r3', createTime: '2025-07-01T10:00:00Z', lastSubmittedTime: '2025-07-01T10:00:00Z', respondentEmail: 'ana@acme.com', answers: { q1: t('Tuesday'), q5: t('Count me in') } }] : []),
+        { responseId: 'r1', createTime: '2025-06-01T10:00:00Z', lastSubmittedTime: '2025-06-01T10:00:00Z', respondentEmail: 'Bo@acme.com', answers: { q1: t('Thursday'), q2: t('Nuts', 'Gluten'), q3: t('4'), q5: t('Looking forward'), r1: t('Good'), r2: t('Bad'), q8: t('2025-06-12') } },
+        { responseId: 'r2', createTime: '2025-06-02T10:00:00Z', lastSubmittedTime: '2025-06-02T11:00:00Z', answers: { q1: t('Tuesday') } }] });
     }
     // Google Chat: a space Kim and Bo are in with a client, their direct messages, and Kim's with the client.
     if (url.pathname.startsWith('/v1/spaces')) {
@@ -383,6 +384,11 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(q("SELECT t.title, t.done_at FROM tasks t JOIN task_lists l ON l.id = t.list_id WHERE l.owner_id = ? AND l.name = 'Purchasing' AND t.done_at IS NOT NULL ORDER BY t.position").all(kimId).map((t) => t.title), ['Order paper', 'Renew contract']);
   assert.equal(q("SELECT done_at FROM tasks WHERE title = 'Order paper' AND created_by = ?").get(kimId).done_at, Date.parse('2025-07-02T10:00:00.000Z'));
   assert.equal(q('SELECT COUNT(*) AS n FROM forms WHERE owner_id = ?').get(kimId).n, 1); // nor her form
+  // The response her form got at Google since is added to the form here (Ana's, as Ana); the two it had aren't doubled.
+  const lunch = q('SELECT id FROM forms WHERE owner_id = ?').get(kimId).id;
+  const got3 = q('SELECT r.answers, u.username FROM form_responses r LEFT JOIN users u ON u.id = r.user_id WHERE r.form_id = ? ORDER BY r.created_at').all(lunch);
+  assert.deepEqual([got3.length, got3[2].username, JSON.parse(got3[2].answers).q1], [3, 'ana@acme.com', 'Tuesday']);
+  assert.match(third.people.find((p) => p.email === 'kim@acme.com').summary, /, 1 new form response$/);
   const anaId = q("SELECT id FROM users WHERE username = 'ana@acme.com'").get().id;
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(anaId, 'From Google%').n, 1); // nothing new: no second folder
   // A file changed at Google since it was brought: the copy here becomes the newer one, what was here kept as a version.

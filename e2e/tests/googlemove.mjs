@@ -95,7 +95,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/v1/forms/form1') return json(200, { info: { title: 'Team lunch', description: 'Pick a day' }, items: [
     { itemId: 'a1', title: 'Which day suits you?', questionItem: { question: { questionId: 'q1', required: true, choiceQuestion: { type: 'RADIO', options: [{ value: 'Tuesday' }, { value: 'Thursday' }] } } } },
     { itemId: 'a2', title: 'Anything we should know?', questionItem: { question: { questionId: 'q2', textQuestion: { paragraph: true } } } }] });
-  if (u.pathname === '/v1/forms/form1/responses') return json(200, { responses: [{ createTime: '2025-06-01T10:00:00Z', lastSubmittedTime: '2025-06-01T10:00:00Z', respondentEmail: 'kim@acme.com', answers: { q1: { textAnswers: { answers: [{ value: 'Thursday' }] } }, q2: { textAnswers: { answers: [{ value: 'No nuts for me' }] } } } }] });
+  if (u.pathname === '/v1/forms/form1/responses') return json(200, { responses: [...(more ? [{ responseId: 'r2', createTime: '2025-07-01T10:00:00Z', lastSubmittedTime: '2025-07-01T10:00:00Z', respondentEmail: 'bo@acme.com', answers: { q1: { textAnswers: { answers: [{ value: 'Tuesday' }] } } } }] : []), { responseId: 'r1', createTime: '2025-06-01T10:00:00Z', lastSubmittedTime: '2025-06-01T10:00:00Z', respondentEmail: 'kim@acme.com', answers: { q1: { textAnswers: { answers: [{ value: 'Thursday' }] } }, q2: { textAnswers: { answers: [{ value: 'No nuts for me' }] } } } }] });
   // Google Chat: one space with all three in it, and Olivia's direct messages with Kim.
   if (u.pathname === '/v1/spaces' && chatOff) return json(403, { error: { message: 'Google Chat API has not been used in project 1234 before or it is disabled' } });
   if (u.pathname === '/v1/spaces') return json(200, { spaces: [{ name: 'spaces/S1', displayName: 'Launch team', spaceType: 'SPACE' }, ...(me === 'bo@acme.com' ? [] : [{ name: 'spaces/D1', spaceType: 'DIRECT_MESSAGE' }])] });
@@ -335,7 +335,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await card.getByRole('button', { name: 'Bring what’s new since' }).click();
   await page.getByText('Bringing over what’s new: it carries on in the background').waitFor();
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
-  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 task, 1 task ticked off/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, her Review moved a week, and Book the venue was ticked off there)
+  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 task, 1 task ticked off, 1 new form response/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, her Review moved a week, Book the venue was ticked off there, and Bo answered her form there)
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
   await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files, 1 file updated/).waitFor();
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, and Olivia who joined it there
