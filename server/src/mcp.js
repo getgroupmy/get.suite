@@ -1368,7 +1368,8 @@ export const TOOLS = [
         cancel: { type: 'boolean', description: 'Withdraw a waiting request instead' }, remind: { type: 'boolean', description: 'Remind the reviewers still to decide instead: of one approval, or with no approval, of everything the person asked for that still waits (requests counts how many)' },
         replace: { type: 'object', description: 'With an approval: swap a reviewer who has not decided for a colleague (both by email address). The new reviewer is asked with the same message and day and must already be able to open the file; the one taken off is told.', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] },
         add: { type: 'string', description: 'With an approval: one more reviewer (email address) on a waiting request, for a second opinion. Nobody is swapped; they are asked with the same message and day, must already be able to open the file, and the request is approved once everyone asked has approved.' },
-        approval: { type: 'string', description: 'approval:… from list_approvals (with cancel, remind, replace, add, or due alone)' } },
+        remove: { type: 'string', description: 'With an approval: take a reviewer who has not decided off a waiting request (their email address), with nobody in their place. They are told; the others decide it (request_now says approved when everyone left had approved already). Not the only reviewer: use replace, or cancel.' },
+        approval: { type: 'string', description: 'approval:… from list_approvals (with cancel, remind, replace, add, remove, or due alone)' } },
     },
     async run(api, a) {
       if (a.cancel) {
@@ -1404,6 +1405,17 @@ export const TOOLS = [
         const r = await api('POST', `/approvals/${encodeURIComponent(id)}/reviewer`, { to: next.id, add: true });
         const away = await outToday(api, [next.id]);
         return { name: mine.file.name, added: next.name, reviewers: r.reviewers.map((v) => v.name), ...(away.length && { out_today: away }) };
+      }
+      if (a.remove) { // one reviewer fewer on a waiting request, nobody in their place
+        const id = String(a.approval || '').replace(/^approval:/, '');
+        const mine = (await api('GET', '/approvals')).requested.find((x) => x.id === id);
+        if (!mine) throw new ToolError('That isn’t an approval the person asked for (list_approvals → i_asked shows them)');
+        if (mine.status !== 'pending') throw new ToolError(`That request is already ${mine.status}: its reviewers can’t change now`);
+        const from = String(a.remove).trim().toLowerCase();
+        const old = mine.reviewers.find((r) => r.username.toLowerCase() === from);
+        if (!old) throw new ToolError(`${from} isn’t one of its reviewers (they are ${mine.reviewers.map((r) => r.username).join(', ')})`);
+        const r = await api('POST', `/approvals/${encodeURIComponent(id)}/reviewer`, { from: old.id, remove: true });
+        return { name: mine.file.name, taken_off: old.name, reviewers: r.reviewers.map((v) => v.name), request_now: r.status === 'pending' ? 'waiting' : r.status };
       }
       if (a.remind && !a.approval) { // everything the person asked for that still waits, in one go
         const r = await api('POST', '/approvals/remind-all');

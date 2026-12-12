@@ -2018,8 +2018,13 @@ test('list_approvals and decide_approval: what waits for the person and what the
   assert.deepEqual({ ...added, reviewers: [...added.reviewers].sort() }, { name: 'plan-to-approve.txt', added: 'Ava Assignee', reviewers: ['Ava Assignee', 'Kim Park'] });
   assert.ok((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.some((x) => x.name === 'plan-to-approve.txt'));
   assert.equal((await call(rw, 'request_approval', { approval: again.approval, replace: { from: 'ava@acme.com', to: 'kim@acme.com' } })).isError, true, 'Kim is one already');
-  // Taken off again in the database (there is no way to take a reviewer off), so what follows finds Kim alone.
-  (await import('../src/db.js')).q('DELETE FROM approval_reviewers WHERE approval_id = ? AND user_id = ?').run(again.approval.replace(/^approval:/, ''), avaId);
+  // remove: Ava is taken off again, so what follows finds Kim alone; not a stranger, not read-only, and not the only reviewer.
+  assert.equal((await call(ro, 'request_approval', { approval: again.approval, remove: 'ava@acme.com' })).isError, true, 'read-only');
+  assert.equal((await call(rw, 'request_approval', { approval: again.approval, remove: 'nobody@acme.com' })).isError, true);
+  assert.deepEqual((await call(rw, 'request_approval', { approval: again.approval, remove: 'Ava@acme.com' })).structuredContent, { name: 'plan-to-approve.txt', taken_off: 'Ava Assignee', reviewers: ['Kim Park'], request_now: 'waiting' });
+  const lastOne = await call(rw, 'request_approval', { approval: again.approval, remove: 'kim@acme.com' });
+  assert.equal(lastOne.isError, true);
+  assert.match(lastOne.content[0].text, /only reviewer/);
   assert.equal((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.some((x) => x.approval === again.approval), false);
   assert.deepEqual((await call(rw, 'request_approval', { approval: again.approval, replace: { from: 'kim@acme.com', to: 'ava@acme.com' } })).structuredContent.reviewers, ['Ava Assignee']);
   // …reminds her, once a day; her assistant can't, and the list says when.

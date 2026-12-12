@@ -604,6 +604,10 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   const boTold = await mk('bo-second');
   await signIn(boTold, 'bo@acme.com');
   if (!(await api(boTold, 'GET', '/approvals')).body.waiting.some((x) => x.file.name === 'second-opinion.txt')) throw new Error('Bo has nothing waiting');
+  // Asked to drop the second opinion again, it takes Bo off: Kim alone is left, and nothing waits for Bo any more.
+  const dropped = (await rpc('tools/call', { name: 'request_approval', arguments: { approval: first.approval, remove: 'bo@acme.com' } })).result.structuredContent;
+  if (dropped.taken_off !== 'Bo Lind' || dropped.reviewers.join() !== 'Kim Park' || dropped.request_now !== 'waiting') throw new Error(`take a reviewer off: ${JSON.stringify(dropped)}`);
+  if ((await api(boTold, 'GET', '/approvals')).body.waiting.some((x) => x.file.name === 'second-opinion.txt')) throw new Error('still waiting for Bo');
   await boTold.context().close();
   await rpc('tools/call', { name: 'request_approval', arguments: { cancel: true, approval: first.approval } });
   // Looking people up says it too, so it can be checked before asking.
