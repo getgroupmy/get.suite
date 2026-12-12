@@ -1,9 +1,27 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { waitingOn, remindedSaying, waitedSaying } from './waitingon.js';
+import { waitingOn, outNote, remindedSaying, waitedSaying } from './waitingon.js';
 
 const ap = (id, name, due, at, reviewers, status = 'pending') => ({ id, status, due, created_at: at, file: { id: `f${id}`, name, kind: 'doc' }, reviewers });
 const sg = (id, title, due, at, signers, extra = {}) => ({ id, status: 'pending', title, due, created_at: at, file_id: `f${id}`, signers, ...extra });
+
+test('waiting on others: says who of them is out today', () => {
+  const out = [{ user_id: 'k', name: 'Kim Park', back: '2026-12-17' }, { user_id: 'b', name: 'Bo Lind' }, { user_id: 'h', name: 'Hal Half', half: 'am', back: '2026-12-12' }, { user_id: 'c', name: 'Cy Day' }];
+  assert.equal(outNote(['k'], out, 'en-US'), 'Kim Park is out, back Thu, Dec 17');
+  assert.equal(outNote(['b', 'x'], out), 'Bo Lind is out');
+  assert.equal(outNote(['k'], out, 'en-US', true), 'out, back Thu, Dec 17');
+  assert.equal(outNote(['b'], out, undefined, true), 'out');
+  assert.equal(outNote(['k', 'b'], out), 'Kim Park and Bo Lind are out');
+  assert.equal(outNote(['k', 'b', 'c'], out), '3 of them are out');
+  assert.equal(outNote(['h', undefined, null], out), '', 'a half day is left unsaid');
+  assert.equal(outNote(['k']), '');
+  const lines = waitingOn(
+    [ap(1, 'Plan', null, 10, [{ id: 'k', name: 'Kim Park', decision: null }, { id: 'b', name: 'Bo Lind', decision: 'approved' }])],
+    [sg(4, 'Lease', null, 40, [{ name: 'Ana', signed_at: null, user_id: 'me' }, { email: 'x@out.example', signed_at: null }]), sg(5, 'NDA', null, 50, [{ name: 'Bo Lind', signed_at: null, user_id: 'b' }])],
+    '2026-12-11', 'me', Date.now(), [...out, { user_id: 'me', name: 'Ana' }]);
+  assert.deepEqual(lines.map((l) => [l.name, l.away]), [['Plan', 'out, back ' + new Date('2026-12-17T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })], ['Lease', ''], ['NDA', 'out']]); // Bo decided already; yourself is not said
+  assert.equal(waitingOn([ap(1, 'Plan', null, 10, [{ id: 'k', name: 'Kim Park' }])])[0].away, '');
+});
 
 test('waiting on others: who it waits for, the most pressing first', () => {
   const lines = waitingOn(

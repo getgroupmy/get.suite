@@ -125,7 +125,7 @@ export default function Home() {
       approvals: approvals.waiting,
       signing: signing.waiting,
       // What you asked others for and nobody has finished: the most pressing first, with how many there are in all.
-      waitingon: waitingOn(approvals.requested, signing.sent, localToday(), user.id),
+      waitingon: waitingOn(approvals.requested, signing.sent, localToday(), user.id, Date.now(), away.out || []),
       waitingonTotal: (approvals.counts?.pending || 0) + (signing.counts?.pending || 0),
       // Rejected or declined, and not sent round again yet: the asker's to fix.
       cameback: [...(approvals.came_back || []).map((a) => ({ key: `a${a.id}`, letGo: `/approvals/${a.id}/let-go`, at: a.decided_at, name: a.file.name, to: FILE_LINK[a.file.kind]?.(a.file) || `/drive?preview=${a.file.id}`, said: (() => { const r = a.reviewers.find((x) => x.decision === 'rejected'); return `${r?.name || 'A reviewer'} rejected it${r?.comment ? `: “${r.comment}”` : ''}`; })() })),
@@ -349,7 +349,7 @@ export default function Home() {
                 {data.waitingon.slice(0, 6).map((w) => (
                   <li key={w.key} className="home-cameback"><span className="grow home-cameback-text">
                     <Link className="home-item" to={w.kind === 'signature' && w.pdf ? '/drive/signatures' : FILE_LINK[w.file.kind]?.(w.file) || `/drive?preview=${w.file.id}`}>{w.name}</Link>
-                    <span className="muted small">{w.who}<NeededBy approval={{ status: 'pending', due: w.due }} short />{!w.due && waitedSaying(w.at) && ` · ${waitedSaying(w.at)}`}</span></span>
+                    <span className="muted small">{w.who}<NeededBy approval={{ status: 'pending', due: w.due }} short />{!w.due && waitedSaying(w.at) && ` · ${waitedSaying(w.at)}`}{w.away && <span className="home-away"> · {w.away}</span>}</span></span>
                     {/* One line's own reminder, within the same limits as Remind all; once it has gone the line says so instead. */}
                     {w.remindable && <button type="button" className="link-btn small nowrap" aria-label={`Remind about ${w.name}`} onClick={async () => {
                       try {

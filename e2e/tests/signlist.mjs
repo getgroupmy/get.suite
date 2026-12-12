@@ -559,6 +559,20 @@ await step('Home lists what you are waiting on others for, overdue first, and le
   if (!head.sameLine || head.h > 32) throw new Error(`the card’s heading is on two lines: ${JSON.stringify(head)}`);
   await page.screenshot({ path: `${SP}/shots/home-waiting-on.png` });
   // Each line has its own Remind; once it has gone the line says so, and offers no second one yet.
+  // Kim is out today (approved time off, taken back right after): the lines waiting for her say so, with the day she is back.
+  const dayOff = (n) => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+  if (await card.getByText(/· out/).count()) throw new Error('nobody is out, yet a line says so');
+  const off = await api(kim, 'POST', '/time-off', { start_date: dayOff(0), end_date: dayOff(4) });
+  if (off.status >= 300 || (await api(page, 'POST', `/time-off/${off.body.id}/decide`, { approve: true })).status >= 300) throw new Error(`time off: ${JSON.stringify(off.body)}`);
+  await page.reload();
+  await lines.filter({ hasText: 'Fire rota' }).getByText(/Kim Park to approve · overdue: .* · out, back \w{3}, \w{3} \d+$/).waitFor({ timeout: 15000 });
+  await lines.filter({ hasText: 'Urgent lease' }).getByText(/Kim Park to sign · overdue: .* · out, back \w{3}, \w{3} \d+$/).waitFor();
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/home-waiting-on-away.png` });
+  if ((await api(kim, 'DELETE', `/time-off/${off.body.id}`)).status >= 300) throw new Error('taking the time off back');
+  await page.reload();
+  await lines.filter({ hasText: 'Fire rota' }).waitFor({ timeout: 15000 });
+  if (await card.getByText(/· out/).count()) throw new Error('she is back, yet the line still says she is out');
   const rota = lines.filter({ hasText: 'Fire rota' }), lease = lines.filter({ hasText: 'Urgent lease' });
   await rota.getByRole('button', { name: 'Remind about Fire rota' }).click();
   await page.getByText('Reminded Kim Park', { exact: true }).waitFor({ timeout: 15000 });
