@@ -1685,12 +1685,13 @@ export const TOOLS = [
   },
   {
     name: 'find_people', title: 'Find colleagues', readOnly: true,
-    description: 'Colleagues in the company directory by name, email, job title or department (all of them without a query), with their status.',
+    description: 'Colleagues in the company directory by name, email, job title or department (all of them without a query), with their status, and out_today (with back, the day they return) on anyone out the whole of today: worth a look before asking someone to approve or sign, or passing a request on to them.',
     inputSchema: { type: 'object', properties: { query: { type: 'string' } } },
     async run(api, a) {
       const low = String(a.query || '').toLowerCase().trim();
       const people = (await api('GET', '/users/directory')).filter((u) => !low || [u.name, u.username, u.job_title, u.department].some((x) => String(x || '').toLowerCase().includes(low)));
-      return { people: people.slice(0, 100).map((u) => ({ name: u.name, email: u.username, job_title: u.job_title || null, department: u.department || null, status: u.status ? [u.status.emoji, u.status.text].filter(Boolean).join(' ') || null : null })) };
+      const gone = await goneToday(api);
+      return { people: people.slice(0, 100).map((u) => ({ name: u.name, email: u.username, job_title: u.job_title || null, department: u.department || null, status: u.status ? [u.status.emoji, u.status.text].filter(Boolean).join(' ') || null : null, ...gone.get(u.id) })) };
     },
   },
   {

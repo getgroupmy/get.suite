@@ -1916,6 +1916,9 @@ test('list_approvals and decide_approval: what waits for the person and what the
     assert.deepEqual(second.out_today.map((o) => o.name), ['Ava Assignee']);
     assert.match(second.out_today[0].back, /^\d{4}-\d{2}-\d{2}$/);
     assert.ok(second.out_today[0].back > day(4));
+    // find_people says it beforehand, so it can be checked before asking; colleagues who are in carry nothing.
+    const found = (await call(ro, 'find_people', {})).structuredContent.people;
+    assert.deepEqual(found.filter((x) => x.out_today).map((x) => [x.name, x.back]), [['Ava Assignee', second.out_today[0].back]]);
     // list_approvals marks her as out on what still waits for her, and not on the request withdrawn before.
     const listed = (await call(rw, 'list_approvals', {})).structuredContent.i_asked.filter((x) => x.name === 'while-away.txt');
     const waitingRow = listed.find((x) => x.status === 'waiting');
@@ -1933,6 +1936,7 @@ test('list_approvals and decide_approval: what waits for the person and what the
     assert.equal((await call(rw, 'send_for_signature', { file: `file:${paper.id}`, cancel: true })).isError, false);
     assert.ok((await ava('DELETE', `/api/time-off/${off.body.id}`)).status < 300);
     // Back in: nothing is marked any more.
+    assert.equal((await call(ro, 'find_people', { query: 'ava' })).structuredContent.people.some((x) => 'out_today' in x), false);
     assert.equal('out_today' in (await call(rw, 'list_approvals', { status: 'waiting' })).structuredContent.i_asked.find((x) => x.name === 'while-away.txt').reviewers[0], false);
     assert.equal((await call(rw, 'request_approval', { cancel: true, approval: second.approval })).structuredContent.withdrawn, true);
   }
