@@ -48,7 +48,7 @@ export function cleanServiceAccount(text) {
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin FROM orgs WHERE id = ?').get(orgId) || {};
-  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, run: runs.get(orgId) || null };
+  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, run: latestRun(orgId) };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -59,6 +59,7 @@ export function saveGoogleDomain(orgId, { key, admin }) {
 }
 export function clearGoogleDomain(orgId) {
   q('UPDATE orgs SET g_sa_email = NULL, g_sa_key = NULL, g_sa_client_id = NULL, g_sa_admin = NULL WHERE id = ?').run(orgId);
+  q('DELETE FROM google_runs WHERE org_id = ?').run(orgId);
 }
 // Google's shared drives already brought here (so a later run doesn't bring one twice).
 q(`CREATE TABLE IF NOT EXISTS google_drives_brought (
@@ -208,6 +209,19 @@ export function stopEveryone(orgId) {
 
 /** Each company's latest run of bringing everyone's things over (in memory: a restart forgets a run, not what it brought). */
 const runs = new Map();
+// The latest run as last seen, kept so its outcome is still shown after the server restarts.
+q('CREATE TABLE IF NOT EXISTS google_runs (org_id TEXT PRIMARY KEY, run TEXT NOT NULL, at INTEGER NOT NULL)').run();
+/** The company's latest run: the one going on, or the last one as it was kept (one a restart cut short says so). */
+export function latestRun(orgId) {
+  if (runs.has(orgId)) return runs.get(orgId);
+  const row = q('SELECT run, at FROM google_runs WHERE org_id = ?').get(orgId);
+  if (!row) return null;
+  let run; try { run = JSON.parse(row.run); } catch { return null; }
+  if (run.status === 'running') Object.assign(run, { status: 'interrupted', stopping: false, finished_at: row.at });
+  return run;
+}
+/** (For tests: forget what is in memory, as a restart does.) */
+export const forgetRunsInMemory = () => runs.clear();
 const saved = (orgId) => {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_admin FROM orgs WHERE id = ?').get(orgId);
   if (!o?.g_sa_email || !o.g_sa_key || !o.g_sa_admin) throw fail('Connect your Google Workspace first');
@@ -309,7 +323,10 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, tasks_error: run.tasks_error }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
-  const tell = () => sendTo(admins, { type: 'migration-run' });
+  const tell = () => {
+    q('INSERT INTO google_runs (org_id, run, at) VALUES (?, ?, ?) ON CONFLICT(org_id) DO UPDATE SET run = excluded.run, at = excluded.at').run(orgId, JSON.stringify(view), Date.now());
+    sendTo(admins, { type: 'migration-run' });
+  };
   const importing = () => q("SELECT COUNT(*) AS n FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status = 'running'").get(orgId).n;
   const scopesHint = (e, scopes) => `${e.message} For this, the scopes to add are: ${scopes.join(', ')}`;
   (async () => {

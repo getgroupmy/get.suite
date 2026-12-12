@@ -411,3 +411,29 @@ test('a run can be stopped: it finishes the person it is on, leaves the rest wai
   assert.equal(q("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'migration.google_stop'").get().n, 1);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/stop', {})).status, 409); // nothing running now
 });
+
+test('the latest run is still shown after a restart; one a restart cut short says so, and can be run again', async () => {
+  const { bringEveryone, googleDomainOf, forgetRunsInMemory, clearGoogleDomain } = await import('../src/migrate/googledomain.js');
+  const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
+  const before = (await ana('GET', '/api/orgs/current/migration/google')).body.run;
+  assert.equal(before.status, 'stopped');
+  forgetRunsInMemory(); // as a restart does
+  const after = (await ana('GET', '/api/orgs/current/migration/google')).body.run;
+  assert.deepEqual(after, before);
+  assert.equal(/PRIVATE KEY|password/.test(q('SELECT run FROM google_runs').get().run), false); // neither the key nor anyone's row is kept in it
+  // A run going on when the server stopped: its people so far, marked as cut short; starting again isn't refused.
+  let release;
+  const held = new Promise((r) => { release = r; });
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true, forms: null, tasks: null, groups: null, drives: null, chat: null, bring: async () => { await held; return {}; } });
+  await new Promise((x) => setTimeout(x, 50));
+  forgetRunsInMemory();
+  const cut = googleDomainOf(admin.org_id).run;
+  assert.deepEqual([cut.status, cut.stopping, cut.people.map((p) => p.status)], ['interrupted', false, ['running', 'waiting', 'waiting', 'waiting']]);
+  assert.equal((await ana('POST', '/api/orgs/current/migration/google/stop', {})).status, 409);
+  release();
+  await new Promise((x) => setTimeout(x, 100));
+  // Disconnecting forgets the run too.
+  forgetRunsInMemory();
+  clearGoogleDomain(admin.org_id);
+  assert.equal(googleDomainOf(admin.org_id).run, null);
+});
