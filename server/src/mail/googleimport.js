@@ -289,7 +289,20 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     const already = all.filter((x) => !x.dir).length - fresh.length;
     const items = already ? all.filter((x) => (x.dir ? fresh.some((f) => f.path.startsWith(`${x.path}/`)) : fresh.includes(x))) : all;
     const changed = already ? await updateChanged(user, all) : { updated: 0, left: 0 };
-    const more = { already, ...(changed.updated && { updated: changed.updated }), ...(changed.left && { changed_here: changed.left }) };
+    // A file brought before that isn't in their Google Drive any more (deleted there since) goes to the bin here, where
+    // it can be put back, when it wasn't changed here since. Only when Google still lists files, and all of them.
+    let binned = 0;
+    const gidsNow = new Set(all.filter((x) => !x.dir && x.gid).map((x) => x.gid));
+    if (already && gidsNow.size && all.length < 20000) {
+      for (const r of q('SELECT gid, file_id, at FROM google_files_brought WHERE user_id = ?').all(user.id)) {
+        if (gidsNow.has(r.gid)) continue;
+        const f = q("SELECT id, updated_at FROM files WHERE id = ? AND owner_id = ? AND kind = 'file' AND trashed = 0").get(r.file_id, user.id);
+        if (f && f.updated_at <= r.at) { q('UPDATE files SET trashed = 1, trashed_at = ?, updated_at = ? WHERE id = ?').run(Date.now(), Date.now(), f.id); binned += 1; }
+        q('DELETE FROM google_files_brought WHERE user_id = ? AND gid = ?').run(user.id, r.gid);
+      }
+      if (binned) sendTo([user.id], { type: 'files-changed' });
+    }
+    const more = { already, ...(changed.updated && { updated: changed.updated }), ...(changed.left && { changed_here: changed.left }), ...(binned && { binned }) };
     if (already && !fresh.length) out.drive = { files: 0, ...more };
     if (fresh.length) {
       const ids = new Map(); // each one's path → its id here

@@ -402,6 +402,21 @@ await step('Download report gives the run as a CSV: each person with what came, 
   await card.getByRole('button', { name: 'Download report (.csv)' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-report.png` });
 });
+await step('a file deleted at Google since goes to the bin here on the next run, where it can be put back', async () => {
+  // (Budget notes.txt isn't in Olivia's Google Drive any more)
+  await card.getByRole('button', { name: 'Bring what’s new since' }).click();
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 file moved to the bin \(gone at Google\)/).waitFor({ timeout: 30000 });
+  await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
+  await prog.locator('li', { hasText: 'Olivia' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/move-binned.png` });
+  const bin = (await api(page, 'GET', '/files?view=trash')).body;
+  if (!(bin.files || bin).some((x) => x.name === 'Budget notes.txt')) throw new Error(`not in the bin: ${JSON.stringify(bin).slice(0, 300)}`);
+  const top = (await api(page, 'GET', '/files')).body;
+  let plans = 0;
+  for (const f of (top.files || top).filter((x) => /^From Google/.test(x.name))) { const l = (await api(page, 'GET', `/files?parent=${f.id}`)).body; plans += (l.files || l).filter((x) => /^Plan of olivia/.test(x.name)).length; }
+  if (plans !== 1) throw new Error(`her Plan, still at Google, should stay: ${plans}`);
+});
 g.close();
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
