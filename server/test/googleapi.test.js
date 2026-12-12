@@ -38,3 +38,41 @@ test('Google contacts become contacts', () => {
   const [r] = contactsFromFile(personToVcard({ names: [{ displayName: 'Ada Byron' }], relations: [{ person: 'William King', type: 'spouse', formattedType: 'Spouse' }, { person: 'Mary Somerville', type: 'friend' }] })).contacts;
   assert.deepEqual(r.related, [{ label: 'Spouse', name: 'William King' }, { label: 'Friend', name: 'Mary Somerville' }]);
 });
+
+test('Google saying "slow down" is waited out and tried again; a real refusal is not', async () => {
+  const http = await import('node:http');
+  const { googleFetch, googleWaits, googleTaskLists } = await import('../src/migrate/googleapi.js');
+  const hits = {}, waits = [];
+  const srv = http.createServer((req, res) => {
+    const u = new URL(req.url, 'http://x');
+    const n = hits[u.pathname] = (hits[u.pathname] || 0) + 1;
+    const send = (code, body, headers = {}) => { res.writeHead(code, { 'content-type': 'application/json', ...headers }); res.end(JSON.stringify(body)); };
+    if (u.pathname === '/tasks/v1/users/@me/lists') return n < 3 ? send(429, { error: { message: 'Quota exceeded' } }, n === 1 ? { 'retry-after': '7' } : {}) : send(200, { items: [{ id: 'L', title: 'List' }] });
+    if (u.pathname === '/tasks/v1/lists/L/tasks') return n < 2 ? send(503, {}) : send(200, { items: [{ id: 't', title: 'Task' }] });
+    if (u.pathname === '/fast') return n < 2 ? send(403, { error: { errors: [{ reason: 'userRateLimitExceeded' }], message: 'User Rate Limit Exceeded' } }) : send(200, { ok: true });
+    if (u.pathname === '/off') return send(403, { error: { message: 'Google Tasks API has not been used in project 1 before or it is disabled', status: 'PERMISSION_DENIED' } });
+    if (u.pathname === '/denied') return send(403, { error: { message: 'The caller does not have permission' } });
+    if (u.pathname === '/always') return send(429, {});
+    return send(404, {});
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${srv.address().port}`;
+  const real = { ...googleWaits };
+  googleWaits.pause = async (ms) => { waits.push(ms); };
+  process.env.GOOGLE_TASKS_URL = base;
+  try {
+    // Through a real reader: the list came on the third try (waiting what Google asked, then a second or so), its tasks on the second.
+    assert.deepEqual(await googleTaskLists('tok'), { items: [{ title: 'List', items: [{ id: 't', title: 'Task' }] }] });
+    assert.deepEqual([hits['/tasks/v1/users/@me/lists'], hits['/tasks/v1/lists/L/tasks']], [3, 2]);
+    assert.equal(waits[0], 7000);
+    assert.ok(waits[1] >= 2000 && waits[1] < 2500 && waits[2] >= 1000 && waits[2] < 1500, String(waits));
+    // Drive's "too fast" comes as a 403: tried again. An API that is off, or no permission, is answered at once.
+    assert.equal((await googleFetch(`${base}/fast`)).status, 200);
+    assert.equal((await googleFetch(`${base}/off`)).status, 403);
+    assert.equal((await googleFetch(`${base}/denied`)).status, 403);
+    assert.deepEqual([hits['/fast'], hits['/off'], hits['/denied']], [2, 1, 1]);
+    // It gives up after five tries, with Google's answer.
+    assert.equal((await googleFetch(`${base}/always`)).status, 429);
+    assert.equal(hits['/always'], 5);
+  } finally { Object.assign(googleWaits, real); delete process.env.GOOGLE_TASKS_URL; srv.close(); }
+});

@@ -57,8 +57,30 @@ export function personToVcard(p) {
   return lines.join('\r\n');
 }
 
+/**
+ * A request to Google that waits and tries again when Google says to slow down (429, or 403 "rate limit exceeded")
+ * or stumbles (500, 502, 503, 504): up to five tries, waiting as long as Google asks (Retry-After) or 1, 2, 4, 8
+ * seconds with a little added at random. Anything else is answered at once. `googleWaits.pause` is for tests.
+ */
+export const googleWaits = { pause: (ms) => new Promise((r) => setTimeout(r, ms)), tries: 5 };
+export async function googleFetch(url, init = {}) {
+  for (let i = 1; ; i++) {
+    let r;
+    try { r = await fetch(url, init.signal ? init : { ...init, signal: AbortSignal.timeout(120000) }); }
+    catch (e) { if (i >= googleWaits.tries) throw e; await googleWaits.pause(1000 * 2 ** (i - 1)); continue; } // the connection dropped
+    let slow = r.status === 429 || [500, 502, 503, 504].includes(r.status);
+    if (r.status === 403) { // 403 is also how Drive says "too fast": told apart by its reason
+      const text = await r.clone().text().catch(() => '');
+      slow = /rateLimitExceeded|userRateLimitExceeded|RATE_LIMIT_EXCEEDED|quota/i.test(text) && !/accessNotConfigured|SERVICE_DISABLED|has not been used/i.test(text);
+    }
+    if (!slow || i >= googleWaits.tries) return r;
+    const asked = Number(r.headers.get('retry-after'));
+    await r.arrayBuffer().catch(() => {});
+    await googleWaits.pause(asked > 0 ? Math.min(asked, 120) * 1000 : 1000 * 2 ** (i - 1) + Math.floor(Math.random() * 500));
+  }
+}
 const getJson = async (url, token) => {
-  const r = await fetch(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' }, signal: AbortSignal.timeout(120000) });
+  const r = await googleFetch(url, { headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error?.message || `Google answered ${r.status}`), { status: r.status });
   return j;
@@ -121,7 +143,7 @@ const FOLDER = 'application/vnd.google-apps.folder';
 /** A stream that reads an address when asked (one file at a time, never all in memory). */
 function lazyStream(url, token, name) {
   return async () => {
-    const r = await fetch(url, { headers: { authorization: `Bearer ${token}` } });
+    const r = await googleFetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30 * 60 * 1000) });
     if (!r.ok) throw new Error(`Couldn’t download ${name} (${r.status})`);
     return r.body;
   };
