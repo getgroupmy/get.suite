@@ -77,6 +77,9 @@ const g = http.createServer((req, res) => {
   // Comments: a thread on Olivia's own document (Kim asked, Olivia answered), and one from Bo on the shared drive's file.
   if (u.pathname === '/drive/v3/files/f1/comments') return json(200, { comments: me === 'olivia@acme.com' ? [{ content: 'Can we move the date?', createdTime: '2025-04-01T09:00:00Z', author: { displayName: 'Kim Park' }, quotedFileContent: { value: 'Launch on 3 May' }, replies: [{ content: 'Yes, to the 10th.', createdTime: '2025-04-01T11:00:00Z', author: { displayName: 'Olivia Owner', me: true } }] }] : [] });
   if (u.pathname === '/drive/v3/files/s1/comments') return json(200, { comments: [{ content: 'Add the budget table', createdTime: '2025-04-02T09:00:00Z', author: { displayName: 'Bo Lind' } }] });
+  // The domain's groups: one, with all three in it and someone outside.
+  if (u.pathname === '/admin/directory/v1/groups') return json(200, { groups: [{ id: 'g1', email: 'sales@acme.com', name: 'Sales team', description: 'Everyone who sells' }] });
+  if (u.pathname === '/admin/directory/v1/groups/g1/members') return json(200, { members: [{ email: 'olivia@acme.com', type: 'USER' }, { email: 'kim@acme.com', type: 'USER' }, { email: 'bo@acme.com', type: 'USER' }, { email: 'agent@partner.example', type: 'USER' }] });
   // Google Forms: Olivia owns one, with a response from Kim.
   if (u.pathname === '/drive/v3/files' && /google-apps\.form/.test(u.searchParams.get('q'))) return json(200, { files: me === 'olivia@acme.com' ? [{ id: 'form1' }] : [] });
   if (u.pathname === '/v1/forms/form1') return json(200, { info: { title: 'Team lunch', description: 'Pick a day' }, items: [
@@ -135,6 +138,11 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
   await sd.locator('li', { hasText: 'Marketing' }).getByText('✓ 1 file, 2 members, 1 comment').waitFor({ timeout: 20000 });
   await sd.getByText('1 of 1 here').waitFor();
+  // The company's group was made first, with the three who have an account here.
+  await prog.getByLabel('Groups from Google').getByText('✓ 1 group (1 new), 3 members added · 1 address with no account here left out').waitFor();
+  const groups = (await api(page, 'GET', '/groups')).body;
+  const sales = groups.find((x) => x.name === 'Sales team');
+  if (!sales || sales.members.length !== 3 || sales.description !== 'Everyone who sells') throw new Error(`the group: ${JSON.stringify(groups).slice(0, 300)}`);
   // And the Chat history: the space and Olivia's direct messages with Kim, five messages.
   await prog.getByLabel('Chat history from Google').getByText('✓ 2 conversations, 5 messages').waitFor({ timeout: 20000 });
   await card.getByText('5 people at Google · 3 already here').waitFor();
@@ -224,6 +232,7 @@ await step('a second click brings nothing twice: everyone and the shared drive a
   await prog.getByText('3 skipped (already brought over) · finished').waitFor({ timeout: 20000 });
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('already brought over').waitFor({ timeout: 15000 });
   await prog.getByLabel('Chat history from Google').getByText('✓ 0 conversations, 0 messages · 2 already brought over').waitFor({ timeout: 15000 });
+  await prog.getByLabel('Groups from Google').getByText('✓ 1 group (0 new), 0 members added').waitFor();
   const twice = (await api(page, 'GET', '/orgs/current/drives')).body;
   if (JSON.stringify(twice).split('"name":"Marketing"').length !== 2) throw new Error(`the shared drive list: ${JSON.stringify(twice).slice(0, 300)}`);
   await page.setViewportSize({ width: 390, height: 800 });

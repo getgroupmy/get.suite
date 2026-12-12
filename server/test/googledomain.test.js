@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true;
+let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -40,6 +40,9 @@ const google = http.createServer((req, res) => {
       const second = url.searchParams.get('pageToken') === 'p2';
       return send(200, second ? { users: USERS.slice(3) } : { users: USERS.slice(0, 3), nextPageToken: 'p2' });
     }
+    // The domain's groups, for the administrator: one with Kim, Bo, Ana, a client and a group inside it.
+    if (url.pathname === '/admin/directory/v1/groups') return groupsOn ? send(200, { groups: [{ id: 'g1', email: 'All@acme.com', name: 'Everyone', description: 'All staff' }] }) : send(403, { error: { message: 'Not Authorized to access this resource/api' } });
+    if (url.pathname === '/admin/directory/v1/groups/g1/members') return send(200, { members: [{ email: 'Kim@acme.com', type: 'USER' }, { email: 'bo@acme.com', type: 'USER' }, { email: 'ana@acme.com', type: 'USER' }, { email: 'client@elsewhere.example', type: 'USER' }, { email: 'sub@acme.com', type: 'GROUP' }] });
     // Each person's own things, read as them.
     const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
     if (url.pathname === '/calendar/v3/users/me/calendarList') return send(200, { items: [{ id: 'main', summary: me, primary: true }] });
@@ -101,7 +104,7 @@ const google = http.createServer((req, res) => {
       return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', mimeType: 'text/plain', size: '6' }] : [] });
     }
     if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end('brief\n'); }
-    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }] }] } : { files: [] });
+    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' }] }] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end('plan\n'); }
     send(404, {});
   });
@@ -207,7 +210,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file, 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 1 event, 1 contact, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 1 event, 1 contact, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -238,6 +241,17 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Read as each person, with the three read-only scopes.
   // (Her last ask was for the shared drive she manages: Drive's read-only scope alone.)
   assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/drive.readonly'));
+  // The company's groups came first: Everyone, with the three who have an account here (the client and the group
+  // inside it left out). What was shared with that group at Google is shared with it here: each person's file to
+  // comment, and the Marketing shared drive to view (Ana, a commenter there by name, stays one).
+  assert.deepEqual(run.groups, { status: 'done', groups: 1, created: 1, members: 3, left_out: 1 });
+  const grp = q("SELECT * FROM groups WHERE name = 'Everyone'").get();
+  assert.equal(grp.description, 'All staff');
+  assert.deepEqual(q('SELECT u.username FROM group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY 1').all(grp.id).map((r) => r.username), ['ana@acme.com', 'bo@acme.com', 'kim@acme.com']);
+  const boFile = q("SELECT id FROM files WHERE name = 'plan of bo@acme.com.txt'").get().id;
+  assert.deepEqual(q('SELECT group_id, role FROM group_shares WHERE file_id = ?').all(boFile).map((r) => [r.group_id, r.role]), [[grp.id, 'commenter']]);
+  assert.equal(q('SELECT s.role FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = ? AND u.username = ?').get(boFile, 'kim@acme.com').role, 'commenter');
+  assert.ok(asked.some((a) => a.claims.sub === 'ana@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/admin.directory.group.readonly'));
   // Kim's Google form came with her things: its questions (the file upload left out), and both responses, Bo's as
   // his, at the times they were sent. It has a new link here.
   assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 1 event, 1 contact, 1 form (2 responses)');
@@ -283,15 +297,17 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Shared by name at Google with Bo, as an editor: he has it here the same way. The outside address, the link and the domain are not shares here.
   const boId = q('SELECT id FROM users WHERE username = ?').get('bo@acme.com').id;
   const kimFile = q("SELECT id FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId).id;
-  assert.deepEqual(q('SELECT user_id, role, direct_role, shared_by FROM shares WHERE file_id = ?').all(kimFile).map((r) => ({ ...r })), [{ user_id: boId, role: 'editor', direct_role: 'editor', shared_by: kimId }]);
-  assert.equal(q("SELECT COUNT(*) AS n FROM shares s JOIN files f ON f.id = s.file_id WHERE f.owner_id = ?").get(boId).n, 0); // his own file: not shared with himself
+  assert.deepEqual(q('SELECT user_id, role, direct_role, shared_by FROM shares WHERE file_id = ? AND direct_role IS NOT NULL').all(kimFile).map((r) => ({ ...r })), [{ user_id: boId, role: 'editor', direct_role: 'editor', shared_by: kimId }]);
+  assert.equal(q("SELECT COUNT(*) AS n FROM shares s JOIN files f ON f.id = s.file_id WHERE f.owner_id = ? AND s.direct_role IS NOT NULL").get(boId).n, 0); // his own file: not shared with himself
   const kept = JSON.parse(q("SELECT details FROM audit_log WHERE action = 'takeout.restore' AND target = 'kim@acme.com'").get().details);
-  assert.deepEqual([kept.drive.shared, kept.drive.not_here], [1, 1]);
+  assert.deepEqual([kept.drive.shared, kept.drive.not_here], [1, 2]);
   // Again: those done are skipped (their Drive would come twice); only Lou is tried.
   await ana('POST', '/api/orgs/current/migration/google/bring', {});
   const second = await finished();
   assert.deepEqual(second.people.map((p) => p.status), ['skipped', 'skipped', 'skipped', 'error']);
   assert.deepEqual(second.drives.map((d) => d.status), ['skipped', 'skipped']); // not brought twice
+  assert.deepEqual(second.groups, { status: 'done', groups: 1, created: 0, members: 0, left_out: 1 }); // nor the group
+  assert.equal(q("SELECT COUNT(*) AS n FROM groups WHERE name = 'Everyone'").get().n, 1);
   assert.deepEqual(second.chat, { status: 'done', spaces: 0, messages: 0, skipped: 2, left_out: 1 }); // nor the conversations
   assert.equal(q("SELECT COUNT(*) AS n FROM messages WHERE body = 'Lunch?'").get().n, 1);
   assert.equal(q("SELECT COUNT(*) AS n FROM files WHERE name = 'Marketing' AND is_drive = 1").get().n, 1);
@@ -348,4 +364,11 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
   assert.deepEqual(noForms.people.slice(0, 3).map((p) => p.status), ['done', 'done', 'done']);
   assert.equal(asked.filter((a) => /forms\.body/.test(a.claims.scope)).at(-2).claims.sub !== asked.filter((a) => /forms\.body/.test(a.claims.scope)).at(-1).claims.sub, true); // asked once this run
   formsAllowed = true;
+  // Google won't list the groups: said in its words, and everything else still comes.
+  groupsOn = false;
+  bringEveryone(req, { mail: false });
+  const noGroups = await settle();
+  assert.match(noGroups.groups_error, /^Groups weren’t brought: Google wouldn’t list the groups \(Not Authorized/);
+  assert.deepEqual([noGroups.groups, noGroups.error, noGroups.chat.status], [null, null, 'done']);
+  groupsOn = true;
 });

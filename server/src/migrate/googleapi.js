@@ -214,12 +214,17 @@ export async function googleSharedDrives(token) {
 /** A shared drive's members by name, as an administrator sees them: [{ email, role: 'viewer'|'commenter'|'editor', manager }]. */
 export async function googleDriveMembers(token, driveId) {
   const ROLE = { reader: 'viewer', commenter: 'commenter', writer: 'editor', fileOrganizer: 'editor', organizer: 'editor' };
-  const out = [];
+  const out = [], groups = [];
+  out.groups = groups; // the Google groups that are members too: [{ group: its address, role }]
   let page = null;
   do {
     const qs = new URLSearchParams({ supportsAllDrives: 'true', useDomainAdminAccess: 'true', pageSize: '100', fields: 'nextPageToken, permissions(type, role, emailAddress)', ...(page && { pageToken: page }) });
     const r = await getJson(`${API()}/drive/v3/files/${encodeURIComponent(driveId)}/permissions?${qs}`, token);
-    for (const p of r.permissions || []) if (p.type === 'user' && p.emailAddress && ROLE[p.role]) out.push({ email: String(p.emailAddress).toLowerCase(), role: ROLE[p.role], manager: p.role === 'organizer' });
+    for (const p of r.permissions || []) {
+      if (!p.emailAddress || !ROLE[p.role]) continue;
+      if (p.type === 'user') out.push({ email: String(p.emailAddress).toLowerCase(), role: ROLE[p.role], manager: p.role === 'organizer' });
+      else if (p.type === 'group') groups.push({ group: String(p.emailAddress).toLowerCase(), role: ROLE[p.role] });
+    }
     page = r.nextPageToken;
   } while (page);
   return out;
@@ -244,9 +249,10 @@ export async function googleDriveItems(token, { max = 20000, drive = null } = {}
     } while (page);
     return items;
   };
-  // Who it is shared with by name at Google (not the owner, groups, the whole domain or anyone with the link).
+  // Who it is shared with by name at Google, people and groups (not the owner, the whole domain or anyone with the link).
   const ROLE = { reader: 'viewer', commenter: 'commenter', writer: 'editor', fileOrganizer: 'editor', organizer: 'editor' };
-  const sharedWith = (f) => (f.permissions || []).filter((p) => p.type === 'user' && p.emailAddress && ROLE[p.role]).map((p) => ({ email: String(p.emailAddress).toLowerCase(), role: ROLE[p.role] }));
+  const sharedWith = (f) => (f.permissions || []).filter((p) => (p.type === 'user' || p.type === 'group') && p.emailAddress && ROLE[p.role])
+    .map((p) => ({ [p.type === 'group' ? 'group' : 'email']: String(p.emailAddress).toLowerCase(), role: ROLE[p.role] }));
   const walk = async (parent, prefix) => {
     for (const f of await list(parent)) {
       if (out.length >= max) return;

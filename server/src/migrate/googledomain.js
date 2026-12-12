@@ -6,11 +6,11 @@ import { q } from '../db.js';
 import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
-import { bringGoogleData, commentsAsAtGoogle } from '../mail/googleimport.js';
+import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems } from './googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { insertFile } from '../routes/files.js';
-import { sync as syncShares } from '../groups.js';
+import { sync as syncShares, syncGroups, syncGroupAlias, MAX_GROUPS } from '../groups.js';
 import { startImport } from '../mail/importer.js';
 import { mailEnabled } from '../mail/config.js';
 import { broughtIn } from '../migrationstatus.js';
@@ -47,7 +47,7 @@ export function cleanServiceAccount(text) {
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin FROM orgs WHERE id = ?').get(orgId) || {};
-  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), run: runs.get(orgId) || null };
+  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, run: runs.get(orgId) || null };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -106,6 +106,10 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}) {
            ON CONFLICT(file_id, user_id) DO UPDATE SET direct_role = excluded.direct_role`).run(root, to, m.role, m.role, Date.now(), owner.id);
         people++;
       }
+      for (const g of members.groups || []) { // Google groups that are members: the same groups here
+        const gid = groupFromGoogle(orgId, g.group);
+        if (gid) q('INSERT OR REPLACE INTO group_shares (file_id, group_id, role) VALUES (?, ?, ?)').run(root, gid, g.role);
+      }
       syncShares(root);
       q('INSERT OR REPLACE INTO google_drives_brought (org_id, drive_id, file_id, at) VALUES (?, ?, ?, ?)').run(orgId, d.id, root, Date.now());
       audit(req, 'drive.create', { target: name, details: { from: 'Google', files: out.drive?.files || 0, members: people } });
@@ -116,6 +120,67 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}) {
     onDrive(drives);
   }
   return drives;
+}
+
+/** The read-only scope for the domain's groups and who is in them. */
+export const GROUPS_SCOPE = 'https://www.googleapis.com/auth/admin.directory.group.readonly';
+/**
+ * The company's Google groups, each as a group here with the same name and description and the members who have an
+ * account here (people only: groups inside groups, and addresses outside the company, are left out). A group already
+ * here under that name is used, and gets the members it lacks; nobody is taken off. Remembered by its Google address,
+ * so files and shared drives shared with the group at Google are shared with it here.
+ * → { status, groups, created, members (added), left_out (addresses with no account here) }
+ */
+export async function bringGroups(req, sa) {
+  const orgId = req.user.org_id;
+  const token = await tokenFor(sa, sa.admin, GROUPS_SCOPE);
+  const get = async (url) => {
+    let r, j;
+    try { r = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) }); j = await r.json().catch(() => ({})); }
+    catch { throw fail('Google couldn’t be reached. Try again in a moment.', 502); }
+    if (!r.ok) throw fail(`Google wouldn’t list the groups (${j.error?.message || r.status})`);
+    return j;
+  };
+  const list = [];
+  let page = '';
+  do {
+    const j = await get(`${ADMIN()}/admin/directory/v1/groups?customer=my_customer&maxResults=200${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`);
+    for (const g of j.groups || []) if (g.id && EMAIL.test(String(g.email || ''))) list.push({ id: String(g.id), email: String(g.email).toLowerCase(), name: String(g.name || g.email).trim().slice(0, 80), description: String(g.description || '').trim().slice(0, 300) });
+    page = j.nextPageToken || '';
+  } while (page && list.length < 2000);
+  const here = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
+  const st = { status: 'done', groups: 0, created: 0, members: 0, left_out: 0 };
+  const missing = new Set(), changed = [];
+  for (const g of list) {
+    const emails = [];
+    let mp = '';
+    do {
+      const j = await get(`${ADMIN()}/admin/directory/v1/groups/${encodeURIComponent(g.id)}/members?maxResults=200${mp ? `&pageToken=${encodeURIComponent(mp)}` : ''}`);
+      for (const m of j.members || []) if (m.type !== 'GROUP' && m.email) emails.push(String(m.email).toLowerCase());
+      mp = j.nextPageToken || '';
+    } while (mp && emails.length < 10000);
+    let id = groupFromGoogle(orgId, g.email) || q('SELECT id FROM groups WHERE org_id = ? AND lower(name) = lower(?)').get(orgId, g.name)?.id;
+    if (!id) {
+      if (q('SELECT COUNT(*) AS n FROM groups WHERE org_id = ?').get(orgId).n >= MAX_GROUPS) continue; // (the company's limit)
+      id = crypto.randomUUID();
+      q('INSERT INTO groups (id, org_id, name, description, created_at) VALUES (?, ?, ?, ?, ?)').run(id, orgId, g.name, g.description, Date.now());
+      st.created++;
+    }
+    q('INSERT OR REPLACE INTO google_groups_brought (org_id, email, group_id) VALUES (?, ?, ?)').run(orgId, g.email, id);
+    st.groups++;
+    let added = 0;
+    for (const e of emails) {
+      const u = here.get(e);
+      if (!u) { missing.add(e); continue; }
+      added += q('INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?, ?)').run(id, u).changes;
+    }
+    if (added) { st.members += added; changed.push(id); }
+  }
+  st.left_out = missing.size;
+  if (changed.length) { syncGroups(changed); for (const id of changed) syncGroupAlias(id); }
+  if (st.created || st.members) audit(req, 'group.import', { details: { from: 'Google', groups: st.created, members: st.members } });
+  sendTo(q('SELECT id FROM users WHERE org_id = ?').all(orgId).map((u) => u.id), { type: 'groups-changed' });
+  return st;
 }
 
 /** Each company's latest run of bringing everyone's things over (in memory: a restart forgets a run, not what it brought). */
@@ -199,7 +264,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -215,9 +280,9 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     return { id: u.id, name: u.name, email: u.username, status: data || post ? 'waiting' : 'skipped', needs: { data, mail: post }, user: u };
   });
   // (With nobody left to do, the run still looks for shared drives not brought yet.)
-  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null };
+  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
-    toJSON() { return { status: run.status, started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error }; } };
+    toJSON() { return { status: run.status, started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => sendTo(admins, { type: 'migration-run' });
@@ -225,6 +290,11 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const scopesHint = (e, scopes) => `${e.message} For this, the scopes to add are: ${scopes.join(', ')}`;
   (async () => {
     let mailOn = mail, formsOn = !!forms;
+    // First the company's groups, so what is shared with a group at Google can be shared with it here.
+    if (groups) {
+      try { run.groups = await groups(req, sa); tell(); }
+      catch (e) { run.groups_error = /Domain-wide delegation/.test(e.message) ? `Groups weren’t brought. ${scopesHint(e, [GROUPS_SCOPE])}` : `Groups weren’t brought: ${String(e.message || e).slice(0, 300)}`; }
+    }
     for (const p of run.people) {
       if (p.status !== 'waiting') continue;
       p.status = 'running'; tell();

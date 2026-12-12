@@ -155,6 +155,14 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
  * People with no account here (other companies, or colleagues not added yet) are counted, not shared with.
  * → { shared: files and folders that got someone, not_here: addresses left out }
  */
+// Google's groups already made here by a company move: their Google address → the group here.
+q(`CREATE TABLE IF NOT EXISTS google_groups_brought (
+  org_id TEXT NOT NULL, email TEXT NOT NULL, group_id TEXT NOT NULL,
+  PRIMARY KEY (org_id, email)
+)`).run();
+/** The group here that a Google group (by its address) was brought as, if it was. */
+export const groupFromGoogle = (orgId, email) => q('SELECT b.group_id FROM google_groups_brought b JOIN groups g ON g.id = b.group_id WHERE b.org_id = ? AND b.email = ?').get(orgId, String(email).toLowerCase())?.group_id || null;
+
 export function shareAsAtGoogle(user, items, ids) {
   const colleagues = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id).map((u) => [u.username.toLowerCase(), u.id]));
   const missing = new Set();
@@ -165,6 +173,12 @@ export function shareAsAtGoogle(user, items, ids) {
     if (!id || !x.shared?.length) continue;
     let any = false;
     for (const s of x.shared) {
+      if (s.group) {
+        // Shared with a Google group that a company move made here: shared with that group.
+        const g = groupFromGoogle(user.org_id, s.group);
+        if (g) { q('INSERT OR REPLACE INTO group_shares (file_id, group_id, role) VALUES (?, ?, ?)').run(id, g, s.role); any = true; } else missing.add(s.group);
+        continue;
+      }
       const to = colleagues.get(s.email);
       if (to === user.id) continue;
       if (!to) { missing.add(s.email); continue; }
