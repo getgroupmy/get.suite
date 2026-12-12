@@ -527,6 +527,33 @@ test('Google Keep notes come into each person’s Notes, once; without its scope
   assert.equal(notes().length, 2);
 });
 
+test('the run’s report: a CSV with a row for each person, the groups, shared drives and Chat, and what couldn’t be done', async () => {
+  const { bringEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
+  const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
+  const settle = async () => { for (let i = 0; i < 200; i++) { const r = googleDomainOf(admin.org_id).run; if (r.status !== 'running') return r; await new Promise((x) => setTimeout(x, 50)); } throw new Error('never finished'); };
+  chatAllowed = false;
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true });
+  await settle();
+  chatAllowed = true;
+  const r = await ana('GET', '/api/orgs/current/migration/google/report');
+  assert.equal(r.status, 200);
+  assert.match(r.body.name, /^move-from-google-\d{4}-\d\d-\d\d\.csv$/);
+  const lines = r.body.csv.trim().split('\r\n');
+  assert.equal(lines[0], 'Kind,Name,Email,Result,What came,Problems');
+  assert.equal(lines[1], 'Person,Ana Admin,ana@acme.com,Brought over,no new files,');
+  assert.match(lines.find((l) => l.startsWith('Person,Lou')), /^Person,Lou [^,]*,lou@acme\.com,Couldn’t be read,,.+/); // not at Google: why is said
+  assert.equal(lines.find((l) => l.startsWith('Groups,')), 'Groups,Google groups,,Brought over,"1 group (0 new), 0 members added",1 address with no account here left out');
+  assert.equal(lines.find((l) => l.startsWith('Shared drive,Marketing')), 'Shared drive,Marketing,,Already brought over,,');
+  assert.match(lines.find((l) => l.startsWith('Chat,')), /^Chat,Google Chat history,,Not brought,,.*chat\.spaces\.readonly/);
+  assert.match(lines.at(-1), /^Run,The whole run,,Finished,\d{4}-.* to \d{4}-.*,$/);
+  // Only an admin; and a company with no run has none.
+  q("UPDATE users SET must_change_password = 0 WHERE username = 'kim@acme.com'").run();
+  const refused = await kim('GET', '/api/orgs/current/migration/google/report');
+  assert.deepEqual([refused.status, refused.body.csv], [403, undefined]);
+  const { runReport } = await import('../src/migrate/googledomain.js');
+  assert.equal(runReport('no-such-company'), null);
+});
+
 test('a run can be stopped: it finishes the person it is on, leaves the rest waiting, and a later run does them', async () => {
   const { bringEveryone, stopEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
   const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');

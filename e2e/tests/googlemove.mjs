@@ -337,6 +337,18 @@ await step('run again later for what is new at Google: the new file comes, in a 
   if (JSON.stringify(lists).split('Launch checklist').length !== 2) throw new Error(`the task list came twice: ${JSON.stringify(lists).slice(0, 300)}`);
   more = false;
 });
+await step('Download report gives the run as a CSV: each person with what came, the shared drive, Chat and how it ended', async () => {
+  const [dl] = await Promise.all([page.waitForEvent('download'), card.getByRole('button', { name: 'Download report (.csv)' }).click()]);
+  if (!/^move-from-google-\d{4}-\d\d-\d\d\.csv$/.test(dl.suggestedFilename())) throw new Error(`the file name: ${dl.suggestedFilename()}`);
+  const fs = await import('node:fs');
+  const text = fs.readFileSync(await dl.path(), 'utf8');
+  for (const want of ['Kind,Name,Email,Result,What came,Problems', 'Person,Olivia Owner,olivia@acme.com,Brought over,"1 new file, 1 file updated', 'Person,Kim Park,kim@acme.com,Brought over,"no new files, 1 file updated",', 'Shared drive,Marketing,,Brought over,1 new file,', 'Chat,Google Chat history,,Brought over,', 'Run,The whole run,,Finished,']) {
+    if (!text.includes(want)) throw new Error(`not in the report: ${want}\n${text.slice(0, 900)}`);
+  }
+  if (text.charCodeAt(0) !== 0xfeff) throw new Error('no byte-order mark (Excel would misread names with accents)');
+  await card.getByRole('button', { name: 'Download report (.csv)' }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/move-report.png` });
+});
 g.close();
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');

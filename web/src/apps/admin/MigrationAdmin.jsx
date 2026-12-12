@@ -67,6 +67,15 @@ function GoogleWorkspace() {
     a.click();
     URL.revokeObjectURL(a.href);
   };
+  // The latest run as a file to keep: who came with what, and what couldn't be brought.
+  const report = () => run(async () => {
+    const r = await get('/orgs/current/migration/google/report');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff', r.csv], { type: 'text/csv' }));
+    a.download = r.name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
   const failed = done?.rows.filter((r) => r.error) || [];
   return (
     <section className="card stack gws-card" aria-labelledby="gws-h">
@@ -126,6 +135,7 @@ function GoogleWorkspace() {
             <div className="row wrap">
               <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { await post('/orgs/current/migration/google/bring', { again }); setG(await get('/orgs/current/migration/google')); })}>{running ? 'Bringing them over…' : 'Bring them over'}</button>
               {running && <button type="button" className="btn" disabled={busy || g.run.stopping} onClick={() => run(async () => { await post('/orgs/current/migration/google/stop', {}); setG(await get('/orgs/current/migration/google')); })}>{g.run.stopping ? 'Stopping…' : 'Stop'}</button>}
+              {g.run && !running && <button type="button" className="btn" disabled={busy} onClick={report}>Download report (.csv)</button>}
               <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={again} disabled={running} onChange={(e) => setAgain(e.target.checked)} /> Include people already brought over (for what is new at Google since: files and task lists already here don’t come twice)</label>
             </div>
             {g.run && (

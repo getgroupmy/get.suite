@@ -3,6 +3,7 @@
 // everyone's account can be made in one go (Admin → Moving here). The key stays on the server.
 import crypto from 'node:crypto';
 import { q, tx } from '../db.js';
+import { csvText } from '../csvcell.js';
 import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
@@ -253,6 +254,36 @@ export function latestRun(orgId) {
   let run; try { run = JSON.parse(row.run); } catch { return null; }
   if (run.status === 'running') Object.assign(run, { status: 'interrupted', stopping: false, finished_at: row.at });
   return run;
+}
+/**
+ * The latest run as a CSV to keep or pass on: a row for each person (what came, or why not), then the groups, each
+ * shared drive and the Chat history, and what the run couldn't do at all. Null when there has been no run.
+ */
+export function runReport(orgId) {
+  const live = latestRun(orgId);
+  if (!live) return null;
+  const run = JSON.parse(JSON.stringify(live));
+  const STATUS = { done: 'Brought over', error: 'Couldn’t be read', skipped: 'Already brought over', waiting: 'Not reached', running: 'Being read' };
+  const join = (...parts) => parts.filter(Boolean).join('; ');
+  const rows = [['Kind', 'Name', 'Email', 'Result', 'What came', 'Problems']];
+  for (const p of run.people || []) {
+    rows.push(['Person', p.name, p.email, STATUS[p.status] || p.status, p.status === 'done' ? join(p.summary || 'nothing new', p.mail === 'started' && 'mail importing') : '',
+      join(p.error, p.mail_error && `mail: ${p.mail_error}`, p.forms_error && `forms: ${p.forms_error}`, p.tasks_error && `tasks: ${p.tasks_error}`, p.keep_error && `notes: ${p.keep_error}`)]);
+  }
+  const g = run.groups;
+  if (g || run.groups_error) rows.push(['Groups', 'Google groups', '', run.groups_error ? 'Not brought' : 'Brought over',
+    g && !run.groups_error ? `${g.groups} ${g.groups === 1 ? 'group' : 'groups'} (${g.created} new), ${g.members} ${g.members === 1 ? 'member' : 'members'} added` : '',
+    join(run.groups_error, g?.left_out && `${g.left_out} ${g.left_out === 1 ? 'address' : 'addresses'} with no account here left out`)]);
+  for (const d of run.drives || []) rows.push(['Shared drive', d.name, '', STATUS[d.status] || d.status, d.summary || '', d.error || '']);
+  if (run.drives_error) rows.push(['Shared drive', 'Shared drives', '', 'Not brought', '', run.drives_error]);
+  const c = run.chat;
+  if (c || run.chat_error) rows.push(['Chat', 'Google Chat history', '', run.chat_error ? 'Not brought' : 'Brought over',
+    c && !run.chat_error ? `${c.spaces} ${c.spaces === 1 ? 'conversation' : 'conversations'}, ${c.messages} ${c.messages === 1 ? 'message' : 'messages'}${c.skipped ? ` (${c.skipped} already brought over)` : ''}` : '',
+    join(run.chat_error, c?.left_out && `${c.left_out} with people who have no account here left out`)]);
+  for (const [what, e] of [['Gmail', run.mail_error], ['Google Forms', run.forms_error], ['Google Tasks', run.tasks_error], ['Google Keep notes', run.keep_error]]) if (e) rows.push(['Everyone', what, '', 'Not brought', '', e]);
+  const END = { done: 'Finished', stopped: 'Stopped before the end', interrupted: 'Cut short by a server restart', running: 'Still going' };
+  rows.push(['Run', 'The whole run', '', END[run.status] || run.status, `${run.started_at ? new Date(run.started_at).toISOString() : ''}${run.finished_at ? ` to ${new Date(run.finished_at).toISOString()}` : ''}`, run.error || '']);
+  return csvText(rows);
 }
 /** (For tests: forget what is in memory, as a restart does.) */
 export const forgetRunsInMemory = () => runs.clear();
