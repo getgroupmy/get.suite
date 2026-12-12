@@ -2,6 +2,7 @@
 // they sign in at Google: googleimport.js), turned into an .ics and a vCard for the usual imports.
 const API = () => (process.env.GOOGLE_API_URL || 'https://www.googleapis.com').replace(/\/$/, '');
 const PEOPLE = () => (process.env.GOOGLE_PEOPLE_URL || 'https://people.googleapis.com').replace(/\/$/, '');
+const FORMS = () => (process.env.GOOGLE_FORMS_URL || 'https://forms.googleapis.com').replace(/\/$/, '');
 const CHAT = () => (process.env.GOOGLE_CHAT_URL || 'https://chat.googleapis.com').replace(/\/$/, '');
 
 import { fieldsToLines } from '../contactfields.js';
@@ -137,6 +138,32 @@ export async function googleComments(token, fileId, { max = 500 } = {}) {
     page = r.nextPageToken;
   } while (page && out.length < max);
   return out.sort((a, b) => a.at - b.at);
+}
+
+/** The ids of the Google forms the person owns (they are files in their Drive). */
+export async function googleFormIds(token) {
+  const out = [];
+  let page = null;
+  do {
+    const qs = new URLSearchParams({ q: "mimeType = 'application/vnd.google-apps.form' and trashed = false and 'me' in owners", fields: 'nextPageToken, files(id)', pageSize: '1000', ...(page && { pageToken: page }) });
+    const r = await getJson(`${API()}/drive/v3/files?${qs}`, token);
+    out.push(...(r.files || []).map((f) => String(f.id)));
+    page = r.nextPageToken;
+  } while (page && out.length < 500);
+  return out.slice(0, 500);
+}
+/** A Google form as the Forms API gives it: { info, items, settings }. */
+export const googleForm = (token, id) => getJson(`${FORMS()}/v1/forms/${encodeURIComponent(id)}`, token);
+/** The responses a Google form got: [{ createTime, lastSubmittedTime, respondentEmail, answers }]. */
+export async function googleFormResponses(token, id, { max = 20000 } = {}) {
+  const out = [];
+  let page = null;
+  do {
+    const r = await getJson(`${FORMS()}/v1/forms/${encodeURIComponent(id)}/responses?${new URLSearchParams({ pageSize: '5000', ...(page && { pageToken: page }) })}`, token);
+    out.push(...(r.responses || []));
+    page = r.nextPageToken;
+  } while (page && out.length < max);
+  return out;
 }
 
 /** The Chat conversations the person is in: [{ name: "spaces/…", title, type: SPACE | GROUP_CHAT | DIRECT_MESSAGE }]. */

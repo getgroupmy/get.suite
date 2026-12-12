@@ -1,4 +1,4 @@
-// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8192/token GOOGLE_ADMIN_URL=http://127.0.0.1:8192 GOOGLE_API_URL=http://127.0.0.1:8192 GOOGLE_PEOPLE_URL=http://127.0.0.1:8192 GOOGLE_CHAT_URL=http://127.0.0.1:8192
+// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8192/token GOOGLE_ADMIN_URL=http://127.0.0.1:8192 GOOGLE_API_URL=http://127.0.0.1:8192 GOOGLE_PEOPLE_URL=http://127.0.0.1:8192 GOOGLE_CHAT_URL=http://127.0.0.1:8192 GOOGLE_FORMS_URL=http://127.0.0.1:8192
 import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
 const SP = process.argv[2];
@@ -77,6 +77,12 @@ const g = http.createServer((req, res) => {
   // Comments: a thread on Olivia's own document (Kim asked, Olivia answered), and one from Bo on the shared drive's file.
   if (u.pathname === '/drive/v3/files/f1/comments') return json(200, { comments: me === 'olivia@acme.com' ? [{ content: 'Can we move the date?', createdTime: '2025-04-01T09:00:00Z', author: { displayName: 'Kim Park' }, quotedFileContent: { value: 'Launch on 3 May' }, replies: [{ content: 'Yes, to the 10th.', createdTime: '2025-04-01T11:00:00Z', author: { displayName: 'Olivia Owner', me: true } }] }] : [] });
   if (u.pathname === '/drive/v3/files/s1/comments') return json(200, { comments: [{ content: 'Add the budget table', createdTime: '2025-04-02T09:00:00Z', author: { displayName: 'Bo Lind' } }] });
+  // Google Forms: Olivia owns one, with a response from Kim.
+  if (u.pathname === '/drive/v3/files' && /google-apps\.form/.test(u.searchParams.get('q'))) return json(200, { files: me === 'olivia@acme.com' ? [{ id: 'form1' }] : [] });
+  if (u.pathname === '/v1/forms/form1') return json(200, { info: { title: 'Team lunch', description: 'Pick a day' }, items: [
+    { itemId: 'a1', title: 'Which day suits you?', questionItem: { question: { questionId: 'q1', required: true, choiceQuestion: { type: 'RADIO', options: [{ value: 'Tuesday' }, { value: 'Thursday' }] } } } },
+    { itemId: 'a2', title: 'Anything we should know?', questionItem: { question: { questionId: 'q2', textQuestion: { paragraph: true } } } }] });
+  if (u.pathname === '/v1/forms/form1/responses') return json(200, { responses: [{ createTime: '2025-06-01T10:00:00Z', lastSubmittedTime: '2025-06-01T10:00:00Z', respondentEmail: 'kim@acme.com', answers: { q1: { textAnswers: { answers: [{ value: 'Thursday' }] } }, q2: { textAnswers: { answers: [{ value: 'No nuts for me' }] } } } }] });
   // Google Chat: one space with all three in it, and Olivia's direct messages with Kim.
   if (u.pathname === '/v1/spaces') return json(200, { spaces: [{ name: 'spaces/S1', displayName: 'Launch team', spaceType: 'SPACE' }, ...(me === 'bo@acme.com' ? [] : [{ name: 'spaces/D1', spaceType: 'DIRECT_MESSAGE' }])] });
   const human = (id, displayName) => ({ member: { name: `users/${id}`, displayName, type: 'HUMAN' } });
@@ -123,7 +129,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
-  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 1 event, 1 contact').waitFor();
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 1 event, 1 contact, 1 form (1 response)').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact').waitFor();
   // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
@@ -136,7 +142,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, 1 event, 1 contact/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, 1 event, 1 contact(, 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);
@@ -159,6 +165,24 @@ await step('the comments from Google are on the file here: Kim’s question with
   await d.getByText('Yes, to the 10th.').first().waitFor();
   await page.screenshot({ path: `${SP}/shots/move-comments.png` });
   await page.keyboard.press('Escape');
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
+});
+await step('Forms has the form from Google with its questions, and Kim’s response as hers', async () => {
+  await page.goto(`${B}/forms`);
+  await page.getByText('Team lunch').first().click();
+  await page.getByText('Responses (1)').first().waitFor({ timeout: 15000 });
+  if (await page.locator('input').evaluateAll((els) => els.some((e) => e.value === 'Which day suits you?')) !== true) throw new Error('the question isn’t in the editor');
+  await page.screenshot({ path: `${SP}/shots/move-form.png` });
+  const mine = (await api(page, 'GET', '/forms')).body;
+  const f = (mine.forms || mine).find((x) => x.title === 'Team lunch');
+  if (!f) throw new Error(`no form: ${JSON.stringify(mine).slice(0, 300)}`);
+  const rs = JSON.stringify((await api(page, 'GET', `/forms/${f.id}/responses`)).body);
+  if (!rs.includes('Thursday') || !rs.includes('No nuts for me') || !rs.includes('kim@acme.com')) throw new Error(`the responses: ${rs.slice(0, 400)}`);
+  await page.getByRole('tab', { name: /Responses/ }).or(page.getByRole('button', { name: /Responses/ })).first().click();
+  await page.getByText('No nuts for me').first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/move-form-responses.png` });
   await page.goto(`${B}/admin`);
   await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
   await card.getByText('One click does all of it').waitFor({ timeout: 15000 });

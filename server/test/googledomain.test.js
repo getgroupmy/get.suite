@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true;
+let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -31,7 +31,7 @@ const google = http.createServer((req, res) => {
       const claims = JSON.parse(Buffer.from(c, 'base64url'));
       asked.push({ grant: p.get('grant_type'), claims, signed: crypto.verify('RSA-SHA256', Buffer.from(`${h}.${c}`), publicKey, Buffer.from(s, 'base64url')) });
       const forData = /calendar\.readonly/.test(claims.scope);
-      if (!delegated || (forData && !dataAllowed) || (claims.scope === 'https://mail.google.com/' && !mailAllowed) || (/chat\.spaces/.test(claims.scope) && !chatAllowed)) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
+      if (!delegated || (forData && !dataAllowed) || (claims.scope === 'https://mail.google.com/' && !mailAllowed) || (/chat\.spaces/.test(claims.scope) && !chatAllowed) || (/forms\.body/.test(claims.scope) && !formsAllowed)) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
       if (forData && claims.sub === 'lou@acme.com') return send(400, { error: 'invalid_grant', error_description: 'Invalid email or User ID' }); // not at Google
       return send(200, { access_token: `tok:${claims.sub}`, expires_in: 3600 });
     }
@@ -55,6 +55,23 @@ const google = http.createServer((req, res) => {
         { content: 'Looks good from our side', createdTime: '2025-03-05T10:00:00Z', author: { displayName: 'Chris Client' } },
         { content: 'gone', deleted: true, createdTime: '2025-03-06T10:00:00Z', author: { displayName: 'Bo Lind' } }] });
       return send(403, { error: { message: 'no comments here' } });
+    }
+    // Google Forms: Kim owns one form (a file in her Drive), with two responses.
+    if (url.pathname === '/drive/v3/files' && /google-apps\.form/.test(url.searchParams.get('q'))) return send(200, { files: me === 'kim@acme.com' ? [{ id: 'form1' }] : [] });
+    if (url.pathname === '/v1/forms/form1') return send(200, { info: { title: 'Team lunch', description: 'Pick a day' }, settings: {}, items: [
+      { itemId: 'a1', title: 'Which day?', questionItem: { question: { questionId: 'q1', required: true, choiceQuestion: { type: 'RADIO', options: [{ value: 'Tuesday' }, { value: 'Thursday' }, { isOther: true }] } } } },
+      { itemId: 'a2', title: 'Allergies', questionItem: { question: { questionId: 'q2', choiceQuestion: { type: 'CHECKBOX', options: [{ value: 'Nuts' }, { value: 'Gluten' }] } } } },
+      { itemId: 'a3', title: 'How hungry?', questionItem: { question: { questionId: 'q3', scaleQuestion: { low: 1, high: 5, lowLabel: 'Not', highLabel: 'Very' } } } },
+      { itemId: 'a4', title: 'About you', pageBreakItem: {} },
+      { itemId: 'a5', title: 'Comments', questionItem: { question: { questionId: 'q5', textQuestion: { paragraph: true } } } },
+      { itemId: 'a6', title: 'Rate the places', questionGroupItem: { questions: [{ questionId: 'r1', rowQuestion: { title: 'Cafe' } }, { questionId: 'r2', rowQuestion: { title: 'Bistro' } }], grid: { columns: { type: 'RADIO', options: [{ value: 'Good' }, { value: 'Bad' }] } } } },
+      { itemId: 'a7', title: 'Your receipt', questionItem: { question: { questionId: 'q7', fileUploadQuestion: {} } } },
+      { itemId: 'a8', title: 'When?', questionItem: { question: { questionId: 'q8', dateQuestion: {} } } }] });
+    if (url.pathname === '/v1/forms/form1/responses') {
+      const t = (...v) => ({ textAnswers: { answers: v.map((value) => ({ value })) } });
+      return send(200, { responses: [
+        { createTime: '2025-06-01T10:00:00Z', lastSubmittedTime: '2025-06-01T10:00:00Z', respondentEmail: 'Bo@acme.com', answers: { q1: t('Thursday'), q2: t('Nuts', 'Gluten'), q3: t('4'), q5: t('Looking forward'), r1: t('Good'), r2: t('Bad'), q8: t('2025-06-12') } },
+        { createTime: '2025-06-02T10:00:00Z', lastSubmittedTime: '2025-06-02T11:00:00Z', answers: { q1: t('Tuesday') } }] });
     }
     // Google Chat: a space Kim and Bo are in with a client, their direct messages, and Kim's with the client.
     if (url.pathname.startsWith('/v1/spaces')) {
@@ -95,6 +112,7 @@ process.env.GOOGLE_TOKEN_URL = `${G}/token`;
 process.env.GOOGLE_ADMIN_URL = G;
 process.env.GOOGLE_API_URL = G;
 process.env.GOOGLE_CHAT_URL = G;
+process.env.GOOGLE_FORMS_URL = G;
 process.env.GOOGLE_PEOPLE_URL = G;
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-googledomain-'));
 const { createApp } = await import('../src/app.js');
@@ -189,7 +207,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file, 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file, 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 1 event, 1 contact, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -220,6 +238,20 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Read as each person, with the three read-only scopes.
   // (Her last ask was for the shared drive she manages: Drive's read-only scope alone.)
   assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/drive.readonly'));
+  // Kim's Google form came with her things: its questions (the file upload left out), and both responses, Bo's as
+  // his, at the times they were sent. It has a new link here.
+  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 1 event, 1 contact, 1 form (2 responses)');
+  const form = q("SELECT * FROM forms WHERE title = 'Team lunch'").get();
+  assert.deepEqual([form.owner_id, form.description, form.audience], [q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id, 'Pick a day', 'org']);
+  assert.deepEqual(JSON.parse(form.questions).map((x) => [x.type, x.title, x.options || x.rows || null, !!x.required, !!x.other]), [
+    ['choice', 'Which day?', ['Tuesday', 'Thursday'], true, true], ['checkbox', 'Allergies', ['Nuts', 'Gluten'], false, false], ['scale', 'How hungry?', null, false, false],
+    ['section', 'About you', null, false, false], ['paragraph', 'Comments', null, false, false], ['grid', 'Rate the places', ['Cafe', 'Bistro'], false, false], ['date', 'When?', null, false, false]]);
+  const rs = q('SELECT r.answers, r.created_at, r.email, u.username FROM form_responses r LEFT JOIN users u ON u.id = r.user_id WHERE r.form_id = ? ORDER BY r.created_at').all(form.id);
+  assert.deepEqual(rs.map((r) => [r.username, r.email, r.created_at]), [['bo@acme.com', 'bo@acme.com', Date.parse('2025-06-01T10:00:00Z')], [null, null, Date.parse('2025-06-02T11:00:00Z')]]);
+  const gridId = JSON.parse(form.questions)[5].id;
+  assert.deepEqual(JSON.parse(rs[0].answers), { q1: 'Thursday', q2: ['Nuts', 'Gluten'], q3: 4, q5: 'Looking forward', [gridId]: { Cafe: 'Good', Bistro: 'Bad' }, q8: '2025-06-12' });
+  assert.deepEqual(JSON.parse(rs[1].answers), { q1: 'Tuesday' });
+  assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && /drive\.readonly .*forms\.body\.readonly .*forms\.responses\.readonly/.test(a.claims.scope)));
   // Google Chat came last: the space as a private channel with Kim and Bo in it, the client's message under their
   // name, Bo's reply in Kim's thread, at the times they were written, all read; Kim and Bo's direct messages in
   // theirs here; Kim's with the client (no account here) left out. Read as each person with Chat's read-only scopes.
@@ -247,7 +279,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());
   // Admin → Moving here shows it, as done by an admin.
   const row = (await ana('GET', '/api/orgs/current/migration')).body.people.find((p) => p.email === 'kim@acme.com');
-  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 1 event, 1 contact', true]);
+  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 1 event, 1 contact, 1 form (2 responses)', true]);
   // Shared by name at Google with Bo, as an editor: he has it here the same way. The outside address, the link and the domain are not shares here.
   const boId = q('SELECT id FROM users WHERE username = ?').get('bo@acme.com').id;
   const kimFile = q("SELECT id FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId).id;
@@ -308,4 +340,12 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
   const off = await settle();
   assert.match(off.chat_error, /^Chat history wasn’t brought: Google Chat API has not been used.*Chat app configured/);
   chatOn = true;
+  // The Forms scopes not delegated: everyone's other things still come, and it says which scopes to add, once.
+  formsAllowed = false;
+  bringEveryone(req, { mail: false, again: true });
+  const noForms = await settle();
+  assert.match(noForms.forms_error, /^Google Forms weren’t brought\. .*Domain-wide delegation.*forms\.body\.readonly, .*forms\.responses\.readonly$/);
+  assert.deepEqual(noForms.people.slice(0, 3).map((p) => p.status), ['done', 'done', 'done']);
+  assert.equal(asked.filter((a) => /forms\.body/.test(a.claims.scope)).at(-2).claims.sub !== asked.filter((a) => /forms\.body/.test(a.claims.scope)).at(-1).claims.sub, true); // asked once this run
+  formsAllowed = true;
 });

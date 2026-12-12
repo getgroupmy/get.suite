@@ -14,6 +14,7 @@ export function broughtIn(d = {}) {
     d.contacts?.added ? n(d.contacts.added, 'contact', 'contacts') : null,
     d.tasks?.tasks ? n(d.tasks.tasks, 'task', 'tasks') : null,
     d.notes?.added ? n(d.notes.added, 'note', 'notes') : null,
+    d.forms?.forms ? `${n(d.forms.forms, 'form', 'forms')}${d.forms.responses ? ` (${n(d.forms.responses, 'response', 'responses')})` : ''}` : null,
   ].filter(Boolean).join(', ') || 'nothing new';
 }
 
