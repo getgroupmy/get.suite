@@ -5,6 +5,15 @@ import { waitingOn, outNote, remindedSaying, waitedSaying } from './waitingon.js
 const ap = (id, name, due, at, reviewers, status = 'pending') => ({ id, status, due, created_at: at, file: { id: `f${id}`, name, kind: 'doc' }, reviewers });
 const sg = (id, title, due, at, signers, extra = {}) => ({ id, status: 'pending', title, due, created_at: at, file_id: `f${id}`, signers, ...extra });
 
+test('waiting on others: one approval is enough reads as "or"', () => {
+  const any = (rs) => ({ ...ap(1, 'Plan', null, 10, rs), any_one: true });
+  const who = (a) => waitingOn([a])[0].who;
+  assert.equal(who(any([{ name: 'Kim Park' }, { name: 'Bo Lind' }])), 'Kim Park or Bo Lind to approve');
+  assert.equal(who(any([{ name: 'Kim Park' }, { name: 'Bo Lind' }, { name: 'Cy Day' }])), 'any of 3 people to approve');
+  assert.equal(who(any([{ name: 'Kim Park' }])), 'Kim Park to approve');
+  assert.equal(who(ap(1, 'Plan', null, 10, [{ name: 'Kim Park' }, { name: 'Bo Lind' }])), 'Kim Park and Bo Lind to approve');
+});
+
 test('waiting on others: says who of them is out today', () => {
   const out = [{ user_id: 'k', name: 'Kim Park', back: '2026-12-17' }, { user_id: 'b', name: 'Bo Lind' }, { user_id: 'h', name: 'Hal Half', half: 'am', back: '2026-12-12' }, { user_id: 'c', name: 'Cy Day' }];
   assert.equal(outNote(['k'], out, 'en-US'), 'Kim Park is out, back Thu, Dec 17');

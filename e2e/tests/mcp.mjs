@@ -610,6 +610,16 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   if ((await api(boTold, 'GET', '/approvals')).body.waiting.some((x) => x.file.name === 'second-opinion.txt')) throw new Error('still waiting for Bo');
   await boTold.context().close();
   await rpc('tools/call', { name: 'request_approval', arguments: { cancel: true, approval: first.approval } });
+  // Asked so that one approval is enough: the answer and the list say so, and Home reads "or" where it would read "and".
+  const either = (await rpc('tools/call', { name: 'request_approval', arguments: { file: `file:${opinionF.id}`, reviewers: ['kim@acme.com', 'bo@acme.com'], any_one: true, due: dayN(-50) } })).result.structuredContent; // long overdue, so it leads Home's six
+  if (either.any_one !== true) throw new Error(`one approval is enough: ${JSON.stringify(either)}`);
+  if ((await rpc('tools/call', { name: 'list_approvals', arguments: { status: 'waiting' } })).result.structuredContent.i_asked.find((x) => x.approval === either.approval)?.any_one !== true) throw new Error('the list does not say one approval is enough');
+  const wasAt = page.url(); // what follows expects this page where it was
+  await page.goto(`${B}/home`);
+  await page.getByRole('region', { name: 'Waiting on others' }).locator('li', { hasText: 'second-opinion.txt' }).getByText(/^Bo Lind or Kim Park to approve/).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/mcp-home-either.png` });
+  await page.goto(wasAt);
+  await rpc('tools/call', { name: 'request_approval', arguments: { cancel: true, approval: either.approval } });
   // Looking people up says it too, so it can be checked before asking.
   const lookedUp = (await rpc('tools/call', { name: 'find_people', arguments: { query: 'kim' } })).result.structuredContent.people.find((x) => x.email === 'kim@acme.com');
   if (lookedUp?.out_today !== true || lookedUp.back !== req.out_today[0].back) throw new Error(`find_people, out today: ${JSON.stringify(lookedUp)}`);

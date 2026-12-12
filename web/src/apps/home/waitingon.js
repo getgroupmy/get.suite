@@ -2,6 +2,8 @@
 // nobody has finished yet, the most pressing first.
 
 const names = (list) => (list.length <= 2 ? list.join(' and ') : `${list[0]} and ${list.length - 1} others`);
+// One approval is enough: it waits for any one of them, not all.
+const anyOf = (list) => (list.length <= 2 ? list.join(' or ') : `any of ${list.length} people`);
 
 /**
  * One line each: { key, kind, id, name, file, who, due, overdue, at, remindable, remindedAt }.
@@ -16,7 +18,7 @@ export function waitingOn(approvals = [], signatures = [], today = '', me = null
       const still = a.reviewers.filter((r) => !r.decision);
       const left = still.map((r) => r.name);
       const remindable = still.some((r) => !(r.reminded_at > now - 864e5));
-      return { key: `a${a.id}`, kind: 'approval', id: a.id, remindable, remindedAt: !remindable && still.length ? Math.max(...still.map((r) => r.reminded_at)) : null, away: outNote(still.map((r) => r.id), out, undefined, still.length === 1), name: a.file.name, file: a.file, who: left.length ? `${names(left)} to approve` : 'to be approved', due: a.due || null, at: a.created_at };
+      return { key: `a${a.id}`, kind: 'approval', id: a.id, remindable, remindedAt: !remindable && still.length ? Math.max(...still.map((r) => r.reminded_at)) : null, away: outNote(still.map((r) => r.id), out, undefined, still.length === 1), name: a.file.name, file: a.file, who: left.length ? `${a.any_one && left.length > 1 ? anyOf(left) : names(left)} to approve` : 'to be approved', due: a.due || null, at: a.created_at };
     }),
     ...signatures.filter((s) => s.status === 'pending').map((s) => {
       const others = s.signers.filter((g) => !g.signed_at && g.user_id !== me);

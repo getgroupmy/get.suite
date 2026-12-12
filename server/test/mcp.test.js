@@ -1901,6 +1901,22 @@ test('list_approvals and decide_approval: what waits for the person and what the
     assert.equal((await call(avaWrite, 'decide_approval', { approval: mineP.approval, pass_to: 'kim@acme.com' })).isError, true, 'no longer hers');
     assert.equal((await owner('POST', `/api/approvals/${req.body.id}/cancel`)).status, 200);
   }
+  // One approval is enough: asked that way of two, the answer and both lists say so; Kim's approval alone settles it.
+  {
+    const kimId = (await owner('GET', '/api/users/directory')).body.find((u) => u.username === 'kim@acme.com').id;
+    const p = (await owner('POST', '/api/files/upload?name=either.txt', null, Buffer.from('e\n'))).body;
+    assert.equal((await owner('PUT', `/api/files/${p.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }, { user_id: kimId, role: 'viewer' }] })).status, 200);
+    const plain = (await call(rw, 'request_approval', { file: `file:${p.id}`, reviewers: ['ava@acme.com', 'kim@acme.com'] })).structuredContent;
+    assert.equal('any_one' in plain, false);
+    const either = (await call(rw, 'request_approval', { file: `file:${p.id}`, reviewers: ['ava@acme.com', 'kim@acme.com'], any_one: true })).structuredContent;
+    assert.equal(either.any_one, true);
+    assert.equal((await call(ro, 'list_approvals', { status: 'waiting' })).structuredContent.i_asked.find((x) => x.approval === either.approval).any_one, true);
+    const hers = (await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.find((x) => x.approval === either.approval);
+    assert.equal(hers.any_one, true);
+    assert.equal((await call(avaWrite, 'decide_approval', { approval: either.approval, decision: 'approved' })).structuredContent.request_now, 'approved');
+    const after = (await call(ro, 'list_approvals', { status: 'approved' })).structuredContent.i_asked.find((x) => x.approval === either.approval);
+    assert.deepEqual([after.any_one, after.reviewers.map((v) => [v.name, v.decision])], [true, [['Ava Assignee', 'approved'], ['Kim Park', 'waiting']]]);
+  }
   // Asking someone who is out today: the answer says so, with the day they are back; with nobody out it says nothing.
   {
     const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
