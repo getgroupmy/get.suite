@@ -14,6 +14,7 @@ export function broughtIn(d = {}) {
     d.mail?.folders ? `${n(d.mail.folders, 'mail folder', 'mail folders')}${d.mail.started ? '' : ' (not started)'}` : null,
     d.calendar?.added ? n(d.calendar.added, 'event', 'events') : null,
     d.calendar?.shared ? `${n(d.calendar.shared, 'calendar', 'calendars')} shared as at Google` : null,
+    d.calendar?.sharing_unread ? `${d.calendar.sharing_unread === 1 ? '1 calendar’s' : `${d.calendar.sharing_unread} calendars’`} sharing couldn’t be read` : null,
     d.contacts?.added ? n(d.contacts.added, 'contact', 'contacts') : null,
     d.tasks?.tasks ? n(d.tasks.tasks, 'task', 'tasks') : null,
     d.notes?.added ? n(d.notes.added, 'note', 'notes') : null,

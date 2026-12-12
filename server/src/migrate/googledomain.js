@@ -50,7 +50,7 @@ export function cleanServiceAccount(text) {
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin FROM orgs WHERE id = ?').get(orgId) || {};
-  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, run: latestRun(orgId) };
+  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -172,6 +172,8 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
 }
 
 /** The read-only scope for people's Google Tasks. */
+/** The read-only scope for who a calendar is shared with (without it, the calendars' own scope is tried). */
+export const CAL_SHARING_SCOPE = 'https://www.googleapis.com/auth/calendar.acls.readonly';
 export const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks.readonly';
 /** The person's Google Tasks lists that have tasks, each as a new list of theirs here. → { lists, tasks } */
 q(`CREATE TABLE IF NOT EXISTS google_tasklists_brought (
@@ -366,6 +368,13 @@ export async function checkGoogle(orgId) {
     await step('drive', 'Drive, sharing and comments', () => googleProbe('drive', data).catch(api('Google Drive API')));
     await step('drives', 'Shared drives', () => googleProbe('drives', data).catch((e) => { throw fail(`${e.message} (${sa.admin} needs to be a super administrator to list the shared drives)`); }));
   }
+  await step('calsharing', 'Who calendars are shared with', async () => {
+    // Its own scope, or else the calendars' scope, must be let read it.
+    let own = null, why = null;
+    try { own = await token([CAL_SHARING_SCOPE]); } catch (e) { why = e; }
+    for (const t of [own, data].filter(Boolean)) { try { await googleProbe('acl', t); return; } catch (e) { why = why || e; } }
+    throw fail(`${why.message} (without it, shared calendars come unshared)`);
+  });
   await step('tasks', 'Google Tasks', async () => googleProbe('tasks', await token([TASKS_SCOPE])).catch(api('Google Tasks API')));
   await step('keep', 'Google Keep notes', async () => googleProbe('keep', await token([KEEP_SCOPE])).catch(api('Google Keep API')));
   await step('forms', 'Google Forms (its scopes only: the Forms API is checked when a form is read)', () => token(FORMS_SCOPES));
@@ -478,7 +487,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
         if (p.needs.data || (p.needs.forms && formsOn) || (p.needs.tasks && tasksOn) || (p.needs.keep && keepOn)) {
           // Their calendars, contacts and Drive; or, for someone who has those already, what that brought, to add to.
           const { from: _f, forms: _fo, tasks: _ta, ...before } = last.get(p.id) || {};
-          const result = p.needs.data ? await bring(p.user, await tokenFor(sa, p.email, DATA_SCOPES.join(' ')), { calendar: true, contacts: true, drive: true }, (step) => { p.step = step; tell(); })
+          const result = p.needs.data ? await bring(p.user, await tokenFor(sa, p.email, DATA_SCOPES.join(' ')), { calendar: true, contacts: true, drive: true, sayUnshared: true, aclToken: await tokenFor(sa, p.email, CAL_SHARING_SCOPE).catch(() => null) }, (step) => { p.step = step; tell(); })
             : { ...before, ...(last.get(p.id)?.forms && { forms: last.get(p.id).forms }), ...(last.get(p.id)?.tasks && { tasks: last.get(p.id).tasks }) };
           // Their Google forms, with the responses they got (its own scopes: without them the rest still comes).
           if (formsOn && p.needs.forms) {

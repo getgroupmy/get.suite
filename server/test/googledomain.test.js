@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false;
+let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -48,6 +48,8 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/calendar/v3/users/me/calendarList') return send(200, { items: [{ id: 'main', summary: me, primary: true }, ...(me === 'kim@acme.com' ? [{ id: 'team', summary: 'Team rota' }] : [])] });
     // Kim's Team rota: shared with Bo (to change it), Ana (to see it), the Everyone group, a client, and Lou for free/busy only.
     if (url.pathname === '/calendar/v3/calendars/team/events') return send(200, { items: [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }] });
+    if (/^\/calendar\/v3\/calendars\/[^/]+\/acl$/.test(url.pathname) && !aclReadable) return send(403, { error: { message: 'Request had insufficient authentication scopes.' } });
+    if (url.pathname === '/calendar/v3/calendars/primary/acl') return send(200, { items: [] });
     if (url.pathname === '/calendar/v3/calendars/team/acl') return send(200, { items: [{ scope: { type: 'user', value: 'kim@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'Bo@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'ana@acme.com' }, role: 'reader' },
       { scope: { type: 'group', value: 'all@acme.com' }, role: 'reader' }, { scope: { type: 'user', value: 'client@elsewhere.example' }, role: 'reader' }, { scope: { type: 'user', value: 'lou@acme.com' }, role: 'freeBusyReader' }, { scope: { type: 'default' }, role: 'reader' }, { scope: { type: 'domain', value: 'acme.com' }, role: 'reader' }] });
     if (url.pathname === '/calendar/v3/calendars/main/events') return send(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
@@ -311,7 +313,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.ok(asked.some((a) => a.claims.sub === 'bo@acme.com' && /chat\.spaces\.readonly .*chat\.memberships\.readonly .*chat\.messages\.readonly/.test(a.claims.scope)));
   const boChans = (await bo('GET', '/api/chat/channels')).body;
   assert.ok(JSON.stringify(boChans).includes('launch-team'), JSON.stringify(boChans).slice(0, 300));
-  const asKim = asked.filter((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope.includes('calendar')).at(-1);
+  const asKim = asked.filter((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope.includes('calendar.readonly')).at(-1);
   assert.deepEqual([asKim.signed, asKim.claims.scope], [true, 'https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/drive.readonly']);
   // Kim has her own event, contact and file (in a "From Google" folder), not anyone else's.
   const kimId = q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id;
@@ -467,8 +469,8 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
 
 test('Check what Google allows: each kind of access is asked for and read once, and what is missing says what to set', async () => {
   const all = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
-  assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['tasks', true], ['keep', true], ['forms', true], ['mail', false], ['chat', true]]);
-  assert.deepEqual([all[10].skipped, all[10].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
+  assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['calsharing', true], ['tasks', true], ['keep', true], ['forms', true], ['mail', false], ['chat', true]]);
+  assert.deepEqual([all[11].skipped, all[11].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
   // Chat's scopes not delegated, the Chat API off, and Google not listing groups: each said, the rest still checked.
   chatAllowed = false; groupsOn = false;
   const some = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
@@ -482,7 +484,7 @@ test('Check what Google allows: each kind of access is asked for and read once, 
   // The data scopes not delegated: said once, and the reads that need them aren't tried.
   dataAllowed = false;
   const noData = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
-  assert.deepEqual(noData.map((c) => c.key), ['people', 'groups', 'data', 'tasks', 'keep', 'forms', 'mail', 'chat']);
+  assert.deepEqual(noData.map((c) => c.key), ['people', 'groups', 'data', 'calsharing', 'tasks', 'keep', 'forms', 'mail', 'chat']);
   assert.match(noData[2].problem, /^Not delegated yet\. Scopes to add: .*calendar\.readonly, .*contacts\.readonly, .*drive\.readonly$/);
   dataAllowed = true;
   // Nothing was brought by checking; admins only.
@@ -548,6 +550,32 @@ test('Google Keep notes come into each person’s Notes, once; without its scope
   bringEveryone({ user: admin, ip: '127.0.0.1' }, { ...opts, again: true, bring: async () => ({}) });
   await settle();
   assert.equal(notes().length, 2);
+});
+
+test('when Google won’t say who a calendar is shared with, it comes unshared and the person’s line and the check say so', async () => {
+  const { bringEveryone, googleDomainOf, checkGoogle } = await import('../src/migrate/googledomain.js');
+  const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
+  const settle = async () => { for (let i = 0; i < 200; i++) { const r = googleDomainOf(admin.org_id).run; if (r.status !== 'running') return JSON.parse(JSON.stringify(r)); await new Promise((x) => setTimeout(x, 50)); } throw new Error('never finished'); };
+  const kimId = q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id;
+  const shares = () => q("SELECT COUNT(*) AS n FROM user_calendar_shares s JOIN user_calendars c ON c.id = s.calendar_id WHERE c.owner_id = ? AND c.name = 'Team rota'").get(kimId).n;
+  assert.equal(googleDomainOf(admin.org_id).cal_sharing_scope, 'https://www.googleapis.com/auth/calendar.acls.readonly');
+  // The sharing asked for with its own scope's token, as her.
+  assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/calendar.acls.readonly'));
+  q("DELETE FROM user_calendar_shares WHERE calendar_id IN (SELECT id FROM user_calendars WHERE owner_id = ? AND name = 'Team rota')").run(kimId);
+  aclReadable = false;
+  const opts = { mail: false, again: true, drives: null, chat: null, groups: null, forms: null, tasks: null, keep: null };
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, opts);
+  const unread = await settle();
+  assert.match(unread.people.find((p) => p.name === 'Kim Park').summary, /1 calendar’s sharing couldn’t be read/);
+  assert.equal(shares(), 0);
+  const check = (await checkGoogle(admin.org_id)).find((c) => c.key === 'calsharing');
+  assert.deepEqual([check.ok, check.label], [false, 'Who calendars are shared with']);
+  assert.match(check.problem, /insufficient authentication scopes.*without it, shared calendars come unshared/);
+  // Once Google lets it be read, the next run shares it.
+  aclReadable = true;
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, opts);
+  assert.match((await settle()).people.find((p) => p.name === 'Kim Park').summary, /1 calendar shared as at Google/);
+  assert.equal(shares(), 2);
 });
 
 test('the run’s report: a CSV with a row for each person, the groups, shared drives and Chat, and what couldn’t be done', async () => {

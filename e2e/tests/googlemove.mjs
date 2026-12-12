@@ -73,6 +73,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/calendar/v3/users/me/calendarList') return setTimeout(() => json(200, { items: [{ id: 'main', summary: me, primary: true }, ...(me === 'olivia@acme.com' ? [{ id: 'team', summary: 'Team rota' }] : [])] }), slow);
   // Olivia's Team rota: Kim may change it, Bo sees it.
   if (u.pathname === '/calendar/v3/calendars/team/events') return json(200, { items: [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }] });
+  if (u.pathname === '/calendar/v3/calendars/primary/acl') return json(200, { items: [] });
   if (u.pathname === '/calendar/v3/calendars/team/acl') return json(200, { items: [{ scope: { type: 'user', value: 'olivia@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'kim@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'bo@acme.com' }, role: 'reader' }, { scope: { type: 'default' }, role: 'freeBusyReader' }] });
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
@@ -172,11 +173,11 @@ await step('Check what Google allows: everything at first; with the Chat API off
   await card.getByRole('button', { name: 'Check what Google allows' }).click();
   const list = card.getByRole('group', { name: 'What Google allows' });
   await list.getByText('Google allows everything the move uses.').waitFor({ timeout: 20000 });
-  for (const t of ['✓ The list of people', '✓ Groups', '✓ Calendars', '✓ Shared drives', '✓ Google Tasks', '✓ Google Keep notes', '✓ Google Chat history']) await list.getByText(t, { exact: false }).first().waitFor();
+  for (const t of ['✓ The list of people', '✓ Groups', '✓ Calendars', '✓ Shared drives', '✓ Who calendars are shared with', '✓ Google Tasks', '✓ Google Keep notes', '✓ Google Chat history']) await list.getByText(t, { exact: false }).first().waitFor();
   await list.locator('li', { hasText: 'Gmail' }).getByText('Mail isn’t set up on this server, so mail would be left out').waitFor();
   chatOff = true;
   await card.getByRole('button', { name: 'Check what Google allows' }).click();
-  await list.getByText('of 12 need setting at Google. The rest would still be brought.').waitFor({ timeout: 20000 });
+  await list.getByText('of 13 need setting at Google. The rest would still be brought.').waitFor({ timeout: 20000 });
   await list.locator('li', { hasText: 'Google Chat history' }).getByText(/Google Chat API has not been used.*turn on the Google Chat API, with a Chat app configured/).waitFor();
   chatOff = false;
   await axe(page, 'checks');

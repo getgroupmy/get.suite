@@ -193,11 +193,11 @@ const CAL_COLORS = ['#039be5', '#7986cb', '#33b679', '#8e24aa', '#e67c73', '#f6b
  * Bring the person's Google calendars (the main one into theirs, each other as a calendar of its own, the
  * same one again next time) and contacts (people already here are skipped). → { calendar, contacts }
  */
-export async function bringGoogleData(user, token, { calendar = true, contacts = true, drive = false } = {}, onStep = () => {}) {
+export async function bringGoogleData(user, token, { calendar = true, contacts = true, drive = false, aclToken = null, sayUnshared = false } = {}, onStep = () => {}) {
   const out = {};
   if (calendar) {
     onStep('calendar');
-    const cals = await googleCalendars(token).catch((e) => { throw bad(`Couldn’t read your Google calendars: ${e.message}`); });
+    const cals = await googleCalendars(token, { aclToken }).catch((e) => { throw bad(`Couldn’t read your Google calendars: ${e.message}`); });
     const res = { added: 0, skipped: 0, calendars: [] };
     for (const [i, c] of cals.entries()) {
       let calId = null;
@@ -207,6 +207,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
         if (!calId) { try { calId = addCalendar(user.id, { name, color: CAL_COLORS[i % CAL_COLORS.length] }).id; } catch { calId = null; } }
         if (calId) res.calendars.push(name);
         if (calId && shareCalendarAsAtGoogle(user, calId, c.shared)) res.shared = (res.shared || 0) + 1;
+        if (calId && c.shared === null && sayUnshared) res.sharing_unread = (res.sharing_unread || 0) + 1; // Google wouldn't say who it is shared with
       }
       const r = importCalendar(user.id, calendarIcs(c.events), 'UTC', calId);
       if (!r.error) { res.added += r.added; res.skipped += r.skipped; }

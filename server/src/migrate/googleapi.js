@@ -96,10 +96,11 @@ export const googleProbe = (kind, token) => getJson({
   chat: `${CHAT()}/v1/spaces?pageSize=1`,
   tasks: `${TASKS()}/tasks/v1/users/@me/lists?maxResults=1`,
   keep: `${KEEP()}/v1/notes?pageSize=1`,
+  acl: `${API()}/calendar/v3/calendars/primary/acl?maxResults=1`,
 }[kind], token);
 
 /** The person's own calendars (not ones only shared to read), each with its events: [{ name, primary, events }]. */
-export async function googleCalendars(token, { maxEvents = 20000 } = {}) {
+export async function googleCalendars(token, { maxEvents = 20000, aclToken = null } = {}) {
   const list = await getJson(`${API()}/calendar/v3/users/me/calendarList?minAccessRole=owner&maxResults=250`, token);
   const out = [];
   let total = 0;
@@ -117,11 +118,14 @@ export async function googleCalendars(token, { maxEvents = 20000 } = {}) {
     // its events (not ones who see only free/busy). null when Google wouldn't say.
     let shared = null;
     if (!c.primary) {
-      try {
-        const acl = await getJson(`${API()}/calendar/v3/calendars/${encodeURIComponent(c.id)}/acl?maxResults=250`, token);
+      // (asked with the token for calendar sharing when there is one, else with the calendars' own)
+      for (const t of [aclToken, token].filter(Boolean)) {
+        let acl;
+        try { acl = await getJson(`${API()}/calendar/v3/calendars/${encodeURIComponent(c.id)}/acl?maxResults=250`, t); } catch { continue; }
         shared = (acl.items || []).filter((a) => (a.scope?.type === 'user' || a.scope?.type === 'group') && a.scope.value && ['reader', 'writer', 'owner'].includes(a.role))
           .map((a) => ({ [a.scope.type === 'group' ? 'group' : 'email']: String(a.scope.value).toLowerCase(), edit: a.role !== 'reader' }));
-      } catch { shared = null; }
+        break;
+      }
     }
     out.push({ name: c.summaryOverride || c.summary || c.id, primary: !!c.primary, events, shared });
   }
