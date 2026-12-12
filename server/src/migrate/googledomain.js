@@ -128,10 +128,17 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
 /** The read-only scope for people's Google Tasks. */
 export const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks.readonly';
 /** The person's Google Tasks lists that have tasks, each as a new list of theirs here. → { lists, tasks } */
+q(`CREATE TABLE IF NOT EXISTS google_tasklists_brought (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, gid))`).run();
 export async function bringTasks(user, token) {
   const data = await googleTaskLists(token);
+  // A list brought before (by its id at Google) doesn't come a second time.
+  const had = new Set(q('SELECT gid FROM google_tasklists_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
+  const lists = data.items.filter((l) => !had.has(l.id) && (l.items || []).some((t) => t && !t.deleted && String(t.title ?? '').trim()));
+  data.items = lists;
   if (!data.items.some((l) => (l.items || []).some((t) => t && !t.deleted && String(t.title ?? '').trim()))) return { lists: 0, tasks: 0 };
   const made = importGoogleTasks(user, data);
+  for (const l of lists) q('INSERT OR REPLACE INTO google_tasklists_brought (user_id, gid, at) VALUES (?, ?, ?)').run(user.id, l.id, Date.now());
   return { lists: made.length, tasks: made.reduce((n, l) => n + l.tasks, 0) };
 }
 

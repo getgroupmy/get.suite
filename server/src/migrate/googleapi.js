@@ -187,7 +187,7 @@ export async function googleTaskLists(token) {
   };
   const lists = await paged(`${TASKS()}/tasks/v1/users/@me/lists`, 200);
   const items = [];
-  for (const l of lists) items.push({ title: l.title, items: await paged(`${TASKS()}/tasks/v1/lists/${encodeURIComponent(l.id)}/tasks?showCompleted=true&showHidden=true`, 5000) });
+  for (const l of lists) items.push({ id: String(l.id), title: l.title, items: await paged(`${TASKS()}/tasks/v1/lists/${encodeURIComponent(l.id)}/tasks?showCompleted=true&showHidden=true`, 5000) });
   return { items };
 }
 

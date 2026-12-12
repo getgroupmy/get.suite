@@ -126,7 +126,7 @@ function GoogleWorkspace() {
             <div className="row wrap">
               <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { await post('/orgs/current/migration/google/bring', { again }); setG(await get('/orgs/current/migration/google')); })}>{running ? 'Bringing them over…' : 'Bring them over'}</button>
               {running && <button type="button" className="btn" disabled={busy || g.run.stopping} onClick={() => run(async () => { await post('/orgs/current/migration/google/stop', {}); setG(await get('/orgs/current/migration/google')); })}>{g.run.stopping ? 'Stopping…' : 'Stop'}</button>}
-              <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={again} disabled={running} onChange={(e) => setAgain(e.target.checked)} /> Include people already brought over (their Drive comes in a second time)</label>
+              <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={again} disabled={running} onChange={(e) => setAgain(e.target.checked)} /> Include people already brought over (for what is new at Google since: files and task lists already here don’t come twice)</label>
             </div>
             {g.run && (
               <div className="stack" role="status" aria-label="Bringing everyone over">

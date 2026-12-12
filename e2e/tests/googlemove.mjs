@@ -53,7 +53,7 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 const keyPath = `${SP}/acme-mover-key.json`;
 fs.writeFileSync(keyPath, JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) }));
 fs.writeFileSync(`${SP}/not-a-key.json`, '{"hello":"there"}');
-let delegated = true, slow = 0, chatOff = false;
+let delegated = true, slow = 0, chatOff = false, more = false;
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const json = (code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
@@ -104,7 +104,9 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/drive/v3/files/d1/permissions') return json(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }] });
   if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q').startsWith("'d1'") ? [{ id: 's1', name: 'Launch plan.txt', mimeType: 'text/plain', size: '5' }] : [] });
   if (u.pathname === '/drive/v3/files/s1') { res.writeHead(200); return res.end('plan\n'); }
-  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }] } : { files: [] });
+  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
+  if (u.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
+  if (u.pathname === '/drive/v3/files/f2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end('docx bytes'); }
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
     { id: '1', primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
@@ -287,6 +289,27 @@ await step('a run can be stopped: the person it is on is finished, the rest are 
   slow = 0;
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=20')).body);
   if (!log.includes('migration.google_stop')) throw new Error('not in the activity log');
+});
+await step('run again later for what is new at Google: the new file comes, in a folder of its own, and nothing comes twice', async () => {
+  more = true; // Olivia made one more file at Google since
+  if (!(await card.getByLabel(/Include people already brought over/).isChecked())) await card.getByLabel(/Include people already brought over/).check();
+  await card.getByText('files and task lists already here don’t come twice').waitFor();
+  await card.getByRole('button', { name: 'Bring them over' }).click();
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file/).waitFor({ timeout: 30000 });
+  await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
+  await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files/).waitFor();
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/move-new-only.png`, fullPage: true });
+  const top = (await api(page, 'GET', '/files')).body;
+  const folders = (top.files || top).filter((x) => /^From Google/.test(x.name));
+  if (folders.length !== 2) throw new Error(`From Google folders: ${folders.length}`);
+  const names = [];
+  for (const f of folders) { const l = (await api(page, 'GET', `/files?parent=${f.id}`)).body; names.push((l.files || l).map((x) => x.name).sort().join('|')); }
+  if (names.sort().join(' / ') !== 'Budget notes.txt / Plan of olivia@acme.com.docx') throw new Error(`what is in them: ${names.join(' / ')}`);
+  const lists = (await api(page, 'GET', '/tasks/lists')).body;
+  if (JSON.stringify(lists).split('Launch checklist').length !== 2) throw new Error(`the task list came twice: ${JSON.stringify(lists).slice(0, 300)}`);
+  more = false;
 });
 g.close();
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }

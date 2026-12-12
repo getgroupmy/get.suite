@@ -62,7 +62,7 @@ test('Google saying "slow down" is waited out and tried again; a real refusal is
   process.env.GOOGLE_TASKS_URL = base;
   try {
     // Through a real reader: the list came on the third try (waiting what Google asked, then a second or so), its tasks on the second.
-    assert.deepEqual(await googleTaskLists('tok'), { items: [{ title: 'List', items: [{ id: 't', title: 'Task' }] }] });
+    assert.deepEqual(await googleTaskLists('tok'), { items: [{ id: 'L', title: 'List', items: [{ id: 't', title: 'Task' }] }] });
     assert.deepEqual([hits['/tasks/v1/users/@me/lists'], hits['/tasks/v1/lists/L/tasks']], [3, 2]);
     assert.equal(waits[0], 7000);
     assert.ok(waits[1] >= 2000 && waits[1] < 2500 && waits[2] >= 1000 && waits[2] < 1500, String(waits));

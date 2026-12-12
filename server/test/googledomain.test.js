@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true;
+let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -111,7 +111,8 @@ const google = http.createServer((req, res) => {
       return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', mimeType: 'text/plain', size: '6' }] : [] });
     }
     if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end('brief\n'); }
-    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' }] }] } : { files: [] });
+    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' }] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
+    if (url.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
     if (url.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end('plan\n'); }
     send(404, {});
   });
@@ -326,6 +327,20 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(q("SELECT COUNT(*) AS n FROM messages WHERE body = 'Lunch?'").get().n, 1);
   assert.equal(q("SELECT COUNT(*) AS n FROM files WHERE name = 'Marketing' AND is_drive = 1").get().n, 1);
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(kimId, 'From Google%').n, 1);
+  // Including those already brought, later: only what is new at Google comes. Kim's new file, in a folder of its own;
+  // the file and the task list she already has don't come twice.
+  moreAtGoogle = true;
+  await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
+  const third = await finished();
+  moreAtGoogle = false;
+  assert.deepEqual(third.people.map((p) => p.status), ['done', 'done', 'done', 'error']);
+  assert.match(third.people.find((p) => p.email === 'kim@acme.com').summary, /^1 new file\b/);
+  const kimFiles = (name) => q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name = ?').get(kimId, name).n;
+  assert.deepEqual([kimFiles('plan of kim@acme.com.txt'), kimFiles('budget.txt')], [1, 1]);
+  assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(kimId, 'From Google%').n, 2);
+  assert.equal(q("SELECT COUNT(*) AS n FROM task_lists WHERE owner_id = ? AND name = 'Purchasing'").get(kimId).n, 1);
+  const anaId = q("SELECT id FROM users WHERE username = 'ana@acme.com'").get().id;
+  assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(anaId, 'From Google%').n, 1); // nothing new: no second folder
   // The data scopes not delegated: it stops at the first person and says which to add.
   dataAllowed = false;
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
@@ -422,6 +437,7 @@ test('someone brought over before Forms and Tasks were gets just those on the ne
   const kimId = q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id;
   q('DELETE FROM forms WHERE owner_id = ?').run(kimId);
   q('DELETE FROM task_lists WHERE owner_id = ?').run(kimId);
+  q('DELETE FROM google_tasklists_brought WHERE user_id = ?').run(kimId);
   q(`UPDATE audit_log SET details = replace(replace(details, '"forms_checked":true', '"was_f":1'), '"tasks_checked":true', '"was_t":1') WHERE action = 'takeout.restore' AND target = 'kim@acme.com'`).run();
   const files = q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ?').get(kimId).n;
   let brought = 0;
@@ -429,7 +445,7 @@ test('someone brought over before Forms and Tasks were gets just those on the ne
   const run = await settle();
   const kimRow = run.people.find((p) => p.name === 'Kim Park');
   assert.deepEqual([kimRow.status, brought], ['done', 0]);
-  assert.match(kimRow.summary, /1 file.*, 2 tasks, 1 form \(2 responses\)$/); // what she has from Google now, the earlier things included
+  assert.match(kimRow.summary, /^no new files, 2 tasks, 1 form \(2 responses\)$/); // added to what her last run said (which found no new files)
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ?').get(kimId).n, files);
   assert.deepEqual([q('SELECT COUNT(*) AS n FROM forms WHERE owner_id = ?').get(kimId).n, q('SELECT COUNT(*) AS n FROM task_lists WHERE owner_id = ?').get(kimId).n], [1, 1]);
   // And once looked for, not again.

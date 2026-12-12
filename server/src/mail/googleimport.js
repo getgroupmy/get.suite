@@ -9,7 +9,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { audit } from '../audit.js';
-import { q } from '../db.js';
+import { q, tx } from '../db.js';
 import { bad } from '../util.js';
 import { startImport } from './importer.js';
 import { googleCalendars, googleContacts, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
@@ -105,6 +105,10 @@ export async function finishGoogleSignIn(user, { code, state, error, base }, { s
   return start(user, { host: IMAP_HOST(), port: 993, username: email, accessToken: t.access_token });
 }
 
+// The files of someone's Google Drive already brought here, by their id at Google (so a later run brings only new ones).
+q(`CREATE TABLE IF NOT EXISTS google_files_brought (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, file_id TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, gid))`).run();
 const CAL_COLORS = ['#039be5', '#7986cb', '#33b679', '#8e24aa', '#e67c73', '#f6bf26', '#f4511e', '#616161'];
 /**
  * Bring the person's Google calendars (the main one into theirs, each other as a calendar of its own, the
@@ -139,11 +143,21 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
   }
   if (drive) {
     onStep('drive');
-    const items = await googleDriveItems(token).catch((e) => { throw bad(`Couldn’t read your Google Drive: ${e.message}`); });
-    if (items.some((x) => !x.dir)) {
+    const all = await googleDriveItems(token).catch((e) => { throw bad(`Couldn’t read your Google Drive: ${e.message}`); });
+    // Files brought before (by their id at Google) don't come a second time: only the new ones, in the folders they are in.
+    const had = new Set(q('SELECT gid FROM google_files_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
+    const fresh = all.filter((x) => !x.dir && !(x.gid && had.has(x.gid)));
+    const already = all.filter((x) => !x.dir).length - fresh.length;
+    const items = already ? all.filter((x) => (x.dir ? fresh.some((f) => f.path.startsWith(`${x.path}/`)) : fresh.includes(x))) : all;
+    if (already && !fresh.length) out.drive = { files: 0, already };
+    if (fresh.length) {
       const ids = new Map(); // each one's path → its id here
       Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids }));
-      if (out.drive) Object.assign(out.drive, shareAsAtGoogle(user, items, ids), await commentsAsAtGoogle(user, token, items, ids));
+      if (out.drive) {
+        const t = Date.now();
+        tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_files_brought (user_id, gid, file_id, at) VALUES (?, ?, ?, ?)').run(user.id, x.gid, ids.get(x.path), t); });
+        Object.assign(out.drive, already && { already }, shareAsAtGoogle(user, items, ids), await commentsAsAtGoogle(user, token, items, ids));
+      }
     }
   }
   return out;
