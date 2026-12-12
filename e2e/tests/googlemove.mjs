@@ -103,11 +103,11 @@ const g = http.createServer((req, res) => {
     { sender: { name: 'users/777', displayName: 'Chris Client' }, createTime: '2025-05-02T09:00:00Z', text: 'Thanks, see you there', thread: { name: 'spaces/S1/threads/T2' } }] });
   if (u.pathname === '/v1/spaces/D1/messages') return json(200, { messages: [{ sender: { name: 'users/2' }, createTime: '2025-05-03T08:00:00Z', text: 'Lunch on Friday?' }, { sender: { name: 'users/1' }, createTime: '2025-05-03T08:05:00Z', text: 'Yes please' }] });
   if (u.pathname === '/drive/v3/drives') return me === 'olivia@acme.com' ? json(200, { drives: [{ id: 'd1', name: 'Marketing' }] }) : json(403, { error: { message: 'not an admin' } });
-  if (u.pathname === '/drive/v3/files/d1/permissions') return json(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }] });
-  if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q').startsWith("'d1'") ? [{ id: 's1', name: 'Launch plan.txt', mimeType: 'text/plain', size: '5' }, ...(more ? [{ id: 's2', name: 'Launch budget.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
+  if (u.pathname === '/drive/v3/files/d1/permissions') return json(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, ...(more ? [{ type: 'user', role: 'writer', emailAddress: 'olivia@acme.com' }] : [])] });
+  if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q').startsWith("'d1'") ? [{ id: 's1', name: 'Launch plan.txt', mimeType: 'text/plain', size: '5', modifiedTime: more ? '2025-07-01T00:00:00Z' : '2025-02-01T00:00:00Z' }, ...(more ? [{ id: 's2', name: 'Launch budget.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
   if (u.pathname === '/drive/v3/files/s2') { res.writeHead(200); return res.end('900\n'); }
   if (u.pathname === '/drive/v3/files/s2/comments') return json(200, { comments: [] });
-  if (u.pathname === '/drive/v3/files/s1') { res.writeHead(200); return res.end('plan\n'); }
+  if (u.pathname === '/drive/v3/files/s1') { res.writeHead(200); return res.end(more ? 'plan, second draft\n' : 'plan\n'); }
   if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', modifiedTime: more ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'olivia@acme.com', description: 'The launch plan', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
   if (u.pathname === '/drive/v3/files/f2/comments') return json(200, { comments: [] });
@@ -319,7 +319,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too)
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
   await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files, 1 file updated/).waitFor();
-  await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file').waitFor({ timeout: 20000 }); // the shared drive's new file too
+  await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, and Olivia who joined it there
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-new-only.png`, fullPage: true });
   const top = (await api(page, 'GET', '/files')).body;
@@ -335,6 +335,14 @@ await step('run again later for what is new at Google: the new file comes, in a 
   if (body !== 'docx bytes, second draft') throw new Error(`the Plan here: ${body.slice(0, 80)}`);
   const vs = (await api(page, 'GET', `/files/${plan.id}/versions`)).body;
   if ((vs.versions || vs).length < 1) throw new Error(`no earlier version kept: ${JSON.stringify(vs).slice(0, 200)}`);
+  // Olivia, a member of the shared drive at Google now, has it in her shared drives here, with the newer Launch plan.
+  const drives = (await api(page, 'GET', '/files?view=drives')).body;
+  const mk = (drives.files || drives).find((x) => x.name === 'Marketing');
+  if (!mk) throw new Error(`Marketing isn’t among her shared drives: ${JSON.stringify(drives).slice(0, 300)}`);
+  const inMk = (await api(page, 'GET', `/files?parent=${mk.id}`)).body;
+  const lp = (inMk.files || inMk).find((x) => x.name === 'Launch plan.txt');
+  const lpText = await page.evaluate(async (id) => (await fetch(`/api/files/${id}/raw`)).text(), lp.id);
+  if (lpText !== 'plan, second draft\n') throw new Error(`the Launch plan here: ${lpText}`);
   const lists = (await api(page, 'GET', '/tasks/lists')).body;
   if (JSON.stringify(lists).split('Launch checklist').length !== 2) throw new Error(`the task list came twice: ${JSON.stringify(lists).slice(0, 300)}`);
   more = false;
@@ -344,7 +352,7 @@ await step('Download report gives the run as a CSV: each person with what came, 
   if (!/^move-from-google-\d{4}-\d\d-\d\d\.csv$/.test(dl.suggestedFilename())) throw new Error(`the file name: ${dl.suggestedFilename()}`);
   const fs = await import('node:fs');
   const text = fs.readFileSync(await dl.path(), 'utf8');
-  for (const want of ['Kind,Name,Email,Result,What came,Problems', 'Person,Olivia Owner,olivia@acme.com,Brought over,"1 new file, 1 file updated', 'Person,Kim Park,kim@acme.com,Brought over,"no new files, 1 file updated",', 'Shared drive,Marketing,,Brought over,1 new file,', 'Chat,Google Chat history,,Brought over,', 'Run,The whole run,,Finished,']) {
+  for (const want of ['Kind,Name,Email,Result,What came,Problems', 'Person,Olivia Owner,olivia@acme.com,Brought over,"1 new file, 1 file updated', 'Person,Kim Park,kim@acme.com,Brought over,"no new files, 1 file updated",', 'Shared drive,Marketing,,Brought over,"1 new file, 1 file updated, 1 new member",', 'Chat,Google Chat history,,Brought over,', 'Run,The whole run,,Finished,']) {
     if (!text.includes(want)) throw new Error(`not in the report: ${want}\n${text.slice(0, 900)}`);
   }
   if (text.charCodeAt(0) !== 0xfeff) throw new Error('no byte-order mark (Excel would misread names with accents)');

@@ -138,8 +138,10 @@ export function detailsAsAtGoogle(items, ids, starFor = null) {
  * kept as an earlier version. One changed here as well since it was brought is left as it is here (counted).
  * → { updated, left }
  */
-async function updateChanged(user, items) {
-  const rows = new Map(q('SELECT gid, file_id, modified, at FROM google_files_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r]));
+export async function updateChanged(user, items, kept = null) {
+  // (kept: for a shared drive, its own record of what was brought: { rows: gid → { file_id, modified, at }, mark(gid, modified, at) })
+  const rows = kept?.rows || new Map(q('SELECT gid, file_id, modified, at FROM google_files_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r]));
+  const mark = kept?.mark || ((gid, modified, t) => q('UPDATE google_files_brought SET modified = ?, at = ? WHERE user_id = ? AND gid = ?').run(modified, t, user.id, gid));
   let updated = 0, left = 0;
   for (const x of items) {
     const r = !x.dir && x.gid ? rows.get(x.gid) : null;
@@ -157,7 +159,7 @@ async function updateChanged(user, items) {
       tx(() => {
         snapshot(f.id);
         q('UPDATE files SET storage = ?, size = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE id = ?').run(storage, size, x.modified, user.id, f.id); // (its day at Google)
-        q('UPDATE google_files_brought SET modified = ?, at = ? WHERE user_id = ? AND gid = ?').run(x.modified, t, user.id, x.gid);
+        mark(x.gid, x.modified, t);
       });
       updated++;
     } catch (e) { fs.rmSync(at, { force: true }); throw bad(`Couldn’t read “${x.path}” from Google Drive: ${e.message}`); }

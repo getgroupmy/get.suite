@@ -110,15 +110,15 @@ const google = http.createServer((req, res) => {
       if (url.pathname === '/v1/spaces/D2/messages') return send(200, { messages: [{ sender: { name: C }, createTime: at(7), text: 'Invoice attached' }] });
     }
     if (url.pathname === '/drive/v3/drives') return url.searchParams.get('useDomainAdminAccess') === 'true' && me === 'ana@acme.com' ? send(200, { drives: [{ id: 'd1', name: 'Marketing' }, { id: 'd2', name: 'Old/Empty' }] }) : send(403, { error: { message: 'not an admin' } });
-    if (url.pathname === '/drive/v3/files/d1/permissions') return send(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'commenter', emailAddress: 'ana@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'group', role: 'reader', emailAddress: 'all@acme.com' }] });
+    if (url.pathname === '/drive/v3/files/d1/permissions') return send(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: editedAtGoogle ? 'writer' : 'commenter', emailAddress: 'ana@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'group', role: 'reader', emailAddress: 'all@acme.com' }] });
     if (url.pathname === '/drive/v3/files/d2/permissions') return send(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'former@acme.com' }] });
     if (url.pathname === '/drive/v3/files' && url.searchParams.get('driveId')) {
       driveReads.push([me, url.searchParams.get('driveId'), url.searchParams.get('corpora'), url.searchParams.get('supportsAllDrives')]);
       const q0 = url.searchParams.get('q');
-      return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', mimeType: 'text/plain', size: '6', modifiedTime: '2024-05-05T00:00:00Z' }, ...(moreAtGoogle ? [{ id: 'sf2', name: 'spend.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
+      return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', mimeType: 'text/plain', size: '6', modifiedTime: editedAtGoogle ? '2024-08-08T00:00:00Z' : '2024-05-05T00:00:00Z' }, ...(moreAtGoogle ? [{ id: 'sf2', name: 'spend.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
     }
     if (url.pathname === '/drive/v3/files/sf2') { res.writeHead(200); return res.end('900\n'); }
-    if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end('brief\n'); }
+    if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end(editedAtGoogle ? 'brief, second draft\n' : 'brief\n'); }
     if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', modifiedTime: editedAtGoogle ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'kim@acme.com', description: me === 'kim@acme.com' ? 'The plan for Q1' : undefined, permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' }] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
     if (url.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end(editedAtGoogle ? 'plan, second draft\n' : 'plan\n'); }
@@ -374,6 +374,11 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   editedAtGoogle = true;
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
   const fourth = await finished();
+  // The shared drive's file changed at Google too: updated the same way; and Ana, made an editor of it there, is one here.
+  assert.deepEqual(fourth.drives.map((d) => [d.name, d.status, d.summary]), [['Marketing', 'done', '1 file updated'], ['Old/Empty', 'skipped', undefined]]);
+  const briefNow = q("SELECT * FROM files WHERE name = 'brief.txt'").get();
+  assert.deepEqual([fs.readFileSync(path.join(process.env.DATA_DIR, 'files', briefNow.storage), 'utf8'), briefNow.version, briefNow.updated_at], ['brief, second draft\n', 2, Date.parse('2024-08-08T00:00:00Z')]);
+  assert.equal(q("SELECT s.direct_role FROM shares s JOIN files f ON f.id = s.file_id JOIN users u ON u.id = s.user_id WHERE f.name = 'Marketing' AND f.is_drive = 1 AND u.username = 'ana@acme.com'").get().direct_role, 'editor');
   assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 file updated', 'no new files, 1 file changed here too (left as here)', 'no new files, 1 file updated']);
   assert.deepEqual(['ana@acme.com', 'bo@acme.com', 'kim@acme.com'].map((w) => [text(planOf(w)), planOf(w).version, q('SELECT COUNT(*) AS n FROM file_versions WHERE file_id = ?').get(planOf(w).id).n]),
     [['plan, second draft\n', 2, 1], ['plan\n', 1, 0], ['plan, second draft\n', 2, 1]]);
@@ -383,7 +388,9 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(q("SELECT COUNT(*) AS n FROM files WHERE name LIKE 'plan of kim%'").get().n, 1);
   // Once more with nothing changed since: nothing is updated again.
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
-  assert.equal((await finished()).people[2].summary, 'no new files');
+  const fifth = await finished();
+  assert.equal(fifth.people[2].summary, 'no new files');
+  assert.deepEqual(fifth.drives.map((d) => d.status), ['skipped', 'skipped']);
   assert.equal(planOf('kim@acme.com').version, 2);
   // The data scopes not delegated: it stops at the first person and says which to add.
   dataAllowed = false;

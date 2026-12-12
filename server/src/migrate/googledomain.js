@@ -7,7 +7,7 @@ import { csvText } from '../csvcell.js';
 import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
-import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle } from '../mail/googleimport.js';
+import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe } from './googleapi.js';
 import { importGoogleTasks } from '../routes/tasks.js';
 import { KEEP_SCOPE, bringKeep } from './googlekeep.js';
@@ -67,6 +67,7 @@ export function clearGoogleDomain(orgId) {
 // A brought shared drive's files, by their id at Google (so a later run brings only the new ones).
 q(`CREATE TABLE IF NOT EXISTS google_drive_files_brought (
   org_id TEXT NOT NULL, drive_id TEXT NOT NULL, gid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (org_id, drive_id, gid))`).run();
+for (const c of ['file_id TEXT', 'modified INTEGER']) if (!q('PRAGMA table_info(google_drive_files_brought)').all().some((x) => x.name === c.split(' ')[0])) q(`ALTER TABLE google_drive_files_brought ADD COLUMN ${c}`).run();
 q(`CREATE TABLE IF NOT EXISTS google_drives_brought (
   org_id TEXT NOT NULL, drive_id TEXT NOT NULL, file_id TEXT NOT NULL, at INTEGER NOT NULL,
   PRIMARY KEY (org_id, drive_id))`).run();
@@ -88,10 +89,28 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
     if (stopped()) break;
     const had = q('SELECT b.file_id FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE b.org_id = ? AND b.drive_id = ? AND f.trashed = 0').get(orgId, d.id);
     // One brought before: only its files not brought then come now (when its files were remembered; else it is left).
-    const known = had ? new Set(q('SELECT gid FROM google_drive_files_brought WHERE org_id = ? AND drive_id = ?').all(orgId, d.id).map((r) => r.gid)) : null;
+    const known = had ? new Map(q('SELECT gid, file_id, modified, at FROM google_drive_files_brought WHERE org_id = ? AND drive_id = ?').all(orgId, d.id).map((r) => [r.gid, r])) : null;
     if (had && !known.size) { d.status = 'skipped'; onDrive(drives); continue; }
     if (!had) { d.status = 'running'; onDrive(drives); }
-    const remember = (items, ids) => tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_drive_files_brought (org_id, drive_id, gid, at) VALUES (?, ?, ?, ?)').run(orgId, d.id, x.gid, Date.now()); });
+    const remember = (items, ids) => tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_drive_files_brought (org_id, drive_id, gid, at, file_id, modified) VALUES (?, ?, ?, ?, ?, ?)').run(orgId, d.id, x.gid, Date.now(), ids.get(x.path), x.modified || null); });
+    // Its members at Google who have an account here get the drive (a role changed at Google is changed here); Google
+    // groups that are members, the same groups here. Nobody is taken off. → how many people it wasn't shared with before
+    const shareWith = (root, ownerId, members) => {
+      let added = 0;
+      for (const m of members) {
+        const to = here.get(m.email);
+        if (!to || to === ownerId) continue;
+        if (!q('SELECT 1 FROM shares WHERE file_id = ? AND user_id = ? AND direct_role IS NOT NULL').get(root, to)) added++;
+        q(`INSERT INTO shares (file_id, user_id, role, direct_role, shared_at, shared_by) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(file_id, user_id) DO UPDATE SET direct_role = excluded.direct_role`).run(root, to, m.role, m.role, Date.now(), ownerId);
+      }
+      for (const g of members.groups || []) {
+        const gid = groupFromGoogle(orgId, g.group);
+        if (gid) q('INSERT OR REPLACE INTO group_shares (file_id, group_id, role) VALUES (?, ?, ?)').run(root, gid, g.role);
+      }
+      syncShares(root);
+      return added;
+    };
     try {
       const members = await googleDriveMembers(adminToken, d.id);
       if (!members.length) throw fail('It has no members to read it as');
@@ -103,21 +122,30 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       if (!items) throw last;
       if (had) {
         const fresh = items.filter((x) => !x.dir && !known.has(x.gid));
-        if (!fresh.length) { d.status = 'skipped'; onDrive(drives); continue; }
-        d.status = 'running'; onDrive(drives);
-        // The new files, with the folders they are in, in a folder of their own inside the drive here.
-        const part = items.filter((x) => (x.dir ? fresh.some((f) => f.path.startsWith(`${x.path}/`)) : fresh.includes(x)));
         const root = q('SELECT * FROM files WHERE id = ?').get(had.file_id);
         const owner = q('SELECT * FROM users WHERE id = ?').get(root.owner_id);
-        const ids = new Map();
-        const out = await intoDrive(owner, { drive: part.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `New from Google ${new Date().toISOString().slice(0, 10)}`, ids });
-        q('UPDATE files SET parent_id = ? WHERE id = ?').run(root.id, out.drive.folder_id);
-        syncShares(root.id);
-        remember(part, ids);
-        detailsAsAtGoogle(part, ids);
-        const noted = (await commentsAsAtGoogle(owner, memberToken, part, ids, { me: reader })).comments || 0;
-        sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
-        Object.assign(d, { status: 'done', summary: `${fresh.length} new ${fresh.length === 1 ? 'file' : 'files'}${noted ? `, ${noted} ${noted === 1 ? 'comment' : 'comments'}` : ''}` });
+        d.status = 'running'; onDrive(drives);
+        // Who is a member at Google now; and its files changed there since (what was here kept as a version).
+        const joined = shareWith(root.id, owner.id, members);
+        const changed = await updateChanged(owner, items, { rows: known,
+          mark: (gid, modified, t) => q('UPDATE google_drive_files_brought SET modified = ?, at = ? WHERE org_id = ? AND drive_id = ? AND gid = ?').run(modified, t, orgId, d.id, gid) });
+        let noted = 0;
+        if (fresh.length) {
+          // The new files, with the folders they are in, in a folder of their own inside the drive here.
+          const part = items.filter((x) => (x.dir ? fresh.some((f) => f.path.startsWith(`${x.path}/`)) : fresh.includes(x)));
+          const ids = new Map();
+          const out = await intoDrive(owner, { drive: part.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `New from Google ${new Date().toISOString().slice(0, 10)}`, ids });
+          q('UPDATE files SET parent_id = ? WHERE id = ?').run(root.id, out.drive.folder_id);
+          syncShares(root.id);
+          remember(part, ids);
+          detailsAsAtGoogle(part, ids);
+          noted = (await commentsAsAtGoogle(owner, memberToken, part, ids, { me: reader })).comments || 0;
+        }
+        const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+        const what = [fresh.length && n(fresh.length, 'new file', 'new files'), changed.updated && n(changed.updated, 'file updated', 'files updated'),
+          changed.left && `${n(changed.left, 'file', 'files')} changed here too (left as here)`, joined && n(joined, 'new member', 'new members'), noted && n(noted, 'comment', 'comments')].filter(Boolean);
+        if (what.length) sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
+        Object.assign(d, what.length ? { status: 'done', summary: what.join(', ') } : { status: 'skipped' });
         onDrive(drives);
         continue;
       }
@@ -131,19 +159,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       const noted = out.drive ? (await commentsAsAtGoogle(owner, memberToken, items, ids, { me: reader })).comments || 0 : 0;
       const root = out.drive?.folder_id || insertFile({ owner: owner.id, parentId: null, name, kind: 'folder' }); // (an empty one comes as an empty drive)
       q('UPDATE files SET is_drive = 1 WHERE id = ?').run(root);
-      let people = 0;
-      for (const m of members) {
-        const to = here.get(m.email);
-        if (!to || to === owner.id) continue;
-        q(`INSERT INTO shares (file_id, user_id, role, direct_role, shared_at, shared_by) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(file_id, user_id) DO UPDATE SET direct_role = excluded.direct_role`).run(root, to, m.role, m.role, Date.now(), owner.id);
-        people++;
-      }
-      for (const g of members.groups || []) { // Google groups that are members: the same groups here
-        const gid = groupFromGoogle(orgId, g.group);
-        if (gid) q('INSERT OR REPLACE INTO group_shares (file_id, group_id, role) VALUES (?, ?, ?)').run(root, gid, g.role);
-      }
-      syncShares(root);
+      const people = shareWith(root, owner.id, members);
       q('INSERT OR REPLACE INTO google_drives_brought (org_id, drive_id, file_id, at) VALUES (?, ?, ?, ?)').run(orgId, d.id, root, Date.now());
       audit(req, 'drive.create', { target: name, details: { from: 'Google', files: out.drive?.files || 0, members: people } });
       sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
