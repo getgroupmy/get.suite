@@ -7,6 +7,10 @@ import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData } from '../mail/googleimport.js';
+import { googleSharedDrives, googleDriveMembers, googleDriveItems } from './googleapi.js';
+import { intoDrive } from '../routes/takeout.js';
+import { insertFile } from '../routes/files.js';
+import { sync as syncShares } from '../groups.js';
 import { startImport } from '../mail/importer.js';
 import { mailEnabled } from '../mail/config.js';
 import { broughtIn } from '../migrationstatus.js';
@@ -53,6 +57,63 @@ export function saveGoogleDomain(orgId, { key, admin }) {
 export function clearGoogleDomain(orgId) {
   q('UPDATE orgs SET g_sa_email = NULL, g_sa_key = NULL, g_sa_client_id = NULL, g_sa_admin = NULL WHERE id = ?').run(orgId);
 }
+// Google's shared drives already brought here (so a later run doesn't bring one twice).
+q(`CREATE TABLE IF NOT EXISTS google_drives_brought (
+  org_id TEXT NOT NULL, drive_id TEXT NOT NULL, file_id TEXT NOT NULL, at INTEGER NOT NULL,
+  PRIMARY KEY (org_id, drive_id))`).run();
+
+/**
+ * The company's Google shared drives, each as a shared drive here with its folders and files (Google Docs, Sheets
+ * and Slides as Office files) and its members who have an account here (managers and contributors can edit;
+ * commenters and viewers as they were). The drives and their members are listed as the Google administrator; each
+ * drive's files are read as one of its members. Here it belongs to its first manager with an account, or else
+ * to the admin who runs this. One already brought (and still here) is skipped. Each: { name, status, summary|error }.
+ */
+export async function bringSharedDrives(req, sa, onDrive = () => {}) {
+  const orgId = req.user.org_id;
+  const adminToken = await tokenFor(sa, sa.admin, DATA_SCOPES[2]);
+  const drives = (await googleSharedDrives(adminToken)).map((d) => ({ id: d.id, name: d.name, status: 'waiting' }));
+  onDrive(drives);
+  const here = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
+  for (const d of drives) {
+    const had = q('SELECT b.file_id FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE b.org_id = ? AND b.drive_id = ? AND f.trashed = 0').get(orgId, d.id);
+    if (had) { d.status = 'skipped'; onDrive(drives); continue; }
+    d.status = 'running'; onDrive(drives);
+    try {
+      const members = await googleDriveMembers(adminToken, d.id);
+      if (!members.length) throw fail('It has no members to read it as');
+      // Read as a member: a manager first.
+      let items = null, last = null;
+      for (const m of [...members].sort((a, b) => Number(b.manager) - Number(a.manager)).slice(0, 5)) {
+        try { items = await googleDriveItems(await tokenFor(sa, m.email, DATA_SCOPES[2]), { drive: d.id }); break; } catch (e) { last = e; }
+      }
+      if (!items) throw last;
+      const ownerId = members.filter((m) => m.manager).map((m) => here.get(m.email)).find(Boolean) || req.user.id;
+      const owner = q('SELECT * FROM users WHERE id = ?').get(ownerId);
+      const name = d.name.replace(/[\\/]/g, '_').slice(0, 200) || 'Shared drive';
+      const out = await intoDrive(owner, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: name });
+      const root = out.drive?.folder_id || insertFile({ owner: owner.id, parentId: null, name, kind: 'folder' }); // (an empty one comes as an empty drive)
+      q('UPDATE files SET is_drive = 1 WHERE id = ?').run(root);
+      let people = 0;
+      for (const m of members) {
+        const to = here.get(m.email);
+        if (!to || to === owner.id) continue;
+        q(`INSERT INTO shares (file_id, user_id, role, direct_role, shared_at, shared_by) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(file_id, user_id) DO UPDATE SET direct_role = excluded.direct_role`).run(root, to, m.role, m.role, Date.now(), owner.id);
+        people++;
+      }
+      syncShares(root);
+      q('INSERT OR REPLACE INTO google_drives_brought (org_id, drive_id, file_id, at) VALUES (?, ?, ?, ?)').run(orgId, d.id, root, Date.now());
+      audit(req, 'drive.create', { target: name, details: { from: 'Google', files: out.drive?.files || 0, members: people } });
+      sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
+      const files = out.drive?.files || 0;
+      Object.assign(d, { status: 'done', summary: `${files} ${files === 1 ? 'file' : 'files'}, ${people + 1} ${people === 0 ? 'member' : 'members'}` });
+    } catch (e) { Object.assign(d, { status: 'error', error: String(e.message || e).slice(0, 300) }); }
+    onDrive(drives);
+  }
+  return drives;
+}
+
 /** Each company's latest run of bringing everyone's things over (in memory: a restart forgets a run, not what it brought). */
 const runs = new Map();
 const saved = (orgId) => {
@@ -134,7 +195,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -149,10 +210,10 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     const data = again || !done.has(u.id), post = mail && !mailed.has(u.id);
     return { id: u.id, name: u.name, email: u.username, status: data || post ? 'waiting' : 'skipped', needs: { data, mail: post }, user: u };
   });
-  if (!people.some((p) => p.status === 'waiting')) throw fail('Everyone has already had their things brought over from Google');
-  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people };
+  // (With nobody left to do, the run still looks for shared drives not brought yet.)
+  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
-    toJSON() { return { status: run.status, started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people }; } };
+    toJSON() { return { status: run.status, started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => sendTo(admins, { type: 'migration-run' });
@@ -189,6 +250,11 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
         Object.assign(p, { status: 'error', step: null, error: String(e.message || e).slice(0, 300) });
       }
       tell();
+    }
+    // Then the company's shared drives (once everyone's account and own things are in, so their members are here).
+    if (!run.error && drives) {
+      try { await drives(req, sa, (list) => { run.drives = list.map((d) => ({ ...d })); tell(); }); }
+      catch (e) { run.drives_error = /Domain-wide delegation/.test(e.message) ? scopesHint(e, [DATA_SCOPES[2]]) : `The shared drives couldn’t be listed: ${String(e.message || e).slice(0, 300)} (the Google administrator needs to be a super admin, with the Drive API turned on for the service account’s project)`; }
     }
     run.status = 'done'; run.finished_at = Date.now(); tell();
   })();

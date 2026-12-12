@@ -114,15 +114,45 @@ function lazyStream(url, token, name) {
   };
 }
 
-/** Your Google Drive (files you own, in My Drive), folder by folder: [{ path, dir, size, stream() }]. Up to `max` items. */
-export async function googleDriveItems(token, { max = 20000 } = {}) {
+/** The domain's shared drives, as an administrator sees them: [{ id, name }] (up to 1,000). */
+export async function googleSharedDrives(token) {
+  const out = [];
+  let page = null;
+  do {
+    const qs = new URLSearchParams({ useDomainAdminAccess: 'true', pageSize: '100', fields: 'nextPageToken, drives(id, name)', ...(page && { pageToken: page }) });
+    const r = await getJson(`${API()}/drive/v3/drives?${qs}`, token);
+    out.push(...(r.drives || []).map((d) => ({ id: String(d.id), name: String(d.name || 'Shared drive') })));
+    page = r.nextPageToken;
+  } while (page && out.length < 1000);
+  return out;
+}
+/** A shared drive's members by name, as an administrator sees them: [{ email, role: 'viewer'|'commenter'|'editor', manager }]. */
+export async function googleDriveMembers(token, driveId) {
+  const ROLE = { reader: 'viewer', commenter: 'commenter', writer: 'editor', fileOrganizer: 'editor', organizer: 'editor' };
+  const out = [];
+  let page = null;
+  do {
+    const qs = new URLSearchParams({ supportsAllDrives: 'true', useDomainAdminAccess: 'true', pageSize: '100', fields: 'nextPageToken, permissions(type, role, emailAddress)', ...(page && { pageToken: page }) });
+    const r = await getJson(`${API()}/drive/v3/files/${encodeURIComponent(driveId)}/permissions?${qs}`, token);
+    for (const p of r.permissions || []) if (p.type === 'user' && p.emailAddress && ROLE[p.role]) out.push({ email: String(p.emailAddress).toLowerCase(), role: ROLE[p.role], manager: p.role === 'organizer' });
+    page = r.nextPageToken;
+  } while (page);
+  return out;
+}
+
+/**
+ * Your Google Drive (files you own, in My Drive), folder by folder: [{ path, dir, size, stream() }]. Up to `max` items.
+ * With `drive` (a shared drive's id, read as one of its members): everything in that shared drive instead.
+ */
+export async function googleDriveItems(token, { max = 20000, drive = null } = {}) {
   const { Readable } = await import('node:stream');
   const out = [];
   const list = async (parent) => {
     const items = [];
     let page = null;
     do {
-      const qs = new URLSearchParams({ q: `'${parent}' in parents and trashed = false and 'me' in owners`, fields: 'nextPageToken, files(id, name, mimeType, size, permissions(type, role, emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
+      const qs = new URLSearchParams({ q: drive ? `'${parent}' in parents and trashed = false` : `'${parent}' in parents and trashed = false and 'me' in owners`,
+        ...(drive && { corpora: 'drive', driveId: drive, includeItemsFromAllDrives: 'true', supportsAllDrives: 'true' }), fields: 'nextPageToken, files(id, name, mimeType, size, permissions(type, role, emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
       const r = await getJson(`${API()}/drive/v3/files?${qs}`, token);
       items.push(...(r.files || []));
       page = r.nextPageToken;
@@ -140,10 +170,10 @@ export async function googleDriveItems(token, { max = 20000 } = {}) {
       let url, name = base;
       if (EXPORTS[f.mimeType]) {
         const [mime, ext] = EXPORTS[f.mimeType];
-        url = `${API()}/drive/v3/files/${encodeURIComponent(f.id)}/export?mimeType=${encodeURIComponent(mime)}`;
+        url = `${API()}/drive/v3/files/${encodeURIComponent(f.id)}/export?mimeType=${encodeURIComponent(mime)}`; // (export reaches shared drives as it is)
         if (!name.toLowerCase().endsWith(`.${ext}`)) name = `${name}.${ext}`;
       } else if (String(f.mimeType).startsWith('application/vnd.google-apps.')) continue;
-      else url = `${API()}/drive/v3/files/${encodeURIComponent(f.id)}?alt=media`;
+      else url = `${API()}/drive/v3/files/${encodeURIComponent(f.id)}?alt=media${drive ? '&supportsAllDrives=true' : ''}`;
       const get = lazyStream(url, token, name);
       out.push({
         path: prefix ? `${prefix}/${name}` : name, dir: false, size: Number(f.size) || 0, shared: sharedWith(f),
@@ -155,6 +185,6 @@ export async function googleDriveItems(token, { max = 20000 } = {}) {
       });
     }
   };
-  await walk('root', '');
+  await walk(drive || 'root', '');
   return out;
 }

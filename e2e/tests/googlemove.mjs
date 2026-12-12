@@ -73,6 +73,11 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/calendar/v3/users/me/calendarList') return json(200, { items: [{ id: 'main', summary: me, primary: true }] });
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
+  // One shared drive, listed for the administrator; Kim manages it, Bo edits, and a client outside the company views.
+  if (u.pathname === '/drive/v3/drives') return me === 'olivia@acme.com' ? json(200, { drives: [{ id: 'd1', name: 'Marketing' }] }) : json(403, { error: { message: 'not an admin' } });
+  if (u.pathname === '/drive/v3/files/d1/permissions') return json(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }] });
+  if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q').startsWith("'d1'") ? [{ id: 's1', name: 'Launch plan.txt', mimeType: 'text/plain', size: '5' }] : [] });
+  if (u.pathname === '/drive/v3/files/s1') { res.writeHead(200); return res.end('plan\n'); }
   if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end('docx bytes'); }
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
@@ -105,6 +110,10 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   for (const name of ['Bo Lind', 'Olivia Owner']) await prog.locator('li', { hasText: name }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact').waitFor();
+  // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
+  const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
+  await sd.locator('li', { hasText: 'Marketing' }).getByText('✓ 1 file, 2 members').waitFor({ timeout: 20000 });
+  await sd.getByText('1 of 1 here').waitFor();
   await card.getByText('5 people at Google · 3 already here').waitFor();
   await axe(page, 'moved');
   await card.scrollIntoViewIfNeeded();
@@ -115,9 +124,25 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);
 });
-await step('a second click has nothing left to do, and says so; at phone width the card fits', async () => {
+await step('Admin → Shared drives lists the drive from Google: Kim’s, with two people and its file', async () => {
+  await page.getByRole('tab', { name: 'Shared drives' }).or(page.getByRole('button', { name: 'Shared drives' })).first().click();
+  const row = page.getByRole('table', { name: 'Shared drives' }).locator('tr', { hasText: 'Marketing' });
+  await row.waitFor({ timeout: 15000 });
+  if (!/Kim Park/.test(await row.textContent())) throw new Error(`the row: ${await row.textContent()}`);
+  await page.screenshot({ path: `${SP}/shots/move-shared-drives.png` });
+  const all = (await api(page, 'GET', '/orgs/current/drives')).body;
+  const d = (all.drives || all).find((x) => x.name === 'Marketing');
+  if (!d || JSON.stringify(d).includes('client@elsewhere')) throw new Error(`the drive: ${JSON.stringify(all).slice(0, 300)}`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
+});
+await step('a second click brings nothing twice: everyone and the shared drive are skipped; at phone width the card fits', async () => {
   await card.getByRole('button', { name: 'Move the whole company here' }).click();
-  await card.getByRole('alert').getByText('Everyone has already had their things brought over from Google').waitFor({ timeout: 15000 });
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.getByText('3 skipped (already brought over) · finished').waitFor({ timeout: 20000 });
+  await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('already brought over').waitFor({ timeout: 15000 });
+  const twice = (await api(page, 'GET', '/orgs/current/drives')).body;
+  if (JSON.stringify(twice).split('"name":"Marketing"').length !== 2) throw new Error(`the shared drive list: ${JSON.stringify(twice).slice(0, 300)}`);
   await page.setViewportSize({ width: 390, height: 800 });
   await card.scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);

@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 // A stand-in for Google: the token endpoint (checks the signed request) and the Admin SDK's list of users, in two pages.
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
-const asked = [];
+const asked = [], driveReads = [];
 let delegated = true, dataAllowed = true, mailAllowed = true;
 const USERS = [
   { primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
@@ -45,6 +45,16 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/calendar/v3/users/me/calendarList') return send(200, { items: [{ id: 'main', summary: me, primary: true }] });
     if (url.pathname === '/calendar/v3/calendars/main/events') return send(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
     if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
+    // The domain's shared drives: listed and their members read as the administrator, their files as a member.
+    if (url.pathname === '/drive/v3/drives') return url.searchParams.get('useDomainAdminAccess') === 'true' && me === 'ana@acme.com' ? send(200, { drives: [{ id: 'd1', name: 'Marketing' }, { id: 'd2', name: 'Old/Empty' }] }) : send(403, { error: { message: 'not an admin' } });
+    if (url.pathname === '/drive/v3/files/d1/permissions') return send(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'commenter', emailAddress: 'ana@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'group', role: 'reader', emailAddress: 'all@acme.com' }] });
+    if (url.pathname === '/drive/v3/files/d2/permissions') return send(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'former@acme.com' }] });
+    if (url.pathname === '/drive/v3/files' && url.searchParams.get('driveId')) {
+      driveReads.push([me, url.searchParams.get('driveId'), url.searchParams.get('corpora'), url.searchParams.get('supportsAllDrives')]);
+      const q0 = url.searchParams.get('q');
+      return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', mimeType: 'text/plain', size: '6' }] : [] });
+    }
+    if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end('brief\n'); }
     if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }] }] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end('plan\n'); }
     send(404, {});
@@ -74,7 +84,8 @@ function client() {
     return { status: r.status, body: json, text };
   };
 }
-const ana = client(), kim = client();
+const ana = client(), kim = client(), bo = client();
+let boPassword = '';
 const keyFile = JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: KEY });
 
 test('the key file is checked before it is kept', () => {
@@ -120,6 +131,7 @@ test('an admin connects the company’s Google Workspace and makes everyone’s 
   assert.deepEqual((await ana('GET', '/api/orgs/current/migration/google/people')).body.counts, { at_google: 6, here: 3, suspended: 1, elsewhere: 1, elsewhere_domains: ['other.example'], to_add: 1 });
   // Only admins; and Google's refusal is passed on in words that say what to do.
   await kim('POST', '/api/auth/login', { username: 'kim@acme.com', password: made.rows.find((r) => r.email === 'kim@acme.com').password });
+  boPassword = made.rows.find((r) => r.email === 'bo@acme.com').password;
   assert.equal((await kim('GET', '/api/orgs/current/migration/google/people')).status, 403);
   assert.equal((await kim('GET', '/api/orgs/current/migration/google')).status, 403);
   delegated = false;
@@ -149,9 +161,28 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   const run = await finished();
   assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file, 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
+  // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
+  // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
+  assert.deepEqual(run.drives.map((d) => [d.name, d.status, d.summary]), [['Marketing', 'done', '1 file, 3 members'], ['Old/Empty', 'done', '0 files, 1 member']]);
+  assert.deepEqual(driveReads[0], ['kim@acme.com', 'd1', 'drive', 'true']);
+  const mk = q("SELECT f.id, f.is_drive, u.username FROM files f JOIN users u ON u.id = f.owner_id WHERE f.name = 'Marketing' AND f.parent_id IS NULL").get();
+  assert.deepEqual([mk.is_drive, mk.username], [1, 'kim@acme.com']);
+  assert.deepEqual(q('SELECT u.username, s.role FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = ? ORDER BY u.username').all(mk.id).map((r) => [r.username, r.role]), [['ana@acme.com', 'commenter'], ['bo@acme.com', 'editor']]);
+  const inside = q("SELECT c.name AS folder, f.name FROM files f JOIN files c ON c.id = f.parent_id WHERE c.parent_id = ?").get(mk.id);
+  assert.deepEqual([inside.folder, inside.name], ['Campaigns', 'brief.txt']);
+  const empty = q("SELECT f.is_drive, u.username FROM files f JOIN users u ON u.id = f.owner_id WHERE f.name = 'Old_Empty'").get();
+  assert.deepEqual([empty.is_drive, empty.username], [1, 'ana@acme.com']);
+  // Bo sees it among his shared drives.
+  await bo('POST', '/api/auth/login', { username: 'bo@acme.com', password: boPassword });
+  await bo('POST', '/api/auth/login', { username: 'bo@acme.com', password: boPassword });
+  q('UPDATE users SET must_change_password = 0 WHERE username = ?').run('bo@acme.com'); // as if he had chosen his own password
+  const his = (await bo('GET', '/api/files?view=drives')).body;
+  assert.ok(JSON.stringify(his).includes('"name":"Marketing"'), JSON.stringify(his).slice(0, 300));
   assert.equal(JSON.stringify(run).includes('password'), false); // no user rows in what's sent
   // Read as each person, with the three read-only scopes.
-  const asKim = asked.filter((a) => a.claims.sub === 'kim@acme.com').at(-1);
+  // (Her last ask was for the shared drive she manages: Drive's read-only scope alone.)
+  assert.equal(asked.filter((a) => a.claims.sub === 'kim@acme.com').at(-1).claims.scope, 'https://www.googleapis.com/auth/drive.readonly');
+  const asKim = asked.filter((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope.includes('calendar')).at(-1);
   assert.deepEqual([asKim.signed, asKim.claims.scope], [true, 'https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/drive.readonly']);
   // Kim has her own event, contact and file (in a "From Google" folder), not anyone else's.
   const kimId = q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id;
@@ -171,7 +202,10 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([kept.drive.shared, kept.drive.not_here], [1, 1]);
   // Again: those done are skipped (their Drive would come twice); only Lou is tried.
   await ana('POST', '/api/orgs/current/migration/google/bring', {});
-  assert.deepEqual((await finished()).people.map((p) => p.status), ['skipped', 'skipped', 'skipped', 'error']);
+  const second = await finished();
+  assert.deepEqual(second.people.map((p) => p.status), ['skipped', 'skipped', 'skipped', 'error']);
+  assert.deepEqual(second.drives.map((d) => d.status), ['skipped', 'skipped']); // not brought twice
+  assert.equal(q("SELECT COUNT(*) AS n FROM files WHERE name = 'Marketing' AND is_drive = 1").get().n, 1);
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(kimId, 'From Google%').n, 1);
   // The data scopes not delegated: it stops at the first person and says which to add.
   dataAllowed = false;

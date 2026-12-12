@@ -87,7 +87,7 @@ function GoogleWorkspace() {
           <p className="small" style={{ margin: 0 }}>Connected as <strong>{g.client_email}</strong>, reading the list of people as <strong>{g.admin}</strong>.{g.client_id && <span className="muted"> Client ID for domain-wide delegation: <code>{g.client_id}</code>, scopes <code>{scopes}</code>.</span>}</p>
           <div className="stack gws-all">
             <button type="button" className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={busy || running} onClick={moveAll}>Move the whole company here</button>
-            <p className="muted small" style={{ margin: 0 }}>One click does all of it: makes an account for everyone at Google who has none (their passwords are shown below, once), then brings each person’s calendars, contacts and Drive{g.mail ? ' and starts copying their mail' : ''}, in the background. Or take it a step at a time:</p>
+            <p className="muted small" style={{ margin: 0 }}>One click does all of it: makes an account for everyone at Google who has none (their passwords are shown below, once), then brings each person’s calendars, contacts and Drive and the company’s shared drives{g.mail ? ' and starts copying their mail' : ''}, in the background. Or take it a step at a time:</p>
           </div>
           <div className="row wrap">
             <button type="button" className="btn" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
@@ -112,7 +112,7 @@ function GoogleWorkspace() {
           )}
           <div className="stack gws-bring" role="group" aria-label="Calendars, contacts and Drive">
             <h3 style={{ margin: 0 }}>Their calendars, contacts and Drive</h3>
-            <p className="muted small" style={{ margin: 0 }}>Brings each person’s own Google calendars, contacts and the files they own in My Drive into their account here, one person after another in the background (Google Docs, Sheets and Slides as Word, Excel and PowerPoint files, in a <em>From Google</em> folder). People already brought over from Google are skipped. {g.mail ? 'Each person’s Gmail is copied into their mailbox here too (a few mailboxes at a time; the table below shows how far each has got).' : 'Mail isn’t set up on this server, so mail is left out; once it is, run this again and everyone’s Gmail is copied too.'}</p>
+            <p className="muted small" style={{ margin: 0 }}>Brings each person’s own Google calendars, contacts and the files they own in My Drive into their account here, one person after another in the background (Google Docs, Sheets and Slides as Word, Excel and PowerPoint files, in a <em>From Google</em> folder). People already brought over from Google are skipped. The company’s shared drives come last, each as a shared drive here with the same members. {g.mail ? 'Each person’s Gmail is copied into their mailbox here too (a few mailboxes at a time; the table below shows how far each has got).' : 'Mail isn’t set up on this server, so mail is left out; once it is, run this again and everyone’s Gmail is copied too.'}</p>
             <div className="row wrap">
               <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { await post('/orgs/current/migration/google/bring', { again }); setG(await get('/orgs/current/migration/google')); })}>{running ? 'Bringing them over…' : 'Bring them over'}</button>
               <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={again} disabled={running} onChange={(e) => setAgain(e.target.checked)} /> Include people already brought over (their Drive comes in a second time)</label>
@@ -126,6 +126,15 @@ function GoogleWorkspace() {
                 <ul className="gws-people small">
                   {tried.map((p) => <li key={p.id}>{p.name} {p.status === 'error' ? <span className="error">· {p.error}</span> : <span className="muted">· {p.status === 'done' ? `✓ ${[p.summary, p.mail === 'started' && 'mail importing'].filter(Boolean).join(' · ') || 'nothing new'}${p.mail_error ? ` · mail: ${p.mail_error}` : ''}` : p.status === 'running' ? `reading their ${STEP[p.step] || 'things'}…` : 'waiting'}</span>}</li>)}
                 </ul>
+                {g.run.drives_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.drives_error}</p>}
+                {g.run.drives?.length > 0 && (
+                  <div className="stack" role="group" aria-label="Shared drives from Google" style={{ gap: 4 }}>
+                    <p style={{ margin: 0 }}><strong>Shared drives</strong> <span className="muted small">· {g.run.drives.filter((d) => d.status === 'done' || d.status === 'skipped').length} of {g.run.drives.length} here</span></p>
+                    <ul className="gws-people small">
+                      {g.run.drives.map((d) => <li key={d.id}>{d.name} {d.status === 'error' ? <span className="error">· {d.error}</span> : <span className="muted">· {d.status === 'done' ? `✓ ${d.summary}` : d.status === 'skipped' ? 'already brought over' : d.status === 'running' ? 'reading its files…' : 'waiting'}</span>}</li>)}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
           </div>
