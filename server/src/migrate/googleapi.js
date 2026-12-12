@@ -113,7 +113,17 @@ export async function googleCalendars(token, { maxEvents = 20000 } = {}) {
       page = r.nextPageToken;
       total += (r.items || []).length;
     } while (page && total < maxEvents);
-    out.push({ name: c.summaryOverride || c.summary || c.id, primary: !!c.primary, events });
+    // Who a calendar of their own (not the main one) is shared with by name at Google: people and groups who can see
+    // its events (not ones who see only free/busy). null when Google wouldn't say.
+    let shared = null;
+    if (!c.primary) {
+      try {
+        const acl = await getJson(`${API()}/calendar/v3/calendars/${encodeURIComponent(c.id)}/acl?maxResults=250`, token);
+        shared = (acl.items || []).filter((a) => (a.scope?.type === 'user' || a.scope?.type === 'group') && a.scope.value && ['reader', 'writer', 'owner'].includes(a.role))
+          .map((a) => ({ [a.scope.type === 'group' ? 'group' : 'email']: String(a.scope.value).toLowerCase(), edit: a.role !== 'reader' }));
+      } catch { shared = null; }
+    }
+    out.push({ name: c.summaryOverride || c.summary || c.id, primary: !!c.primary, events, shared });
   }
   return out;
 }

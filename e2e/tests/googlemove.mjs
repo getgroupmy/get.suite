@@ -70,7 +70,10 @@ const g = http.createServer((req, res) => {
   }
   // Each person's own things, read as them.
   const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
-  if (u.pathname === '/calendar/v3/users/me/calendarList') return setTimeout(() => json(200, { items: [{ id: 'main', summary: me, primary: true }] }), slow);
+  if (u.pathname === '/calendar/v3/users/me/calendarList') return setTimeout(() => json(200, { items: [{ id: 'main', summary: me, primary: true }, ...(me === 'olivia@acme.com' ? [{ id: 'team', summary: 'Team rota' }] : [])] }), slow);
+  // Olivia's Team rota: Kim may change it, Bo sees it.
+  if (u.pathname === '/calendar/v3/calendars/team/events') return json(200, { items: [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }] });
+  if (u.pathname === '/calendar/v3/calendars/team/acl') return json(200, { items: [{ scope: { type: 'user', value: 'olivia@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'kim@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'bo@acme.com' }, role: 'reader' }, { scope: { type: 'default' }, role: 'freeBusyReader' }] });
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
   // One shared drive, listed for the administrator; Kim manages it, Bo edits, and a client outside the company views.
@@ -142,7 +145,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
-  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 1 event, 1 contact, 2 tasks, 1 note, 1 form (1 response)').waitFor();
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 1 note, 1 form (1 response)').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact').waitFor();
   // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
@@ -160,7 +163,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, 1 event, 1 contact(, 2 tasks, 1 note, 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|2 events, 1 calendar shared as at Google), 1 contact(, 2 tasks, 1 note, 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);
@@ -241,6 +244,18 @@ await step('Notes has the checklist from Google Keep, with what was ticked there
   const n = (mine.notes || mine).find((x) => x.title === 'Launch day kit');
   if (JSON.stringify((n.items || []).map((i) => [i.text, !!i.done])) !== '[["Banner",true],["Badges",false]]') throw new Error(`the checklist: ${JSON.stringify(n.items)}`);
   await page.screenshot({ path: `${SP}/shots/move-notes.png` });
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
+});
+await step('Calendar has the Team rota from Google, shared as it was there: Kim may change it, Bo sees it', async () => {
+  const cals = (await api(page, 'GET', '/events/calendars')).body;
+  const rota = cals.find((c) => c.name === 'Team rota');
+  const who = JSON.stringify((rota?.members || []).map((m) => [m.email, m.can_edit]).sort());
+  if (who !== '[["bo@acme.com",false],["kim@acme.com",true]]') throw new Error(`shared with: ${who}`);
+  await page.goto(`${B}/calendar`);
+  await page.getByText('Team rota').first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/move-calendar.png` });
   await page.goto(`${B}/admin`);
   await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
   await card.getByText('One click does all of it').waitFor({ timeout: 15000 });

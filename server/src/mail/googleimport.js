@@ -117,6 +117,28 @@ q(`CREATE TABLE IF NOT EXISTS google_files_brought (
 if (!q('PRAGMA table_info(google_files_brought)').all().some((c) => c.name === 'modified')) q('ALTER TABLE google_files_brought ADD COLUMN modified INTEGER').run(); // when it was last changed at Google, as brought
 
 /**
+ * A calendar shared by name at Google is shared the same way here, with colleagues who have an account (and the
+ * members of a Google group brought here): to see it, or to change it too. Nobody is taken off. → did anyone get it
+ */
+function shareCalendarAsAtGoogle(user, calId, shared) {
+  const want = new Map(); // user id → may change it
+  for (const s of shared || []) {
+    const ids = s.group
+      ? q('SELECT m.user_id AS id FROM group_members m WHERE m.group_id = ?').all(groupFromGoogle(user.org_id, s.group) || '').map((r) => r.id)
+      : [q('SELECT id FROM users WHERE org_id = ? AND username = ? COLLATE NOCASE AND disabled = 0').get(user.org_id, s.email)?.id];
+    for (const id of ids) if (id && id !== user.id) want.set(id, want.get(id) || !!s.edit);
+  }
+  let got = 0;
+  for (const [id, edit] of want) {
+    const had = q('SELECT can_edit FROM user_calendar_shares WHERE calendar_id = ? AND user_id = ?').get(calId, id);
+    if (!had) { q('INSERT INTO user_calendar_shares (calendar_id, user_id, can_edit, hidden, created_at) VALUES (?, ?, ?, 0, ?)').run(calId, id, edit ? 1 : 0, Date.now()); got++; }
+    else if (edit && !had.can_edit) q('UPDATE user_calendar_shares SET can_edit = 1 WHERE calendar_id = ? AND user_id = ?').run(calId, id);
+  }
+  if (want.size) sendTo([...want.keys()], { type: 'events-changed' });
+  return got > 0;
+}
+
+/**
  * What Google knows about each file and folder just brought (items → ids, their ids here) is kept: a file's days
  * (last changed and made, so Drive sorts by date as it did at Google), its description, and, with `starFor`
  * (the person whose Drive it is), their stars.
@@ -184,6 +206,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
         calId = q('SELECT id FROM user_calendars WHERE owner_id = ? AND name = ? COLLATE NOCASE').get(user.id, name)?.id;
         if (!calId) { try { calId = addCalendar(user.id, { name, color: CAL_COLORS[i % CAL_COLORS.length] }).id; } catch { calId = null; } }
         if (calId) res.calendars.push(name);
+        if (calId && shareCalendarAsAtGoogle(user, calId, c.shared)) res.shared = (res.shared || 0) + 1;
       }
       const r = importCalendar(user.id, calendarIcs(c.events), 'UTC', calId);
       if (!r.error) { res.added += r.added; res.skipped += r.skipped; }
