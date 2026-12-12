@@ -4,6 +4,10 @@
 import crypto from 'node:crypto';
 import { q } from '../db.js';
 import { csvCell } from '../csvcell.js';
+import { audit } from '../audit.js';
+import { sendTo } from '../hub.js';
+import { bringGoogleData } from '../mail/googleimport.js';
+import { broughtIn } from '../migrationstatus.js';
 
 for (const col of ['g_sa_email', 'g_sa_key', 'g_sa_client_id', 'g_sa_admin']) {
   if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === col)) q(`ALTER TABLE orgs ADD COLUMN ${col} TEXT`).run();
@@ -11,6 +15,8 @@ for (const col of ['g_sa_email', 'g_sa_key', 'g_sa_client_id', 'g_sa_admin']) {
 const TOKEN = () => process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
 const ADMIN = () => (process.env.GOOGLE_ADMIN_URL || 'https://admin.googleapis.com').replace(/\/$/, '');
 export const DIRECTORY_SCOPE = 'https://www.googleapis.com/auth/admin.directory.user.readonly';
+// To read each person's own calendars, contacts and Drive as them (bringing everyone's things over).
+export const DATA_SCOPES = ['https://www.googleapis.com/auth/calendar.readonly', 'https://www.googleapis.com/auth/contacts.readonly', 'https://www.googleapis.com/auth/drive.readonly'];
 const MAX_PEOPLE = 5000;
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -29,7 +35,7 @@ export function cleanServiceAccount(text) {
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin FROM orgs WHERE id = ?').get(orgId) || {};
-  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE };
+  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, run: runs.get(orgId) || null };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -41,6 +47,8 @@ export function saveGoogleDomain(orgId, { key, admin }) {
 export function clearGoogleDomain(orgId) {
   q('UPDATE orgs SET g_sa_email = NULL, g_sa_key = NULL, g_sa_client_id = NULL, g_sa_admin = NULL WHERE id = ?').run(orgId);
 }
+/** Each company's latest run of bringing everyone's things over (in memory: a restart forgets a run, not what it brought). */
+const runs = new Map();
 const saved = (orgId) => {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_admin FROM orgs WHERE id = ?').get(orgId);
   if (!o?.g_sa_email || !o.g_sa_key || !o.g_sa_admin) throw fail('Connect your Google Workspace first');
@@ -109,4 +117,50 @@ export function directoryPlan(orgId, people) {
   const csv = [['Name', 'Email', 'Admin', 'Job title', 'Department'], ...add.map((p) => [p.name, p.email, p.admin ? 'yes' : '', p.job_title || '', p.department || ''])].map((l) => l.map((v) => csvCell(v)).join(',')).join('\r\n');
   return { people: rows, csv, counts: { at_google: rows.length, here: rows.filter((p) => p.here).length, suspended: rows.filter((p) => p.suspended && !p.here).length,
     elsewhere: rows.filter((p) => p.elsewhere && !p.here && !p.suspended).length, elsewhere_domains: [...new Set(rows.filter((p) => p.elsewhere && !p.here && !p.suspended).map((p) => p.email.split('@')[1]))].sort().slice(0, 10), to_add: add.length } };
+}
+
+/**
+ * Everyone's calendars, contacts and Drive from Google, one person after another in the background, each read as
+ * that person with the service account (the three read-only scopes must be delegated too). People who already
+ * brought an export in from Google are skipped unless `again` (Drive would come in a second time). Someone Google
+ * refuses (no account there under that address) is marked and the rest carry on. → the run, as GET …/google gives it.
+ */
+export function bringEveryone(req, { again = false, bring = bringGoogleData } = {}) {
+  const orgId = req.user.org_id;
+  const sa = saved(orgId);
+  if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
+  const done = new Set();
+  const byName = new Map(q('SELECT id, username FROM users WHERE org_id = ?').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
+  for (const a of q("SELECT actor_id, target, details FROM audit_log WHERE org_id = ? AND action = 'takeout.restore'").all(orgId)) {
+    let d = {}; try { d = JSON.parse(a.details || '{}') || {}; } catch { /* keep {} */ }
+    if (d.from === 'Google') done.add(a.target ? byName.get(String(a.target).toLowerCase()) : a.actor_id);
+  }
+  const people = q('SELECT * FROM users WHERE org_id = ? AND disabled = 0 ORDER BY name COLLATE NOCASE').all(orgId)
+    .map((u) => ({ id: u.id, name: u.name, email: u.username, status: !again && done.has(u.id) ? 'skipped' : 'waiting', user: u }));
+  if (!people.some((p) => p.status === 'waiting')) throw fail('Everyone has already had their things brought over from Google');
+  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, people };
+  const view = { get status() { return run.status; }, get started_at() { return run.started_at; }, get finished_at() { return run.finished_at; }, get error() { return run.error; },
+    get people() { return run.people.map(({ user: _u, ...p }) => p); }, toJSON() { return { status: run.status, started_at: run.started_at, finished_at: run.finished_at, error: run.error, people: this.people }; } };
+  runs.set(orgId, view);
+  const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
+  const tell = () => sendTo(admins, { type: 'migration-run' });
+  (async () => {
+    for (const p of run.people) {
+      if (p.status !== 'waiting') continue;
+      p.status = 'running'; tell();
+      try {
+        const token = await tokenFor(sa, p.email, DATA_SCOPES.join(' '));
+        const result = await bring(p.user, token, { calendar: true, contacts: true, drive: true }, (step) => { p.step = step; tell(); });
+        audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });
+        Object.assign(p, { status: 'done', step: null, summary: broughtIn(result) });
+      } catch (e) {
+        // Not allowed for the domain at all: nobody will work, so stop and say what to set.
+        if (/Domain-wide delegation/.test(e.message)) { p.status = 'waiting'; run.error = `${e.message} For this, the scopes to add are: ${DATA_SCOPES.join(', ')}`; break; }
+        Object.assign(p, { status: 'error', step: null, error: String(e.message || e).slice(0, 300) });
+      }
+      tell();
+    }
+    run.status = 'done'; run.finished_at = Date.now(); tell();
+  })();
+  return view;
 }

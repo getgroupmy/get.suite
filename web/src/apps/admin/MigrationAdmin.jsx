@@ -22,8 +22,19 @@ function GoogleWorkspace() {
   const [done, setDone] = useState(null); // what adding them made
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [again, setAgain] = useState(false);
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
+  // While everyone's things are being brought over, the progress is read again every two seconds.
+  const running = g?.run?.status === 'running';
+  useEffect(() => {
+    if (!running) return undefined;
+    const t = setInterval(() => get('/orgs/current/migration/google').then(setG).catch(() => {}), 2000);
+    return () => clearInterval(t);
+  }, [running]);
   if (!g) return null;
+  const scopes = [g.scope, ...(g.data_scopes || [])].join(', ');
+  const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive' };
+  const tried = g.run ? g.run.people.filter((p) => p.status !== 'skipped') : [];
   const run = async (fn) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(false); };
   const find = () => run(async () => { setDone(null); setPlan(await get('/orgs/current/migration/google/people')); });
   const add = () => run(async () => {
@@ -46,7 +57,7 @@ function GoogleWorkspace() {
       <h2 id="gws-h">Everyone from Google Workspace</h2>
       {!g.configured ? (
         <>
-          <p className="muted small" style={{ margin: 0 }}>Connect your company’s Google Workspace once and an account is made here for everyone in it, without a spreadsheet. In Google Cloud, make a <strong>service account</strong>, turn on the <strong>Admin SDK API</strong> for its project and download a key (.json). Then in Google Admin → Security → API controls → <strong>Domain-wide delegation</strong>, add the service account’s Client ID with the scope <code>{g.scope}</code>. It only reads the list of people; nothing at Google is changed.</p>
+          <p className="muted small" style={{ margin: 0 }}>Connect your company’s Google Workspace once and an account is made here for everyone in it, without a spreadsheet. In Google Cloud, make a <strong>service account</strong>, turn on the <strong>Admin SDK API</strong> for its project and download a key (.json). Then in Google Admin → Security → API controls → <strong>Domain-wide delegation</strong>, add the service account’s Client ID with these scopes: <code>{scopes}</code>. The first reads the list of people; the others read each person’s calendars, contacts and Drive when you bring those over. Nothing at Google is changed.</p>
           <div className="row wrap">
             <label className="btn" style={{ cursor: 'pointer' }}>Choose key file (.json)
               <input type="file" accept=".json,application/json" hidden aria-label="Service account key file (.json)" onChange={async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; setKeyName(f.name); setKey(await f.text()); }} /></label>
@@ -58,7 +69,7 @@ function GoogleWorkspace() {
         </>
       ) : (
         <>
-          <p className="small" style={{ margin: 0 }}>Connected as <strong>{g.client_email}</strong>, reading the list of people as <strong>{g.admin}</strong>.{g.client_id && <span className="muted"> Client ID for domain-wide delegation: <code>{g.client_id}</code>, scope <code>{g.scope}</code>.</span>}</p>
+          <p className="small" style={{ margin: 0 }}>Connected as <strong>{g.client_email}</strong>, reading the list of people as <strong>{g.admin}</strong>.{g.client_id && <span className="muted"> Client ID for domain-wide delegation: <code>{g.client_id}</code>, scopes <code>{scopes}</code>.</span>}</p>
           <div className="row wrap">
             <button type="button" className="btn primary" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
             <button type="button" className="link-btn small" disabled={busy} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { clear: true })); setPlan(null); setDone(null); toast('Disconnected: the key is forgotten'); })}>Disconnect</button>
@@ -80,6 +91,24 @@ function GoogleWorkspace() {
               ) : !done && <p className="muted small" style={{ margin: 0 }}>Everyone at Google has an account here.</p>}
             </div>
           )}
+          <div className="stack gws-bring" role="group" aria-label="Calendars, contacts and Drive">
+            <h3 style={{ margin: 0 }}>Their calendars, contacts and Drive</h3>
+            <p className="muted small" style={{ margin: 0 }}>Brings each person’s own Google calendars, contacts and the files they own in My Drive into their account here, one person after another in the background (Google Docs, Sheets and Slides as Word, Excel and PowerPoint files, in a <em>From Google</em> folder). People already brought over from Google are skipped. Mail isn’t part of this yet: each person imports theirs in Mail → Import mail.</p>
+            <div className="row wrap">
+              <button type="button" className="btn primary" disabled={busy || running} onClick={() => run(async () => { await post('/orgs/current/migration/google/bring', { again }); setG(await get('/orgs/current/migration/google')); })}>{running ? 'Bringing them over…' : 'Bring them over'}</button>
+              <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={again} disabled={running} onChange={(e) => setAgain(e.target.checked)} /> Include people already brought over (their Drive comes in a second time)</label>
+            </div>
+            {g.run && (
+              <div className="stack" role="status" aria-label="Bringing everyone over">
+                <p style={{ margin: 0 }}><strong>{tried.filter((p) => p.status === 'done').length}</strong> of {tried.length} done{tried.some((p) => p.status === 'error') && <> · <strong className="error">{tried.filter((p) => p.status === 'error').length}</strong> couldn’t be read</>}{g.run.people.length > tried.length && <> · {g.run.people.length - tried.length} skipped (already brought over)</>}{running ? '' : ' · finished'}</p>
+                {running && <progress max={tried.length || 1} value={tried.filter((p) => p.status === 'done' || p.status === 'error').length} aria-label="People done" />}
+                {g.run.error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.error}</p>}
+                <ul className="gws-people small">
+                  {tried.map((p) => <li key={p.id}>{p.name} {p.status === 'error' ? <span className="error">· {p.error}</span> : <span className="muted">· {p.status === 'done' ? `✓ ${p.summary}` : p.status === 'running' ? `reading their ${STEP[p.step] || 'things'}…` : 'waiting'}</span>}</li>)}
+                </ul>
+              </div>
+            )}
+          </div>
           {done && (
             <div className="stack" aria-label="Accounts made">
               <p style={{ margin: 0 }}><strong>{done.created}</strong> {done.created === 1 ? 'account' : 'accounts'} made. The passwords are shown only now:</p>

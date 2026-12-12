@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [];
-let delegated = true;
+let delegated = true, dataAllowed = true;
 const USERS = [
   { primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
   { primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -30,14 +30,23 @@ const google = http.createServer((req, res) => {
       const [h, c, s] = String(p.get('assertion')).split('.');
       const claims = JSON.parse(Buffer.from(c, 'base64url'));
       asked.push({ grant: p.get('grant_type'), claims, signed: crypto.verify('RSA-SHA256', Buffer.from(`${h}.${c}`), publicKey, Buffer.from(s, 'base64url')) });
-      if (!delegated) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
-      return send(200, { access_token: 'tok-1', expires_in: 3600 });
+      const forData = /calendar\.readonly/.test(claims.scope);
+      if (!delegated || (forData && !dataAllowed)) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
+      if (forData && claims.sub === 'lou@acme.com') return send(400, { error: 'invalid_grant', error_description: 'Invalid email or User ID' }); // not at Google
+      return send(200, { access_token: `tok:${claims.sub}`, expires_in: 3600 });
     }
     if (url.pathname === '/admin/directory/v1/users') {
-      if (req.headers.authorization !== 'Bearer tok-1') return send(401, { error: { message: 'no token' } });
+      if (req.headers.authorization !== 'Bearer tok:ana@acme.com') return send(401, { error: { message: 'no token' } });
       const second = url.searchParams.get('pageToken') === 'p2';
       return send(200, second ? { users: USERS.slice(3) } : { users: USERS.slice(0, 3), nextPageToken: 'p2' });
     }
+    // Each person's own things, read as them.
+    const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
+    if (url.pathname === '/calendar/v3/users/me/calendarList') return send(200, { items: [{ id: 'main', summary: me, primary: true }] });
+    if (url.pathname === '/calendar/v3/calendars/main/events') return send(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
+    if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
+    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5' }] } : { files: [] });
+    if (url.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end('plan\n'); }
     send(404, {});
   });
 });
@@ -45,6 +54,8 @@ await new Promise((r) => google.listen(0, '127.0.0.1', r));
 const G = `http://127.0.0.1:${google.address().port}`;
 process.env.GOOGLE_TOKEN_URL = `${G}/token`;
 process.env.GOOGLE_ADMIN_URL = G;
+process.env.GOOGLE_API_URL = G;
+process.env.GOOGLE_PEOPLE_URL = G;
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-googledomain-'));
 const { createApp } = await import('../src/app.js');
 const { q } = await import('../src/db.js');
@@ -76,7 +87,8 @@ test('the key file is checked before it is kept', () => {
 test('an admin connects the company’s Google Workspace and makes everyone’s account from its list of people', async () => {
   await ana('POST', '/api/auth/setup', { org_name: 'Acme', domain: 'acme.com', name: 'Ana Admin', local: 'ana', password: 'password123' });
   // Nothing saved yet; listing says to connect first.
-  assert.deepEqual((await ana('GET', '/api/orgs/current/migration/google')).body, { configured: false, client_email: null, client_id: null, admin: null, scope: 'https://www.googleapis.com/auth/admin.directory.user.readonly' });
+  const none = (await ana('GET', '/api/orgs/current/migration/google')).body;
+  assert.deepEqual([none.configured, none.client_email, none.admin, none.scope, none.data_scopes.length, none.run], [false, null, null, 'https://www.googleapis.com/auth/admin.directory.user.readonly', 3, null]);
   assert.equal((await ana('GET', '/api/orgs/current/migration/google/people')).status, 400);
   // A wrong file or no administrator's address is refused; a good one is kept, and the key never comes back.
   assert.equal((await ana('PUT', '/api/orgs/current/migration/google', { key: '{}', admin: 'ana@acme.com' })).status, 400);
@@ -122,4 +134,43 @@ test('an admin connects the company’s Google Workspace and makes everyone’s 
   assert.equal((await ana('PUT', '/api/orgs/current/migration/google', { clear: true })).body.configured, false);
   assert.equal(q('SELECT g_sa_key FROM orgs').get().g_sa_key, null);
   assert.equal((await ana('GET', '/api/orgs/current/migration/google/people')).status, 400);
+});
+
+test('everyone’s calendars, contacts and Drive are brought over in the background, each read as that person', async () => {
+  const runOf = async () => (await ana('GET', '/api/orgs/current/migration/google')).body.run;
+  const finished = async () => { for (let i = 0; i < 200; i++) { const r = await runOf(); if (r?.status === 'done') return r; await new Promise((x) => setTimeout(x, 50)); } throw new Error('the run never finished'); };
+  assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 400); // not connected
+  await ana('PUT', '/api/orgs/current/migration/google', { key: keyFile, admin: 'ana@acme.com' });
+  await ana('POST', '/api/users', { local: 'lou', domain: 'acme.com', name: 'Lou Local', password: 'password123' }); // here, but not at Google
+  assert.equal((await kim('POST', '/api/orgs/current/migration/google/bring', {})).status, 403);
+  const started = await ana('POST', '/api/orgs/current/migration/google/bring', {});
+  assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
+  assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
+  const run = await finished();
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file, 1 event, 1 contact'], ['Bo Lind', 'done', '1 file, 1 event, 1 contact'], ['Kim Park', 'done', '1 file, 1 event, 1 contact'], ['Lou Local', 'error', undefined]]);
+  assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
+  assert.equal(JSON.stringify(run).includes('password'), false); // no user rows in what's sent
+  // Read as each person, with the three read-only scopes.
+  const asKim = asked.filter((a) => a.claims.sub === 'kim@acme.com').at(-1);
+  assert.deepEqual([asKim.signed, asKim.claims.scope], [true, 'https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/drive.readonly']);
+  // Kim has her own event, contact and file (in a "From Google" folder), not anyone else's.
+  const kimId = q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id;
+  assert.deepEqual(q('SELECT title FROM events WHERE owner_id = ?').all(kimId).map((e) => e.title), ['Review for kim@acme.com']);
+  assert.deepEqual(q('SELECT name FROM contacts WHERE owner_id = ?').all(kimId).map((c) => c.name), ['Supplier of kim@acme.com']);
+  const files = q('SELECT name FROM files WHERE owner_id = ? ORDER BY name').all(kimId).map((f) => f.name);
+  assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());
+  // Admin → Moving here shows it, as done by an admin.
+  const row = (await ana('GET', '/api/orgs/current/migration')).body.people.find((p) => p.email === 'kim@acme.com');
+  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file, 1 event, 1 contact', true]);
+  // Again: those done are skipped (their Drive would come twice); only Lou is tried.
+  await ana('POST', '/api/orgs/current/migration/google/bring', {});
+  assert.deepEqual((await finished()).people.map((p) => p.status), ['skipped', 'skipped', 'skipped', 'error']);
+  assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(kimId, 'From Google%').n, 1);
+  // The data scopes not delegated: it stops at the first person and says which to add.
+  dataAllowed = false;
+  await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
+  const stopped = await finished();
+  assert.match(stopped.error, /Domain-wide delegation.*calendar\.readonly, .*contacts\.readonly, .*drive\.readonly/);
+  assert.equal(stopped.people.every((p) => p.status === 'waiting'), true);
+  dataAllowed = true;
 });

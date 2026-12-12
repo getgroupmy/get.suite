@@ -43,7 +43,7 @@ export const ACTIONS = {
   'calendar.editor': 'Let someone edit their calendar', 'calendar.added_shared': 'Added an event to someone\'s shared calendar', 'calendar.changed_shared': 'Changed an event in someone\'s shared calendar', 'calendar.deleted_shared': 'Deleted an event from someone\'s shared calendar',
   'calendar.added_for': 'Added an event for someone (as their delegate)', 'calendar.changed_for': 'Changed an event for someone (as their delegate)', 'calendar.deleted_for': 'Deleted an event for someone (as their delegate)', 'event.copy_week': 'Copied a week of events',
   'chat.import': 'Imported chat history', 'takeout.restore': 'Restored data from an export', 'migration.remind': 'Reminded people to bring their things over',
-  'migration.google': 'Connected Google Workspace, to add everyone from it', 'migration.google_off': 'Disconnected Google Workspace',
+  'migration.google': 'Connected Google Workspace, to add everyone from it', 'migration.google_off': 'Disconnected Google Workspace', 'migration.google_bring': 'Started bringing everyone’s calendars, contacts and Drive from Google',
   'backup.create': 'Took a database snapshot', 'backup.download': 'Downloaded a database snapshot', 'backup.restore': 'Put a database snapshot back', 'files.clean': 'Removed unused uploaded files', 'mail-queue.delete': 'Deleted a message waiting to go out', 'drive.create': 'Made a shared drive', 'drive.join': 'Added themselves to a shared drive (admin)',
 };
 

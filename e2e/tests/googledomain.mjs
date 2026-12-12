@@ -1,4 +1,4 @@
-// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8191/token GOOGLE_ADMIN_URL=http://127.0.0.1:8191
+// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8191/token GOOGLE_ADMIN_URL=http://127.0.0.1:8191 GOOGLE_API_URL=http://127.0.0.1:8191 GOOGLE_PEOPLE_URL=http://127.0.0.1:8191
 import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
 const SP = process.argv[2];
@@ -57,7 +57,24 @@ let delegated = false; // domain-wide delegation not set up at first
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const json = (code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
-  if (u.pathname === '/token') return delegated ? json(200, { access_token: 'tok', expires_in: 3600 }) : json(401, { error: 'unauthorized_client' });
+  if (u.pathname === '/token') {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      if (!delegated) return json(401, { error: 'unauthorized_client' });
+      const sub = JSON.parse(Buffer.from(String(new URLSearchParams(body).get('assertion')).split('.')[1], 'base64url')).sub;
+      if (sub === 'lou@acme.com') return json(400, { error: 'invalid_grant', error_description: 'Invalid email or User ID' }); // not at Google
+      json(200, { access_token: `tok:${sub}`, expires_in: 3600 });
+    });
+    return undefined;
+  }
+  // Each person's own things, read as them.
+  const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
+  if (u.pathname === '/calendar/v3/users/me/calendarList') return json(200, { items: [{ id: 'main', summary: me, primary: true }] });
+  if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
+  if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
+  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document' }] } : { files: [] });
+  if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end('docx bytes'); }
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
     { primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
     { primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
@@ -137,6 +154,37 @@ await step('one click makes everyone’s account: passwords shown once to downlo
   await kim.getByRole('button', { name: 'Sign in' }).click();
   await kim.getByText(/new password/i).first().waitFor({ timeout: 15000 });
   await kim.context().close();
+});
+await step('one click brings everyone’s calendars, contacts and Drive, each read as that person; someone not at Google is said', async () => {
+  await api(page, 'POST', '/users', { local: 'lou', domain: 'acme.com', name: 'Lou Local', password: 'password123' }); // here, but not at Google
+  const group = card.getByRole('group', { name: 'Calendars, contacts and Drive' });
+  await group.getByRole('button', { name: 'Bring them over' }).click();
+  const prog = group.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.getByText('3 of 4 done · 1 couldn’t be read · finished').waitFor({ timeout: 30000 });
+  await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact').waitFor();
+  await prog.locator('li', { hasText: 'Lou Local' }).getByText('Google refused: Invalid email or User ID').waitFor();
+  await axe(page, 'brought over');
+  await group.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/gws-brought.png` });
+  // The table below says what came in for each, as done by an admin.
+  const kimRow = page.getByRole('table', { name: 'People' }).locator('tr', { hasText: 'kim@acme.com' });
+  await kimRow.getByText('From Google: 1 file, 1 event, 1 contact').waitFor({ timeout: 25000 });
+  await kimRow.getByText('· by an admin').waitFor();
+  // Again: those done are skipped, only Lou is tried.
+  await group.getByRole('button', { name: 'Bring them over' }).click();
+  await prog.getByText('0 of 1 done · 1 couldn’t be read · 3 skipped (already brought over) · finished').waitFor({ timeout: 30000 });
+  // The admin's own things are in their account: the document from Google in a From Google folder, the event in the calendar.
+  await page.goto(`${B}/drive`);
+  await page.getByText(/^From Google \d{4}-\d{2}-\d{2}$/).first().dblclick();
+  await page.getByText('Plan of olivia@acme.com.docx').first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/gws-drive.png` });
+  const events = (await api(page, 'GET', '/events')).body;
+  if (!JSON.stringify(events).includes('Review for olivia@acme.com')) throw new Error(`no event came in: ${JSON.stringify(events).slice(0, 200)}`);
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByText('Connected as').waitFor({ timeout: 15000 });
+  // Coming back to the page, the last run is still shown.
+  await prog.getByText('3 skipped (already brought over)').waitFor({ timeout: 15000 });
 });
 await step('at phone width the card fits; disconnecting forgets the key', async () => {
   await page.setViewportSize({ width: 390, height: 800 });
