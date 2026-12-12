@@ -29,8 +29,11 @@ export function splitCalendar(text) {
 const repeatUntil = (e) => (e.rrule ? (e.rrule.until !== undefined ? e.rrule.until + (e.end - e.start) : null) : null);
 
 /** Add the file's events to this person's calendar: { added, skipped, failed }. With `calendarByName` (from Download your data),
- *  an event marked as in one of your other calendars (X-WORKSPACE-CALENDAR) goes into the one it gives for that name. */
-export function importCalendar(userId, text, tz = 'UTC', calendarId = null, color = null, { calendarByName } = {}) {
+ *  an event marked as in one of your other calendars (X-WORKSPACE-CALENDAR) goes into the one it gives for that name.
+ *  With `update(uid, row)` (a move run again later): for an event already here, 'update' makes it as the file has it now
+ *  (its title, time, place, text and repeats), 'leave' counts it as changed here too; `saved(uid, row)` is told each one
+ *  added or updated. Then also { updated, changed_here } when there were some. */
+export function importCalendar(userId, text, tz = 'UTC', calendarId = null, color = null, { calendarByName, update = null, saved = null } = {}) {
   const fromCsv = !/BEGIN:VCALENDAR/i.test(String(text || ''));
   if (fromCsv) {
     const csv = icsFromCsv(text, zoneOrUtc(tz));
@@ -40,12 +43,24 @@ export function importCalendar(userId, text, tz = 'UTC', calendarId = null, colo
   }
   const parts = splitCalendar(text);
   if (parts.length > MAX_IMPORT) return { error: `At most ${MAX_IMPORT} events can be imported at once` };
-  let added = 0, skipped = 0, failed = 0;
+  let added = 0, skipped = 0, failed = 0, updated = 0, left = 0;
   tx(() => {
     for (const part of parts) {
       const e = parseIcsEvent(part, { tz: zoneOrUtc(tz) });
       if (e.error) { failed++; continue; }
-      if (e.uid && q('SELECT 1 FROM events WHERE owner_id = ? AND ical_uid = ?').get(userId, e.uid)) { skipped++; continue; }
+      if (e.uid && q('SELECT 1 FROM events WHERE owner_id = ? AND ical_uid = ?').get(userId, e.uid)) {
+        const row = update ? q('SELECT * FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(userId, e.uid) : null;
+        const what = row ? update(e.uid, row) : null;
+        if (what === 'update') {
+          q('UPDATE events SET title = ?, description = ?, location = ?, start = ?, end = ?, all_day = ?, rrule = ?, exdates = ?, repeat_until = ?, tz = ? WHERE id = ?')
+            .run(e.title, e.description, e.location, e.start, e.end, e.all_day, e.rrule ? JSON.stringify(e.rrule) : null, JSON.stringify(e.exdates || []), repeatUntil(e), zoneOrUtc(e.tz), row.id);
+          syncOverrides(row.id, e, userId);
+          saved?.(e.uid, q('SELECT * FROM events WHERE id = ?').get(row.id));
+          updated++;
+        } else if (what === 'leave') left++;
+        else skipped++;
+        continue;
+      }
       // A CSV row has no id of its own: one of your events with the same title (a quote kept from running as a formula
       // aside) at the same moment is taken to be it, so your own events exported and read back aren't doubled.
       if (fromCsv) {
@@ -62,10 +77,11 @@ export function importCalendar(userId, text, tz = 'UTC', calendarId = null, colo
       if (e.show_as || e.private || (e.color && !color)) q('UPDATE events SET show_as = ?, private = ?, color = ? WHERE id = ?').run(e.show_as || null, e.private ? 1 : 0, color || e.color || null, id);
       syncOverrides(id, e, userId);
       setReminders(id, userId, e.reminders);
+      if (e.uid) saved?.(e.uid, q('SELECT * FROM events WHERE id = ?').get(id));
       added++;
     }
   });
-  return { added, skipped, failed };
+  return { added, skipped, failed, ...(updated && { updated }), ...(left && { changed_here: left }) };
 }
 
 /** All your own events (not invitations) as one calendar file; or one of your calendars' ({ id, name }; null id: the main one). */

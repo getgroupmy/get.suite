@@ -110,6 +110,11 @@ export async function finishGoogleSignIn(user, { code, state, error, base }, { s
   return start(user, { host: IMAP_HOST(), port: 993, username: email, accessToken: t.access_token });
 }
 
+// The events brought from someone's Google calendars: when each was last changed there, and how it was here when
+// brought (so a later run can tell one changed at Google from one changed here).
+q(`CREATE TABLE IF NOT EXISTS google_events_brought (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, uid TEXT NOT NULL, updated INTEGER, sig TEXT, PRIMARY KEY (user_id, uid))`).run();
+const eventSig = (e) => JSON.stringify([e.title, e.description || '', e.location || '', e.start, e.end, e.all_day ? 1 : 0, e.rrule || '', e.exdates || '[]']);
 // The files of someone's Google Drive already brought here, by their id at Google (so a later run brings only new ones).
 q(`CREATE TABLE IF NOT EXISTS google_files_brought (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, file_id TEXT NOT NULL, at INTEGER NOT NULL,
@@ -199,6 +204,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     onStep('calendar');
     const cals = await googleCalendars(token, { aclToken }).catch((e) => { throw bad(`Couldn’t read your Google calendars: ${e.message}`); });
     const res = { added: 0, skipped: 0, calendars: [] };
+    const known = new Map(q('SELECT uid, updated, sig FROM google_events_brought WHERE user_id = ?').all(user.id).map((r) => [r.uid, r]));
     for (const [i, c] of cals.entries()) {
       let calId = null;
       if (!c.primary) {
@@ -209,8 +215,13 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
         if (calId && shareCalendarAsAtGoogle(user, calId, c.shared)) res.shared = (res.shared || 0) + 1;
         if (calId && c.shared === null && sayUnshared) res.sharing_unread = (res.sharing_unread || 0) + 1; // Google wouldn't say who it is shared with
       }
-      const r = importCalendar(user.id, calendarIcs(c.events), 'UTC', calId);
-      if (!r.error) { res.added += r.added; res.skipped += r.skipped; }
+      // An event brought before and changed at Google since is made as it is there now, unless it was changed here too.
+      const stamp = new Map(c.events.map((ev) => [ev.iCalUID || `${ev.id}@google.com`, Date.parse(ev.updated) || 0]));
+      const r = importCalendar(user.id, calendarIcs(c.events), 'UTC', calId, null, {
+        update: (uid, row) => { const k = known.get(uid), at = stamp.get(uid); return !k?.updated || !at || at <= k.updated ? null : eventSig(row) === k.sig ? 'update' : 'leave'; },
+        saved: (uid, row) => q('INSERT OR REPLACE INTO google_events_brought (user_id, uid, updated, sig) VALUES (?, ?, ?, ?)').run(user.id, uid, stamp.get(uid) || null, eventSig(row)),
+      });
+      if (!r.error) { res.added += r.added; res.skipped += r.skipped; if (r.updated) res.updated = (res.updated || 0) + r.updated; if (r.changed_here) res.changed_here = (res.changed_here || 0) + r.changed_here; }
     }
     out.calendar = res;
     sendTo([user.id], { type: 'events-changed' });

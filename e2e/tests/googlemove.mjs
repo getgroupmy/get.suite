@@ -75,7 +75,8 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/calendar/v3/calendars/team/events') return json(200, { items: [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }] });
   if (u.pathname === '/calendar/v3/calendars/primary/acl') return json(200, { items: [] });
   if (u.pathname === '/calendar/v3/calendars/team/acl') return json(200, { items: [{ scope: { type: 'user', value: 'olivia@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'kim@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'bo@acme.com' }, role: 'reader' }, { scope: { type: 'default' }, role: 'freeBusyReader' }] });
-  if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
+  if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [more ? { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-06-01T00:00:00Z', start: { dateTime: '2026-12-10T09:00:00Z' }, end: { dateTime: '2026-12-10T10:00:00Z' } }
+    : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
   // One shared drive, listed for the administrator; Kim manages it, Bo edits, and a client outside the company views.
   // Comments: a thread on Olivia's own document (Kim asked, Olivia answered), and one from Bo on the shared drive's file.
@@ -332,7 +333,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await card.getByText('files and task lists already here don’t come twice').waitFor();
   await card.getByRole('button', { name: 'Bring them over' }).click();
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
-  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too)
+  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, and her Review moved a week)
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
   await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files, 1 file updated/).waitFor();
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, and Olivia who joined it there
@@ -351,6 +352,16 @@ await step('run again later for what is new at Google: the new file comes, in a 
   if (body !== 'docx bytes, second draft') throw new Error(`the Plan here: ${body.slice(0, 80)}`);
   const vs = (await api(page, 'GET', `/files/${plan.id}/versions`)).body;
   if ((vs.versions || vs).length < 1) throw new Error(`no earlier version kept: ${JSON.stringify(vs).slice(0, 200)}`);
+  // Her Review is on the 10th now, once (moved, not added again).
+  await page.goto(`${B}/calendar`);
+  await page.getByText(/Revie/).first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/move-event-moved.png` });
+  const evs = (await api(page, 'GET', `/events?from=${Date.parse('2026-12-01T00:00:00Z')}&to=${Date.parse('2026-12-31T00:00:00Z')}`)).body;
+  const reviews = (evs.events || evs).filter((x) => /^Review for olivia/.test(x.title));
+  if (reviews.length !== 1 || reviews[0].start !== Date.parse('2026-12-10T09:00:00Z')) throw new Error(`her Review: ${JSON.stringify(reviews.map((x) => [x.title, x.start]))}`);
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
   // Olivia, a member of the shared drive at Google now, has it in her shared drives here, with the newer Launch plan.
   const drives = (await api(page, 'GET', '/files?view=drives')).body;
   const mk = (drives.files || drives).find((x) => x.name === 'Marketing');
@@ -368,7 +379,7 @@ await step('Download report gives the run as a CSV: each person with what came, 
   if (!/^move-from-google-\d{4}-\d\d-\d\d\.csv$/.test(dl.suggestedFilename())) throw new Error(`the file name: ${dl.suggestedFilename()}`);
   const fs = await import('node:fs');
   const text = fs.readFileSync(await dl.path(), 'utf8');
-  for (const want of ['Kind,Name,Email,Result,What came,Problems', 'Person,Olivia Owner,olivia@acme.com,Brought over,"1 new file, 1 file updated', 'Person,Kim Park,kim@acme.com,Brought over,"no new files, 1 file updated",', 'Shared drive,Marketing,,Brought over,"1 new file, 1 file updated, 1 new member",', 'Chat,Google Chat history,,Brought over,', 'Run,The whole run,,Finished,']) {
+  for (const want of ['Kind,Name,Email,Result,What came,Problems', 'Person,Olivia Owner,olivia@acme.com,Brought over,"1 new file, 1 file updated', 'Person,Kim Park,kim@acme.com,Brought over,"no new files, 1 file updated, 1 event updated",', 'Shared drive,Marketing,,Brought over,"1 new file, 1 file updated, 1 new member",', 'Chat,Google Chat history,,Brought over,', 'Run,The whole run,,Finished,']) {
     if (!text.includes(want)) throw new Error(`not in the report: ${want}\n${text.slice(0, 900)}`);
   }
   if (text.charCodeAt(0) !== 0xfeff) throw new Error('no byte-order mark (Excel would misread names with accents)');

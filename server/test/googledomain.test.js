@@ -52,7 +52,8 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/calendar/v3/calendars/primary/acl') return send(200, { items: [] });
     if (url.pathname === '/calendar/v3/calendars/team/acl') return send(200, { items: [{ scope: { type: 'user', value: 'kim@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'Bo@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'ana@acme.com' }, role: 'reader' },
       { scope: { type: 'group', value: 'all@acme.com' }, role: 'reader' }, { scope: { type: 'user', value: 'client@elsewhere.example' }, role: 'reader' }, { scope: { type: 'user', value: 'lou@acme.com' }, role: 'freeBusyReader' }, { scope: { type: 'default' }, role: 'reader' }, { scope: { type: 'domain', value: 'acme.com' }, role: 'reader' }] });
-    if (url.pathname === '/calendar/v3/calendars/main/events') return send(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
+    if (url.pathname === '/calendar/v3/calendars/main/events') return send(200, { items: [editedAtGoogle ? { id: `e-${me}`, summary: `Review for ${me}`, location: 'Room 4', updated: '2025-06-01T00:00:00Z', start: { dateTime: '2026-12-04T14:00:00Z' }, end: { dateTime: '2026-12-04T15:00:00Z' } }
+      : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
     if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
     // The domain's shared drives: listed and their members read as the administrator, their files as a member.
     if (/^\/drive\/v3\/files\/[^/]+\/comments$/.test(url.pathname)) {
@@ -382,15 +383,21 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   const planOf = (who) => q("SELECT f.* FROM files f JOIN users u ON u.id = f.owner_id WHERE u.username = ? AND f.name LIKE 'plan of %'").get(who);
   const text = (f) => fs.readFileSync(path.join(process.env.DATA_DIR, 'files', f.storage), 'utf8');
   q('UPDATE files SET updated_at = ? WHERE id = ?').run(Date.now() + 5000, planOf('bo@acme.com').id);
+  // Everyone's Review was moved at Google too (to the next day, in Room 4): moved here; Bo renamed his here, so his is left.
+  const review = (who) => q("SELECT e.title, e.start, e.location FROM events e JOIN users u ON u.id = e.owner_id WHERE u.username = ? AND e.ical_uid LIKE 'e-%'").get(who);
+  q("UPDATE events SET title = 'Review (prep first)' WHERE ical_uid = 'e-bo@acme.com@google.com'").run();
   editedAtGoogle = true;
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
   const fourth = await finished();
+  assert.deepEqual(['ana@acme.com', 'bo@acme.com', 'kim@acme.com'].map((w) => Object.values(review(w))), [
+    ['Review for ana@acme.com', Date.parse('2026-12-04T14:00:00Z'), 'Room 4'], ['Review (prep first)', Date.parse('2026-12-03T09:00:00Z'), null], ['Review for kim@acme.com', Date.parse('2026-12-04T14:00:00Z'), 'Room 4']]);
+  assert.equal(q("SELECT COUNT(*) AS n FROM events WHERE ical_uid LIKE 'e-%'").get().n, 3); // moved, not added again
   // The shared drive's file changed at Google too: updated the same way; and Ana, made an editor of it there, is one here.
   assert.deepEqual(fourth.drives.map((d) => [d.name, d.status, d.summary]), [['Marketing', 'done', '1 file updated'], ['Old/Empty', 'skipped', undefined]]);
   const briefNow = q("SELECT * FROM files WHERE name = 'brief.txt'").get();
   assert.deepEqual([fs.readFileSync(path.join(process.env.DATA_DIR, 'files', briefNow.storage), 'utf8'), briefNow.version, briefNow.updated_at], ['brief, second draft\n', 2, Date.parse('2024-08-08T00:00:00Z')]);
   assert.equal(q("SELECT s.direct_role FROM shares s JOIN files f ON f.id = s.file_id JOIN users u ON u.id = s.user_id WHERE f.name = 'Marketing' AND f.is_drive = 1 AND u.username = 'ana@acme.com'").get().direct_role, 'editor');
-  assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 file updated', 'no new files, 1 file changed here too (left as here)', 'no new files, 1 file updated']);
+  assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 file updated, 1 event updated', 'no new files, 1 file changed here too (left as here), 1 event changed here too (left as here)', 'no new files, 1 file updated, 1 event updated']);
   assert.deepEqual(['ana@acme.com', 'bo@acme.com', 'kim@acme.com'].map((w) => [text(planOf(w)), planOf(w).version, q('SELECT COUNT(*) AS n FROM file_versions WHERE file_id = ?').get(planOf(w).id).n]),
     [['plan, second draft\n', 2, 1], ['plan\n', 1, 0], ['plan, second draft\n', 2, 1]]);
   const keptVersion = q('SELECT storage FROM file_versions WHERE file_id = ?').get(planOf('kim@acme.com').id);

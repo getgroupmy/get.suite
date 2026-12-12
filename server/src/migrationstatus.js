@@ -13,6 +13,8 @@ export function broughtIn(d = {}) {
     d.drive?.comments ? n(d.drive.comments, 'comment', 'comments') : null,
     d.mail?.folders ? `${n(d.mail.folders, 'mail folder', 'mail folders')}${d.mail.started ? '' : ' (not started)'}` : null,
     d.calendar?.added ? n(d.calendar.added, 'event', 'events') : null,
+    d.calendar?.updated ? n(d.calendar.updated, 'event updated', 'events updated') : null,
+    d.calendar?.changed_here ? `${n(d.calendar.changed_here, 'event', 'events')} changed here too (left as here)` : null,
     d.calendar?.shared ? `${n(d.calendar.shared, 'calendar', 'calendars')} shared as at Google` : null,
     d.calendar?.sharing_unread ? `${d.calendar.sharing_unread === 1 ? '1 calendar’s' : `${d.calendar.sharing_unread} calendars’`} sharing couldn’t be read` : null,
     d.contacts?.added ? n(d.contacts.added, 'contact', 'contacts') : null,
