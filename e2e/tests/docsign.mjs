@@ -157,6 +157,26 @@ await step('the signed document downloaded as OpenDocument (.odt) ends with its 
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+await step('sending to a colleague who is out today says so before it goes', async () => {
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const off = await api(kim, 'POST', '/time-off', { start_date: day(0), end_date: day(4) }); // five days, so it holds a working day whatever today is
+  if (off.status >= 300 || (await api(page, 'POST', `/time-off/${off.body.id}/decide`, { approve: true })).status >= 300) throw new Error(JSON.stringify(off.body));
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Away lease' })).body;
+  await page.goto(`${B}/docs/${f.id}`);
+  await page.getByRole('button', { name: 'More' }).click();
+  await page.getByRole('menuitem', { name: 'Send for signature…' }).click();
+  const d = page.getByRole('dialog', { name: 'Send for signature' });
+  await d.getByLabel('Signers').fill('someone@elsewhere.example, olivia@acme.com');
+  await page.waitForTimeout(600);
+  if (await d.getByText(/is out/).count()) throw new Error('nobody typed is out, yet it says someone is');
+  await d.getByLabel('Signers').fill('someone@elsewhere.example, Kim@acme.com');
+  await d.getByText(/^Kim Park is out, back \w{3}, \w{3} \d+\. You can still send it; it waits for them\.$/).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/sign-signer-away.png` });
+  await d.getByLabel('Signers').fill('someone@elsewhere.example');
+  await d.getByText(/is out/).waitFor({ state: 'detached', timeout: 15000 });
+  await d.getByRole('button', { name: 'Cancel' }).click();
+  if ((await api(kim, 'DELETE', `/time-off/${off.body.id}`)).status >= 300) throw new Error('taking the time off back');
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();

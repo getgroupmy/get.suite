@@ -7,9 +7,9 @@ import AddressInput from '../../components/AddressInput.jsx';
 import { DocPreview } from './DocEditor.jsx';
 import { SignaturePad } from '../../components/SignaturePad.jsx';
 import { NeededBy } from '../drive/Approvals.jsx';
-import { dueLabel } from '../tasks/taskmath.js';
+import { dueLabel, localToday } from '../tasks/taskmath.js';
 import { useAuth } from '../../App.jsx';
-import { keptDay, whoSaying } from '../drive/againcore.js';
+import { keptDay, whoSaying, awaySaying } from '../drive/againcore.js';
 import { waitedSaying } from '../home/waitingon.js';
 
 export { SignaturePad };
@@ -42,6 +42,14 @@ export function SendForSignature({ file, onClose, again = null }) {
   const isPdf = file.kind === 'file' && /\.pdf$/i.test(file.name || '');
   const emails = to.split(/[,;\s]+/).map((x) => x.replace(/^.*<|>$/g, '').trim().toLowerCase()).filter((x) => x.includes('@'));
   const usable = fields.filter((f) => emails.includes(f.email));
+  // Colleagues among the signers who are out today: said before it goes, as when asking for an approval.
+  const [people, setPeople] = useState([]);
+  const [out, setOut] = useState([]);
+  useEffect(() => {
+    get('/users/directory').then(setPeople).catch(() => {});
+    get(`/time-off/out?date=${localToday()}`).then((r) => setOut(r.out || [])).catch(() => {});
+  }, []);
+  const away = awaySaying(out, new Set(people.filter((p) => emails.includes(String(p.username).toLowerCase())).map((p) => p.id)));
   const send = async () => {
     setBusy(true);
     try { await post('/signatures', { file_id: file.id, signers: emails, message, due: due || null, in_order: inOrder, ...(isPdf && usable.length ? { fields: usable } : again && { again_of: again.id }) }); toast(`Sent to ${emails.length} ${emails.length === 1 ? 'person' : 'people'} to sign`); onClose(true); }
@@ -54,6 +62,7 @@ export function SendForSignature({ file, onClose, again = null }) {
       <div className="stack">
         <p className="muted small" style={{ margin: 0 }}>Each person gets a private link to read “{file.name}” and sign it (drawn or typed). The document is locked until it's signed or you cancel.</p>
         <label className="field"><span>Signers (in order)</span><AddressInput label="Signers" value={to} onChange={setTo} placeholder="Names or email addresses" /></label>
+        {away && <p className="small approval-away" role="status" style={{ margin: 0 }}>{away} You can still send it; it waits for them.</p>}
         <label className="check small"><input type="checkbox" checked={inOrder} onChange={(e) => setInOrder(e.target.checked)} /> One after another, in this order (each is asked once the one before has signed)</label>
         <label className="field"><span>Message</span><textarea rows={3} value={message} maxLength={1000} onChange={(e) => setMessage(e.target.value)} placeholder="What is it, and anything they should know" /></label>
         <label className="field" style={{ maxWidth: 220 }}><span>Needed by (optional)</span><input type="date" value={due} onChange={(e) => setDue(e.target.value)} /></label>
