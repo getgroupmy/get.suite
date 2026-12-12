@@ -78,7 +78,8 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/tasks/v1/lists/L1/tasks') return send(200, { items: [
       { id: 't1', title: 'Order paper', notes: 'A4, 10 boxes', due: '2025-07-01T00:00:00.000Z', status: 'needsAction', position: '0001' },
       { id: 't2', title: 'Compare prices', parent: 't1', status: 'completed', position: '0001' },
-      { id: 't3', title: 'Renew contract', status: 'completed', completed: '2025-06-20T09:00:00.000Z', position: '0002' }] });
+      { id: 't3', title: 'Renew contract', status: 'completed', completed: '2025-06-20T09:00:00.000Z', position: '0002' },
+      ...(moreAtGoogle ? [{ id: 't4', title: 'Book the courier', due: '2025-08-01T00:00:00.000Z', status: 'needsAction', position: '0003' }] : [])] });
     if (url.pathname === '/tasks/v1/lists/L2/tasks') return send(200, { items: [] });
     // Google Forms: Kim owns one form (a file in her Drive), with two responses.
     if (url.pathname === '/drive/v3/files' && /google-apps\.form/.test(url.searchParams.get('q'))) return send(200, { files: me === 'kim@acme.com' ? [{ id: 'form1' }] : [] });
@@ -375,6 +376,9 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([kimFiles('plan of kim@acme.com.txt'), kimFiles('budget.txt')], [1, 1]);
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(kimId, 'From Google%').n, 2);
   assert.equal(q("SELECT COUNT(*) AS n FROM task_lists WHERE owner_id = ? AND name = 'Purchasing'").get(kimId).n, 1);
+  // The task added to that list at Google since is added to the list here, after the ones that were there.
+  assert.deepEqual(q("SELECT t.title, t.due FROM tasks t JOIN task_lists l ON l.id = t.list_id WHERE l.owner_id = ? AND l.name = 'Purchasing' ORDER BY t.position").all(kimId).map((t) => [t.title, t.due]), [['Order paper', '2025-07-01'], ['Renew contract', null], ['Book the courier', '2025-08-01']]);
+  assert.match(third.people.find((p) => p.email === 'kim@acme.com').summary, /\b1 task\b/);
   assert.equal(q('SELECT COUNT(*) AS n FROM forms WHERE owner_id = ?').get(kimId).n, 1); // nor her form
   const anaId = q("SELECT id FROM users WHERE username = 'ana@acme.com'").get().id;
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(anaId, 'From Google%').n, 1); // nothing new: no second folder

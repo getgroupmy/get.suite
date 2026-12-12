@@ -9,7 +9,7 @@ import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe } from './googleapi.js';
-import { importGoogleTasks } from '../routes/tasks.js';
+import { importGoogleTasks, addGoogleTasksTo } from '../routes/tasks.js';
 import { KEEP_SCOPE, bringKeep } from './googlekeep.js';
 import { intoDrive } from '../routes/takeout.js';
 import { insertFile } from '../routes/files.js';
@@ -178,16 +178,33 @@ export const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks.readonly';
 /** The person's Google Tasks lists that have tasks, each as a new list of theirs here. → { lists, tasks } */
 q(`CREATE TABLE IF NOT EXISTS google_tasklists_brought (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, gid))`).run();
+if (!q('PRAGMA table_info(google_tasklists_brought)').all().some((c) => c.name === 'list_id')) q('ALTER TABLE google_tasklists_brought ADD COLUMN list_id TEXT').run(); // the list here
+q('CREATE TABLE IF NOT EXISTS google_tasks_brought (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, PRIMARY KEY (user_id, gid))').run();
 export async function bringTasks(user, token) {
   const data = await googleTaskLists(token);
-  // A list brought before (by its id at Google) doesn't come a second time.
-  const had = new Set(q('SELECT gid FROM google_tasklists_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
-  const lists = data.items.filter((l) => !had.has(l.id) && (l.items || []).some((t) => t && !t.deleted && String(t.title ?? '').trim()));
-  data.items = lists;
-  if (!data.items.some((l) => (l.items || []).some((t) => t && !t.deleted && String(t.title ?? '').trim()))) return { lists: 0, tasks: 0 };
-  const made = importGoogleTasks(user, data);
-  for (const l of lists) q('INSERT OR REPLACE INTO google_tasklists_brought (user_id, gid, at) VALUES (?, ?, ?)').run(user.id, l.id, Date.now());
-  return { lists: made.length, tasks: made.reduce((n, l) => n + l.tasks, 0) };
+  // A list brought before (by its id at Google) doesn't come a second time: the tasks added to it at Google since
+  // are added to the list here (when its tasks were remembered, and the list is still here).
+  const had = new Map(q('SELECT gid, list_id FROM google_tasklists_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r.list_id]));
+  const seen = new Set(q('SELECT gid FROM google_tasks_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
+  const real = (t) => t && !t.deleted && String(t.title ?? '').trim();
+  const note = (l) => tx(() => { for (const t of (l.items || []).filter(real)) if (t.id) q('INSERT OR IGNORE INTO google_tasks_brought (user_id, gid) VALUES (?, ?)').run(user.id, String(t.id)); });
+  let added = 0;
+  for (const l of data.items) {
+    const listId = had.get(l.id);
+    if (!listId || !(l.items || []).some((t) => t?.id && seen.has(String(t.id)))) continue;
+    const fresh = (l.items || []).filter((t) => real(t) && t.id && !seen.has(String(t.id)));
+    if (!fresh.length) continue;
+    added += addGoogleTasksTo(user, listId, { ...l, items: fresh });
+    note({ items: fresh });
+  }
+  const lists = data.items.filter((l) => !had.has(l.id) && (l.items || []).some(real));
+  if (!lists.length) return { lists: 0, tasks: added };
+  const made = importGoogleTasks(user, { ...data, items: lists });
+  lists.forEach((l, i) => {
+    q('INSERT OR REPLACE INTO google_tasklists_brought (user_id, gid, at, list_id) VALUES (?, ?, ?, ?)').run(user.id, l.id, Date.now(), made.length === lists.length ? made[i].id : null);
+    note(l);
+  });
+  return { lists: made.length, tasks: made.reduce((n, l) => n + l.tasks, 0) + added };
 }
 
 /** The read-only scope for the domain's groups and who is in them. */

@@ -89,7 +89,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/v1/notes') return json(200, me === 'olivia@acme.com' ? { notes: [{ name: 'notes/k1', title: 'Launch day kit', createTime: '2025-04-01T08:00:00Z', updateTime: '2025-04-02T08:00:00Z', body: { list: { listItems: [{ text: { text: 'Banner' }, checked: true }, { text: { text: 'Badges' } }] } } }] } : {});
   // Google Tasks: Olivia has one list with an open task and a done one.
   if (u.pathname === '/tasks/v1/users/@me/lists') return json(200, { items: me === 'olivia@acme.com' ? [{ id: 'L1', title: 'Launch checklist' }] : [] });
-  if (u.pathname === '/tasks/v1/lists/L1/tasks') return json(200, { items: [{ id: 't1', title: 'Book the venue', notes: 'Ask for the big room', due: '2027-01-15T00:00:00.000Z', status: 'needsAction', position: '1' }, { id: 't2', title: 'Send invitations', status: 'completed', completed: '2025-06-01T09:00:00.000Z', position: '2' }] });
+  if (u.pathname === '/tasks/v1/lists/L1/tasks') return json(200, { items: [{ id: 't1', title: 'Book the venue', notes: 'Ask for the big room', due: '2027-01-15T00:00:00.000Z', status: 'needsAction', position: '1' }, { id: 't2', title: 'Send invitations', status: 'completed', completed: '2025-06-01T09:00:00.000Z', position: '2' }, ...(more ? [{ id: 't3', title: 'Order the banner', status: 'needsAction', position: '3' }] : [])] });
   // Google Forms: Olivia owns one, with a response from Kim.
   if (u.pathname === '/drive/v3/files' && /google-apps\.form/.test(u.searchParams.get('q'))) return json(200, { files: me === 'olivia@acme.com' ? [{ id: 'form1' }] : [] });
   if (u.pathname === '/v1/forms/form1') return json(200, { info: { title: 'Team lunch', description: 'Pick a day' }, items: [
@@ -333,7 +333,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await card.getByText('files and task lists already here don’t come twice').waitFor();
   await card.getByRole('button', { name: 'Bring them over' }).click();
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
-  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, and her Review moved a week)
+  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 task/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, and her Review moved a week)
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
   await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files, 1 file updated/).waitFor();
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, and Olivia who joined it there
@@ -372,6 +372,11 @@ await step('run again later for what is new at Google: the new file comes, in a 
   if (lpText !== 'plan, second draft\n') throw new Error(`the Launch plan here: ${lpText}`);
   const lists = (await api(page, 'GET', '/tasks/lists')).body;
   if (JSON.stringify(lists).split('Launch checklist').length !== 2) throw new Error(`the task list came twice: ${JSON.stringify(lists).slice(0, 300)}`);
+  // The task added to it at Google since is in the same list here, once, with the two that were there.
+  const launch = (lists.lists || lists).find((l) => l.name === 'Launch checklist');
+  const inList = (await api(page, 'GET', `/tasks/lists/${launch.id}/tasks`)).body;
+  const titles = (inList.tasks || inList).map((t) => t.title).sort().join('|');
+  if (titles !== 'Book the venue|Order the banner|Send invitations') throw new Error(`the list’s tasks: ${titles}`);
   more = false;
 });
 await step('Download report gives the run as a CSV: each person with what came, the shared drive, Chat and how it ended', async () => {

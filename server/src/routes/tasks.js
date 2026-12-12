@@ -548,6 +548,28 @@ export function importGoogleTasks(user, data) {
   return made;
 }
 
+/**
+ * More tasks from one Google Tasks list (as its API gives it, holding only the tasks to add) put at the end of a
+ * list of theirs here that was made from it earlier. → how many were added
+ */
+export function addGoogleTasksTo(user, listId, list) {
+  const found = listsFromGoogleTasks({ items: [list] });
+  const tasks = found.lists?.[0]?.tasks || [];
+  if (!tasks.length || !q('SELECT 1 FROM task_lists WHERE id = ? AND owner_id = ?').get(listId, user.id)) return 0;
+  if (q('SELECT COUNT(*) AS n FROM tasks WHERE list_id = ?').get(listId).n + tasks.length > MAX_TASKS) throw bad(`A list can hold ${MAX_TASKS} tasks`);
+  const t = now();
+  let pos = q('SELECT COALESCE(MAX(position), -1) AS p FROM tasks WHERE list_id = ?').get(listId).p + 1;
+  tx(() => {
+    for (const x of tasks) {
+      const steps = x.steps.length ? JSON.stringify(x.steps.map((st) => ({ id: uid(), title: st.title, done: st.done }))) : null;
+      q(`INSERT INTO tasks (id, list_id, title, notes, due, position, steps, done_at, done_by, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(uid(), listId, x.title, x.notes, x.due, pos++, steps, x.done_at, x.done_at ? user.id : null, user.id, t, t);
+    }
+  });
+  sendTo([user.id], { type: 'tasks-changed' });
+  return tasks.length;
+}
+
 export default function taskRoutes() {
   const r = Router();
 
