@@ -108,10 +108,10 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/drive/v3/files/s2') { res.writeHead(200); return res.end('900\n'); }
   if (u.pathname === '/drive/v3/files/s2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/s1') { res.writeHead(200); return res.end('plan\n'); }
-  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
+  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', modifiedTime: more ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
   if (u.pathname === '/drive/v3/files/f2/comments') return json(200, { comments: [] });
-  if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end('docx bytes'); }
+  if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end(more ? 'docx bytes, second draft' : 'docx bytes'); }
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
     { id: '1', primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
     { id: '2', primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
@@ -314,9 +314,9 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await card.getByText('files and task lists already here don’t come twice').waitFor();
   await card.getByRole('button', { name: 'Bring them over' }).click();
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
-  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file/).waitFor({ timeout: 30000 });
+  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too)
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
-  await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files/).waitFor();
+  await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files, 1 file updated/).waitFor();
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file').waitFor({ timeout: 20000 }); // the shared drive's new file too
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-new-only.png`, fullPage: true });
@@ -326,6 +326,13 @@ await step('run again later for what is new at Google: the new file comes, in a 
   const names = [];
   for (const f of folders) { const l = (await api(page, 'GET', `/files?parent=${f.id}`)).body; names.push((l.files || l).map((x) => x.name).sort().join('|')); }
   if (names.sort().join(' / ') !== 'Budget notes.txt / Plan of olivia@acme.com.docx') throw new Error(`what is in them: ${names.join(' / ')}`);
+  // Her Plan here is now the newer one, with the one brought first kept as an earlier version.
+  let plan = null;
+  for (const f of folders) { const l = (await api(page, 'GET', `/files?parent=${f.id}`)).body; plan = plan || (l.files || l).find((x) => /^Plan of olivia/.test(x.name)); }
+  const body = await page.evaluate(async (id) => (await fetch(`/api/files/${id}/raw`)).text(), plan.id);
+  if (body !== 'docx bytes, second draft') throw new Error(`the Plan here: ${body.slice(0, 80)}`);
+  const vs = (await api(page, 'GET', `/files/${plan.id}/versions`)).body;
+  if ((vs.versions || vs).length < 1) throw new Error(`no earlier version kept: ${JSON.stringify(vs).slice(0, 200)}`);
   const lists = (await api(page, 'GET', '/tasks/lists')).body;
   if (JSON.stringify(lists).split('Launch checklist').length !== 2) throw new Error(`the task list came twice: ${JSON.stringify(lists).slice(0, 300)}`);
   more = false;

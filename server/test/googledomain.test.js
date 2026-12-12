@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true;
+let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -119,9 +119,9 @@ const google = http.createServer((req, res) => {
     }
     if (url.pathname === '/drive/v3/files/sf2') { res.writeHead(200); return res.end('900\n'); }
     if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end('brief\n'); }
-    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' }] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
+    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', modifiedTime: editedAtGoogle ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' }] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
-    if (url.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end('plan\n'); }
+    if (url.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end(editedAtGoogle ? 'plan, second draft\n' : 'plan\n'); }
     send(404, {});
   });
 });
@@ -357,8 +357,27 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([kimFiles('plan of kim@acme.com.txt'), kimFiles('budget.txt')], [1, 1]);
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(kimId, 'From Google%').n, 2);
   assert.equal(q("SELECT COUNT(*) AS n FROM task_lists WHERE owner_id = ? AND name = 'Purchasing'").get(kimId).n, 1);
+  assert.equal(q('SELECT COUNT(*) AS n FROM forms WHERE owner_id = ?').get(kimId).n, 1); // nor her form
   const anaId = q("SELECT id FROM users WHERE username = 'ana@acme.com'").get().id;
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(anaId, 'From Google%').n, 1); // nothing new: no second folder
+  // A file changed at Google since it was brought: the copy here becomes the newer one, what was here kept as a version.
+  // Bo changed his copy here in the meantime: his is left as it is.
+  const planOf = (who) => q("SELECT f.* FROM files f JOIN users u ON u.id = f.owner_id WHERE u.username = ? AND f.name LIKE 'plan of %'").get(who);
+  const text = (f) => fs.readFileSync(path.join(process.env.DATA_DIR, 'files', f.storage), 'utf8');
+  q('UPDATE files SET updated_at = ? WHERE id = ?').run(Date.now() + 5000, planOf('bo@acme.com').id);
+  editedAtGoogle = true;
+  await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
+  const fourth = await finished();
+  assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 file updated', 'no new files, 1 file changed here too (left as here)', 'no new files, 1 file updated']);
+  assert.deepEqual(['ana@acme.com', 'bo@acme.com', 'kim@acme.com'].map((w) => [text(planOf(w)), planOf(w).version, q('SELECT COUNT(*) AS n FROM file_versions WHERE file_id = ?').get(planOf(w).id).n]),
+    [['plan, second draft\n', 2, 1], ['plan\n', 1, 0], ['plan, second draft\n', 2, 1]]);
+  const keptVersion = q('SELECT storage FROM file_versions WHERE file_id = ?').get(planOf('kim@acme.com').id);
+  assert.equal(text(keptVersion), 'plan\n');
+  assert.equal(q("SELECT COUNT(*) AS n FROM files WHERE name LIKE 'plan of kim%'").get().n, 1);
+  // Once more with nothing changed since: nothing is updated again.
+  await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
+  assert.equal((await finished()).people[2].summary, 'no new files');
+  assert.equal(planOf('kim@acme.com').version, 2);
   // The data scopes not delegated: it stops at the first person and says which to add.
   dataAllowed = false;
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
@@ -454,6 +473,7 @@ test('someone brought over before Forms and Tasks were gets just those on the ne
   // As it was for Kim before those came: no form, no list, and nothing saying they were looked for.
   const kimId = q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id;
   q('DELETE FROM forms WHERE owner_id = ?').run(kimId);
+  q('DELETE FROM google_forms_brought WHERE user_id = ?').run(kimId);
   q('DELETE FROM task_lists WHERE owner_id = ?').run(kimId);
   q('DELETE FROM google_tasklists_brought WHERE user_id = ?').run(kimId);
   q(`UPDATE audit_log SET details = replace(replace(details, '"forms_checked":true', '"was_f":1'), '"tasks_checked":true', '"was_t":1') WHERE action = 'takeout.restore' AND target = 'kim@acme.com'`).run();

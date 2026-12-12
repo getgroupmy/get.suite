@@ -2,6 +2,7 @@
 // read as that person with the company's service account and made again in Forms here.
 import { googleFormIds, googleForm, googleFormResponses } from './googleapi.js';
 import { importForms } from '../routes/forms.js';
+import { q } from '../db.js';
 
 /** The read-only scopes for Forms (Drive's finds which files are forms). */
 export const FORMS_SCOPES = ['https://www.googleapis.com/auth/drive.readonly', 'https://www.googleapis.com/auth/forms.body.readonly', 'https://www.googleapis.com/auth/forms.responses.readonly'];
@@ -68,16 +69,22 @@ export function formFromGoogle(form = {}, responses = []) {
   };
 }
 
+q(`CREATE TABLE IF NOT EXISTS google_forms_brought (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, gid))`).run();
+
 /**
  * The person's own Google forms, made again as forms of theirs here with their responses (a colleague's response is
- * theirs again when Google kept their address and they have an account). A form they already have here (the same
- * title and questions) is left alone. The forms get new links: the Google links keep pointing at Google.
+ * theirs again when Google kept their address and they have an account). A form brought before
+ * (by its id at Google) is left alone. The forms get new links: the Google links keep pointing at Google.
  * → { forms, responses, left_out: questions that couldn't come }
  */
 export async function bringForms(user, token) {
-  const list = [];
+  const list = [], gids = [];
   let left = 0;
+  // A form brought before (by its id at Google) isn't made a second time.
+  const had = new Set(q('SELECT gid FROM google_forms_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
   for (const id of await googleFormIds(token)) {
+    if (had.has(String(id))) continue;
     let form, responses = [];
     try { form = await googleForm(token, id); } catch (e) { if (e.status === 403 && !list.length) throw e; continue; }
     try { responses = await googleFormResponses(token, id); } catch { /* the questions alone */ }
@@ -85,7 +92,9 @@ export async function bringForms(user, token) {
     if (!f.questions.length) continue;
     left += f.left_out;
     list.push(f);
+    gids.push(String(id));
   }
   const done = importForms(user, list);
+  for (const g of gids) q('INSERT OR REPLACE INTO google_forms_brought (user_id, gid, at) VALUES (?, ?, ?)').run(user.id, g, Date.now());
   return { forms: done.added, responses: done.responses, ...(left && { left_out: left }) };
 }

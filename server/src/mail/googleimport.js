@@ -9,7 +9,12 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { audit } from '../audit.js';
-import { q, tx } from '../db.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { q, tx, FILES_DIR } from '../db.js';
+import { checkQuota } from '../tenancy.js';
+import { snapshot } from '../routes/files.js';
 import { bad } from '../util.js';
 import { startImport } from './importer.js';
 import { googleCalendars, googleContacts, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
@@ -109,6 +114,39 @@ export async function finishGoogleSignIn(user, { code, state, error, base }, { s
 q(`CREATE TABLE IF NOT EXISTS google_files_brought (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, file_id TEXT NOT NULL, at INTEGER NOT NULL,
   PRIMARY KEY (user_id, gid))`).run();
+if (!q('PRAGMA table_info(google_files_brought)').all().some((c) => c.name === 'modified')) q('ALTER TABLE google_files_brought ADD COLUMN modified INTEGER').run(); // when it was last changed at Google, as brought
+
+/**
+ * Files brought before that have changed at Google since: the copy here becomes the newer one, with what was here
+ * kept as an earlier version. One changed here as well since it was brought is left as it is here (counted).
+ * → { updated, left }
+ */
+async function updateChanged(user, items) {
+  const rows = new Map(q('SELECT gid, file_id, modified, at FROM google_files_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r]));
+  let updated = 0, left = 0;
+  for (const x of items) {
+    const r = !x.dir && x.gid ? rows.get(x.gid) : null;
+    if (!r || !r.modified || !x.modified || x.modified <= r.modified) continue;
+    const f = q("SELECT id, parent_id, updated_at FROM files WHERE id = ? AND kind = 'file' AND trashed = 0").get(r.file_id);
+    if (!f) continue; // deleted here: not brought back
+    if (f.updated_at > r.at) { left++; continue; }
+    const storage = crypto.randomUUID();
+    const at = path.join(FILES_DIR, storage);
+    try {
+      await pipeline(x.stream(), fs.createWriteStream(at));
+      const size = fs.statSync(at).size;
+      checkQuota(user.org_id, size, user.id);
+      const t = Date.now();
+      tx(() => {
+        snapshot(f.id);
+        q('UPDATE files SET storage = ?, size = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE id = ?').run(storage, size, t, user.id, f.id);
+        q('UPDATE google_files_brought SET modified = ?, at = ? WHERE user_id = ? AND gid = ?').run(x.modified, t, user.id, x.gid);
+      });
+      updated++;
+    } catch (e) { fs.rmSync(at, { force: true }); throw bad(`Couldn’t read “${x.path}” from Google Drive: ${e.message}`); }
+  }
+  return { updated, left };
+}
 const CAL_COLORS = ['#039be5', '#7986cb', '#33b679', '#8e24aa', '#e67c73', '#f6bf26', '#f4511e', '#616161'];
 /**
  * Bring the person's Google calendars (the main one into theirs, each other as a calendar of its own, the
@@ -149,14 +187,16 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     const fresh = all.filter((x) => !x.dir && !(x.gid && had.has(x.gid)));
     const already = all.filter((x) => !x.dir).length - fresh.length;
     const items = already ? all.filter((x) => (x.dir ? fresh.some((f) => f.path.startsWith(`${x.path}/`)) : fresh.includes(x))) : all;
-    if (already && !fresh.length) out.drive = { files: 0, already };
+    const changed = already ? await updateChanged(user, all) : { updated: 0, left: 0 };
+    const more = { already, ...(changed.updated && { updated: changed.updated }), ...(changed.left && { changed_here: changed.left }) };
+    if (already && !fresh.length) out.drive = { files: 0, ...more };
     if (fresh.length) {
       const ids = new Map(); // each one's path → its id here
       Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids }));
       if (out.drive) {
         const t = Date.now();
-        tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_files_brought (user_id, gid, file_id, at) VALUES (?, ?, ?, ?)').run(user.id, x.gid, ids.get(x.path), t); });
-        Object.assign(out.drive, already && { already }, shareAsAtGoogle(user, items, ids), await commentsAsAtGoogle(user, token, items, ids));
+        tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_files_brought (user_id, gid, file_id, at, modified) VALUES (?, ?, ?, ?, ?)').run(user.id, x.gid, ids.get(x.path), t, x.modified || null); });
+        Object.assign(out.drive, already && more, shareAsAtGoogle(user, items, ids), await commentsAsAtGoogle(user, token, items, ids));
       }
     }
   }
