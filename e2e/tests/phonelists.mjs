@@ -639,6 +639,34 @@ await step('with the reviewer out today, the notes saying so fit a phone: Home, 
   await pageFits('phone-signatures-away', row);
   if ((await api('POST', `/time-off/${off.body.id}/decide`, { approve: false })).status >= 500) throw new Error('taking the approval back');
 });
+await step('asked of two at phone width: the switch under the reviewers and the bar on the file fit, and switching works by touch', async () => {
+  let dir = (await api('GET', '/users/directory')).body;
+  if (!dir.some((u) => u.name === 'Bo Lind')) { await api('POST', '/users', { local: 'bo', domain: 'acme.com', name: 'Bo Lind', password: 'password123' }); dir = (await api('GET', '/users/directory')).body; }
+  const ids = ['Kim Park', 'Bo Lind'].map((n) => dir.find((u) => u.name === n).id);
+  const f = (await api('POST', '/files/new', { kind: 'doc', name: 'Either at phone width' })).body;
+  await api('PUT', `/files/${f.id}/shares`, { shares: ids.map((user_id) => ({ user_id, role: 'viewer' })) });
+  if ((await api('POST', '/approvals', { file_id: f.id, reviewers: ids })).status >= 300) throw new Error('asking');
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.goto(`${B}/drive/approvals`);
+  const row = page.getByRole('listitem', { name: 'Approval: Either at phone width' });
+  const line = row.locator('.approval-anyone');
+  await line.getByText('Everyone must approve').waitFor({ timeout: 15000 });
+  await pageFits('phone-approval-switch-everyone', line);
+  await line.getByRole('button', { name: 'Make one approval enough' }).click();
+  await line.getByRole('button', { name: 'Need everyone’s approval' }).waitFor({ timeout: 15000 });
+  await pageFits('phone-approval-switch-one', line);
+  const h = await line.evaluate((e) => e.getBoundingClientRect().height);
+  if (h > 48) throw new Error(`the line under the reviewers is ${h}px tall`);
+  // The bar on the file says it instead of a count, without pushing the page sideways.
+  await page.goto(`${B}/docs/${f.id}`);
+  const bar = page.getByRole('region', { name: 'Approval' });
+  await bar.getByText('One approval is enough · asked 2 people').waitFor({ timeout: 15000 });
+  await pageFits('phone-approval-bar-one', bar);
+  await bar.getByRole('button', { name: 'Details' }).click();
+  await bar.getByRole('button', { name: 'Need everyone’s approval' }).click();
+  await bar.getByText('0 of 2 approved').waitFor({ timeout: 15000 });
+  await pageFits('phone-approval-bar-everyone', bar);
+});
 if (errors.length) { console.log('PAGE ERRORS', errors.slice(0, 5)); failed++; }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();
