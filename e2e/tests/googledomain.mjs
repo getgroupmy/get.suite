@@ -1,4 +1,4 @@
-// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8191/token GOOGLE_ADMIN_URL=http://127.0.0.1:8191 GOOGLE_API_URL=http://127.0.0.1:8191 GOOGLE_PEOPLE_URL=http://127.0.0.1:8191 GOOGLE_CHAT_URL=http://127.0.0.1:8191 GOOGLE_FORMS_URL=http://127.0.0.1:8191
+// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8191/token GOOGLE_ADMIN_URL=http://127.0.0.1:8191 GOOGLE_API_URL=http://127.0.0.1:8191 GOOGLE_PEOPLE_URL=http://127.0.0.1:8191 GOOGLE_CHAT_URL=http://127.0.0.1:8191 GOOGLE_FORMS_URL=http://127.0.0.1:8191 GOOGLE_TASKS_URL=http://127.0.0.1:8191
 import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
 const SP = process.argv[2];
@@ -74,6 +74,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
   if (u.pathname === '/admin/directory/v1/groups') return json(200, { groups: [] }); // no groups
+  if (u.pathname === '/tasks/v1/users/@me/lists') return json(200, { items: [] }); // nor Google Tasks
   if (u.pathname === '/v1/spaces') return json(200, { spaces: [] }); // nor any Chat conversations
   if (u.pathname === '/drive/v3/drives') return json(200, { drives: [] }); // no shared drives in this company
   if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'commenter', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }] }] } : { files: [] });

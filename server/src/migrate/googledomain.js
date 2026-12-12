@@ -7,7 +7,8 @@ import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle } from '../mail/googleimport.js';
-import { googleSharedDrives, googleDriveMembers, googleDriveItems } from './googleapi.js';
+import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists } from './googleapi.js';
+import { importGoogleTasks } from '../routes/tasks.js';
 import { intoDrive } from '../routes/takeout.js';
 import { insertFile } from '../routes/files.js';
 import { sync as syncShares, syncGroups, syncGroupAlias, MAX_GROUPS } from '../groups.js';
@@ -47,7 +48,7 @@ export function cleanServiceAccount(text) {
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin FROM orgs WHERE id = ?').get(orgId) || {};
-  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, run: runs.get(orgId) || null };
+  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, run: runs.get(orgId) || null };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -120,6 +121,16 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}) {
     onDrive(drives);
   }
   return drives;
+}
+
+/** The read-only scope for people's Google Tasks. */
+export const TASKS_SCOPE = 'https://www.googleapis.com/auth/tasks.readonly';
+/** The person's Google Tasks lists that have tasks, each as a new list of theirs here. → { lists, tasks } */
+export async function bringTasks(user, token) {
+  const data = await googleTaskLists(token);
+  if (!data.items.some((l) => (l.items || []).some((t) => t && !t.deleted && String(t.title ?? '').trim()))) return { lists: 0, tasks: 0 };
+  const made = importGoogleTasks(user, data);
+  return { lists: made.length, tasks: made.reduce((n, l) => n + l.tasks, 0) };
 }
 
 /** The read-only scope for the domain's groups and who is in them. */
@@ -264,7 +275,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -280,16 +291,16 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     return { id: u.id, name: u.name, email: u.username, status: data || post ? 'waiting' : 'skipped', needs: { data, mail: post }, user: u };
   });
   // (With nobody left to do, the run still looks for shared drives not brought yet.)
-  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null };
+  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
-    toJSON() { return { status: run.status, started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error }; } };
+    toJSON() { return { status: run.status, started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, tasks_error: run.tasks_error }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => sendTo(admins, { type: 'migration-run' });
   const importing = () => q("SELECT COUNT(*) AS n FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status = 'running'").get(orgId).n;
   const scopesHint = (e, scopes) => `${e.message} For this, the scopes to add are: ${scopes.join(', ')}`;
   (async () => {
-    let mailOn = mail, formsOn = !!forms;
+    let mailOn = mail, formsOn = !!forms, tasksOn = !!tasks;
     // First the company's groups, so what is shared with a group at Google can be shared with it here.
     if (groups) {
       try { run.groups = await groups(req, sa); tell(); }
@@ -312,6 +323,18 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
               if (/Domain-wide delegation/.test(e.message)) { formsOn = false; run.forms_error = `Google Forms weren’t brought. ${scopesHint(e, FORMS_SCOPES.slice(1))}`; }
               else if (e.status === 403) { formsOn = false; run.forms_error = `Google Forms weren’t brought: ${String(e.message || e).slice(0, 300)} (the Google Forms API needs to be turned on in the service account’s project)`; }
               else p.forms_error = String(e.message || e).slice(0, 300);
+            }
+          }
+          // Their Google Tasks lists (its own scope too).
+          if (tasksOn) {
+            p.step = 'tasks'; tell();
+            try {
+              const got = await tasks(p.user, await tokenFor(sa, p.email, TASKS_SCOPE));
+              if (got.tasks) result.tasks = got;
+            } catch (e) {
+              if (/Domain-wide delegation/.test(e.message)) { tasksOn = false; run.tasks_error = `Google Tasks weren’t brought. ${scopesHint(e, [TASKS_SCOPE])}`; }
+              else if (e.status === 403) { tasksOn = false; run.tasks_error = `Google Tasks weren’t brought: ${String(e.message || e).slice(0, 300)} (the Google Tasks API needs to be turned on in the service account’s project)`; }
+              else p.tasks_error = String(e.message || e).slice(0, 300);
             }
           }
           audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });

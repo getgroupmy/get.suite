@@ -1,4 +1,4 @@
-// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8192/token GOOGLE_ADMIN_URL=http://127.0.0.1:8192 GOOGLE_API_URL=http://127.0.0.1:8192 GOOGLE_PEOPLE_URL=http://127.0.0.1:8192 GOOGLE_CHAT_URL=http://127.0.0.1:8192 GOOGLE_FORMS_URL=http://127.0.0.1:8192
+// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8192/token GOOGLE_ADMIN_URL=http://127.0.0.1:8192 GOOGLE_API_URL=http://127.0.0.1:8192 GOOGLE_PEOPLE_URL=http://127.0.0.1:8192 GOOGLE_CHAT_URL=http://127.0.0.1:8192 GOOGLE_FORMS_URL=http://127.0.0.1:8192 GOOGLE_TASKS_URL=http://127.0.0.1:8192
 import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
 const SP = process.argv[2];
@@ -80,6 +80,9 @@ const g = http.createServer((req, res) => {
   // The domain's groups: one, with all three in it and someone outside.
   if (u.pathname === '/admin/directory/v1/groups') return json(200, { groups: [{ id: 'g1', email: 'sales@acme.com', name: 'Sales team', description: 'Everyone who sells' }] });
   if (u.pathname === '/admin/directory/v1/groups/g1/members') return json(200, { members: [{ email: 'olivia@acme.com', type: 'USER' }, { email: 'kim@acme.com', type: 'USER' }, { email: 'bo@acme.com', type: 'USER' }, { email: 'agent@partner.example', type: 'USER' }] });
+  // Google Tasks: Olivia has one list with an open task and a done one.
+  if (u.pathname === '/tasks/v1/users/@me/lists') return json(200, { items: me === 'olivia@acme.com' ? [{ id: 'L1', title: 'Launch checklist' }] : [] });
+  if (u.pathname === '/tasks/v1/lists/L1/tasks') return json(200, { items: [{ id: 't1', title: 'Book the venue', notes: 'Ask for the big room', due: '2027-01-15T00:00:00.000Z', status: 'needsAction', position: '1' }, { id: 't2', title: 'Send invitations', status: 'completed', completed: '2025-06-01T09:00:00.000Z', position: '2' }] });
   // Google Forms: Olivia owns one, with a response from Kim.
   if (u.pathname === '/drive/v3/files' && /google-apps\.form/.test(u.searchParams.get('q'))) return json(200, { files: me === 'olivia@acme.com' ? [{ id: 'form1' }] : [] });
   if (u.pathname === '/v1/forms/form1') return json(200, { info: { title: 'Team lunch', description: 'Pick a day' }, items: [
@@ -132,7 +135,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
-  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 1 event, 1 contact, 1 form (1 response)').waitFor();
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 1 event, 1 contact, 2 tasks, 1 form (1 response)').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact').waitFor();
   // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
@@ -150,7 +153,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, 1 event, 1 contact(, 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, 1 event, 1 contact(, 2 tasks, 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);
@@ -191,6 +194,15 @@ await step('Forms has the form from Google with its questions, and Kim’s respo
   await page.getByRole('tab', { name: /Responses/ }).or(page.getByRole('button', { name: /Responses/ })).first().click();
   await page.getByText('No nuts for me').first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/move-form-responses.png` });
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
+});
+await step('Tasks has the list from Google Tasks, with the open task and its day', async () => {
+  await page.goto(`${B}/tasks`);
+  await page.getByText('Launch checklist').first().click();
+  await page.getByText('Book the venue').first().waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/move-tasks.png` });
   await page.goto(`${B}/admin`);
   await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
   await card.getByText('One click does all of it').waitFor({ timeout: 15000 });

@@ -3,6 +3,7 @@
 const API = () => (process.env.GOOGLE_API_URL || 'https://www.googleapis.com').replace(/\/$/, '');
 const PEOPLE = () => (process.env.GOOGLE_PEOPLE_URL || 'https://people.googleapis.com').replace(/\/$/, '');
 const FORMS = () => (process.env.GOOGLE_FORMS_URL || 'https://forms.googleapis.com').replace(/\/$/, '');
+const TASKS = () => (process.env.GOOGLE_TASKS_URL || 'https://tasks.googleapis.com').replace(/\/$/, '');
 const CHAT = () => (process.env.GOOGLE_CHAT_URL || 'https://chat.googleapis.com').replace(/\/$/, '');
 
 import { fieldsToLines } from '../contactfields.js';
@@ -138,6 +139,24 @@ export async function googleComments(token, fileId, { max = 500 } = {}) {
     page = r.nextPageToken;
   } while (page && out.length < max);
   return out.sort((a, b) => a.at - b.at);
+}
+
+/** The person's Google Tasks lists with their tasks (done ones too), shaped as Google Takeout's Tasks.json: { items: [{ title, items }] }. */
+export async function googleTaskLists(token) {
+  const paged = async (url, max) => {
+    const out = [];
+    let page = null;
+    do {
+      const r = await getJson(`${url}${url.includes('?') ? '&' : '?'}maxResults=100${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`, token);
+      out.push(...(r.items || []));
+      page = r.nextPageToken;
+    } while (page && out.length < max);
+    return out;
+  };
+  const lists = await paged(`${TASKS()}/tasks/v1/users/@me/lists`, 200);
+  const items = [];
+  for (const l of lists) items.push({ title: l.title, items: await paged(`${TASKS()}/tasks/v1/lists/${encodeURIComponent(l.id)}/tasks?showCompleted=true&showHidden=true`, 5000) });
+  return { items };
 }
 
 /** The ids of the Google forms the person owns (they are files in their Drive). */

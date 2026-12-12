@@ -59,6 +59,13 @@ const google = http.createServer((req, res) => {
         { content: 'gone', deleted: true, createdTime: '2025-03-06T10:00:00Z', author: { displayName: 'Bo Lind' } }] });
       return send(403, { error: { message: 'no comments here' } });
     }
+    // Google Tasks: Kim has two lists, one empty; a task with a step under it, and a done one.
+    if (url.pathname === '/tasks/v1/users/@me/lists') return send(200, { items: me === 'kim@acme.com' ? [{ id: 'L1', title: 'Purchasing' }, { id: 'L2', title: 'Empty' }] : [] });
+    if (url.pathname === '/tasks/v1/lists/L1/tasks') return send(200, { items: [
+      { id: 't1', title: 'Order paper', notes: 'A4, 10 boxes', due: '2025-07-01T00:00:00.000Z', status: 'needsAction', position: '0001' },
+      { id: 't2', title: 'Compare prices', parent: 't1', status: 'completed', position: '0001' },
+      { id: 't3', title: 'Renew contract', status: 'completed', completed: '2025-06-20T09:00:00.000Z', position: '0002' }] });
+    if (url.pathname === '/tasks/v1/lists/L2/tasks') return send(200, { items: [] });
     // Google Forms: Kim owns one form (a file in her Drive), with two responses.
     if (url.pathname === '/drive/v3/files' && /google-apps\.form/.test(url.searchParams.get('q'))) return send(200, { files: me === 'kim@acme.com' ? [{ id: 'form1' }] : [] });
     if (url.pathname === '/v1/forms/form1') return send(200, { info: { title: 'Team lunch', description: 'Pick a day' }, settings: {}, items: [
@@ -116,6 +123,7 @@ process.env.GOOGLE_ADMIN_URL = G;
 process.env.GOOGLE_API_URL = G;
 process.env.GOOGLE_CHAT_URL = G;
 process.env.GOOGLE_FORMS_URL = G;
+process.env.GOOGLE_TASKS_URL = G;
 process.env.GOOGLE_PEOPLE_URL = G;
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-googledomain-'));
 const { createApp } = await import('../src/app.js');
@@ -210,7 +218,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 1 event, 1 contact, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Kim Park', 'done', '1 file (1 shared as at Google), 1 event, 1 contact, 2 tasks, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -252,9 +260,15 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(q('SELECT group_id, role FROM group_shares WHERE file_id = ?').all(boFile).map((r) => [r.group_id, r.role]), [[grp.id, 'commenter']]);
   assert.equal(q('SELECT s.role FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = ? AND u.username = ?').get(boFile, 'kim@acme.com').role, 'commenter');
   assert.ok(asked.some((a) => a.claims.sub === 'ana@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/admin.directory.group.readonly'));
+  // Kim's Google Tasks list came too (the empty one didn't): the task with its note, day and step, and the done one done.
+  const tl = q("SELECT l.id FROM task_lists l JOIN users u ON u.id = l.owner_id WHERE l.name = 'Purchasing' AND u.username = 'kim@acme.com'").get();
+  const ts = q('SELECT title, notes, due, steps, done_at FROM tasks WHERE list_id = ? ORDER BY position').all(tl.id);
+  assert.deepEqual(ts.map((t) => [t.title, t.notes, t.due, JSON.parse(t.steps || '[]').map((s) => [s.title, s.done]), !!t.done_at]), [['Order paper', 'A4, 10 boxes', '2025-07-01', [['Compare prices', true]], false], ['Renew contract', null, null, [], true]]);
+  assert.equal(q("SELECT COUNT(*) AS n FROM task_lists WHERE name = 'Empty'").get().n, 0);
+  assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/tasks.readonly'));
   // Kim's Google form came with her things: its questions (the file upload left out), and both responses, Bo's as
   // his, at the times they were sent. It has a new link here.
-  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 1 event, 1 contact, 1 form (2 responses)');
+  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 1 event, 1 contact, 2 tasks, 1 form (2 responses)');
   const form = q("SELECT * FROM forms WHERE title = 'Team lunch'").get();
   assert.deepEqual([form.owner_id, form.description, form.audience], [q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id, 'Pick a day', 'org']);
   assert.deepEqual(JSON.parse(form.questions).map((x) => [x.type, x.title, x.options || x.rows || null, !!x.required, !!x.other]), [
@@ -293,7 +307,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());
   // Admin → Moving here shows it, as done by an admin.
   const row = (await ana('GET', '/api/orgs/current/migration')).body.people.find((p) => p.email === 'kim@acme.com');
-  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 1 event, 1 contact, 1 form (2 responses)', true]);
+  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 1 event, 1 contact, 2 tasks, 1 form (2 responses)', true]);
   // Shared by name at Google with Bo, as an editor: he has it here the same way. The outside address, the link and the domain are not shares here.
   const boId = q('SELECT id FROM users WHERE username = ?').get('bo@acme.com').id;
   const kimFile = q("SELECT id FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId).id;
