@@ -2,7 +2,7 @@
 // delegation, set up once in Google's admin console) lets an admin here read Google's list of people, so
 // everyone's account can be made in one go (Admin → Moving here). The key stays on the server.
 import crypto from 'node:crypto';
-import { q } from '../db.js';
+import { q, tx } from '../db.js';
 import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
@@ -63,6 +63,9 @@ export function clearGoogleDomain(orgId) {
   q('DELETE FROM google_runs WHERE org_id = ?').run(orgId);
 }
 // Google's shared drives already brought here (so a later run doesn't bring one twice).
+// A brought shared drive's files, by their id at Google (so a later run brings only the new ones).
+q(`CREATE TABLE IF NOT EXISTS google_drive_files_brought (
+  org_id TEXT NOT NULL, drive_id TEXT NOT NULL, gid TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (org_id, drive_id, gid))`).run();
 q(`CREATE TABLE IF NOT EXISTS google_drives_brought (
   org_id TEXT NOT NULL, drive_id TEXT NOT NULL, file_id TEXT NOT NULL, at INTEGER NOT NULL,
   PRIMARY KEY (org_id, drive_id))`).run();
@@ -83,8 +86,11 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
   for (const d of drives) {
     if (stopped()) break;
     const had = q('SELECT b.file_id FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE b.org_id = ? AND b.drive_id = ? AND f.trashed = 0').get(orgId, d.id);
-    if (had) { d.status = 'skipped'; onDrive(drives); continue; }
-    d.status = 'running'; onDrive(drives);
+    // One brought before: only its files not brought then come now (when its files were remembered; else it is left).
+    const known = had ? new Set(q('SELECT gid FROM google_drive_files_brought WHERE org_id = ? AND drive_id = ?').all(orgId, d.id).map((r) => r.gid)) : null;
+    if (had && !known.size) { d.status = 'skipped'; onDrive(drives); continue; }
+    if (!had) { d.status = 'running'; onDrive(drives); }
+    const remember = (items, ids) => tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_drive_files_brought (org_id, drive_id, gid, at) VALUES (?, ?, ?, ?)').run(orgId, d.id, x.gid, Date.now()); });
     try {
       const members = await googleDriveMembers(adminToken, d.id);
       if (!members.length) throw fail('It has no members to read it as');
@@ -94,11 +100,31 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
         try { memberToken = await tokenFor(sa, m.email, DATA_SCOPES[2]); reader = here.get(m.email) || null; items = await googleDriveItems(memberToken, { drive: d.id }); break; } catch (e) { last = e; }
       }
       if (!items) throw last;
+      if (had) {
+        const fresh = items.filter((x) => !x.dir && !known.has(x.gid));
+        if (!fresh.length) { d.status = 'skipped'; onDrive(drives); continue; }
+        d.status = 'running'; onDrive(drives);
+        // The new files, with the folders they are in, in a folder of their own inside the drive here.
+        const part = items.filter((x) => (x.dir ? fresh.some((f) => f.path.startsWith(`${x.path}/`)) : fresh.includes(x)));
+        const root = q('SELECT * FROM files WHERE id = ?').get(had.file_id);
+        const owner = q('SELECT * FROM users WHERE id = ?').get(root.owner_id);
+        const ids = new Map();
+        const out = await intoDrive(owner, { drive: part.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `New from Google ${new Date().toISOString().slice(0, 10)}`, ids });
+        q('UPDATE files SET parent_id = ? WHERE id = ?').run(root.id, out.drive.folder_id);
+        syncShares(root.id);
+        remember(part, ids);
+        const noted = (await commentsAsAtGoogle(owner, memberToken, part, ids, { me: reader })).comments || 0;
+        sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
+        Object.assign(d, { status: 'done', summary: `${fresh.length} new ${fresh.length === 1 ? 'file' : 'files'}${noted ? `, ${noted} ${noted === 1 ? 'comment' : 'comments'}` : ''}` });
+        onDrive(drives);
+        continue;
+      }
       const ownerId = members.filter((m) => m.manager).map((m) => here.get(m.email)).find(Boolean) || req.user.id;
       const owner = q('SELECT * FROM users WHERE id = ?').get(ownerId);
       const name = d.name.replace(/[\\/]/g, '_').slice(0, 200) || 'Shared drive';
       const ids = new Map();
       const out = await intoDrive(owner, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: name, ids });
+      remember(items, ids);
       const noted = out.drive ? (await commentsAsAtGoogle(owner, memberToken, items, ids, { me: reader })).comments || 0 : 0;
       const root = out.drive?.folder_id || insertFile({ owner: owner.id, parentId: null, name, kind: 'folder' }); // (an empty one comes as an empty drive)
       q('UPDATE files SET is_drive = 1 WHERE id = ?').run(root);

@@ -115,8 +115,9 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/drive/v3/files' && url.searchParams.get('driveId')) {
       driveReads.push([me, url.searchParams.get('driveId'), url.searchParams.get('corpora'), url.searchParams.get('supportsAllDrives')]);
       const q0 = url.searchParams.get('q');
-      return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', mimeType: 'text/plain', size: '6' }] : [] });
+      return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', mimeType: 'text/plain', size: '6' }, ...(moreAtGoogle ? [{ id: 'sf2', name: 'spend.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
     }
+    if (url.pathname === '/drive/v3/files/sf2') { res.writeHead(200); return res.end('900\n'); }
     if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end('brief\n'); }
     if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' }] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
@@ -341,6 +342,15 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
   const third = await finished();
   moreAtGoogle = false;
+  // The shared drive too: its new file comes into it, in a folder of its own with the folder it is in; the old one isn't doubled.
+  assert.deepEqual(third.drives.map((d) => [d.name, d.status, d.summary]), [['Marketing', 'done', '1 new file'], ['Old/Empty', 'skipped', undefined]]);
+  const mkDrive = q("SELECT id FROM files WHERE name = 'Marketing' AND is_drive = 1").get().id;
+  const under = (id) => q('SELECT id, name FROM files WHERE parent_id = ? AND trashed = 0 ORDER BY name').all(id);
+  assert.deepEqual(under(mkDrive).map((f) => f.name.replace(/\d{4}-\d\d-\d\d/, 'DATE')), ['Campaigns', 'New from Google DATE']);
+  const inNew = under(under(under(mkDrive)[1].id)[0].id);
+  assert.deepEqual([under(under(mkDrive)[1].id).map((f) => f.name), inNew.map((f) => f.name), under(under(mkDrive)[0].id).map((f) => f.name)], [['Campaigns'], ['spend.txt'], ['brief.txt']]);
+  // Bo, a member of the drive, can open the new file.
+  assert.equal((await bo('GET', `/api/files/${inNew[0].id}`)).status, 200);
   assert.deepEqual(third.people.map((p) => p.status), ['done', 'done', 'done', 'error']);
   assert.match(third.people.find((p) => p.email === 'kim@acme.com').summary, /^1 new file\b/);
   const kimFiles = (name) => q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name = ?').get(kimId, name).n;

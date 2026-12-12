@@ -104,7 +104,9 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/v1/spaces/D1/messages') return json(200, { messages: [{ sender: { name: 'users/2' }, createTime: '2025-05-03T08:00:00Z', text: 'Lunch on Friday?' }, { sender: { name: 'users/1' }, createTime: '2025-05-03T08:05:00Z', text: 'Yes please' }] });
   if (u.pathname === '/drive/v3/drives') return me === 'olivia@acme.com' ? json(200, { drives: [{ id: 'd1', name: 'Marketing' }] }) : json(403, { error: { message: 'not an admin' } });
   if (u.pathname === '/drive/v3/files/d1/permissions') return json(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }] });
-  if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q').startsWith("'d1'") ? [{ id: 's1', name: 'Launch plan.txt', mimeType: 'text/plain', size: '5' }] : [] });
+  if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q').startsWith("'d1'") ? [{ id: 's1', name: 'Launch plan.txt', mimeType: 'text/plain', size: '5' }, ...(more ? [{ id: 's2', name: 'Launch budget.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
+  if (u.pathname === '/drive/v3/files/s2') { res.writeHead(200); return res.end('900\n'); }
+  if (u.pathname === '/drive/v3/files/s2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/s1') { res.writeHead(200); return res.end('plan\n'); }
   if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
@@ -315,6 +317,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file/).waitFor({ timeout: 30000 });
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
   await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files/).waitFor();
+  await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file').waitFor({ timeout: 20000 }); // the shared drive's new file too
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-new-only.png`, fullPage: true });
   const top = (await api(page, 'GET', '/files')).body;
