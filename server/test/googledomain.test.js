@@ -341,14 +341,17 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
   const req = { user: admin, ip: '127.0.0.1' };
   const settle = async () => { for (let i = 0; i < 200; i++) { const r = googleDomainOf(admin.org_id).run; if (r.status === 'done') return JSON.parse(JSON.stringify(r)); await new Promise((x) => setTimeout(x, 50)); } throw new Error('never finished'); };
   // Everyone's calendars, contacts and Drive came earlier, so only mail is left to do: nobody's Drive comes twice.
-  const started = [];
+  const started = [], renewals = [];
   const files = q('SELECT COUNT(*) AS n FROM files').get().n;
-  bringEveryone(req, { mail: true, start: async (user, o) => { if (user.username === 'bo@acme.com') throw new Error('The mail server didn’t accept the sign-in'); started.push([user.username, o.host, o.port, o.username, o.accessToken]); } });
+  bringEveryone(req, { mail: true, start: async (user, o) => { if (user.username === 'bo@acme.com') throw new Error('The mail server didn’t accept the sign-in'); renewals.push(o.renew); started.push([user.username, o.host, o.port, o.username, o.accessToken]); } });
   const run = await settle();
   assert.equal(run.mail, true);
   assert.deepEqual(run.people.map((p) => [p.name, p.status, p.mail, p.mail_error]), [['Ana Admin', 'done', 'started', undefined], ['Bo Lind', 'done', undefined, 'The mail server didn’t accept the sign-in'], ['Kim Park', 'done', 'started', undefined], ['Lou Local', 'error', undefined, undefined]]);
   assert.deepEqual(started, [['ana@acme.com', 'imap.gmail.com', 993, 'ana@acme.com', 'tok:ana@acme.com'], ['kim@acme.com', 'imap.gmail.com', 993, 'kim@acme.com', 'tok:kim@acme.com']]);
   assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://mail.google.com/'));
+  // Google's access lasts an hour: each import is given a way to get a fresh one, as that person, for a long mailbox.
+  assert.equal(await renewals[1](), 'tok:kim@acme.com');
+  assert.deepEqual(asked.at(-1).claims, { ...asked.at(-1).claims, sub: 'kim@acme.com', scope: 'https://mail.google.com/' });
   assert.equal(q('SELECT COUNT(*) AS n FROM files').get().n, files);
   // Gmail's scope not delegated: said once with the scope to add, and nobody's mail is tried after the first.
   mailAllowed = false;
@@ -357,7 +360,7 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
   const noMail = await settle();
   assert.match(noMail.mail_error, /Domain-wide delegation.*https:\/\/mail\.google\.com\//);
   assert.deepEqual([tried, noMail.error], [[], null]);
-  assert.equal(asked.filter((a) => a.claims.scope === 'https://mail.google.com/').length, 4); // ana, bo, kim before; one refusal now
+  assert.equal(asked.filter((a) => a.claims.scope === 'https://mail.google.com/').length, 5); // ana, bo, kim before, the fresh one asked for above; one refusal now
   mailAllowed = true;
   // Chat's scopes not delegated: the rest is done, and it says which scopes to add. The Chat API off: it says that.
   chatAllowed = false;

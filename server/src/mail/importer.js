@@ -49,8 +49,26 @@ async function checkHost(host, port) {
   if (addrs.some(isPrivateAddress)) throw bad('That address is on a private network; only mail servers on the internet can be imported from');
 }
 
-/** Start importing for this user: checks the details (signing in once), then copies in the background. */
-export async function startImport(user, { host, port = 993, username, password, accessToken = null }) {
+/**
+ * Runs `work` (which reads from the other mail server); when the connection there has gone (Google and Microsoft end
+ * a session when its hour of access is over) and there is a way to sign in again, signs in again and runs it again,
+ * up to `max` times. `work` must be safe to run again: it skips what it has already copied.
+ * conn: { usable() → is the connection still open, again() → sign in afresh }.
+ */
+export async function withSignInAgain(conn, work, max = 48) {
+  for (let n = 0; ; n++) {
+    try { return await work(); } catch (e) {
+      if (!conn.again || n >= max || (conn.usable() && !e.authenticationFailed)) throw e;
+      await conn.again();
+    }
+  }
+}
+
+/**
+ * Start importing for this user: checks the details (signing in once), then copies in the background.
+ * renew: (for sign-ins that last an hour) gives a fresh access token, so a long import signs in again and carries on.
+ */
+export async function startImport(user, { host, port = 993, username, password, accessToken = null, renew = null }) {
   host = String(host || '').trim().toLowerCase();
   port = Number(port);
   username = String(username || '').trim();
@@ -58,19 +76,21 @@ export async function startImport(user, { host, port = 993, username, password, 
   if (!host || !username || (!password && !accessToken)) throw bad('Give the server, your user name there and your password');
   if (running.has(user.id)) throw bad('An import is already running');
   await checkHost(host, port);
-  const remote = new ImapFlow({ host, port, secure: port === 993, auth: accessToken ? { user: username, accessToken } : { user: username, pass: String(password) }, logger: false, emitLogs: false, disableAutoIdle: true, tls: { rejectUnauthorized: process.env.MAIL_IMPORT_ALLOW_PRIVATE !== '1' } });
-  remote.on('error', () => {});
+  const open = (token) => { const c = new ImapFlow({ host, port, secure: port === 993, auth: token ? { user: username, accessToken: token } : { user: username, pass: String(password) }, logger: false, emitLogs: false, disableAutoIdle: true, tls: { rejectUnauthorized: process.env.MAIL_IMPORT_ALLOW_PRIVATE !== '1' } }); c.on('error', () => {}); return c; };
+  const remote = open(accessToken);
   try { await remote.connect(); } catch (e) {
     throw new HttpError(400, e.authenticationFailed || (accessToken && /authentication mechanism/i.test(e.message || '')) ? (accessToken ? 'The mail server didn’t accept the sign-in: check that the company’s app at Microsoft or Google may read mail over IMAP (Microsoft: IMAP.AccessAsUser.All with admin consent), and that IMAP is on for the mailbox' : 'The other server didn’t accept that user name and password (Gmail and others need an app password)') : `Couldn’t connect to ${host}: ${e.message}`);
   }
   const id = newId();
   q('INSERT INTO mail_imports (id, user_id, host, username, status, started_at) VALUES (?, ?, ?, ?, ?, ?)').run(id, user.id, host, username, 'running', now());
   running.set(user.id, id);
-  run(user, id, remote).catch(() => {}).finally(() => running.delete(user.id));
+  run(user, id, remote, accessToken && renew ? async () => { const c = open(await renew()); await c.connect(); return c; } : null).catch(() => {}).finally(() => running.delete(user.id));
   return importOf(user.id);
 }
 
-async function run(user, id, remote) {
+async function run(user, id, remote, reopen = null) {
+  // The connection to the other server; signed in again when its hour is up (where that is possible).
+  const conn = { usable: () => remote.usable, again: reopen && (async () => { try { await remote.logout(); } catch {} remote = await reopen(); }) };
   const update = (set) => {
     const keys = Object.keys(set);
     q(`UPDATE mail_imports SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => set[k]), id);
@@ -97,22 +117,28 @@ async function run(user, id, remote) {
       try {
         if (local.mailbox.exists) for await (const m of local.fetch('1:*', { envelope: true })) if (m.envelope?.messageId) have.add(m.envelope.messageId);
       } finally { lock.release(); }
-      const rlock = await remote.getMailboxLock(b.path, { readOnly: true });
-      try {
-        if (!remote.mailbox.exists) continue;
-        // One at a time, so a large mailbox never has to fit in memory.
-        const seqs = [];
-        for await (const m of remote.fetch('1:*', { uid: true, envelope: true })) seqs.push({ uid: m.uid, messageId: m.envelope?.messageId });
-        for (const s of seqs) {
-          if (s.messageId && have.has(s.messageId)) { skipped++; continue; }
-          const m = await remote.fetchOne(String(s.uid), { source: true, flags: true, internalDate: true }, { uid: true });
-          if (!m?.source) { skipped++; continue; }
-          await local.append(target, m.source, [...(m.flags || [])].filter((f) => ['\\Seen', '\\Flagged', '\\Answered', '\\Draft'].includes(f)), m.internalDate);
-          if (s.messageId) have.add(s.messageId);
-          copied++;
-          if (copied % 20 === 0) update({ copied, skipped });
-        }
-      } finally { rlock.release(); }
+      const seen = new Set(); // the messages of this folder dealt with (so signing in again carries on, not starts over)
+      await withSignInAgain(conn, async () => {
+        const rlock = await remote.getMailboxLock(b.path, { readOnly: true });
+        try {
+          if (!remote.mailbox.exists) return;
+          // One at a time, so a large mailbox never has to fit in memory.
+          const seqs = [];
+          for await (const m of remote.fetch('1:*', { uid: true, envelope: true })) seqs.push({ uid: m.uid, messageId: m.envelope?.messageId });
+          for (const s of seqs) {
+            if (seen.has(s.uid)) continue;
+            if (s.messageId && have.has(s.messageId)) { seen.add(s.uid); skipped++; continue; }
+            const m = await remote.fetchOne(String(s.uid), { source: true, flags: true, internalDate: true }, { uid: true });
+            if (!m && !remote.usable) throw new Error('The connection to the other server went');
+            seen.add(s.uid);
+            if (!m?.source) { skipped++; continue; }
+            await local.append(target, m.source, [...(m.flags || [])].filter((f) => ['\\Seen', '\\Flagged', '\\Answered', '\\Draft'].includes(f)), m.internalDate);
+            if (s.messageId) have.add(s.messageId);
+            copied++;
+            if (copied % 20 === 0) update({ copied, skipped });
+          }
+        } finally { try { rlock.release(); } catch { /* the connection went */ } }
+      });
       update({ copied, skipped });
     }
     update({ status: 'done', folder: null, finished_at: now() });

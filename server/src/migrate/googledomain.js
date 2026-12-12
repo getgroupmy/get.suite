@@ -429,7 +429,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
           try {
             for (let i = 0; i < 1800 && importing() >= MAIL_AT_ONCE; i++) await pause(2000); // a few mailboxes at a time
             const token = await tokenFor(sa, p.email, MAIL_SCOPE);
-            await start(p.user, { host: IMAP_HOST(), port: 993, username: p.email, accessToken: token });
+            await start(p.user, { host: IMAP_HOST(), port: 993, username: p.email, accessToken: token, renew: () => tokenFor(sa, p.email, MAIL_SCOPE) }); // (Google's access lasts an hour: signed in again as needed)
             p.mail = 'started';
           } catch (e) {
             // Gmail's scope not delegated: no mailbox will work, so say it once and carry on with the rest.
