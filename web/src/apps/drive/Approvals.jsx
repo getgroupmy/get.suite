@@ -157,6 +157,13 @@ function PassOn({ approval: a, onClose, onDone }) {
 
 function Reviewers({ approval }) {
   const { user } = useAuth();
+  const toast = useToast();
+  // Whoever asked can change how a waiting request with several reviewers is settled.
+  const canSwitch = approval.status === 'pending' && approval.requested_by?.id === user.id && approval.reviewers.length > 1;
+  const switchTo = async (on) => {
+    try { const r = await post(`/approvals/${approval.id}/any-one`, { any_one: on }); toast(r.status === 'approved' ? 'One approval is enough: it’s approved' : on ? 'One approval is now enough' : 'Everyone must approve now'); }
+    catch (e) { toast(e.message, 'error'); }
+  };
   const out = useOutToday();
   // Someone still to decide who is out today: said beside their name, with the day they are back.
   const away = (r) => (approval.status === 'pending' && !r.decision && r.id !== user.id ? outNote([r.id], out, undefined, true) : '');
@@ -169,7 +176,8 @@ function Reviewers({ approval }) {
           <span className={`pill approval-${r.decision || 'waiting'}`}>{r.decision === 'approved' ? 'Approved' : r.decision === 'rejected' ? 'Rejected' : approval.status === 'approved' ? 'Not needed' : 'Waiting'}</span>
         </li>
       ))}
-      {approval.any_one && approval.reviewers.length > 1 && <li className="muted small approval-anyone">One approval is enough</li>}
+      {approval.any_one && approval.reviewers.length > 1 && <li className="muted small approval-anyone">One approval is enough{canSwitch && <> · <button type="button" className="link-btn small" onClick={() => switchTo(false)}>Need everyone’s approval</button></>}</li>}
+      {!approval.any_one && canSwitch && <li className="muted small approval-anyone">Everyone must approve · <button type="button" className="link-btn small" onClick={() => switchTo(true)}>Make one approval enough</button></li>}
     </ul>
   );
 }

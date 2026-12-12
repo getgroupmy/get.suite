@@ -333,6 +333,30 @@ export default function approvalRoutes() {
     res.json(describe(after));
   });
 
+  // Whoever asked changes how a waiting request is settled: { any_one: true } (one approval is enough) or { any_one: false }
+  // (everyone must approve). Turned on when someone has approved already, that approval settles it there and then.
+  r.post('/:id/any-one', (req, res) => {
+    const a = q('SELECT * FROM approvals WHERE id = ?').get(req.params.id);
+    if (!a) throw notFound('Approval not found');
+    if (a.requested_by !== req.user.id) throw forbidden('Only the person who asked can change this');
+    if (a.status !== 'pending') throw bad('This approval is already finished');
+    if (typeof req.body?.any_one !== 'boolean') throw bad('Say any_one: true or false');
+    const on = req.body.any_one;
+    const rs = q('SELECT user_id, decision FROM approval_reviewers WHERE approval_id = ?').all(a.id);
+    if (on && rs.length < 2) throw bad('With one reviewer, their approval already settles it');
+    if (!!a.any_one === on) return res.json(describe(a));
+    const f = q('SELECT * FROM files WHERE id = ?').get(a.file_id);
+    const settled = on && rs.some((x) => x.decision === 'approved');
+    if (settled) q("UPDATE approvals SET any_one = 1, status = 'approved', decided_at = ? WHERE id = ?").run(now(), a.id);
+    else q('UPDATE approvals SET any_one = ? WHERE id = ?').run(on ? 1 : 0, a.id);
+    const after = q('SELECT * FROM approvals WHERE id = ?').get(a.id);
+    recordActivity(f.id, req.user.id, 'approval', { any_one: on });
+    if (settled) bell(everyone(after).filter((x) => x !== req.user.id), { kind: 'share', title: `“${f.name}” is approved`, body: null, link: linkOf(f), actor: req.user.name });
+    else bell(rs.filter((x) => !x.decision && x.user_id !== req.user.id).map((x) => x.user_id), { kind: 'share', title: on ? `${req.user.name} now needs only one approval of “${f.name}”` : `${req.user.name} now needs everyone to approve “${f.name}”`, body: null, link: linkOf(f), actor: req.user.name });
+    tell(after);
+    res.json(describe(after));
+  });
+
   // The person who asked can cancel it while it's waiting.
   // Remind the reviewers who haven't decided yet: only whoever asked, and each reviewer at most once a day.
   // → { reminded: [names], already_today: n }

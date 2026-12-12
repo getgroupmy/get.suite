@@ -67,3 +67,34 @@ test('asked of several with one approval enough: the first approval settles it, 
   assert.equal((await ana('GET', '/api/approvals')).body.requested.find((x) => x.id === d.id).any_one, true);
   assert.equal((await kim('GET', '/api/approvals')).body.waiting.find((x) => x.id === d.id).any_one, true);
 });
+
+test('whoever asked switches a waiting request between everyone and one approval', async () => {
+  const [kimId, boId, cyId] = ['kim@acme.com', 'bo@acme.com', 'cy@acme.com'].map(id);
+  const f = (await ana('POST', '/api/files/upload?name=switch.txt', 'x', true)).body;
+  await ana('PUT', `/api/files/${f.id}/shares`, { shares: [kimId, boId, cyId].map((user_id) => ({ user_id, role: 'viewer' })) });
+  const a = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [kimId, boId] })).body;
+  // Only whoever asked, and only true or false.
+  assert.equal((await kim('POST', `/api/approvals/${a.id}/any-one`, { any_one: true })).status, 403);
+  assert.equal((await ana('POST', `/api/approvals/${a.id}/any-one`, { any_one: 'yes' })).status, 400);
+  // On: the reviewers are told, and it still waits.
+  const on = (await ana('POST', `/api/approvals/${a.id}/any-one`, { any_one: true })).body;
+  assert.deepEqual([on.any_one, on.status], [true, 'pending']);
+  for (const c of [kim, bo]) assert.ok((await c('GET', '/api/notifications')).body.items.some((n) => n.title === 'Ana Admin now needs only one approval of “switch.txt”'));
+  // The same again changes nothing and tells nobody twice.
+  await ana('POST', `/api/approvals/${a.id}/any-one`, { any_one: true });
+  assert.equal((await kim('GET', '/api/notifications')).body.items.filter((n) => n.title === 'Ana Admin now needs only one approval of “switch.txt”').length, 1);
+  // Off again: everyone must approve, so Kim's approval leaves it waiting.
+  const off = (await ana('POST', `/api/approvals/${a.id}/any-one`, { any_one: false })).body;
+  assert.equal('any_one' in off, false);
+  assert.ok((await bo('GET', '/api/notifications')).body.items.some((n) => n.title === 'Ana Admin now needs everyone to approve “switch.txt”'));
+  assert.equal((await kim('POST', `/api/approvals/${a.id}/decide`, { decision: 'approved' })).body.status, 'pending');
+  // On with an approval already in: that settles it there and then, and Bo is told it is approved.
+  const done = (await ana('POST', `/api/approvals/${a.id}/any-one`, { any_one: true })).body;
+  assert.deepEqual([done.any_one, done.status], [true, 'approved']);
+  assert.ok((await bo('GET', '/api/notifications')).body.items.some((n) => n.title === '“switch.txt” is approved'));
+  assert.equal((await bo('GET', '/api/approvals')).body.waiting.some((x) => x.id === a.id), false);
+  assert.equal((await ana('POST', `/api/approvals/${a.id}/any-one`, { any_one: false })).status, 400); // finished
+  // With one reviewer there is nothing to switch on.
+  const solo = (await ana('POST', '/api/approvals', { file_id: f.id, reviewers: [cyId] })).body;
+  assert.equal((await ana('POST', `/api/approvals/${solo.id}/any-one`, { any_one: true })).status, 400);
+});
