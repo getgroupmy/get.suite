@@ -690,6 +690,12 @@ test('every night: once turned on by an admin, what is new at Google is brought 
   assert.equal(googleDomainOf(admin.org_id).nightly_at, at(11, 3));
   const log = q("SELECT actor_name, details FROM audit_log WHERE action = 'migration.google_bring' ORDER BY at DESC, rowid DESC").get();
   assert.deepEqual([log.actor_name, JSON.parse(log.details).nightly], ['Ana Admin', true]);
+  // One person couldn't be brought: the admins are told in the morning, with where to look.
+  let note = null;
+  for (let i = 0; i < 100 && !note; i++) { note = q("SELECT title, body, link FROM notifications WHERE user_id = ? AND title LIKE 'Last night%' ORDER BY created_at DESC").get(admin.id); if (!note) await new Promise((x) => setTimeout(x, 50)); }
+  assert.match(note.title, /^Last night’s move from Google: \d+ problems?/);
+  assert.deepEqual([note.link, /Download report/.test(note.body)], ['/admin?tab=moving', true]);
+  assert.equal(q("SELECT COUNT(*) AS n FROM notifications n JOIN users u ON u.id = n.user_id WHERE n.title LIKE 'Last night%' AND u.username = 'kim@acme.com'").get().n, 0); // not to someone who isn't an admin
   assert.deepEqual(runNightly({ now: at(11, 4), bring }), []); // done tonight
   assert.deepEqual(runNightly({ now: at(12, 2), bring }), [admin.org_id]); // the next night
   await settle();

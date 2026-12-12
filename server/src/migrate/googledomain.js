@@ -6,6 +6,7 @@ import { q, tx } from '../db.js';
 import { csvText } from '../csvcell.js';
 import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
+import { notify } from '../notifications.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe } from './googleapi.js';
@@ -485,7 +486,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, pause = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -618,6 +619,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       }
     }
     run.status = run.stop ? 'stopped' : 'done'; run.finished_at = Date.now(); tell();
+    try { await onDone?.(JSON.parse(JSON.stringify(view))); } catch (e) { console.error('[google move]', e.message); }
   })();
   return view;
 }
@@ -644,13 +646,28 @@ export function runNightly({ now = Date.now(), bring = bringEveryone } = {}) {
       || q('SELECT * FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0 ORDER BY created_at').get(o.id);
     if (!admin) continue;
     try {
-      const run = bring({ user: admin, ip: null }, { again: true });
+      const run = bring({ user: admin, ip: null }, { again: true, onDone: (done) => nightlyNote(o.id, done) });
       q('UPDATE orgs SET g_nightly_at = ? WHERE id = ?').run(now, o.id);
       audit({ user: admin, ip: null }, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people`, details: { nightly: true } });
       started.push(o.id);
     } catch (e) { if (e.status !== 409) console.error('[google nightly]', e.message); } // (409: one is running already)
   }
   return started;
+}
+/**
+ * After a nightly run: the company's admins are told when something couldn't be brought, or when people new at
+ * Google have no account here yet (the nightly run doesn't make accounts). Nothing is sent when all went well.
+ */
+async function nightlyNote(orgId, run) {
+  const problems = (run.people || []).filter((p) => p.status === 'error').length + (run.drives || []).filter((d) => d.status === 'error').length
+    + ['error', 'mail_error', 'drives_error', 'chat_error', 'forms_error', 'groups_error', 'tasks_error', 'keep_error'].filter((k) => run[k]).length;
+  let fresh = 0;
+  try { fresh = directoryPlan(orgId, await directoryPeople(orgId)).counts.to_add; } catch { /* Google couldn't be asked: the problems alone */ }
+  if (!problems && !fresh) return;
+  const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+  const said = [problems && n(problems, 'problem', 'problems'), fresh && `${n(fresh, 'person', 'people')} new at Google with no account here`].filter(Boolean).join(', ');
+  notify(q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id), { kind: 'system', title: `Last night’s move from Google: ${said}`,
+    body: `${problems ? 'Admin → Moving here shows what couldn’t be brought, and Download report (.csv) lists it. ' : ''}${fresh ? 'Move the whole company here makes their accounts and shows their passwords.' : ''}`.trim(), link: '/admin?tab=moving', actor: null });
 }
 export function scheduleGoogleNightly() {
   setInterval(() => { try { runNightly(); } catch (e) { console.error('[google nightly]', e.message); } }, 20 * 60e3).unref();
