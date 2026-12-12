@@ -14,7 +14,7 @@ let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
-  { id: '103', primaryEmail: 'ana@acme.com', name: { fullName: 'Ana at Google' }, isAdmin: true },
+  { id: '103', primaryEmail: 'ana@acme.com', name: { fullName: 'Ana at Google' }, isAdmin: true, organizations: [{ title: 'Director', department: 'Management' }], phones: [{ value: 'ext. 12', type: 'work' }] },
   { primaryEmail: 'gone@acme.com', name: { fullName: 'Gone Away' }, suspended: true },
   { primaryEmail: 'cy@other.example', name: { fullName: 'Cy Elsewhere' } },
   { primaryEmail: '=cmd@acme.com', name: { fullName: '=HYPERLINK("x")' } },
@@ -241,6 +241,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   await ana('PUT', '/api/orgs/current/migration/google', { key: keyFile, admin: 'ana@acme.com' });
   await ana('POST', '/api/users', { local: 'lou', domain: 'acme.com', name: 'Lou Local', password: 'password123' }); // here, but not at Google
   assert.equal((await kim('POST', '/api/orgs/current/migration/google/bring', {})).status, 403);
+  q("UPDATE users SET job_title = 'Head buyer' WHERE username = 'kim@acme.com'").run(); // (changed here since her account was made)
   const started = await ana('POST', '/api/orgs/current/migration/google/bring', {});
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
@@ -287,6 +288,11 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(q('SELECT group_id, role FROM group_shares WHERE file_id = ?').all(boFile).map((r) => [r.group_id, r.role]), [[grp.id, 'commenter']]);
   assert.equal(q('SELECT s.role FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = ? AND u.username = ?').get(boFile, 'kim@acme.com').role, 'commenter');
   assert.ok(asked.some((a) => a.claims.sub === 'ana@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/admin.directory.group.readonly'));
+  // Ana had an account here already: what Google's directory says of her fills in what was empty here (a phone that
+  // isn't written as one is left out); Kim's title, changed here before the run, is left as it is here.
+  assert.deepEqual(Object.values(q("SELECT job_title, department, work_phone FROM users WHERE username = 'ana@acme.com'").get()), ['Director', 'Management', null]);
+  assert.equal(q("SELECT job_title FROM users WHERE username = 'kim@acme.com'").get().job_title, 'Head buyer');
+  assert.equal(run.profiles, 1);
   // Kim's profile photo at Google is hers here (the others have none there); the run says so.
   assert.deepEqual(q('SELECT username FROM users WHERE photo_v IS NOT NULL').all().map((u) => u.username), ['kim@acme.com']);
   assert.deepEqual([...fs.readFileSync(path.join(process.env.DATA_DIR, 'photos', `${q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id}.jpg`))], [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 0xfb, 0xff]);

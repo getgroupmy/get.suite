@@ -242,6 +242,34 @@ export async function bringTasks(user, token) {
 }
 
 /**
+ * Directory details for people who already have an account here: the job title, department, work phone and manager
+ * Google's directory gives (`people`, from directoryPeople) fill in what is empty here. What is set here is never
+ * changed. → how many people got something
+ */
+export function fillProfiles(orgId, people) {
+  const here = new Map(q('SELECT id, username, job_title, department, work_phone, manager_id FROM users WHERE org_id = ?').all(orgId).map((u) => [u.username.toLowerCase(), u]));
+  let n = 0;
+  for (const p of people) {
+    const u = here.get(p.email);
+    if (!u) continue;
+    const set = {};
+    if (!u.job_title && p.job_title) set.job_title = p.job_title;
+    if (!u.department && p.department) set.department = p.department;
+    if (!u.work_phone && p.phone) set.work_phone = p.phone;
+    const m = !u.manager_id && p.manager ? here.get(p.manager) : null;
+    // (not when that manager already reports to them here, directly: no loops)
+    if (m && m.id !== u.id && m.manager_id !== u.id) set.manager_id = m.id;
+    const cols = Object.keys(set);
+    if (!cols.length) continue;
+    q(`UPDATE users SET ${cols.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).run(...cols.map((c) => set[c]), u.id);
+    Object.assign(u, set);
+    n += 1;
+  }
+  if (n) sendTo([...here.values()].map((u) => u.id), { type: 'directory-changed' });
+  return n;
+}
+
+/**
  * Profile photos: each of `people` ([{ id, email }]) who has no photo here gets the one they have at Google (read
  * with the directory's own scope, as the administrator). A photo set here is never replaced. → how many came
  */
@@ -366,6 +394,7 @@ export function runReport(orgId) {
   if (g || run.groups_error) rows.push(['Groups', 'Google groups', '', run.groups_error ? 'Not brought' : 'Brought over',
     g && !run.groups_error ? `${g.groups} ${g.groups === 1 ? 'group' : 'groups'} (${g.created} new), ${g.members} ${g.members === 1 ? 'member' : 'members'} added` : '',
     join(run.groups_error, g?.left_out && `${g.left_out} ${g.left_out === 1 ? 'address' : 'addresses'} with no account here left out`)]);
+  if (run.profiles) rows.push(['Directory', 'Job titles, departments, phones and managers', '', 'Brought over', `filled in for ${run.profiles} ${run.profiles === 1 ? 'person' : 'people'}`, '']);
   if (run.photos) rows.push(['Photos', 'Profile photos', '', 'Brought over', `${run.photos} ${run.photos === 1 ? 'photo' : 'photos'}`, '']);
   for (const d of run.drives || []) rows.push(['Shared drive', d.name, '', STATUS[d.status] || d.status, d.summary || '', d.error || '']);
   if (run.drives_error) rows.push(['Shared drive', 'Shared drives', '', 'Not brought', '', run.drives_error]);
@@ -541,7 +570,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), tasks_error: run.tasks_error, keep_error: run.keep_error }; } };
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), tasks_error: run.tasks_error, keep_error: run.keep_error }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -557,6 +586,8 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       try { run.groups = await groups(req, sa); tell(); }
       catch (e) { run.groups_error = /Domain-wide delegation/.test(e.message) ? `Groups weren’t brought. ${scopesHint(e, [GROUPS_SCOPE])}` : `Groups weren’t brought: ${String(e.message || e).slice(0, 300)}`; }
     }
+    // What Google's directory says of people already here (title, department, phone, manager), where it is empty here.
+    if (photos) { try { const n = fillProfiles(orgId, await directoryPeople(orgId)); if (n) { run.profiles = n; tell(); } } catch { /* the rest still comes */ } }
     // Profile photos, for those who have none here yet.
     if (photos) { try { const n = await photos(req, sa, run.people); if (n) { run.photos = n; tell(); } } catch { /* the rest still comes */ } }
     for (const p of run.people) {
