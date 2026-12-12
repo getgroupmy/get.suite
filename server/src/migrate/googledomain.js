@@ -1,0 +1,112 @@
+// Moving a whole company here from Google Workspace: the company's Google service account (with domain-wide
+// delegation, set up once in Google's admin console) lets an admin here read Google's list of people, so
+// everyone's account can be made in one go (Admin → Moving here). The key stays on the server.
+import crypto from 'node:crypto';
+import { q } from '../db.js';
+import { csvCell } from '../csvcell.js';
+
+for (const col of ['g_sa_email', 'g_sa_key', 'g_sa_client_id', 'g_sa_admin']) {
+  if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === col)) q(`ALTER TABLE orgs ADD COLUMN ${col} TEXT`).run();
+}
+const TOKEN = () => process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
+const ADMIN = () => (process.env.GOOGLE_ADMIN_URL || 'https://admin.googleapis.com').replace(/\/$/, '');
+export const DIRECTORY_SCOPE = 'https://www.googleapis.com/auth/admin.directory.user.readonly';
+const MAX_PEOPLE = 5000;
+const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** The key file Google gives for a service account (.json), checked: { email, key, clientId }. */
+export function cleanServiceAccount(text) {
+  let j;
+  try { j = JSON.parse(String(text || '')); } catch { throw fail('That isn’t the key file Google gave (a .json file)'); }
+  if (!j || j.type !== 'service_account' || !EMAIL.test(String(j.client_email || '')) || !/BEGIN (RSA )?PRIVATE KEY/.test(String(j.private_key || ''))) {
+    throw fail('That isn’t a service account key: it should be the .json file from Google Cloud → Service accounts → Keys');
+  }
+  try { crypto.createPrivateKey(j.private_key); } catch { throw fail('The private key in that file can’t be read'); }
+  return { email: String(j.client_email).toLowerCase(), key: String(j.private_key), clientId: String(j.client_id || '').slice(0, 64) || null };
+}
+
+/** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
+export function googleDomainOf(orgId) {
+  const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin FROM orgs WHERE id = ?').get(orgId) || {};
+  return { configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE };
+}
+export function saveGoogleDomain(orgId, { key, admin }) {
+  const a = String(admin || '').trim().toLowerCase();
+  if (!EMAIL.test(a)) throw fail('Give the address of an administrator of your Google Workspace');
+  const sa = cleanServiceAccount(key);
+  q('UPDATE orgs SET g_sa_email = ?, g_sa_key = ?, g_sa_client_id = ?, g_sa_admin = ? WHERE id = ?').run(sa.email, sa.key, sa.clientId, a, orgId);
+  return googleDomainOf(orgId);
+}
+export function clearGoogleDomain(orgId) {
+  q('UPDATE orgs SET g_sa_email = NULL, g_sa_key = NULL, g_sa_client_id = NULL, g_sa_admin = NULL WHERE id = ?').run(orgId);
+}
+const saved = (orgId) => {
+  const o = q('SELECT g_sa_email, g_sa_key, g_sa_admin FROM orgs WHERE id = ?').get(orgId);
+  if (!o?.g_sa_email || !o.g_sa_key || !o.g_sa_admin) throw fail('Connect your Google Workspace first');
+  return { email: o.g_sa_email, key: o.g_sa_key, admin: o.g_sa_admin };
+};
+
+const b64 = (x) => Buffer.from(typeof x === 'string' ? x : JSON.stringify(x)).toString('base64url');
+/** The signed request for a token to act as `subject` (a person in the Google domain) with `scope`. */
+export function assertion({ email, key }, subject, scope, now = Date.now()) {
+  const iat = Math.floor(now / 1000);
+  const head = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({ iss: email, sub: subject, scope, aud: TOKEN(), iat, exp: iat + 3600 })}`;
+  return `${head}.${crypto.sign('RSA-SHA256', Buffer.from(head), key).toString('base64url')}`;
+}
+/** A short-lived access token to act as `subject`. Google's refusals are said in words an admin can act on. */
+export async function tokenFor(sa, subject, scope) {
+  let r, j;
+  try {
+    r = await fetch(TOKEN(), { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(20000),
+      body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: assertion(sa, subject, scope) }) });
+    j = await r.json().catch(() => ({}));
+  } catch { throw fail('Google couldn’t be reached. Try again in a moment.', 502); }
+  if (r.ok && j.access_token) return j.access_token;
+  if (j.error === 'unauthorized_client') throw fail('Google hasn’t allowed this service account to act for your domain yet: in Google Admin → Security → API controls → Domain-wide delegation, add its Client ID with the scope shown here (it can take a few minutes to apply).');
+  if (j.error === 'invalid_grant') throw fail(`Google refused: ${j.error_description || 'the key is no longer valid, or the administrator’s address isn’t in your Google Workspace'}`);
+  throw fail(`Google refused (${j.error || r.status})${j.error_description ? `: ${j.error_description}` : ''}`);
+}
+
+/**
+ * Everyone in the company's Google Workspace, by name:
+ * [{ name, email, admin, suspended, job_title, department }] (up to 5,000).
+ */
+export async function directoryPeople(orgId) {
+  const sa = saved(orgId);
+  const token = await tokenFor(sa, sa.admin, DIRECTORY_SCOPE);
+  const people = [];
+  let page = '';
+  do {
+    const url = `${ADMIN()}/admin/directory/v1/users?customer=my_customer&maxResults=500&orderBy=email&projection=full${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`;
+    let r, j;
+    try { r = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) }); j = await r.json().catch(() => ({})); }
+    catch { throw fail('Google couldn’t be reached. Try again in a moment.', 502); }
+    if (r.status === 403) throw fail(`Google wouldn’t list the people: ${j.error?.message || `${sa.admin} must be an administrator there, and the Admin SDK API turned on for the service account’s project`}`);
+    if (!r.ok) throw fail(`Google wouldn’t list the people (${j.error?.message || r.status})`);
+    for (const u of j.users || []) {
+      const email = String(u.primaryEmail || '').toLowerCase();
+      if (!EMAIL.test(email)) continue;
+      const org = (u.organizations || []).find((o) => o.primary) || (u.organizations || [])[0] || {};
+      people.push({ name: String(u.name?.fullName || [u.name?.givenName, u.name?.familyName].filter(Boolean).join(' ') || email.split('@')[0]).slice(0, 100), email,
+        admin: !!u.isAdmin, suspended: !!u.suspended || !!u.archived, job_title: org.title ? String(org.title).slice(0, 100) : null, department: org.department ? String(org.department).slice(0, 100) : null });
+    }
+    page = j.nextPageToken || '';
+  } while (page && people.length < MAX_PEOPLE);
+  return people.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Google's people set against the company here: each marked `here` when that address already has an account,
+ * with a CSV (Admin → Users → Import's columns) of those to add: not here yet, not suspended at Google, and at
+ * one of the company's own domains (`elsewhere` marks an address at a domain that isn't the company's here).
+ */
+export function directoryPlan(orgId, people) {
+  const have = new Set(q('SELECT username FROM users WHERE org_id = ?').all(orgId).map((u) => u.username.toLowerCase()));
+  const domains = new Set(q('SELECT name FROM domains WHERE org_id = ?').all(orgId).map((d) => d.name.toLowerCase()));
+  const rows = people.map((p) => ({ ...p, here: have.has(p.email), ...(!domains.has(p.email.split('@')[1]) && { elsewhere: true }) }));
+  const add = rows.filter((p) => !p.here && !p.suspended && !p.elsewhere);
+  const csv = [['Name', 'Email', 'Admin', 'Job title', 'Department'], ...add.map((p) => [p.name, p.email, p.admin ? 'yes' : '', p.job_title || '', p.department || ''])].map((l) => l.map((v) => csvCell(v)).join(',')).join('\r\n');
+  return { people: rows, csv, counts: { at_google: rows.length, here: rows.filter((p) => p.here).length, suspended: rows.filter((p) => p.suspended && !p.here).length,
+    elsewhere: rows.filter((p) => p.elsewhere && !p.here && !p.suspended).length, elsewhere_domains: [...new Set(rows.filter((p) => p.elsewhere && !p.here && !p.suspended).map((p) => p.email.split('@')[1]))].sort().slice(0, 10), to_add: add.length } };
+}

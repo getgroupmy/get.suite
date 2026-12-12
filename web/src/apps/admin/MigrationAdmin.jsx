@@ -1,11 +1,100 @@
 // Admin → Moving here: who has brought their mail and files over from the old service, who is part-way,
 // and whose import stopped (server: migrationstatus.js).
 import { useEffect, useState } from 'react';
-import { get, post } from '../../api.js';
+import { get, post, put } from '../../api.js';
 import { Empty, Modal, useToast } from '../../components/ui.jsx';
+import { csvCell } from '../../csvcell.js';
 
 const when = (t) => (t ? new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const SHOW = [['all', 'Everyone'], ['nothing', 'Not started'], ['failed', 'Import stopped'], ['running', 'Importing now'], ['done', 'Mail imported']];
+
+/**
+ * The whole company from Google Workspace, first step: connect the company's Google service account once, then
+ * make an account here for everyone in Google's list of people who doesn't have one (server: migrate/googledomain.js).
+ */
+function GoogleWorkspace() {
+  const toast = useToast();
+  const [g, setG] = useState(null);
+  const [key, setKey] = useState('');
+  const [keyName, setKeyName] = useState('');
+  const [admin, setAdmin] = useState('');
+  const [plan, setPlan] = useState(null); // Google's people against who is here
+  const [done, setDone] = useState(null); // what adding them made
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
+  if (!g) return null;
+  const run = async (fn) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(false); };
+  const find = () => run(async () => { setDone(null); setPlan(await get('/orgs/current/migration/google/people')); });
+  const add = () => run(async () => {
+    const r = await post('/users/import', { csv: plan.csv });
+    setDone(r);
+    toast(`${r.created} ${r.created === 1 ? 'account' : 'accounts'} made`);
+    setPlan(await get('/orgs/current/migration/google/people'));
+  });
+  const download = () => {
+    const lines = [['Name', 'Email', 'Password'], ...done.rows.filter((r) => r.created).map((r) => [csvCell(r.name), csvCell(r.email), csvCell(r.password || '', { guard: false })])];
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([lines.map((l) => l.join(',')).join('\r\n')], { type: 'text/csv' }));
+    a.download = 'new-users.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  };
+  const failed = done?.rows.filter((r) => r.error) || [];
+  return (
+    <section className="card stack gws-card" aria-labelledby="gws-h">
+      <h2 id="gws-h">Everyone from Google Workspace</h2>
+      {!g.configured ? (
+        <>
+          <p className="muted small" style={{ margin: 0 }}>Connect your company’s Google Workspace once and an account is made here for everyone in it, without a spreadsheet. In Google Cloud, make a <strong>service account</strong>, turn on the <strong>Admin SDK API</strong> for its project and download a key (.json). Then in Google Admin → Security → API controls → <strong>Domain-wide delegation</strong>, add the service account’s Client ID with the scope <code>{g.scope}</code>. It only reads the list of people; nothing at Google is changed.</p>
+          <div className="row wrap">
+            <label className="btn" style={{ cursor: 'pointer' }}>Choose key file (.json)
+              <input type="file" accept=".json,application/json" hidden aria-label="Service account key file (.json)" onChange={async (e) => { const f = e.target.files[0]; e.target.value = ''; if (!f) return; setKeyName(f.name); setKey(await f.text()); }} /></label>
+            <span className="muted small">{keyName || 'No file chosen'}</span>
+          </div>
+          <label className="field" style={{ maxWidth: 360 }}><span>A Google Workspace administrator’s address</span>
+            <input type="email" value={admin} onChange={(e) => setAdmin(e.target.value)} placeholder="you@yourcompany.com" /></label>
+          <button type="button" className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={busy || !key || !admin.trim()} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { key, admin })); setKey(''); setKeyName(''); toast('Google Workspace connected'); })}>Connect</button>
+        </>
+      ) : (
+        <>
+          <p className="small" style={{ margin: 0 }}>Connected as <strong>{g.client_email}</strong>, reading the list of people as <strong>{g.admin}</strong>.{g.client_id && <span className="muted"> Client ID for domain-wide delegation: <code>{g.client_id}</code>, scope <code>{g.scope}</code>.</span>}</p>
+          <div className="row wrap">
+            <button type="button" className="btn primary" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
+            <button type="button" className="link-btn small" disabled={busy} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { clear: true })); setPlan(null); setDone(null); toast('Disconnected: the key is forgotten'); })}>Disconnect</button>
+          </div>
+          {plan && (
+            <div className="stack" role="status" aria-label="People at Google">
+              <p style={{ margin: 0 }}><strong>{plan.counts.at_google}</strong> {plan.counts.at_google === 1 ? 'person' : 'people'} at Google · <strong>{plan.counts.here}</strong> already here{plan.counts.suspended > 0 && <> · <strong>{plan.counts.suspended}</strong> suspended there (left out)</>}</p>
+              {/* Addresses at a domain this company doesn't have here can't be made: said, with the way to bring them. */}
+              {plan.counts.elsewhere > 0 && <p className="muted small gws-elsewhere" style={{ margin: 0 }}><strong>{plan.counts.elsewhere}</strong> at {plan.counts.elsewhere_domains.join(', ')}, which {plan.counts.elsewhere_domains.length === 1 ? 'isn’t a domain' : 'aren’t domains'} of this company here (left out). Once that domain is added to this company, look again to bring them.</p>}
+              {plan.counts.to_add > 0 ? (
+                <>
+                  <ul className="gws-people small">
+                    {plan.people.filter((p) => !p.here && !p.suspended && !p.elsewhere).slice(0, 50).map((p) => <li key={p.email}>{p.name} <span className="muted">· {p.email}{p.admin ? ' · admin' : ''}{p.job_title ? ` · ${p.job_title}` : ''}</span></li>)}
+                    {plan.counts.to_add > 50 && <li className="muted">and {plan.counts.to_add - 50} more</li>}
+                  </ul>
+                  <p className="muted small" style={{ margin: 0 }}>Each gets an account at the same address with a made-up password, shown once below to pass on; they choose their own when they first sign in. Google administrators become administrators here.</p>
+                  <button type="button" className="btn primary" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={add}>Add {plan.counts.to_add} {plan.counts.to_add === 1 ? 'person' : 'people'}</button>
+                </>
+              ) : !done && <p className="muted small" style={{ margin: 0 }}>Everyone at Google has an account here.</p>}
+            </div>
+          )}
+          {done && (
+            <div className="stack" aria-label="Accounts made">
+              <p style={{ margin: 0 }}><strong>{done.created}</strong> {done.created === 1 ? 'account' : 'accounts'} made. The passwords are shown only now:</p>
+              {done.created > 0 && <ul className="gws-people small">{done.rows.filter((r) => r.created).slice(0, 50).map((r) => <li key={r.email}>{r.name} <span className="muted">· {r.email} ·</span> <code>{r.password}</code></li>)}</ul>}
+              {done.created > 0 && <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={download}>Download sign-in details (CSV)</button>}
+              {failed.length > 0 && <><p className="error small" style={{ margin: 0 }}>{failed.length} couldn’t be added:</p>
+                <ul className="gws-people small">{failed.slice(0, 50).map((r) => <li key={r.line}>{r.email || r.name} <span className="muted">· {r.error}</span></li>)}</ul></>}
+            </div>
+          )}
+        </>
+      )}
+      {error && <p className="error" role="alert" style={{ margin: 0 }}>{error}</p>}
+    </section>
+  );
+}
 
 export default function MigrationAdmin() {
   const [data, setData] = useState(null);
@@ -38,6 +127,7 @@ export default function MigrationAdmin() {
         <label className="field" style={{ maxWidth: 260 }}><span>Show</span>
           <select value={show} onChange={(e) => setShow(e.target.value)}>{SHOW.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
       </section>
+      <GoogleWorkspace />
       {!list.length ? <Empty icon="people" title="Nobody here" /> : (
         <div className="table-scroll">
           <table className="data-table migration-table" aria-label="People">

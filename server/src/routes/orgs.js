@@ -2,6 +2,7 @@ import { signatureHtml } from '../mail/forwardhtml.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
+import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
 import { cleanGoogleApp } from '../mail/googleimport.js';
 import { sweepInboxes } from '../mail/sweep.js';
@@ -45,7 +46,7 @@ export const assistantOff = (orgId) => { try { return new Set(JSON.parse(q('SELE
 const domainsOf = (orgId) => q('SELECT name FROM domains WHERE org_id = ? ORDER BY created_at').all(orgId).map((d) => d.name);
 
 function describe(full) {
-  const { g_client_secret: _secret, sso_secret: _ssoSecret, ...org } = full; // never sent back (googleimport.js, sso.js)
+  const { g_client_secret: _secret, sso_secret: _ssoSecret, g_sa_key: _saKey, g_sa_email: _saEmail, g_sa_client_id: _saId, g_sa_admin: _saAdmin, ...org } = full; // never sent back (googleimport.js, sso.js, googledomain.js)
   return {
     ...org,
     allow_external: !!org.allow_external,
@@ -333,6 +334,27 @@ export default function orgRoutes() {
     bell(to, { kind: 'company', title: 'Bring your mail and files over to Workspace', body: note || 'Your email, files, calendar and contacts from the service you used before: the steps are in Settings → Move here from another service.', link: '/settings#move-here', actor: req.user.name });
     audit(req, 'migration.remind', { target: `${to.length} ${to.length === 1 ? 'person' : 'people'}` });
     res.json({ reminded: to.length });
+  });
+  // Moving the whole company from Google Workspace (migrate/googledomain.js): the company's Google service account,
+  // saved once ({ key: the .json file's text, admin: a Google administrator's address }); the key is never sent back.
+  r.get('/current/migration/google', requireAdmin, (req, res) => res.json(googleDomainOf(req.user.org_id)));
+  r.put('/current/migration/google', requireAdmin, (req, res) => {
+    if (req.body?.clear === true) {
+      clearGoogleDomain(req.user.org_id);
+      audit(req, 'migration.google_off', {});
+      return res.json(googleDomainOf(req.user.org_id));
+    }
+    let saved;
+    try { saved = saveGoogleDomain(req.user.org_id, { key: req.body?.key, admin: req.body?.admin }); } catch (e) { throw bad(e.message); }
+    audit(req, 'migration.google', { target: saved.client_email, details: { admin: saved.admin } }); // (never the key)
+    res.json(saved);
+  });
+  // Google's list of people set against who is here: { people: [{ name, email, admin, suspended, here… }], csv, counts }.
+  // The csv (those not here yet, less the suspended) goes to POST /users/import, which makes the accounts.
+  r.get('/current/migration/google/people', requireAdmin, async (req, res) => {
+    let people;
+    try { people = await directoryPeople(req.user.org_id); } catch (e) { throw new HttpError(e.status === 502 ? 502 : 400, e.message); }
+    res.json(directoryPlan(req.user.org_id, people));
   });
   // Each person's Drive storage (files, trash, old versions, how many files), biggest first.
   const storagePeople = (orgId) => q(`SELECT u.id, u.name, u.username,
