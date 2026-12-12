@@ -678,12 +678,23 @@ await step('asked of two with one approval enough: the first approval settles it
   await page.screenshot({ path: `${SP}/shots/approval-any-one.png` });
   await d.getByRole('button', { name: 'Send request' }).click();
   await page.getByText('Asked 2 people to approve “Either of you”').waitFor({ timeout: 15000 });
+  // The bar on the file says so too, rather than "0 of 2 approved".
+  const bar = page.getByRole('region', { name: 'Approval' });
+  await bar.getByText('One approval is enough · asked 2 people').waitFor({ timeout: 15000 });
+  if (await bar.getByText('of 2 approved').count()) throw new Error('the bar still counts towards two');
+  await page.screenshot({ path: `${SP}/shots/approval-any-one-bar.png` });
   // Drive → Approvals says how it was asked, for whoever asked and for a reviewer.
   await page.goto(`${B}/drive/approvals`);
   const mine = page.getByRole('listitem', { name: 'Approval: Either of you' });
   await mine.getByText('One approval is enough').waitFor({ timeout: 15000 });
   const k = await mk('kim-any'), b = await mk('bo-any');
   await signIn(k, 'kim@acme.com'); await signIn(b, 'bo@acme.com');
+  // A reviewer opening the file is told hers alone settles it.
+  await k.goto(`${B}/docs/${f.id}`);
+  const kbar = k.getByRole('region', { name: 'Approval' });
+  await kbar.getByText('Olivia Owner asked you to approve this').waitFor({ timeout: 15000 });
+  await kbar.getByText('Your approval alone is enough').waitFor();
+  await k.screenshot({ path: `${SP}/shots/approval-any-one-bar-reviewer.png` });
   await k.goto(`${B}/drive/approvals`);
   const hers = k.getByRole('listitem', { name: 'Approval: Either of you' });
   await hers.getByText('One approval is enough').waitFor({ timeout: 15000 });

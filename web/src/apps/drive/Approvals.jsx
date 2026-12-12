@@ -192,7 +192,10 @@ export function ApprovalBanner({ fileId }) {
       <div className="row wrap">
         <strong>{a.status === 'approved' ? '✓ Approved' : a.status === 'rejected' ? '✕ Rejected' : myTurn ? `${a.requested_by?.name} asked you to approve this` : 'Waiting for approval'}</strong>
         <span className="muted small grow">
-          {a.status === 'pending' ? `${a.reviewers.filter((r) => r.decision === 'approved').length} of ${a.reviewers.length} approved` : `${formatDate(a.decided_at)}`}
+          {/* Asked so that one approval settles it: a count of "0 of 3" would read as if all three were needed. */}
+          {a.status !== 'pending' ? `${formatDate(a.decided_at)}`
+            : a.any_one && a.reviewers.length > 1 ? <span className="approval-banner-anyone">{myTurn ? 'Your approval alone is enough' : `One approval is enough · asked ${a.reviewers.length} people`}</span>
+            : `${a.reviewers.filter((r) => r.decision === 'approved').length} of ${a.reviewers.length} approved`}
           {a.status === 'pending' && <NeededBy approval={a} />}
           {a.changed_since && ' · changed since it was approved'}
         </span>
