@@ -1879,7 +1879,23 @@ test('list_approvals and decide_approval: what waits for the person and what the
     assert.equal(toAsker.isError, true);
     assert.match(toAsker.content[0].text, /asked for it/);
     const passed = (await call(avaWrite, 'decide_approval', { approval: mineP.approval, pass_to: 'Kim@acme.com', note: 'not mine to judge' })).structuredContent;
-    assert.deepEqual({ ...passed, url: undefined }, { name: 'pass-me.txt', passed_to: 'Kim Park', asked_by: ownerName, url: undefined });
+    assert.deepEqual({ ...passed, url: undefined }, { name: 'pass-me.txt', passed_to: 'Kim Park', asked_by: ownerName, url: undefined }); // Kim is in: nothing about being out
+    // Passed to someone who is out today, the answer says so with the day they are back.
+    {
+      const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+      const kimC = client();
+      assert.equal((await kimC('POST', '/api/auth/login', { username: 'kim@acme.com', password: 'password123' })).status, 200);
+      const off = await kimC('POST', '/api/time-off', { start_date: day(0), end_date: day(4) });
+      assert.ok(off.status < 300 && (await owner('POST', `/api/time-off/${off.body.id}/decide`, { approve: true })).status < 300, JSON.stringify(off.body));
+      const p2 = (await owner('POST', '/api/files/upload?name=pass-away.txt', null, Buffer.from('p\n'))).body;
+      assert.equal((await owner('PUT', `/api/files/${p2.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }, { user_id: kimId, role: 'viewer' }] })).status, 200);
+      const req2 = await owner('POST', '/api/approvals', { file_id: p2.id, reviewers: [avaId] });
+      const away = (await call(avaWrite, 'decide_approval', { approval: `approval:${req2.body.id}`, pass_to: 'kim@acme.com' })).structuredContent;
+      assert.deepEqual([away.passed_to, away.out_today.map((o) => o.name)], ['Kim Park', ['Kim Park']]);
+      assert.ok(away.out_today[0].back > day(4));
+      assert.ok((await kimC('DELETE', `/api/time-off/${off.body.id}`)).status < 300);
+      assert.equal((await owner('POST', `/api/approvals/${req2.body.id}/cancel`)).status, 200);
+    }
     assert.equal((await call(avaRead, 'list_approvals', {})).structuredContent.waiting_for_me.some((x) => x.name === 'pass-me.txt'), false);
     assert.deepEqual((await call(ro, 'list_approvals', {})).structuredContent.i_asked.find((x) => x.name === 'pass-me.txt').reviewers.map((v) => v.name), ['Kim Park']);
     assert.equal((await call(avaWrite, 'decide_approval', { approval: mineP.approval, pass_to: 'kim@acme.com' })).isError, true, 'no longer hers');

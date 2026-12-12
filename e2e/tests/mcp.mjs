@@ -643,8 +643,16 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   await api(kim, 'PUT', `/files/${g.id}/shares`, { shares: [{ user_id: me, role: 'viewer' }, { user_id: boId, role: 'viewer' }] });
   if (![200, 201].includes((await api(kim, 'POST', '/approvals', { file_id: g.id, reviewers: [me] })).status)) throw new Error('ask');
   const toPass = (await rpc('tools/call', { name: 'list_approvals', arguments: {} })).result.structuredContent.waiting_for_me.find((x) => x.name === 'pass-along.txt');
+  // Bo is out today (approved time off, taken back right after): the answer says so.
+  const boOut = await mk('bo-out');
+  await signIn(boOut, 'bo@acme.com');
+  const boOff = await api(boOut, 'POST', '/time-off', { start_date: dayN(0), end_date: dayN(4) });
+  if (boOff.status >= 300 || (await api(page, 'POST', `/time-off/${boOff.body.id}/decide`, { approve: true })).status >= 300) throw new Error(`time off: ${JSON.stringify(boOff.body)}`);
   const passed = (await rpc('tools/call', { name: 'decide_approval', arguments: { approval: toPass.approval, pass_to: 'bo@acme.com', note: 'Bo runs pricing now' } })).result.structuredContent;
   if (passed.passed_to !== 'Bo Lind' || passed.asked_by !== 'Kim Park' || passed.name !== 'pass-along.txt') throw new Error(JSON.stringify(passed));
+  if (passed.out_today?.[0]?.name !== 'Bo Lind' || !/^\d{4}-\d{2}-\d{2}$/.test(passed.out_today[0].back)) throw new Error(`passed on, out today: ${JSON.stringify(passed)}`);
+  if ((await api(boOut, 'DELETE', `/time-off/${boOff.body.id}`)).status >= 300) throw new Error('taking the time off back');
+  await boOut.context().close();
   await kim.goto(`${B}/drive/approvals`);
   const passedRow = kim.locator('.approval-row', { hasText: 'pass-along.txt' });
   await passedRow.getByText('Bo Lind · passed on by Olivia Owner').waitFor({ timeout: 15000 }); // Bo decides now, and the row says who handed it to him
