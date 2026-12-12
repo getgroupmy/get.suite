@@ -157,10 +157,10 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await sd.locator('li', { hasText: 'Marketing' }).getByText('✓ 1 file, 2 members, 1 comment').waitFor({ timeout: 20000 });
   await sd.getByText('1 of 1 here').waitFor();
   // The company's group was made first, with the three who have an account here.
-  await prog.getByLabel('Groups from Google').getByText('✓ 1 group (1 new), 3 members added · 1 address with no account here left out').waitFor();
+  await prog.getByLabel('Groups from Google').getByText('✓ 1 group (1 new), 3 members added, 1 given its email address · 1 address with no account here left out').waitFor();
   const groups = (await api(page, 'GET', '/groups')).body;
   const sales = groups.find((x) => x.name === 'Sales team');
-  if (!sales || sales.members.length !== 3 || sales.description !== 'Everyone who sells') throw new Error(`the group: ${JSON.stringify(groups).slice(0, 300)}`);
+  if (!sales || sales.members.length !== 3 || sales.description !== 'Everyone who sells' || sales.email !== 'sales@acme.com') throw new Error(`the group: ${JSON.stringify(groups).slice(0, 300)}`);
   // And the Chat history: the space and Olivia's direct messages with Kim, five messages.
   await prog.getByLabel('Chat history from Google').getByText('✓ 2 conversations, 5 messages').waitFor({ timeout: 20000 });
   // Olivia, here already, gets the job title Google's directory has for her.
@@ -170,7 +170,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // Kim's other addresses at Google (at the company's domain) are mail aliases to her here.
   await prog.getByLabel('Email addresses from Google').getByText('✓ 2 added as mail aliases').waitFor();
   const al = (await api(page, 'GET', '/mail-admin/aliases')).body;
-  if (al.map((a) => `${a.address}>${a.targets.join()}`).join(' ') !== 'buying@acme.com>kim@acme.com kim.park@acme.com>kim@acme.com') throw new Error(`the aliases: ${JSON.stringify(al)}`);
+  if (al.map((a) => `${a.address}>${a.targets.join()}`).join(' ') !== 'buying@acme.com>kim@acme.com kim.park@acme.com>kim@acme.com sales@acme.com>bo@acme.com,kim@acme.com,olivia@acme.com') throw new Error(`the aliases: ${JSON.stringify(al)}`);
   // Kim's profile photo at Google is hers here.
   await prog.getByLabel('Profile photos from Google').getByText('✓ 1 brought').waitFor();
   const withPhoto = (await api(page, 'GET', '/users/photos')).body;

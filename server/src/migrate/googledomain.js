@@ -327,7 +327,8 @@ export const GROUPS_SCOPE = 'https://www.googleapis.com/auth/admin.directory.gro
  * account here (people only: groups inside groups, and addresses outside the company, are left out). A group already
  * here under that name is used, and gets the members it lacks; nobody is taken off. Remembered by its Google address,
  * so files and shared drives shared with the group at Google are shared with it here.
- * → { status, groups, created, members (added), left_out (addresses with no account here) }
+ * A group with no email address here gets the one it has at Google (when at one of the company's domains here, and free).
+ * → { status, groups, created, members (added), left_out (addresses with no account here), addresses (given, when any) }
  */
 export async function bringGroups(req, sa) {
   const orgId = req.user.org_id;
@@ -347,6 +348,7 @@ export async function bringGroups(req, sa) {
     page = j.nextPageToken || '';
   } while (page && list.length < 2000);
   const here = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
+  const domains = new Set(q('SELECT name FROM domains WHERE org_id = ?').all(orgId).map((d) => d.name.toLowerCase()));
   const st = { status: 'done', groups: 0, created: 0, members: 0, left_out: 0 };
   const missing = new Set(), changed = [];
   for (const g of list) {
@@ -373,6 +375,16 @@ export async function bringGroups(req, sa) {
       added += q('INSERT OR IGNORE INTO group_members (group_id, user_id) VALUES (?, ?)').run(id, u).changes;
     }
     if (added) { st.members += added; changed.push(id); }
+    // Its address at Google becomes its email address here (mail to it reaches every member), when the group has
+    // none here yet, the address is at one of the company's domains here, and nobody has it.
+    const [local, domain] = g.email.split('@');
+    if (!q('SELECT 1 FROM aliases WHERE group_id = ?').get(id) && domains.has(domain) && /^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/.test(local) && !local.includes('..')
+      && !q('SELECT 1 FROM users WHERE username = ?').get(g.email) && !q('SELECT 1 FROM aliases WHERE address = ?').get(g.email) && !isSharedAddress(g.email)) {
+      q('INSERT INTO aliases (id, org_id, address, targets, created_at, group_id) VALUES (?, ?, ?, ?, ?, ?)').run(crypto.randomUUID(), orgId, g.email, '', Date.now(), id);
+      audit(req, 'group.email', { target: g.name, details: { email: g.email, from: 'Google' } });
+      st.addresses = (st.addresses || 0) + 1;
+      if (!changed.includes(id)) changed.push(id);
+    }
   }
   st.left_out = missing.size;
   if (changed.length) { syncGroups(changed); for (const id of changed) syncGroupAlias(id); }
@@ -422,7 +434,7 @@ export function runReport(orgId) {
   }
   const g = run.groups;
   if (g || run.groups_error) rows.push(['Groups', 'Google groups', '', run.groups_error ? 'Not brought' : 'Brought over',
-    g && !run.groups_error ? `${g.groups} ${g.groups === 1 ? 'group' : 'groups'} (${g.created} new), ${g.members} ${g.members === 1 ? 'member' : 'members'} added` : '',
+    g && !run.groups_error ? `${g.groups} ${g.groups === 1 ? 'group' : 'groups'} (${g.created} new), ${g.members} ${g.members === 1 ? 'member' : 'members'} added${g.addresses ? `, ${g.addresses} given ${g.addresses === 1 ? 'its' : 'their'} email address` : ''}` : '',
     join(run.groups_error, g?.left_out && `${g.left_out} ${g.left_out === 1 ? 'address' : 'addresses'} with no account here left out`)]);
   if (run.profiles) rows.push(['Directory', 'Job titles, departments, phones and managers', '', 'Brought over', `filled in for ${run.profiles} ${run.profiles === 1 ? 'person' : 'people'}`, '']);
   if (run.aliases) rows.push(['Email addresses', 'People’s other addresses, as mail aliases', '', 'Brought over', `${run.aliases} ${run.aliases === 1 ? 'address' : 'addresses'}`, '']);

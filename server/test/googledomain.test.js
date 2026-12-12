@@ -281,7 +281,9 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // The company's groups came first: Everyone, with the three who have an account here (the client and the group
   // inside it left out). What was shared with that group at Google is shared with it here: each person's file to
   // comment, and the Marketing shared drive to view (Ana, a commenter there by name, stays one).
-  assert.deepEqual(run.groups, { status: 'done', groups: 1, created: 1, members: 3, left_out: 1 });
+  assert.deepEqual(run.groups, { status: 'done', groups: 1, created: 1, members: 3, left_out: 1, addresses: 1 });
+  // The group's address at Google is its email address here: mail to it reaches its members.
+  assert.deepEqual(q("SELECT a.targets, g.name FROM aliases a JOIN groups g ON g.id = a.group_id WHERE a.address = 'all@acme.com'").all().map((a) => [a.name, a.targets]), [['Everyone', 'ana@acme.com,bo@acme.com,kim@acme.com']]);
   const grp = q("SELECT * FROM groups WHERE name = 'Everyone'").get();
   assert.equal(grp.description, 'All staff');
   assert.deepEqual(q('SELECT u.username FROM group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY 1').all(grp.id).map((r) => r.username), ['ana@acme.com', 'bo@acme.com', 'kim@acme.com']);
@@ -296,7 +298,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(run.profiles, 1);
   // Kim's other addresses at Google are mail aliases to her here: not the one that is Bo's address, the one that
   // was an alias here already (left as it was), or the ones at domains that aren't the company's here.
-  assert.deepEqual(q('SELECT address, targets FROM aliases ORDER BY address').all().map((a) => [a.address, a.targets]), [['buying@acme.com', 'ana@acme.com'], ['kim.park@acme.com', 'kim@acme.com']]);
+  assert.deepEqual(q('SELECT address, targets FROM aliases ORDER BY address').all().map((a) => [a.address, a.targets]), [['all@acme.com', 'ana@acme.com,bo@acme.com,kim@acme.com'], ['buying@acme.com', 'ana@acme.com'], ['kim.park@acme.com', 'kim@acme.com']]);
   assert.equal(run.aliases, 1);
   assert.ok(q("SELECT 1 FROM audit_log WHERE action = 'alias.create' AND target = 'kim.park@acme.com'").get());
   // Kim's profile photo at Google is hers here (the others have none there); the run says so.
