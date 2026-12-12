@@ -710,6 +710,36 @@ await step('asked of two with one approval enough: the first approval settles it
   if ((await api(page, 'GET', `/approvals/file/${f.id}`)).body.current.status !== 'approved') throw new Error('not approved');
   await k.context().close(); await b.context().close();
 });
+await step('asking again keeps “one approval is enough”: from the bar on the file and from Drive → Approvals', async () => {
+  const dir = (await api(page, 'GET', '/users/directory')).body;
+  const kimId = dir.find((u) => u.name === 'Kim Park').id, boId = dir.find((u) => u.name === 'Bo Lind').id;
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Either again' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [kimId, boId].map((user_id) => ({ user_id, role: 'viewer' })) });
+  const first = (await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId, boId], any_one: true })).body;
+  const k = await mk('kim-again');
+  await signIn(k, 'kim@acme.com');
+  await api(k, 'POST', `/approvals/${first.id}/decide`, { decision: 'rejected' });
+  // From the bar on the file.
+  await page.goto(`${B}/docs/${f.id}`);
+  const bar = page.getByRole('region', { name: 'Approval' });
+  await bar.getByRole('button', { name: 'Ask again' }).click();
+  await page.getByText(/^Asked (Kim Park, Bo Lind|Bo Lind, Kim Park) again$/).waitFor({ timeout: 15000 });
+  await bar.getByText('One approval is enough · asked 2 people').waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/approval-any-one-again.png` });
+  const second = (await api(page, 'GET', `/approvals/file/${f.id}`)).body.current;
+  if (second.id === first.id || second.any_one !== true) throw new Error(JSON.stringify(second));
+  // And from Drive → Approvals, once that one is rejected too.
+  await api(k, 'POST', `/approvals/${second.id}/decide`, { decision: 'rejected' });
+  await page.goto(`${B}/drive/approvals`);
+  await page.getByRole('button', { name: 'Ask again for approval of Either again' }).click();
+  await page.getByText(/^Asked (Kim Park, Bo Lind|Bo Lind, Kim Park) again$/).waitFor({ timeout: 15000 });
+  const third = (await api(page, 'GET', `/approvals/file/${f.id}`)).body.current;
+  if (third.id === second.id || third.any_one !== true) throw new Error(JSON.stringify(third));
+  // One approval settles the one asked again.
+  await api(k, 'POST', `/approvals/${third.id}/decide`, { decision: 'approved' });
+  if ((await api(page, 'GET', `/approvals/file/${f.id}`)).body.current.status !== 'approved') throw new Error('not approved by one');
+  await k.context().close();
+});
 await step('a reviewer passes an approval on to a colleague: he is asked in her place, and whoever asked is told', async () => {
   const dir = (await api(page, 'GET', '/users/directory')).body;
   const kimId = dir.find((u) => u.name === 'Kim Park').id, boId = dir.find((u) => u.name === 'Bo Lind').id;
