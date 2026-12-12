@@ -585,10 +585,23 @@ await step('a reviewer passes an approval on to a colleague: he is asked in her 
   if (!(await api(page, 'POST', '/users', { local: 'pat', domain: 'acme.com', name: 'Pat Hand', password: 'password123' })).body.id) throw new Error('Pat');
   const k = await mk('kim-pass'), b = await mk('bo-pass');
   await signIn(k, 'kim@acme.com'); await signIn(b, 'bo@acme.com');
+  // While Bo is out today (approved time off, taken back right after), the dialog marks him and says when he is back.
+  const dayN = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const boOff = await api(b, 'POST', '/time-off', { start_date: dayN(0), end_date: dayN(4) });
+  if (boOff.status >= 300 || (await api(page, 'POST', `/time-off/${boOff.body.id}/decide`, { approve: true })).status >= 300) throw new Error(`time off: ${JSON.stringify(boOff.body)}`);
   await k.goto(`${B}/drive/approvals`);
   const row = k.getByRole('listitem', { name: 'Approval: Hand-over plan' });
   await row.getByRole('button', { name: 'Pass on…' }).click();
   const dlg = k.getByRole('dialog');
+  await dlg.getByLabel('Pass to').locator('option', { hasText: 'Bo Lind (out today)' }).waitFor({ state: 'attached', timeout: 15000 });
+  if (await dlg.getByText(/is out/).count()) throw new Error('says someone is out before anyone is chosen');
+  await dlg.getByLabel('Pass to').selectOption(boId);
+  await dlg.getByText(/^Bo Lind is out, back \w{3}, \w{3} \d+\. You can still pass it to them, or choose someone else\.$/).waitFor({ timeout: 15000 });
+  await k.screenshot({ path: `${SP}/shots/approval-pass-on-away.png` });
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  if ((await api(b, 'DELETE', `/time-off/${boOff.body.id}`)).status >= 300) throw new Error('taking the time off back');
+  await k.goto(`${B}/drive/approvals`); // loaded afresh: who is out is asked for again
+  await row.getByRole('button', { name: 'Pass on…' }).click();
   await dlg.getByText('Olivia Owner is told', { exact: false }).waitFor({ timeout: 15000 });
   await until(async () => (await dlg.getByLabel('Pass to').locator('option').allTextContents()).includes('Bo Lind'));
   const offered = await dlg.getByLabel('Pass to').locator('option').allTextContents();
