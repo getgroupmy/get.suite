@@ -408,6 +408,8 @@ await step('a file deleted at Google since goes to the bin here on the next run,
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
   await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 file moved to the bin \(gone at Google\)/).waitFor({ timeout: 30000 });
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
+  // The shared drive too: Launch budget.txt isn't in it at Google any more.
+  await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 file moved to the bin (gone at Google)').waitFor({ timeout: 20000 });
   await prog.locator('li', { hasText: 'Olivia' }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-binned.png` });
   const bin = (await api(page, 'GET', '/files?view=trash')).body;

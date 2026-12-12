@@ -425,7 +425,9 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
     ['Review for ana@acme.com', Date.parse('2026-12-04T14:00:00Z'), 'Room 4'], ['Review (prep first)', Date.parse('2026-12-03T09:00:00Z'), null], ['Review for kim@acme.com', Date.parse('2026-12-04T14:00:00Z'), 'Room 4']]);
   assert.equal(q("SELECT COUNT(*) AS n FROM events WHERE ical_uid LIKE 'e-%'").get().n, 3); // moved, not added again
   // The shared drive's file changed at Google too: updated the same way; and Ana, made an editor of it there, is one here.
-  assert.deepEqual(fourth.drives.map((d) => [d.name, d.status, d.summary]), [['Marketing', 'done', '1 file updated'], ['Old/Empty', 'skipped', undefined]]);
+  assert.deepEqual(fourth.drives.map((d) => [d.name, d.status, d.summary]), [['Marketing', 'done', '1 file updated, 1 file moved to the bin (gone at Google)'], ['Old/Empty', 'skipped', undefined]]);
+  // (spend.txt isn't in the shared drive at Google any more: in the bin here; brief.txt, still there, stays)
+  assert.deepEqual(q("SELECT name, trashed FROM files WHERE name IN ('spend.txt', 'brief.txt') ORDER BY name").all().map((f) => [f.name, f.trashed]), [['brief.txt', 0], ['spend.txt', 1]]);
   const briefNow = q("SELECT * FROM files WHERE name = 'brief.txt'").get();
   assert.deepEqual([fs.readFileSync(path.join(process.env.DATA_DIR, 'files', briefNow.storage), 'utf8'), briefNow.version, briefNow.updated_at], ['brief, second draft\n', 2, Date.parse('2024-08-08T00:00:00Z')]);
   assert.equal(q("SELECT s.direct_role FROM shares s JOIN files f ON f.id = s.file_id JOIN users u ON u.id = s.user_id WHERE f.name = 'Marketing' AND f.is_drive = 1 AND u.username = 'ana@acme.com'").get().direct_role, 'editor');

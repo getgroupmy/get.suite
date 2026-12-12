@@ -129,6 +129,18 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
         const joined = shareWith(root.id, owner.id, members);
         const changed = await updateChanged(owner, items, { rows: known,
           mark: (gid, modified, t) => q('UPDATE google_drive_files_brought SET modified = ?, at = ? WHERE org_id = ? AND drive_id = ? AND gid = ?').run(modified, t, orgId, d.id, gid) });
+        // A file brought before that isn't in the drive at Google any more goes to the bin here (it can be put back),
+        // unless it was changed here since. Only when Google still lists files in the drive, and all of them.
+        let binned = 0;
+        const gidsNow = new Set(items.filter((x) => !x.dir && x.gid).map((x) => x.gid));
+        if (gidsNow.size && items.length < 20000) {
+          for (const [gid, r] of known) {
+            if (gidsNow.has(gid)) continue;
+            const f = q("SELECT id, updated_at FROM files WHERE id = ? AND kind = 'file' AND trashed = 0").get(r.file_id);
+            if (f && f.updated_at <= r.at) { q('UPDATE files SET trashed = 1, trashed_at = ?, updated_at = ? WHERE id = ?').run(Date.now(), Date.now(), f.id); binned += 1; }
+            q('DELETE FROM google_drive_files_brought WHERE org_id = ? AND drive_id = ? AND gid = ?').run(orgId, d.id, gid);
+          }
+        }
         let noted = 0;
         if (fresh.length) {
           // The new files, with the folders they are in, in a folder of their own inside the drive here.
@@ -143,7 +155,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
         }
         const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
         const what = [fresh.length && n(fresh.length, 'new file', 'new files'), changed.updated && n(changed.updated, 'file updated', 'files updated'),
-          changed.left && `${n(changed.left, 'file', 'files')} changed here too (left as here)`, joined && n(joined, 'new member', 'new members'), noted && n(noted, 'comment', 'comments')].filter(Boolean);
+          changed.left && `${n(changed.left, 'file', 'files')} changed here too (left as here)`, binned && `${n(binned, 'file', 'files')} moved to the bin (gone at Google)`, joined && n(joined, 'new member', 'new members'), noted && n(noted, 'comment', 'comments')].filter(Boolean);
         if (what.length) sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
         Object.assign(d, what.length ? { status: 'done', summary: what.join(', ') } : { status: 'skipped' });
         onDrive(drives);
