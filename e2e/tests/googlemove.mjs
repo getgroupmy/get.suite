@@ -108,7 +108,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/drive/v3/files/s2') { res.writeHead(200); return res.end('900\n'); }
   if (u.pathname === '/drive/v3/files/s2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/s1') { res.writeHead(200); return res.end('plan\n'); }
-  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', modifiedTime: more ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
+  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', modifiedTime: more ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'olivia@acme.com', description: 'The launch plan', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
   if (u.pathname === '/drive/v3/files/f2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end(more ? 'docx bytes, second draft' : 'docx bytes'); }
@@ -186,6 +186,8 @@ await step('the comments from Google are on the file here: Kim’s question with
   const mine = (await api(page, 'GET', `/files?parent=${folder.id}`)).body;
   const f = (mine.files || mine).find((x) => /^Plan of olivia/.test(x.name));
   if (!f) throw new Error(`no file: ${JSON.stringify(mine).slice(0, 300)}`);
+  // It keeps its day at Google (not today), her star and its description.
+  if (f.updated_at !== Date.parse('2025-01-01T00:00:00Z') || !f.starred || f.description !== 'The launch plan') throw new Error(`as at Google: ${JSON.stringify({ updated_at: f.updated_at, starred: f.starred, description: f.description })}`);
   const cs = (await api(page, 'GET', `/comments/${f.id}`)).body;
   const flat = JSON.stringify(cs);
   if (!flat.includes('“Launch on 3 May”\\nCan we move the date?') || !flat.includes('Yes, to the 10th.') || !flat.includes('Kim Park') || !flat.includes('Olivia Owner')) throw new Error(`the comments: ${flat.slice(0, 500)}`);

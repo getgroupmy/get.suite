@@ -7,7 +7,7 @@ import { csvText } from '../csvcell.js';
 import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
-import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle } from '../mail/googleimport.js';
+import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe } from './googleapi.js';
 import { importGoogleTasks } from '../routes/tasks.js';
 import { KEEP_SCOPE, bringKeep } from './googlekeep.js';
@@ -114,6 +114,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
         q('UPDATE files SET parent_id = ? WHERE id = ?').run(root.id, out.drive.folder_id);
         syncShares(root.id);
         remember(part, ids);
+        detailsAsAtGoogle(part, ids);
         const noted = (await commentsAsAtGoogle(owner, memberToken, part, ids, { me: reader })).comments || 0;
         sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
         Object.assign(d, { status: 'done', summary: `${fresh.length} new ${fresh.length === 1 ? 'file' : 'files'}${noted ? `, ${noted} ${noted === 1 ? 'comment' : 'comments'}` : ''}` });
@@ -126,6 +127,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       const ids = new Map();
       const out = await intoDrive(owner, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: name, ids });
       remember(items, ids);
+      detailsAsAtGoogle(items, ids);
       const noted = out.drive ? (await commentsAsAtGoogle(owner, memberToken, items, ids, { me: reader })).comments || 0 : 0;
       const root = out.drive?.folder_id || insertFile({ owner: owner.id, parentId: null, name, kind: 'folder' }); // (an empty one comes as an empty drive)
       q('UPDATE files SET is_drive = 1 WHERE id = ?').run(root);

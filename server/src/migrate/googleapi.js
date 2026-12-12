@@ -307,7 +307,7 @@ export async function googleDriveItems(token, { max = 20000, drive = null } = {}
     let page = null;
     do {
       const qs = new URLSearchParams({ q: drive ? `'${parent}' in parents and trashed = false` : `'${parent}' in parents and trashed = false and 'me' in owners`,
-        ...(drive && { corpora: 'drive', driveId: drive, includeItemsFromAllDrives: 'true', supportsAllDrives: 'true' }), fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, permissions(type, role, emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
+        ...(drive && { corpora: 'drive', driveId: drive, includeItemsFromAllDrives: 'true', supportsAllDrives: 'true' }), fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, createdTime, starred, description, permissions(type, role, emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
       const r = await getJson(`${API()}/drive/v3/files?${qs}`, token);
       items.push(...(r.files || []));
       page = r.nextPageToken;
@@ -322,7 +322,7 @@ export async function googleDriveItems(token, { max = 20000, drive = null } = {}
     for (const f of await list(parent)) {
       if (out.length >= max) return;
       const base = String(f.name || 'untitled').replace(/[\\/]/g, '_');
-      if (f.mimeType === FOLDER) { const path = prefix ? `${prefix}/${base}` : base; out.push({ path, dir: true, shared: sharedWith(f) }); await walk(f.id, path); continue; }
+      if (f.mimeType === FOLDER) { const path = prefix ? `${prefix}/${base}` : base; out.push({ path, dir: true, shared: sharedWith(f), starred: !!f.starred, description: String(f.description || '') }); await walk(f.id, path); continue; }
       let url, name = base;
       if (EXPORTS[f.mimeType]) {
         const [mime, ext] = EXPORTS[f.mimeType];
@@ -334,6 +334,7 @@ export async function googleDriveItems(token, { max = 20000, drive = null } = {}
       out.push({
         path: prefix ? `${prefix}/${name}` : name, dir: false, size: Number(f.size) || 0, shared: sharedWith(f),
         gid: String(f.id), modified: Date.parse(f.modifiedTime) || 0, // (when it was last changed at Google)
+        created: Date.parse(f.createdTime) || 0, starred: !!f.starred, description: String(f.description || ''),
         stream: () => {
           const s = new Readable({ read() {} });
           get().then(async (body) => { for await (const c of body) s.push(Buffer.from(c)); s.push(null); }).catch((e) => s.destroy(e));

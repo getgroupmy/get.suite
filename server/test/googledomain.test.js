@@ -115,11 +115,11 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/drive/v3/files' && url.searchParams.get('driveId')) {
       driveReads.push([me, url.searchParams.get('driveId'), url.searchParams.get('corpora'), url.searchParams.get('supportsAllDrives')]);
       const q0 = url.searchParams.get('q');
-      return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', mimeType: 'text/plain', size: '6' }, ...(moreAtGoogle ? [{ id: 'sf2', name: 'spend.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
+      return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', mimeType: 'text/plain', size: '6', modifiedTime: '2024-05-05T00:00:00Z' }, ...(moreAtGoogle ? [{ id: 'sf2', name: 'spend.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
     }
     if (url.pathname === '/drive/v3/files/sf2') { res.writeHead(200); return res.end('900\n'); }
     if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end('brief\n'); }
-    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', modifiedTime: editedAtGoogle ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' }] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
+    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', modifiedTime: editedAtGoogle ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'kim@acme.com', description: me === 'kim@acme.com' ? 'The plan for Q1' : undefined, permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' }] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
     if (url.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end(editedAtGoogle ? 'plan, second draft\n' : 'plan\n'); }
     send(404, {});
@@ -325,6 +325,12 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(q("SELECT COUNT(*) AS n FROM shares s JOIN files f ON f.id = s.file_id WHERE f.owner_id = ? AND s.direct_role IS NOT NULL").get(boId).n, 0); // his own file: not shared with himself
   const kept = JSON.parse(q("SELECT details FROM audit_log WHERE action = 'takeout.restore' AND target = 'kim@acme.com'").get().details);
   assert.deepEqual([kept.drive.shared, kept.drive.not_here], [1, 2]);
+  // What Google knew about each file is kept: the day it was last changed and made, its description, and her star.
+  const kimPlan = q("SELECT * FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId);
+  assert.deepEqual([kimPlan.updated_at, kimPlan.created_at, kimPlan.description], [Date.parse('2025-01-01T00:00:00Z'), Date.parse('2024-12-01T00:00:00Z'), 'The plan for Q1']);
+  assert.equal(q('SELECT COUNT(*) AS n FROM file_stars WHERE user_id = ? AND file_id = ?').get(kimId, kimPlan.id).n, 1);
+  assert.equal(q('SELECT COUNT(*) AS n FROM file_stars s JOIN files f ON f.id = s.file_id WHERE f.name LIKE ?').get('plan of %').n, 1); // nobody else's
+  assert.equal(q("SELECT updated_at FROM files WHERE name = 'brief.txt'").get().updated_at, Date.parse('2024-05-05T00:00:00Z')); // in the shared drive too
   // Again: those done are skipped (their Drive would come twice); only Lou is tried.
   await ana('POST', '/api/orgs/current/migration/google/bring', {});
   const second = await finished();
@@ -373,6 +379,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
     [['plan, second draft\n', 2, 1], ['plan\n', 1, 0], ['plan, second draft\n', 2, 1]]);
   const keptVersion = q('SELECT storage FROM file_versions WHERE file_id = ?').get(planOf('kim@acme.com').id);
   assert.equal(text(keptVersion), 'plan\n');
+  assert.equal(planOf('kim@acme.com').updated_at, Date.parse('2025-06-01T00:00:00Z')); // its newer day at Google
   assert.equal(q("SELECT COUNT(*) AS n FROM files WHERE name LIKE 'plan of kim%'").get().n, 1);
   // Once more with nothing changed since: nothing is updated again.
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });

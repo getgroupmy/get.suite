@@ -117,6 +117,23 @@ q(`CREATE TABLE IF NOT EXISTS google_files_brought (
 if (!q('PRAGMA table_info(google_files_brought)').all().some((c) => c.name === 'modified')) q('ALTER TABLE google_files_brought ADD COLUMN modified INTEGER').run(); // when it was last changed at Google, as brought
 
 /**
+ * What Google knows about each file and folder just brought (items → ids, their ids here) is kept: a file's days
+ * (last changed and made, so Drive sorts by date as it did at Google), its description, and, with `starFor`
+ * (the person whose Drive it is), their stars.
+ */
+export function detailsAsAtGoogle(items, ids, starFor = null) {
+  tx(() => {
+    for (const x of items) {
+      const id = ids.get(x.path);
+      if (!id) continue;
+      if (!x.dir && x.modified > 0) q('UPDATE files SET updated_at = ?, created_at = ? WHERE id = ?').run(x.modified, x.created > 0 && x.created <= x.modified ? x.created : x.modified, id);
+      if (x.description?.trim()) q('UPDATE files SET description = ? WHERE id = ?').run(x.description.slice(0, 2000), id);
+      if (starFor && x.starred) q('INSERT OR IGNORE INTO file_stars (user_id, file_id, created_at) VALUES (?, ?, ?)').run(starFor, id, Date.now());
+    }
+  });
+}
+
+/**
  * Files brought before that have changed at Google since: the copy here becomes the newer one, with what was here
  * kept as an earlier version. One changed here as well since it was brought is left as it is here (counted).
  * → { updated, left }
@@ -139,7 +156,7 @@ async function updateChanged(user, items) {
       const t = Date.now();
       tx(() => {
         snapshot(f.id);
-        q('UPDATE files SET storage = ?, size = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE id = ?').run(storage, size, t, user.id, f.id);
+        q('UPDATE files SET storage = ?, size = ?, version = version + 1, updated_at = ?, updated_by = ? WHERE id = ?').run(storage, size, x.modified, user.id, f.id); // (its day at Google)
         q('UPDATE google_files_brought SET modified = ?, at = ? WHERE user_id = ? AND gid = ?').run(x.modified, t, user.id, x.gid);
       });
       updated++;
@@ -196,6 +213,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       if (out.drive) {
         const t = Date.now();
         tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_files_brought (user_id, gid, file_id, at, modified) VALUES (?, ?, ?, ?, ?)').run(user.id, x.gid, ids.get(x.path), t, x.modified || null); });
+        detailsAsAtGoogle(items, ids, user.id);
         Object.assign(out.drive, already && more, shareAsAtGoogle(user, items, ids), await commentsAsAtGoogle(user, token, items, ids));
       }
     }
