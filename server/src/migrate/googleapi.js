@@ -198,6 +198,8 @@ export async function googleSignatures(token) {
   const r = await getJson(`${GMAIL()}/gmail/v1/users/me/settings/sendAs`, token);
   return (r.sendAs || []).filter((s) => s && s.sendAsEmail && String(s.signature || '').trim()).slice(0, 50).map((s) => ({ address: String(s.sendAsEmail).toLowerCase(), html: String(s.signature) }));
 }
+/** The person's Gmail vacation responder, as Google gives it ({ enableAutoReply, responseSubject, responseBodyPlainText, responseBodyHtml, startTime, endTime }). */
+export const googleVacation = (token) => getJson(`${GMAIL()}/gmail/v1/users/me/settings/vacation`, token);
 export async function googleKeepNotes(token, { max = 5000 } = {}) {
   const out = [];
   let page = null;

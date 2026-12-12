@@ -10,7 +10,9 @@ import { notify } from '../notifications.js';
 import { setPhotoOf } from '../routes/users.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
-import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures } from './googleapi.js';
+import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation } from './googleapi.js';
+import { setVacation } from '../mail/vacation.js';
+import { htmlText } from '../mail/emlview.js';
 import { importSignatures } from '../routes/webmail.js';
 import { signatureHtml } from '../mail/forwardhtml.js';
 import { importGoogleTasks, addGoogleTasksTo } from '../routes/tasks.js';
@@ -255,6 +257,24 @@ export const MAIL_SETTINGS_SCOPE = 'https://www.googleapis.com/auth/gmail.settin
 export async function bringSignatures(user, token) {
   const sigs = (await googleSignatures(token)).map((s) => ({ address: s.address, html: signatureHtml(s.html.slice(0, 20000)) }));
   return sigs.length ? importSignatures(user, sigs).added : 0;
+}
+
+/**
+ * The person's Gmail vacation responder, when it is on there and hasn't ended: their auto-reply in Mail here, with
+ * its subject, message (as plain text) and first and last day. Not when they have one here already (on, or written).
+ * → whether it came
+ */
+export async function bringVacation(user, token, now = Date.now()) {
+  const v = await googleVacation(token);
+  const end = Number(v?.endTime) || null, start = Number(v?.startTime) || null;
+  if (!v?.enableAutoReply || (end && end <= now)) return false;
+  const body = (String(v.responseBodyPlainText || '').trim() || htmlText(v.responseBodyHtml)).slice(0, 5000);
+  if (!body.trim()) return false;
+  const here = q('SELECT enabled, body FROM vacations WHERE user_id = ?').get(user.id);
+  if (here && (here.enabled || String(here.body || '').trim())) return false;
+  const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+  setVacation(user.id, { enabled: true, subject: String(v.responseSubject || '').trim().slice(0, 200) || 'Out of office', body, start_date: start ? day(start) : null, end_date: end ? day(end - 1) : null });
+  return true;
 }
 
 /**
@@ -604,7 +624,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -709,7 +729,12 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
           }
           // Their Gmail signatures (its own scope: without it, or with the Gmail API off, the rest still comes).
           if (sigOn && p.needs.data) {
-            try { const n = await signatures(p.user, await tokenFor(sa, p.email, MAIL_SETTINGS_SCOPE)); if (n) result.signatures = n; }
+            try {
+              const t = await tokenFor(sa, p.email, MAIL_SETTINGS_SCOPE);
+              const n = await signatures(p.user, t); if (n) result.signatures = n;
+              // And their vacation responder, when it is on there.
+              if (vacation && await vacation(p.user, t)) result.auto_reply = true;
+            }
             catch (e) { if (/Domain-wide delegation/.test(e.message) || e.status === 403) sigOn = false; }
           }
           audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });

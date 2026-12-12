@@ -87,6 +87,8 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/admin/directory/v1/groups/g1/members') return json(200, { members: [{ email: 'olivia@acme.com', type: 'USER' }, { email: 'kim@acme.com', type: 'USER' }, { email: 'bo@acme.com', type: 'USER' }, { email: 'agent@partner.example', type: 'USER' }] });
   // Gmail signatures: Kim has one.
   if (u.pathname === '/gmail/v1/users/me/settings/sendAs') return json(200, { sendAs: [{ sendAsEmail: me, isPrimary: true, signature: me === 'kim@acme.com' ? '<div>Kim Park<br><b>Buyer</b>, Acme Trading</div>' : '' }] });
+  // Gmail's vacation responder: Bo's is on.
+  if (u.pathname === '/gmail/v1/users/me/settings/vacation') return json(200, me === 'bo@acme.com' ? { enableAutoReply: true, responseSubject: 'Away this month', responseBodyPlainText: 'I am away. Kim covers for me.', endTime: '4102444800000' } : { enableAutoReply: false });
   // Google Keep: Olivia has a checklist.
   if (u.pathname === '/v1/notes') return json(200, me === 'olivia@acme.com' ? { notes: [{ name: 'notes/k1', title: 'Launch day kit', createTime: '2025-04-01T08:00:00Z', updateTime: more ? '2025-07-02T08:00:00Z' : '2025-04-02T08:00:00Z', body: { list: { listItems: [{ text: { text: 'Banner' }, checked: true }, { text: { text: 'Badges' }, checked: more }, ...(more ? [{ text: { text: 'Lanyards' } }] : [])] } } }] } : {});
   // Google Tasks: Olivia has one list with an open task and a done one.
@@ -150,7 +152,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
   await prog.getByText('3 of 3 done · finished').waitFor({ timeout: 30000 });
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
-  await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact').waitFor();
+  await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact, vacation auto-reply').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
   await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 1 note, 1 form (1 response)').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact, 1 email signature').waitFor();
