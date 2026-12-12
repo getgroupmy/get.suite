@@ -76,7 +76,7 @@ const google = http.createServer((req, res) => {
     // Google Tasks: Kim has two lists, one empty; a task with a step under it, and a done one.
     if (url.pathname === '/tasks/v1/users/@me/lists') return send(200, { items: me === 'kim@acme.com' ? [{ id: 'L1', title: 'Purchasing' }, { id: 'L2', title: 'Empty' }] : [] });
     if (url.pathname === '/tasks/v1/lists/L1/tasks') return send(200, { items: [
-      { id: 't1', title: 'Order paper', notes: 'A4, 10 boxes', due: '2025-07-01T00:00:00.000Z', status: 'needsAction', position: '0001' },
+      moreAtGoogle ? { id: 't1', title: 'Order paper', notes: 'A4, 10 boxes', due: '2025-07-01T00:00:00.000Z', status: 'completed', completed: '2025-07-02T10:00:00.000Z', position: '0001' } : { id: 't1', title: 'Order paper', notes: 'A4, 10 boxes', due: '2025-07-01T00:00:00.000Z', status: 'needsAction', position: '0001' },
       { id: 't2', title: 'Compare prices', parent: 't1', status: 'completed', position: '0001' },
       { id: 't3', title: 'Renew contract', status: 'completed', completed: '2025-06-20T09:00:00.000Z', position: '0002' },
       ...(moreAtGoogle ? [{ id: 't4', title: 'Book the courier', due: '2025-08-01T00:00:00.000Z', status: 'needsAction', position: '0003' }] : [])] });
@@ -378,7 +378,10 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(q("SELECT COUNT(*) AS n FROM task_lists WHERE owner_id = ? AND name = 'Purchasing'").get(kimId).n, 1);
   // The task added to that list at Google since is added to the list here, after the ones that were there.
   assert.deepEqual(q("SELECT t.title, t.due FROM tasks t JOIN task_lists l ON l.id = t.list_id WHERE l.owner_id = ? AND l.name = 'Purchasing' ORDER BY t.position").all(kimId).map((t) => [t.title, t.due]), [['Order paper', '2025-07-01'], ['Renew contract', null], ['Book the courier', '2025-08-01']]);
-  assert.match(third.people.find((p) => p.email === 'kim@acme.com').summary, /\b1 task\b/);
+  assert.match(third.people.find((p) => p.email === 'kim@acme.com').summary, /\b1 task, 1 task ticked off\b/);
+  // Order paper was ticked off at Google since: ticked here too, at the time it was there, and only once.
+  assert.deepEqual(q("SELECT t.title, t.done_at FROM tasks t JOIN task_lists l ON l.id = t.list_id WHERE l.owner_id = ? AND l.name = 'Purchasing' AND t.done_at IS NOT NULL ORDER BY t.position").all(kimId).map((t) => t.title), ['Order paper', 'Renew contract']);
+  assert.equal(q("SELECT done_at FROM tasks WHERE title = 'Order paper' AND created_by = ?").get(kimId).done_at, Date.parse('2025-07-02T10:00:00.000Z'));
   assert.equal(q('SELECT COUNT(*) AS n FROM forms WHERE owner_id = ?').get(kimId).n, 1); // nor her form
   const anaId = q("SELECT id FROM users WHERE username = 'ana@acme.com'").get().id;
   assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name LIKE ?').get(anaId, 'From Google%').n, 1); // nothing new: no second folder

@@ -19,6 +19,7 @@ export function broughtIn(d = {}) {
     d.calendar?.sharing_unread ? `${d.calendar.sharing_unread === 1 ? '1 calendar’s' : `${d.calendar.sharing_unread} calendars’`} sharing couldn’t be read` : null,
     d.contacts?.added ? n(d.contacts.added, 'contact', 'contacts') : null,
     d.tasks?.tasks ? n(d.tasks.tasks, 'task', 'tasks') : null,
+    d.tasks?.ticked ? `${n(d.tasks.ticked, 'task', 'tasks')} ticked off` : null,
     d.notes?.added ? n(d.notes.added, 'note', 'notes') : null,
     d.forms?.forms ? `${n(d.forms.forms, 'form', 'forms')}${d.forms.responses ? ` (${n(d.forms.responses, 'response', 'responses')})` : ''}` : null,
   ].filter(Boolean).join(', ') || 'nothing new';
