@@ -6,11 +6,11 @@ import { Modal, useToast } from '../../components/ui.jsx';
 import AddressInput from '../../components/AddressInput.jsx';
 import { DocPreview } from './DocEditor.jsx';
 import { SignaturePad } from '../../components/SignaturePad.jsx';
-import { NeededBy } from '../drive/Approvals.jsx';
+import { NeededBy, useOutToday } from '../drive/Approvals.jsx';
 import { dueLabel, localToday } from '../tasks/taskmath.js';
 import { useAuth } from '../../App.jsx';
 import { keptDay, whoSaying, awaySaying } from '../drive/againcore.js';
-import { waitedSaying } from '../home/waitingon.js';
+import { waitedSaying, outNote } from '../home/waitingon.js';
 
 export { SignaturePad };
 
@@ -218,6 +218,7 @@ export function SignaturesView() {
   const [d, setD] = useState(null);
   const [show, setShow] = useState(''); // which of what you sent: '' (all), pending, complete or declined
   const [again, setAgain] = useState(null); // a declined one being sent again
+  const out = useOutToday(); // a colleague still to sign who is out today is said so, with the day they are back
   const [signersOf, setSignersOf] = useState(null); // the id of a waiting one whose signers are shown (and can be changed)
   const [all, setAll] = useState(false); // past the newest 50 of what you sent
   const load = useCallback(() => get(`/signatures?limit=${all ? 500 : 50}${show ? `&status=${show}` : ''}${show === 'pending' ? '&order=pressing' : ''}`).then(setD).catch(() => setD({ waiting: [], sent: [] })), [show, all]);
@@ -262,7 +263,7 @@ export function SignaturesView() {
           <><ul className="approval-list">{d.sent.map((s) => {
             const n = s.signers.filter((x) => x.signed_at).length;
             return (
-              <li key={s.id} className="row sign-sent"><span className="grow"><a href={s.pdf ? `/api/files/${s.signed_file_id || s.file_id}/raw` : `/docs/${s.file_id}`} {...(s.pdf && { target: '_blank', rel: 'noreferrer' })}><strong>{s.pdf && s.signed_file_id ? `${s.title.replace(/\.pdf$/i, '')} (signed).pdf` : s.title}</strong></a> <span className="muted small">{s.status === 'complete' ? `signed by everyone · ${when(s.completed_at)}` : s.status === 'declined' ? `declined by ${s.declined_by || 'a signer'}${s.decline_reason ? `: “${s.decline_reason}”` : ''} · ${when(s.completed_at)}` : `${n} of ${s.signers.length} signed · waiting for ${s.signers.filter((x) => !x.signed_at).map((x) => `${x.name || x.email} (${x.opened_at ? 'opened it' : 'not opened yet'})`).join(', ')}`}{s.status === 'pending' && <NeededBy approval={s} />}{s.status === 'pending' && !s.due && waitedSaying(s.created_at) && ` · ${waitedSaying(s.created_at)}`}</span></span>
+              <li key={s.id} className="row sign-sent"><span className="grow"><a href={s.pdf ? `/api/files/${s.signed_file_id || s.file_id}/raw` : `/docs/${s.file_id}`} {...(s.pdf && { target: '_blank', rel: 'noreferrer' })}><strong>{s.pdf && s.signed_file_id ? `${s.title.replace(/\.pdf$/i, '')} (signed).pdf` : s.title}</strong></a> <span className="muted small">{s.status === 'complete' ? `signed by everyone · ${when(s.completed_at)}` : s.status === 'declined' ? `declined by ${s.declined_by || 'a signer'}${s.decline_reason ? `: “${s.decline_reason}”` : ''} · ${when(s.completed_at)}` : `${n} of ${s.signers.length} signed · waiting for ${s.signers.filter((x) => !x.signed_at).map((x) => { const away = outNote([x.user_id], out, undefined, true); return `${x.name || x.email} (${x.opened_at ? 'opened it' : 'not opened yet'}${away ? ` · ${away}` : ''})`; }).join(', ')}`}{s.status === 'pending' && <NeededBy approval={s} />}{s.status === 'pending' && !s.due && waitedSaying(s.created_at) && ` · ${waitedSaying(s.created_at)}`}</span></span>
                 {s.status === 'pending' && (
                   <label className="row small muted approval-due">Needed by
                     <input type="date" aria-label={`Needed by, for ${s.title}`} value={s.due || ''} onChange={async (e) => {

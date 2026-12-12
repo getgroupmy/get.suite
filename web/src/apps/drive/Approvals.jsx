@@ -14,7 +14,7 @@ import { outNote } from '../home/waitingon.js';
 
 // Who is out today, asked for once and shared by every list of reviewers on the page (kept a minute).
 let outCache = { at: 0, promise: null };
-function useOutToday() {
+export function useOutToday() {
   const [out, setOut] = useState([]);
   useEffect(() => {
     if (!outCache.promise || Date.now() - outCache.at > 60000) outCache = { at: Date.now(), promise: get(`/time-off/out?date=${localToday()}`).then((r) => r.out || []).catch(() => []) };

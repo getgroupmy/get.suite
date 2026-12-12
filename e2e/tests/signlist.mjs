@@ -569,6 +569,14 @@ await step('Home lists what you are waiting on others for, overdue first, and le
   await lines.filter({ hasText: 'Urgent lease' }).getByText(/Kim Park to sign · overdue: .* · out, back \w{3}, \w{3} \d+$/).waitFor();
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/home-waiting-on-away.png` });
+  // Drive → Signatures says it too, beside her name on what waits for her.
+  await page.goto(`${B}/drive/signatures`);
+  const awayRow = page.getByRole('region', { name: 'Sent for signature' }).locator('li', { hasText: 'Urgent lease' });
+  await awayRow.getByText(/waiting for Kim Park \(not opened yet · out, back \w{3}, \w{3} \d+\)/).waitFor({ timeout: 15000 });
+  await awayRow.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/signatures-sent-away.png` });
+  await page.goto(`${B}/home`);
+  await lines.filter({ hasText: 'Fire rota' }).waitFor({ timeout: 15000 });
   if ((await api(kim, 'DELETE', `/time-off/${off.body.id}`)).status >= 300) throw new Error('taking the time off back');
   await page.reload();
   await lines.filter({ hasText: 'Fire rota' }).waitFor({ timeout: 15000 });
