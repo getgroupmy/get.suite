@@ -575,6 +575,48 @@ await step('asking someone who is out today says so before the request goes', as
   if ((await api(k, 'DELETE', `/time-off/${off.body.id}`)).status >= 300) throw new Error('cancel time off');
   await k.context().close();
 });
+await step('whoever asked adds a second reviewer to a waiting request: both are asked, and both must approve', async () => {
+  const dir = (await api(page, 'GET', '/users/directory')).body;
+  const kimId = dir.find((u) => u.name === 'Kim Park').id, boId = dir.find((u) => u.name === 'Bo Lind').id;
+  const f = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Second opinion' })).body;
+  await api(page, 'PUT', `/files/${f.id}/shares`, { shares: [{ user_id: kimId, role: 'viewer' }] });
+  const asked = await api(page, 'POST', '/approvals', { file_id: f.id, reviewers: [kimId], message: 'two pairs of eyes' });
+  if (asked.status !== 201) throw new Error(JSON.stringify(asked.body));
+  await page.goto(`${B}/drive/approvals`);
+  const mine = page.getByRole('listitem', { name: 'Approval: Second opinion' });
+  await mine.getByRole('button', { name: 'Change a reviewer of Second opinion' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Change a reviewer: Second opinion' });
+  await dlg.getByLabel('Instead of').selectOption({ label: 'Nobody: add a reviewer' });
+  await dlg.getByText('For a second opinion: they are asked as well, and it is approved once everyone asked has approved.').waitFor();
+  if (!(await dlg.getByRole('button', { name: 'Ask as well' }).isDisabled())) throw new Error('offered before anyone is chosen');
+  await dlg.getByLabel('Ask').selectOption({ label: 'Bo Lind' });
+  await page.screenshot({ path: `${SP}/shots/approval-add-reviewer.png` });
+  await dlg.getByRole('button', { name: 'Ask as well' }).click();
+  // Bo can't open it yet: said, nothing changes, and it offers to share it with him to view.
+  await dlg.getByRole('alert').getByText('Bo Lind can’t open this file yet. Share it with them to view, and ask them?').waitFor({ timeout: 15000 });
+  await dlg.getByRole('button', { name: 'Share to view and ask' }).click();
+  await page.getByText('Bo Lind is asked as well · shared with them to view').waitFor({ timeout: 15000 });
+  // Both are listed, both waiting; Bo is told with the message, and Kim keeps hers.
+  await mine.getByText('Bo Lind').waitFor({ timeout: 15000 });
+  await mine.getByText('Kim Park').waitFor();
+  await mine.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/approval-reviewer-added.png` });
+  const k = await mk('kim-second'), b = await mk('bo-second');
+  await signIn(k, 'kim@acme.com'); await signIn(b, 'bo@acme.com');
+  await until(async () => (await api(b, 'GET', '/notifications')).body.items.some((n) => n.title === 'Olivia Owner asked you to approve “Second opinion”' && n.body === 'two pairs of eyes'));
+  // Kim approves: still waiting, for Bo. Then Bo does, and it is approved.
+  if ((await api(k, 'POST', `/approvals/${asked.body.id}/decide`, { decision: 'approved' })).status !== 200) throw new Error('Kim approves');
+  await mine.locator('.approval-reviewers li', { hasText: 'Kim Park' }).getByText('Approved').waitFor({ timeout: 15000 });
+  await mine.locator('.approval-reviewers li', { hasText: 'Bo Lind' }).getByText('Waiting').waitFor();
+  // Once Kim has decided, only Bo could be swapped; adding stays possible.
+  await mine.getByRole('button', { name: 'Change a reviewer of Second opinion' }).click();
+  const opts = await dlg.getByLabel('Instead of').locator('option').allTextContents();
+  if (opts.join('|') !== 'Bo Lind|Nobody: add a reviewer') throw new Error(`offered to swap: ${opts.join('|')}`);
+  await dlg.getByRole('button', { name: 'Cancel' }).click();
+  if ((await api(b, 'POST', `/approvals/${asked.body.id}/decide`, { decision: 'approved' })).status !== 200) throw new Error('Bo approves');
+  await until(async () => (await api(page, 'GET', `/approvals/file/${f.id}`)).body.current.status === 'approved');
+  await k.context().close(); await b.context().close();
+});
 await step('a reviewer passes an approval on to a colleague: he is asked in her place, and whoever asked is told', async () => {
   const dir = (await api(page, 'GET', '/users/directory')).body;
   const kimId = dir.find((u) => u.name === 'Kim Park').id, boId = dir.find((u) => u.name === 'Bo Lind').id;

@@ -251,11 +251,13 @@ export function ApprovalHistory({ fileId }) {
 
 /** Drive → Approvals: waiting for you, and what you asked for. */
 /** Whoever asked swaps a reviewer who hasn't decided for a colleague: who goes, and who reviews instead. */
+const ADD = '+';
 function ChangeReviewer({ approval: a, onClose, onDone }) {
   const toast = useToast();
   const { user } = useAuth();
   const waiting = a.reviewers.filter((r) => !r.decision);
-  const [from, setFrom] = useState(waiting[0]?.id || '');
+  const [from, setFrom] = useState(waiting[0]?.id || ADD);
+  const adding = from === ADD; // nobody is swapped: the colleague is asked as well
   const [to, setTo] = useState('');
   const [people, setPeople] = useState([]);
   useEffect(() => { get('/users/directory').then((l) => setPeople(l.filter((p) => p.id !== user.id && !a.reviewers.some((r) => r.id === p.id)))).catch(() => {}); }, [user.id, a.reviewers]);
@@ -275,20 +277,20 @@ function ChangeReviewer({ approval: a, onClose, onDone }) {
         const current = await get(`/files/${a.file.id}/shares`); // shared with them to view, keeping everyone it is already shared with
         await put(`/files/${a.file.id}/shares`, { shares: [...current.map((s) => ({ user_id: s.user_id, role: s.role, ...(s.expires_at && { expires_at: s.expires_at }) })), { user_id: to, role: 'viewer' }] });
       }
-      await post(`/approvals/${a.id}/reviewer`, { from, to });
-      toast(`${name} reviews it instead${c.cant_open.length ? ' · shared with them to view' : ''}`); onDone(); onClose();
+      await post(`/approvals/${a.id}/reviewer`, adding ? { to, add: true } : { from, to });
+      toast(`${name} ${adding ? 'is asked as well' : 'reviews it instead'}${c.cant_open.length ? ' · shared with them to view' : ''}`); onDone(); onClose();
     } catch (e) { toast(e.message, 'error'); }
   };
   return (
     <Modal title={`Change a reviewer: ${a.file.name}`} onClose={onClose} footer={<>
       <button type="button" className="btn" onClick={onClose}>Cancel</button>
       {blocked?.can_share
-        ? <button type="button" className="btn primary" onClick={() => change(true)}>Share to view and change</button>
-        : <button type="button" className="btn primary" disabled={!from || !to || !!blocked} onClick={() => change(false)}>Change</button>}</>}>
+        ? <button type="button" className="btn primary" onClick={() => change(true)}>{adding ? 'Share to view and ask' : 'Share to view and change'}</button>
+        : <button type="button" className="btn primary" disabled={!from || !to || !!blocked} onClick={() => change(false)}>{adding ? 'Ask as well' : 'Change'}</button>}</>}>
       <div className="stack">
-        <p className="muted small" style={{ margin: 0 }}>For someone who is away, or when it went to the wrong person. Both are told; decisions already made stay.</p>
+        <p className="muted small" style={{ margin: 0 }}>{adding ? 'For a second opinion: they are asked as well, and it is approved once everyone asked has approved.' : 'For someone who is away, or when it went to the wrong person. Both are told; decisions already made stay.'}</p>
         <label className="stack-tight">Instead of
-          <select value={from} onChange={(e) => setFrom(e.target.value)}>{waiting.map((r) => <option key={r.id} value={r.id}>{r.name}{isOut(r.id)}</option>)}</select>
+          <select value={from} onChange={(e) => setFrom(e.target.value)}>{waiting.map((r) => <option key={r.id} value={r.id}>{r.name}{isOut(r.id)}</option>)}<option value={ADD}>Nobody: add a reviewer</option></select>
         </label>
         <label className="stack-tight">Ask
           <select value={to} onChange={(e) => { setTo(e.target.value); setBlocked(null); }}><option value="">Choose a colleague…</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}{isOut(p.id)}</option>)}</select>
