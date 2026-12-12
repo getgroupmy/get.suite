@@ -1885,6 +1885,24 @@ test('list_approvals and decide_approval: what waits for the person and what the
     assert.equal((await call(avaWrite, 'decide_approval', { approval: mineP.approval, pass_to: 'kim@acme.com' })).isError, true, 'no longer hers');
     assert.equal((await owner('POST', `/api/approvals/${req.body.id}/cancel`)).status, 200);
   }
+  // Asking someone who is out today: the answer says so, with the day they are back; with nobody out it says nothing.
+  {
+    const day = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+    const p = (await owner('POST', '/api/files/upload?name=while-away.txt', null, Buffer.from('w\n'))).body;
+    assert.equal((await owner('PUT', `/api/files/${p.id}/shares`, { shares: [{ user_id: avaId, role: 'viewer' }] })).status, 200);
+    const first = (await call(rw, 'request_approval', { file: `file:${p.id}`, reviewers: ['ava@acme.com'] })).structuredContent;
+    assert.equal('out_today' in first, false);
+    const off = await ava('POST', '/api/time-off', { start_date: day(0), end_date: day(4) }); // five days: holds a working day whatever today is
+    assert.ok(off.status < 300, JSON.stringify(off.body));
+    const decided = await owner('POST', `/api/time-off/${off.body.id}/decide`, { approve: true });
+    assert.ok(decided.status < 300, JSON.stringify(decided.body));
+    const second = (await call(rw, 'request_approval', { file: `file:${p.id}`, reviewers: ['ava@acme.com'] })).structuredContent;
+    assert.deepEqual(second.out_today.map((o) => o.name), ['Ava Assignee']);
+    assert.match(second.out_today[0].back, /^\d{4}-\d{2}-\d{2}$/);
+    assert.ok(second.out_today[0].back > day(4));
+    assert.ok((await ava('DELETE', `/api/time-off/${off.body.id}`)).status < 300);
+    assert.equal((await call(rw, 'request_approval', { cancel: true, approval: second.approval })).structuredContent.withdrawn, true);
+  }
   assert.equal((await call(avaRead, 'decide_approval', { approval: forAva.approval, decision: 'approved' })).isError, true, 'read-only');
   assert.equal((await call(avaWrite, 'decide_approval', { approval: 'approval:nope', decision: 'approved' })).isError, true);
   assert.equal((await call(avaWrite, 'decide_approval', { approval: forAva.approval, decision: 'maybe' })).isError, true);

@@ -1351,7 +1351,7 @@ export const TOOLS = [
   },
   {
     name: 'request_approval', title: 'Ask colleagues to approve a file', readOnly: false,
-    description: 'Ask one or more colleagues (by email address) to approve a Drive file the person can edit, with an optional message and due day; they’re told, as with Request approval in Drive. Each must already be able to open the file (share_file first if not; the answer names who can’t). A new request replaces one still waiting on the same file. With cancel: true (and an approval from list_approvals → i_asked) it withdraws a request of the person’s that is still waiting instead; with remind: true (and an approval) it nudges the reviewers who haven’t decided yet, each at most once a day (already_today counts those left alone); with an approval and due alone (a day, or an empty string for none) it moves the day a waiting request is needed by, and those still to decide are told. Ask the person before asking on their behalf.',
+    description: 'Ask one or more colleagues (by email address) to approve a Drive file the person can edit, with an optional message and due day; they’re told, as with Request approval in Drive. Each must already be able to open the file (share_file first if not; the answer names who can’t). If a reviewer is out today the answer says so (out_today, with the day they are back): tell the person, who may want someone else to review it. A new request replaces one still waiting on the same file. With cancel: true (and an approval from list_approvals → i_asked) it withdraws a request of the person’s that is still waiting instead; with remind: true (and an approval) it nudges the reviewers who haven’t decided yet, each at most once a day (already_today counts those left alone); with an approval and due alone (a day, or an empty string for none) it moves the day a waiting request is needed by, and those still to decide are told. Ask the person before asking on their behalf.',
     inputSchema: {
       type: 'object',
       properties: { file: { type: 'string', description: 'file:… from search or list_files' }, reviewers: { type: 'array', items: { type: 'string' }, description: 'Colleagues’ email addresses' }, message: { type: 'string', description: 'A short note to them' }, due: { type: 'string', description: 'A day, YYYY-MM-DD (optional)' },
@@ -1413,7 +1413,10 @@ export const TOOLS = [
       const unknown = emails.filter((e, i) => !found[i]);
       if (unknown.length) throw new ToolError(`Not ${unknown.length === 1 ? 'a colleague' : 'colleagues'} in the person’s company: ${unknown.join(', ')}`);
       const r = await api('POST', '/approvals', { file_id: id, reviewers: found.map((u) => u.id), ...(a.message && { message: String(a.message).slice(0, 1000) }), due: a.due ? String(a.due) : null });
-      return { approval: `approval:${r.id}`, name: r.file.name, asked: r.reviewers.map((v) => v.name), ...(r.due && { due: r.due }), url: fileUrl(r.file) };
+      // Reviewers who are out today (time off, or their vacation reply is on), as the dialog in Drive says before sending: worth telling the person.
+      const ids = new Set(found.map((u) => u.id));
+      const away = ((await api('GET', '/time-off/out').catch(() => null))?.out || []).filter((o) => ids.has(o.user_id)).map((o) => ({ name: o.name, ...(o.back && { back: o.back }), ...(o.half && { part_of_today: true }) }));
+      return { approval: `approval:${r.id}`, name: r.file.name, asked: r.reviewers.map((v) => v.name), ...(r.due && { due: r.due }), ...(away.length && { out_today: away }), url: fileUrl(r.file) };
     },
   },
   {

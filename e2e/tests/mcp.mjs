@@ -585,8 +585,14 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   const mineF = await page.evaluate(async () => (await fetch('/api/files/upload?name=new-terms.txt', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace' }, body: 't\n' })).json());
   const kimId2 = (await api(page, 'GET', '/users/directory')).body.find((u) => u.name === 'Kim Park').id;
   await api(page, 'PUT', `/files/${mineF.id}/shares`, { shares: [{ user_id: kimId2, role: 'viewer' }] });
+  // Kim is out today (approved time off, taken back right after): the assistant's answer says so, as the dialog in Drive does.
+  const dayN = (n) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+  const off = await api(kim, 'POST', '/time-off', { start_date: dayN(0), end_date: dayN(4) });
+  if (off.status >= 300 || (await api(page, 'POST', `/time-off/${off.body.id}/decide`, { approve: true })).status >= 300) throw new Error(`time off: ${JSON.stringify(off.body)}`);
   const req = (await rpc('tools/call', { name: 'request_approval', arguments: { file: `file:${mineF.id}`, reviewers: ['kim@acme.com'], message: 'new terms ok?' } })).result.structuredContent;
   if (req.name !== 'new-terms.txt' || JSON.stringify(req.asked) !== '["Kim Park"]') throw new Error(JSON.stringify(req));
+  if (req.out_today?.[0]?.name !== 'Kim Park' || !/^\d{4}-\d{2}-\d{2}$/.test(req.out_today[0].back)) throw new Error(`out today: ${JSON.stringify(req)}`);
+  if ((await api(kim, 'DELETE', `/time-off/${off.body.id}`)).status >= 300) throw new Error('taking the time off back');
   await kim.reload();
   const waitingRow = kim.locator('.approval-row', { hasText: 'new-terms.txt' });
   await waitingRow.getByText('new terms ok?').waitFor({ timeout: 15000 });
