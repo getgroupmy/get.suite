@@ -1900,15 +1900,24 @@ test('list_approvals and decide_approval: what waits for the person and what the
     assert.deepEqual(second.out_today.map((o) => o.name), ['Ava Assignee']);
     assert.match(second.out_today[0].back, /^\d{4}-\d{2}-\d{2}$/);
     assert.ok(second.out_today[0].back > day(4));
+    // list_approvals marks her as out on what still waits for her, and not on the request withdrawn before.
+    const listed = (await call(rw, 'list_approvals', {})).structuredContent.i_asked.filter((x) => x.name === 'while-away.txt');
+    const waitingRow = listed.find((x) => x.status === 'waiting');
+    assert.deepEqual([waitingRow.reviewers[0].out_today, waitingRow.reviewers[0].back], [true, second.out_today[0].back]);
+    assert.equal(listed.filter((x) => x.status !== 'waiting').some((x) => x.reviewers.some((v) => 'out_today' in v)), false);
     // Sending for signature says it too, for colleagues among the signers; an outside signer, or the sender, adds nothing.
     const paper = (await owner('POST', '/api/files/new', { kind: 'doc', name: 'Away sig' })).body;
     const sig = (await call(rw, 'send_for_signature', { file: `file:${paper.id}`, signers: ['Ava@acme.com'] })).structuredContent;
     assert.deepEqual(sig.out_today, second.out_today);
+    const sentRow = (await call(rw, 'list_signatures', { status: 'waiting' })).structuredContent.i_sent.find((x) => x.name === 'Away sig');
+    assert.deepEqual([sentRow.signers[0].out_today, sentRow.signers[0].back], [true, second.out_today[0].back]);
     assert.equal((await call(rw, 'send_for_signature', { file: `file:${paper.id}`, cancel: true })).isError, false);
     const own = (await call(rw, 'send_for_signature', { file: `file:${paper.id}`, signers: ['olivia@acme.com'] })).structuredContent;
     assert.equal('out_today' in own, false, JSON.stringify(own));
     assert.equal((await call(rw, 'send_for_signature', { file: `file:${paper.id}`, cancel: true })).isError, false);
     assert.ok((await ava('DELETE', `/api/time-off/${off.body.id}`)).status < 300);
+    // Back in: nothing is marked any more.
+    assert.equal('out_today' in (await call(rw, 'list_approvals', { status: 'waiting' })).structuredContent.i_asked.find((x) => x.name === 'while-away.txt').reviewers[0], false);
     assert.equal((await call(rw, 'request_approval', { cancel: true, approval: second.approval })).structuredContent.withdrawn, true);
   }
   assert.equal((await call(avaRead, 'decide_approval', { approval: forAva.approval, decision: 'approved' })).isError, true, 'read-only');

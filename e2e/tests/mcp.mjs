@@ -592,10 +592,15 @@ await step('an assistant lists the approval waiting for you and, asked to, appro
   const req = (await rpc('tools/call', { name: 'request_approval', arguments: { file: `file:${mineF.id}`, reviewers: ['kim@acme.com'], message: 'new terms ok?' } })).result.structuredContent;
   if (req.name !== 'new-terms.txt' || JSON.stringify(req.asked) !== '["Kim Park"]') throw new Error(JSON.stringify(req));
   if (req.out_today?.[0]?.name !== 'Kim Park' || !/^\d{4}-\d{2}-\d{2}$/.test(req.out_today[0].back)) throw new Error(`out today: ${JSON.stringify(req)}`);
+  // The list of what the person asked for marks her as out, on the request still waiting for her.
+  const awayRow = (await rpc('tools/call', { name: 'list_approvals', arguments: { status: 'waiting' } })).result.structuredContent.i_asked.find((x) => x.approval === req.approval);
+  if (awayRow?.reviewers?.[0]?.out_today !== true || awayRow.reviewers[0].back !== req.out_today[0].back) throw new Error(`list, out today: ${JSON.stringify(awayRow)}`);
   // Sending for signature says it as well (withdrawn again at once).
   const awayDoc = (await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Away signing' })).body;
   const awaySig = (await rpc('tools/call', { name: 'send_for_signature', arguments: { file: `file:${awayDoc.id}`, signers: ['kim@acme.com'] } })).result.structuredContent;
   if (awaySig.out_today?.[0]?.name !== 'Kim Park' || awaySig.out_today[0].back !== req.out_today[0].back) throw new Error(`signature, out today: ${JSON.stringify(awaySig)}`);
+  const awaySent = (await rpc('tools/call', { name: 'list_signatures', arguments: { status: 'waiting' } })).result.structuredContent.i_sent.find((x) => x.name === 'Away signing');
+  if (awaySent?.signers?.[0]?.out_today !== true || awaySent.signers[0].back !== req.out_today[0].back) throw new Error(`signatures list, out today: ${JSON.stringify(awaySent)}`);
   await rpc('tools/call', { name: 'send_for_signature', arguments: { file: `file:${awayDoc.id}`, cancel: true } });
   if ((await api(kim, 'DELETE', `/time-off/${off.body.id}`)).status >= 300) throw new Error('taking the time off back');
   await kim.reload();
