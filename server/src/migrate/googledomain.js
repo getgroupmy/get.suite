@@ -305,16 +305,23 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
-  const done = new Set();
+  const done = new Set(), formsDone = new Set(), tasksDone = new Set(), last = new Map(); // last: what each person's latest bring from Google brought
   const byName = new Map(q('SELECT id, username FROM users WHERE org_id = ?').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
-  for (const a of q("SELECT actor_id, target, details FROM audit_log WHERE org_id = ? AND action = 'takeout.restore'").all(orgId)) {
+  for (const a of q("SELECT actor_id, target, details FROM audit_log WHERE org_id = ? AND action = 'takeout.restore' ORDER BY at").all(orgId)) {
     let d = {}; try { d = JSON.parse(a.details || '{}') || {}; } catch { /* keep {} */ }
-    if (d.from === 'Google') done.add(a.target ? byName.get(String(a.target).toLowerCase()) : a.actor_id);
+    if (d.from !== 'Google') continue;
+    const who = a.target ? byName.get(String(a.target).toLowerCase()) : a.actor_id;
+    done.add(who);
+    last.set(who, d);
+    if (d.forms_checked) formsDone.add(who);
+    if (d.tasks_checked) tasksDone.add(who);
   }
   const mailed = new Set(q("SELECT DISTINCT m.user_id FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status IN ('running', 'done')").all(orgId).map((m) => m.user_id));
   const people = q('SELECT * FROM users WHERE org_id = ? AND disabled = 0 ORDER BY name COLLATE NOCASE').all(orgId).map((u) => {
+    // (Forms and Tasks are looked for once per person: someone brought over before those were, gets just them.)
     const data = again || !done.has(u.id), post = mail && !mailed.has(u.id);
-    return { id: u.id, name: u.name, email: u.username, status: data || post ? 'waiting' : 'skipped', needs: { data, mail: post }, user: u };
+    const f = !!forms && (data || !formsDone.has(u.id)), t = !!tasks && (data || !tasksDone.has(u.id));
+    return { id: u.id, name: u.name, email: u.username, status: data || post || f || t ? 'waiting' : 'skipped', needs: { data, mail: post, forms: f, tasks: t }, user: u };
   });
   // (With nobody left to do, the run still looks for shared drives not brought yet.)
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, stop: false };
@@ -341,15 +348,18 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       if (p.status !== 'waiting') continue;
       p.status = 'running'; tell();
       try {
-        if (p.needs.data) {
-          const token = await tokenFor(sa, p.email, DATA_SCOPES.join(' '));
-          const result = await bring(p.user, token, { calendar: true, contacts: true, drive: true }, (step) => { p.step = step; tell(); });
+        if (p.needs.data || (p.needs.forms && formsOn) || (p.needs.tasks && tasksOn)) {
+          // Their calendars, contacts and Drive; or, for someone who has those already, what that brought, to add to.
+          const { from: _f, forms: _fo, tasks: _ta, ...before } = last.get(p.id) || {};
+          const result = p.needs.data ? await bring(p.user, await tokenFor(sa, p.email, DATA_SCOPES.join(' ')), { calendar: true, contacts: true, drive: true }, (step) => { p.step = step; tell(); })
+            : { ...before, ...(last.get(p.id)?.forms && { forms: last.get(p.id).forms }), ...(last.get(p.id)?.tasks && { tasks: last.get(p.id).tasks }) };
           // Their Google forms, with the responses they got (its own scopes: without them the rest still comes).
-          if (formsOn) {
+          if (formsOn && p.needs.forms) {
             p.step = 'forms'; tell();
             try {
               const got = await forms(p.user, await tokenFor(sa, p.email, FORMS_SCOPES.join(' ')));
               if (got.forms) result.forms = got;
+              result.forms_checked = true;
             } catch (e) {
               if (/Domain-wide delegation/.test(e.message)) { formsOn = false; run.forms_error = `Google Forms weren’t brought. ${scopesHint(e, FORMS_SCOPES.slice(1))}`; }
               else if (e.status === 403) { formsOn = false; run.forms_error = `Google Forms weren’t brought: ${String(e.message || e).slice(0, 300)} (the Google Forms API needs to be turned on in the service account’s project)`; }
@@ -357,11 +367,12 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
             }
           }
           // Their Google Tasks lists (its own scope too).
-          if (tasksOn) {
+          if (tasksOn && p.needs.tasks) {
             p.step = 'tasks'; tell();
             try {
               const got = await tasks(p.user, await tokenFor(sa, p.email, TASKS_SCOPE));
               if (got.tasks) result.tasks = got;
+              result.tasks_checked = true;
             } catch (e) {
               if (/Domain-wide delegation/.test(e.message)) { tasksOn = false; run.tasks_error = `Google Tasks weren’t brought. ${scopesHint(e, [TASKS_SCOPE])}`; }
               else if (e.status === 403) { tasksOn = false; run.tasks_error = `Google Tasks weren’t brought: ${String(e.message || e).slice(0, 300)} (the Google Tasks API needs to be turned on in the service account’s project)`; }

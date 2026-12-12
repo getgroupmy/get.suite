@@ -387,6 +387,30 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
   groupsOn = true;
 });
 
+test('someone brought over before Forms and Tasks were gets just those on the next run: their Drive doesn’t come twice', async () => {
+  const { bringEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
+  const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
+  const settle = async () => { for (let i = 0; i < 200; i++) { const r = googleDomainOf(admin.org_id).run; if (r.status !== 'running') return JSON.parse(JSON.stringify(r)); await new Promise((x) => setTimeout(x, 50)); } throw new Error('never finished'); };
+  // As it was for Kim before those came: no form, no list, and nothing saying they were looked for.
+  const kimId = q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id;
+  q('DELETE FROM forms WHERE owner_id = ?').run(kimId);
+  q('DELETE FROM task_lists WHERE owner_id = ?').run(kimId);
+  q(`UPDATE audit_log SET details = replace(replace(details, '"forms_checked":true', '"was_f":1'), '"tasks_checked":true', '"was_t":1') WHERE action = 'takeout.restore' AND target = 'kim@acme.com'`).run();
+  const files = q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ?').get(kimId).n;
+  let brought = 0;
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, drives: null, chat: null, groups: null, bring: async () => { brought++; return {}; } });
+  const run = await settle();
+  const kimRow = run.people.find((p) => p.name === 'Kim Park');
+  assert.deepEqual([kimRow.status, brought], ['done', 0]);
+  assert.match(kimRow.summary, /1 file.*, 2 tasks, 1 form \(2 responses\)$/); // what she has from Google now, the earlier things included
+  assert.equal(q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ?').get(kimId).n, files);
+  assert.deepEqual([q('SELECT COUNT(*) AS n FROM forms WHERE owner_id = ?').get(kimId).n, q('SELECT COUNT(*) AS n FROM task_lists WHERE owner_id = ?').get(kimId).n], [1, 1]);
+  // And once looked for, not again.
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, drives: null, chat: null, groups: null, bring: async () => { brought++; return {}; } });
+  const next = await settle();
+  assert.deepEqual([next.people.find((p) => p.name === 'Kim Park').status, brought, q('SELECT COUNT(*) AS n FROM task_lists WHERE owner_id = ?').get(kimId).n], ['skipped', 0, 1]);
+});
+
 test('a run can be stopped: it finishes the person it is on, leaves the rest waiting, and a later run does them', async () => {
   const { bringEveryone, stopEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
   const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
