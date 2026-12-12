@@ -120,6 +120,13 @@ if (!q('PRAGMA table_info(users)').all().some((c) => c.name === 'photo_v')) q('A
 const photoFile = (id) => path.join(PHOTOS, `${id.replace(/[^\w-]/g, '')}.jpg`);
 const isPicture = (b) => b.length > 8 && ((b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) || b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) || (b.subarray(0, 4).toString() === 'RIFF' && b.subarray(8, 12).toString() === 'WEBP'));
 const MAX_PHOTO = 1024 * 1024;
+/** Give someone a profile photo (a JPEG, PNG or WebP of up to 1 MB), as a move from elsewhere does. → whether it was kept */
+export function setPhotoOf(userId, buf) {
+  if (!Buffer.isBuffer(buf) || buf.length > MAX_PHOTO || !isPicture(buf)) return false;
+  fs.writeFileSync(photoFile(userId), buf);
+  q('UPDATE users SET photo_v = ? WHERE id = ?').run(Date.now(), userId);
+  return true;
+}
 
 // The statuses you set lately (with how soon you had each cleared), to set again in one click.
 q(`CREATE TABLE IF NOT EXISTS status_recent (

@@ -40,6 +40,8 @@ const google = http.createServer((req, res) => {
       const second = url.searchParams.get('pageToken') === 'p2';
       return send(200, second ? { users: USERS.slice(3) } : { users: USERS.slice(0, 3), nextPageToken: 'p2' });
     }
+    // Kim has a profile photo at Google (the others have none).
+    if (decodeURIComponent(url.pathname) === '/admin/directory/v1/users/kim@acme.com/photos/thumbnail') return send(200, { mimeType: 'image/jpeg', photoData: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 0xfb, 0xff]).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '*') });
     // The domain's groups, for the administrator: one with Kim, Bo, Ana, a client and a group inside it.
     if (url.pathname === '/admin/directory/v1/groups') return groupsOn ? send(200, { groups: [{ id: 'g1', email: 'All@acme.com', name: 'Everyone', description: 'All staff' }] }) : send(403, { error: { message: 'Not Authorized to access this resource/api' } });
     if (url.pathname === '/admin/directory/v1/groups/g1/members') return send(200, { members: [{ email: 'Kim@acme.com', type: 'USER' }, { email: 'bo@acme.com', type: 'USER' }, { email: 'ana@acme.com', type: 'USER' }, { email: 'client@elsewhere.example', type: 'USER' }, { email: 'sub@acme.com', type: 'GROUP' }] });
@@ -282,6 +284,10 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(q('SELECT group_id, role FROM group_shares WHERE file_id = ?').all(boFile).map((r) => [r.group_id, r.role]), [[grp.id, 'commenter']]);
   assert.equal(q('SELECT s.role FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = ? AND u.username = ?').get(boFile, 'kim@acme.com').role, 'commenter');
   assert.ok(asked.some((a) => a.claims.sub === 'ana@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/admin.directory.group.readonly'));
+  // Kim's profile photo at Google is hers here (the others have none there); the run says so.
+  assert.deepEqual(q('SELECT username FROM users WHERE photo_v IS NOT NULL').all().map((u) => u.username), ['kim@acme.com']);
+  assert.deepEqual([...fs.readFileSync(path.join(process.env.DATA_DIR, 'photos', `${q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id}.jpg`))], [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 0xfb, 0xff]);
+  assert.equal(run.photos, 1);
   // Kim's Google Tasks list came too (the empty one didn't): the task with its note, day and step, and the done one done.
   const tl = q("SELECT l.id FROM task_lists l JOIN users u ON u.id = l.owner_id WHERE l.name = 'Purchasing' AND u.username = 'kim@acme.com'").get();
   const ts = q('SELECT title, notes, due, steps, done_at FROM tasks WHERE list_id = ? ORDER BY position').all(tl.id);

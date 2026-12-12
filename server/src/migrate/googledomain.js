@@ -7,6 +7,7 @@ import { csvText } from '../csvcell.js';
 import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { notify } from '../notifications.js';
+import { setPhotoOf } from '../routes/users.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe } from './googleapi.js';
@@ -240,6 +241,27 @@ export async function bringTasks(user, token) {
   return { lists: made.length, tasks: made.reduce((n, l) => n + l.tasks, 0) + added, ticked };
 }
 
+/**
+ * Profile photos: each of `people` ([{ id, email }]) who has no photo here gets the one they have at Google (read
+ * with the directory's own scope, as the administrator). A photo set here is never replaced. → how many came
+ */
+export async function bringPhotos(req, sa, people) {
+  const token = await tokenFor(sa, sa.admin, DIRECTORY_SCOPE);
+  let n = 0;
+  for (const p of people) {
+    if (q('SELECT photo_v FROM users WHERE id = ?').get(p.id)?.photo_v) continue;
+    let r;
+    try { r = await fetch(`${ADMIN()}/admin/directory/v1/users/${encodeURIComponent(p.email)}/photos/thumbnail`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) }); } catch { break; }
+    if (r.status === 401 || r.status === 403) break; // not allowed: nobody's
+    if (!r.ok) continue; // (404: they have none)
+    const j = await r.json().catch(() => ({}));
+    // (Google's web-safe base64: - for +, _ for /, * or . for =)
+    if (setPhotoOf(p.id, Buffer.from(String(j.photoData || '').replace(/-/g, '+').replace(/_/g, '/').replace(/[*.]/g, '='), 'base64'))) n += 1;
+  }
+  if (n) sendTo(q('SELECT id FROM users WHERE org_id = ? AND disabled = 0').all(req.user.org_id).map((u) => u.id), { type: 'photos-changed' });
+  return n;
+}
+
 /** The read-only scope for the domain's groups and who is in them. */
 export const GROUPS_SCOPE = 'https://www.googleapis.com/auth/admin.directory.group.readonly';
 /**
@@ -344,6 +366,7 @@ export function runReport(orgId) {
   if (g || run.groups_error) rows.push(['Groups', 'Google groups', '', run.groups_error ? 'Not brought' : 'Brought over',
     g && !run.groups_error ? `${g.groups} ${g.groups === 1 ? 'group' : 'groups'} (${g.created} new), ${g.members} ${g.members === 1 ? 'member' : 'members'} added` : '',
     join(run.groups_error, g?.left_out && `${g.left_out} ${g.left_out === 1 ? 'address' : 'addresses'} with no account here left out`)]);
+  if (run.photos) rows.push(['Photos', 'Profile photos', '', 'Brought over', `${run.photos} ${run.photos === 1 ? 'photo' : 'photos'}`, '']);
   for (const d of run.drives || []) rows.push(['Shared drive', d.name, '', STATUS[d.status] || d.status, d.summary || '', d.error || '']);
   if (run.drives_error) rows.push(['Shared drive', 'Shared drives', '', 'Not brought', '', run.drives_error]);
   const c = run.chat;
@@ -486,7 +509,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -513,7 +536,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, tasks_error: run.tasks_error, keep_error: run.keep_error }; } };
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), tasks_error: run.tasks_error, keep_error: run.keep_error }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -529,6 +552,8 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       try { run.groups = await groups(req, sa); tell(); }
       catch (e) { run.groups_error = /Domain-wide delegation/.test(e.message) ? `Groups weren’t brought. ${scopesHint(e, [GROUPS_SCOPE])}` : `Groups weren’t brought: ${String(e.message || e).slice(0, 300)}`; }
     }
+    // Profile photos, for those who have none here yet.
+    if (photos) { try { const n = await photos(req, sa, run.people); if (n) { run.photos = n; tell(); } } catch { /* the rest still comes */ } }
     for (const p of run.people) {
       if (run.stop) break; // asked to stop: whoever is waiting stays waiting, for the next run
       if (p.status !== 'waiting') continue;

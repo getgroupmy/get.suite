@@ -159,6 +159,7 @@ function GoogleWorkspace() {
                 </ul>
                 {g.run.drives_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.drives_error}</p>}
                 {g.run.groups_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.groups_error}</p>}
+                {g.run.photos > 0 && <p style={{ margin: 0 }} aria-label="Profile photos from Google"><strong>Profile photos</strong> <span className="muted small">· ✓ {g.run.photos} brought</span></p>}
                 {g.run.groups && (
                   <p style={{ margin: 0 }} aria-label="Groups from Google"><strong>Groups</strong> <span className="muted small">· ✓ {g.run.groups.groups} {g.run.groups.groups === 1 ? 'group' : 'groups'} ({g.run.groups.created} new), {g.run.groups.members} {g.run.groups.members === 1 ? 'member' : 'members'} added{g.run.groups.left_out > 0 && ` · ${g.run.groups.left_out} ${g.run.groups.left_out === 1 ? 'address' : 'addresses'} with no account here left out`}</span></p>
                 )}
