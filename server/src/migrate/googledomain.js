@@ -17,7 +17,8 @@ import { intoDrive } from '../routes/takeout.js';
 import { insertFile } from '../routes/files.js';
 import { sync as syncShares, syncGroups, syncGroupAlias, MAX_GROUPS } from '../groups.js';
 import { startImport } from '../mail/importer.js';
-import { mailEnabled } from '../mail/config.js';
+import { mailEnabled, scheduleMailConfig } from '../mail/config.js';
+import { isSharedAddress } from '../mail/shared.js';
 import { broughtIn } from '../migrationstatus.js';
 import { bringChat, CHAT_SCOPES } from './googlechat.js';
 import { bringForms, FORMS_SCOPES } from './googleforms.js';
@@ -269,6 +270,35 @@ export function fillProfiles(orgId, people) {
   return n;
 }
 
+const extraAddresses = (u, email) => {
+  const list = [...new Set([...(Array.isArray(u.aliases) ? u.aliases : []), ...(Array.isArray(u.nonEditableAliases) ? u.nonEditableAliases : [])].map((a) => String(a || '').toLowerCase()).filter((a) => EMAIL.test(a) && a !== email))].slice(0, 30);
+  return list.length ? { aliases: list } : {};
+};
+/**
+ * People's other addresses at Google (`people`, from directoryPeople), for those who have an account here: each
+ * becomes a mail alias here that delivers to them (and that they can send as), when it is at one of the company's
+ * domains here and nobody has it (no person, alias, group or shared mailbox). → how many were added
+ */
+export function bringAliases(req, people) {
+  const orgId = req.user.org_id;
+  const here = new Set(q('SELECT username FROM users WHERE org_id = ?').all(orgId).map((u) => u.username.toLowerCase()));
+  const domains = new Set(q('SELECT name FROM domains WHERE org_id = ?').all(orgId).map((d) => d.name.toLowerCase()));
+  let n = 0;
+  for (const p of people) {
+    if (!here.has(p.email)) continue;
+    for (const a of p.aliases || []) {
+      const [local, domain] = a.split('@');
+      if (!domains.has(domain) || !/^[a-z0-9](?:[a-z0-9._+-]{0,62}[a-z0-9])?$/.test(local) || local.includes('..')) continue;
+      if (q('SELECT 1 FROM users WHERE username = ?').get(a) || q('SELECT 1 FROM aliases WHERE address = ?').get(a) || isSharedAddress(a)) continue;
+      q('INSERT INTO aliases (id, org_id, address, targets, created_at) VALUES (?, ?, ?, ?, ?)').run(crypto.randomUUID(), orgId, a, p.email, Date.now());
+      audit(req, 'alias.create', { target: a, details: { targets: [p.email], from: 'Google' } });
+      n += 1;
+    }
+  }
+  if (n) scheduleMailConfig();
+  return n;
+}
+
 /**
  * Profile photos: each of `people` ([{ id, email }]) who has no photo here gets the one they have at Google (read
  * with the directory's own scope, as the administrator). A photo set here is never replaced. → how many came
@@ -395,6 +425,7 @@ export function runReport(orgId) {
     g && !run.groups_error ? `${g.groups} ${g.groups === 1 ? 'group' : 'groups'} (${g.created} new), ${g.members} ${g.members === 1 ? 'member' : 'members'} added` : '',
     join(run.groups_error, g?.left_out && `${g.left_out} ${g.left_out === 1 ? 'address' : 'addresses'} with no account here left out`)]);
   if (run.profiles) rows.push(['Directory', 'Job titles, departments, phones and managers', '', 'Brought over', `filled in for ${run.profiles} ${run.profiles === 1 ? 'person' : 'people'}`, '']);
+  if (run.aliases) rows.push(['Email addresses', 'People’s other addresses, as mail aliases', '', 'Brought over', `${run.aliases} ${run.aliases === 1 ? 'address' : 'addresses'}`, '']);
   if (run.photos) rows.push(['Photos', 'Profile photos', '', 'Brought over', `${run.photos} ${run.photos === 1 ? 'photo' : 'photos'}`, '']);
   for (const d of run.drives || []) rows.push(['Shared drive', d.name, '', STATUS[d.status] || d.status, d.summary || '', d.error || '']);
   if (run.drives_error) rows.push(['Shared drive', 'Shared drives', '', 'Not brought', '', run.drives_error]);
@@ -510,7 +541,9 @@ export async function directoryPeople(orgId) {
         admin: !!u.isAdmin, suspended: !!u.suspended || !!u.archived, job_title: org.title ? String(org.title).slice(0, 100) : null, department: org.department ? String(org.department).slice(0, 100) : null,
         // Their work phone (else the first one given), when it is written as a phone number; and who they report to.
         phone: [((u.phones || []).find((x) => x.type === 'work') || (u.phones || [])[0])?.value].map((v) => String(v || '').trim()).find((v) => v && v.length <= 40 && /^[+()\d\s.\-/x]+$/i.test(v)) || null,
-        manager: [String((u.relations || []).find((x) => x.type === 'manager')?.value || '').toLowerCase()].find((v) => EMAIL.test(v) && v !== email) || null });
+        manager: [String((u.relations || []).find((x) => x.type === 'manager')?.value || '').toLowerCase()].find((v) => EMAIL.test(v) && v !== email) || null,
+        // Their other addresses there (aliases, and the same at the company's other domains).
+        ...extraAddresses(u, email) });
     }
     page = j.nextPageToken || '';
   } while (page && people.length < MAX_PEOPLE);
@@ -570,7 +603,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), tasks_error: run.tasks_error, keep_error: run.keep_error }; } };
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.aliases && { aliases: run.aliases }), tasks_error: run.tasks_error, keep_error: run.keep_error }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -587,7 +620,14 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       catch (e) { run.groups_error = /Domain-wide delegation/.test(e.message) ? `Groups weren’t brought. ${scopesHint(e, [GROUPS_SCOPE])}` : `Groups weren’t brought: ${String(e.message || e).slice(0, 300)}`; }
     }
     // What Google's directory says of people already here (title, department, phone, manager), where it is empty here.
-    if (photos) { try { const n = fillProfiles(orgId, await directoryPeople(orgId)); if (n) { run.profiles = n; tell(); } } catch { /* the rest still comes */ } }
+    // And their other addresses there, as mail aliases here, so mail sent to those still reaches them.
+    if (photos) {
+      try {
+        const dir = await directoryPeople(orgId);
+        const n = fillProfiles(orgId, dir); if (n) { run.profiles = n; tell(); }
+        const a = bringAliases(req, dir); if (a) { run.aliases = a; tell(); }
+      } catch { /* the rest still comes */ }
+    }
     // Profile photos, for those who have none here yet.
     if (photos) { try { const n = await photos(req, sa, run.people); if (n) { run.photos = n; tell(); } } catch { /* the rest still comes */ } }
     for (const p of run.people) {

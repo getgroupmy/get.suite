@@ -122,7 +122,7 @@ const g = http.createServer((req, res) => {
   if (decodeURIComponent(u.pathname) === '/admin/directory/v1/users/kim@acme.com/photos/thumbnail') return json(200, { mimeType: 'image/png', photoData: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' });
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
     { id: '1', primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true, organizations: [{ title: 'Founder', primary: true }] },
-    { id: '2', primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }] },
+    { id: '2', primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], aliases: ['kim.park@acme.com', 'buying@acme.com', 'kim@old.example'] },
     { id: '3', primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' }, isAdmin: true },
     { primaryEmail: 'left@acme.com', name: { fullName: 'Lee Left' }, suspended: true },
     { primaryEmail: 'cy@partner.example', name: { fullName: 'Cy Partner' } },
@@ -167,6 +167,10 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await prog.getByLabel('Directory details from Google').getByText('filled in for 1').waitFor();
   const me1 = ((await api(page, 'GET', '/users')).body.users || (await api(page, 'GET', '/users')).body).find((x) => x.username === 'olivia@acme.com');
   if (me1?.job_title !== 'Founder') throw new Error(`her job title: ${me1?.job_title}`);
+  // Kim's other addresses at Google (at the company's domain) are mail aliases to her here.
+  await prog.getByLabel('Email addresses from Google').getByText('✓ 2 added as mail aliases').waitFor();
+  const al = (await api(page, 'GET', '/mail-admin/aliases')).body;
+  if (al.map((a) => `${a.address}>${a.targets.join()}`).join(' ') !== 'buying@acme.com>kim@acme.com kim.park@acme.com>kim@acme.com') throw new Error(`the aliases: ${JSON.stringify(al)}`);
   // Kim's profile photo at Google is hers here.
   await prog.getByLabel('Profile photos from Google').getByText('✓ 1 brought').waitFor();
   const withPhoto = (await api(page, 'GET', '/users/photos')).body;

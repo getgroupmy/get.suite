@@ -159,6 +159,7 @@ function GoogleWorkspace() {
                 </ul>
                 {g.run.drives_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.drives_error}</p>}
                 {g.run.groups_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.groups_error}</p>}
+                {g.run.aliases > 0 && <p style={{ margin: 0 }} aria-label="Email addresses from Google"><strong>Other email addresses</strong> <span className="muted small">· ✓ {g.run.aliases} added as mail {g.run.aliases === 1 ? 'alias' : 'aliases'} (Admin → Email)</span></p>}
                 {g.run.profiles > 0 && <p style={{ margin: 0 }} aria-label="Directory details from Google"><strong>Directory details</strong> <span className="muted small">· ✓ job title, department, phone or manager filled in for {g.run.profiles}</span></p>}
                 {g.run.photos > 0 && <p style={{ margin: 0 }} aria-label="Profile photos from Google"><strong>Profile photos</strong> <span className="muted small">· ✓ {g.run.photos} brought</span></p>}
                 {g.run.groups && (

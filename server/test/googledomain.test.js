@@ -12,7 +12,7 @@ const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
 let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
 const USERS = [
-  { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }] },
+  { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }], aliases: ['Kim.Park@acme.com', 'bo@acme.com', 'kp@other.example', 'buying@acme.com'], nonEditableAliases: ['kim@acme.co.uk'] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
   { id: '103', primaryEmail: 'ana@acme.com', name: { fullName: 'Ana at Google' }, isAdmin: true, organizations: [{ title: 'Director', department: 'Management' }], phones: [{ value: 'ext. 12', type: 'work' }] },
   { primaryEmail: 'gone@acme.com', name: { fullName: 'Gone Away' }, suspended: true },
@@ -242,6 +242,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   await ana('POST', '/api/users', { local: 'lou', domain: 'acme.com', name: 'Lou Local', password: 'password123' }); // here, but not at Google
   assert.equal((await kim('POST', '/api/orgs/current/migration/google/bring', {})).status, 403);
   q("UPDATE users SET job_title = 'Head buyer' WHERE username = 'kim@acme.com'").run(); // (changed here since her account was made)
+  q("INSERT INTO aliases (id, org_id, address, targets, created_at) SELECT 'al-buying', org_id, 'buying@acme.com', 'ana@acme.com', 1 FROM users WHERE username = 'ana@acme.com'").run(); // (an alias here already)
   const started = await ana('POST', '/api/orgs/current/migration/google/bring', {});
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
@@ -293,6 +294,11 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(Object.values(q("SELECT job_title, department, work_phone FROM users WHERE username = 'ana@acme.com'").get()), ['Director', 'Management', null]);
   assert.equal(q("SELECT job_title FROM users WHERE username = 'kim@acme.com'").get().job_title, 'Head buyer');
   assert.equal(run.profiles, 1);
+  // Kim's other addresses at Google are mail aliases to her here: not the one that is Bo's address, the one that
+  // was an alias here already (left as it was), or the ones at domains that aren't the company's here.
+  assert.deepEqual(q('SELECT address, targets FROM aliases ORDER BY address').all().map((a) => [a.address, a.targets]), [['buying@acme.com', 'ana@acme.com'], ['kim.park@acme.com', 'kim@acme.com']]);
+  assert.equal(run.aliases, 1);
+  assert.ok(q("SELECT 1 FROM audit_log WHERE action = 'alias.create' AND target = 'kim.park@acme.com'").get());
   // Kim's profile photo at Google is hers here (the others have none there); the run says so.
   assert.deepEqual(q('SELECT username FROM users WHERE photo_v IS NOT NULL').all().map((u) => u.username), ['kim@acme.com']);
   assert.deepEqual([...fs.readFileSync(path.join(process.env.DATA_DIR, 'photos', `${q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id}.jpg`))], [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 0xfb, 0xff]);
