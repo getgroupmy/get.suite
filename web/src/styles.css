@@ -2086,6 +2086,7 @@ a.home-item:hover, button.home-item:hover { text-decoration: underline; }
 .pill.approval-approved { background: #e6f4ea; color: #0d652d; }
 .pill.approval-rejected { background: #fce8e6; color: #a50e0e; }
 .pill.approval-pending, .pill.approval-waiting { background: #fef7e0; color: #8a5a00; }
+.pill.approval-notneeded { background: #eceff3; color: #4a5260; } /* settled without them: neutral, not a state to act on */
 .approval-reviewers { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .approval-banner .approval-decide { width: 100%; max-width: 640px; align-self: center; } /* the banner centres its rows, which shrank this one until Reject dropped under Approve */
 .approval-decide > input { min-width: 160px; flex-basis: 260px; } /* with no room for all three, the comment takes a line and Approve and Reject stay together under it (Reject used to drop alone) */

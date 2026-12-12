@@ -173,7 +173,8 @@ function Reviewers({ approval }) {
         <li key={r.id} className="row">
           <Avatar name={r.name} size={20} userId={r.id} />
           <span className="grow">{r.name}{r.passed_by && <span className="muted small approval-passed"> · passed on by {r.passed_by}</span>}{r.comment && <span className="muted small"> · “{r.comment}”</span>}{away(r) && <span className="muted small approval-out"> · {away(r)}</span>}{!r.decision && r.id !== user.id && r.reminded_at > Date.now() - 864e5 && <span className="muted small approval-reminded"> · reminded today</span>}</span>
-          <span className={`pill approval-${r.decision || 'waiting'}`}>{r.decision === 'approved' ? 'Approved' : r.decision === 'rejected' ? 'Rejected' : approval.status === 'approved' ? 'Not needed' : 'Waiting'}</span>
+          {/* Settled (or withdrawn) without them: nobody is waiting for them any more. */}
+          <span className={`pill approval-${r.decision || (approval.status === 'pending' ? 'waiting' : 'notneeded')}`}>{r.decision === 'approved' ? 'Approved' : r.decision === 'rejected' ? 'Rejected' : approval.status === 'pending' ? 'Waiting' : 'Not needed'}</span>
         </li>
       ))}
       {approval.any_one && approval.reviewers.length > 1 && <li className="muted small approval-anyone">One approval is enough{canSwitch && <> · <button type="button" className="link-btn small" onClick={() => switchTo(false)}>Need everyone’s approval</button></>}</li>}

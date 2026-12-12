@@ -731,6 +731,13 @@ await step('asking again keeps “one approval is enough”: from the bar on the
   // And from Drive → Approvals, once that one is rejected too.
   await api(k, 'POST', `/approvals/${second.id}/decide`, { decision: 'rejected' });
   await page.goto(`${B}/drive/approvals`);
+  // Rejected by Kim before Bo decided: nobody waits for Bo any more, so his row doesn't say "Waiting".
+  const rejected = page.getByRole('listitem', { name: 'Approval: Either again' }).first();
+  await rejected.locator('.approval-reviewers li', { hasText: 'Kim Park' }).getByText('Rejected').waitFor({ timeout: 15000 });
+  await rejected.locator('.approval-reviewers li', { hasText: 'Bo Lind' }).getByText('Not needed').waitFor();
+  if (await rejected.locator('.approval-reviewers').getByText('Waiting', { exact: true }).count()) throw new Error('a finished request still shows someone as waiting');
+  await rejected.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/approval-rejected-not-needed.png` });
   await page.getByRole('button', { name: 'Ask again for approval of Either again' }).click();
   await page.getByText(/^Asked (Kim Park, Bo Lind|Bo Lind, Kim Park) again$/).waitFor({ timeout: 15000 });
   const third = (await api(page, 'GET', `/approvals/file/${f.id}`)).body.current;

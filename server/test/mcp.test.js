@@ -1921,7 +1921,7 @@ test('list_approvals and decide_approval: what waits for the person and what the
     assert.equal(hers.any_one, true);
     assert.equal((await call(avaWrite, 'decide_approval', { approval: either.approval, decision: 'approved' })).structuredContent.request_now, 'approved');
     const after = (await call(ro, 'list_approvals', { status: 'approved' })).structuredContent.i_asked.find((x) => x.approval === either.approval);
-    assert.deepEqual([after.any_one, after.reviewers.map((v) => [v.name, v.decision])], [true, [['Ava Assignee', 'approved'], ['Kim Park', 'waiting']]]);
+    assert.deepEqual([after.any_one, after.reviewers.map((v) => [v.name, v.decision])], [true, [['Ava Assignee', 'approved'], ['Kim Park', 'not_needed']]]); // settled without her: not "waiting"
   }
   // Asking someone who is out today: the answer says so, with the day they are back; with nobody out it says nothing.
   {
