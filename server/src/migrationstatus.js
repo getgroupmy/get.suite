@@ -28,6 +28,8 @@ export function broughtIn(d = {}) {
     d.contacts?.added ? n(d.contacts.added, 'contact', 'contacts') : null,
     d.contacts?.updated ? n(d.contacts.updated, 'contact updated', 'contacts updated') : null,
     d.contacts?.changed_here ? `${n(d.contacts.changed_here, 'contact', 'contacts')} changed here too (left as here)` : null,
+    d.contacts?.groups ? n(d.contacts.groups, 'contact group', 'contact groups') : null,
+    d.contacts?.groups_grown ? `${n(d.contacts.groups_grown, 'contact group', 'contact groups')} brought up to date` : null,
     d.tasks?.tasks ? n(d.tasks.tasks, 'task', 'tasks') : null,
     d.tasks?.ticked ? `${n(d.tasks.ticked, 'task', 'tasks')} ticked off` : null,
     d.notes?.added ? n(d.notes.added, 'note', 'notes') : null,

@@ -142,7 +142,7 @@ export async function googleCalendars(token, { maxEvents = 20000, aclToken = nul
 
 /** The person's Google contacts (People API connections). */
 export async function googleContacts(token, { max = 10000 } = {}) {
-  const fields = 'names,emailAddresses,phoneNumbers,organizations,addresses,birthdays,biographies,relations';
+  const fields = 'names,emailAddresses,phoneNumbers,organizations,addresses,birthdays,biographies,relations,memberships';
   const out = [];
   let page = null;
   do {
@@ -152,6 +152,19 @@ export async function googleContacts(token, { max = 10000 } = {}) {
     page = r.nextPageToken;
   } while (page && out.length < max);
   return out;
+}
+
+/** The person's own labels in Google Contacts: [{ gid, name }] (Google's built-in ones, such as *starred*, aside). */
+export async function googleContactGroups(token) {
+  const out = [];
+  let page = null;
+  do {
+    const qs = new URLSearchParams({ pageSize: '1000', ...(page && { pageToken: page }) });
+    const r = await getJson(`${PEOPLE()}/v1/contactGroups?${qs}`, token);
+    out.push(...(r.contactGroups || []));
+    page = r.nextPageToken;
+  } while (page && out.length < 2000);
+  return out.filter((g) => g?.groupType === 'USER_CONTACT_GROUP' && g.resourceName).map((g) => ({ gid: String(g.resourceName), name: String(g.name || g.formattedName || '').trim().slice(0, 100) })).filter((g) => g.name);
 }
 
 // Google's own documents, saved as Office files (they open and edit here); other Google kinds (Forms, Sites,

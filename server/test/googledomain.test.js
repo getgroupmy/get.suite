@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let refusedScopes = null, labelsReadable = true, kimFilters = {}, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
+let labelGrew = false, refusedScopes = null, labelsReadable = true, kimFilters = {}, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }], aliases: ['Kim.Park@acme.com', 'bo@acme.com', 'kp@other.example', 'buying@acme.com'], nonEditableAliases: ['kim@acme.co.uk'] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -66,7 +66,11 @@ const google = http.createServer((req, res) => {
       // The weekly sync is Bo's, with Ana as a guest who said yes: at Google each has a copy of it.
       ...(me === 'bo@acme.com' || me === 'ana@acme.com' ? [{ id: `sync-${me}`, iCalUID: 'sync@google.com', summary: 'Weekly sync', start: { dateTime: '2026-12-05T09:00:00Z' }, end: { dateTime: '2026-12-05T09:30:00Z' },
         organizer: { email: 'bo@acme.com', ...(me === 'bo@acme.com' && { self: true }) }, attendees: [{ email: 'bo@acme.com', responseStatus: 'accepted', ...(me === 'bo@acme.com' && { self: true }) }, { email: 'ana@acme.com', responseStatus: 'accepted', ...(me === 'ana@acme.com' && { self: true }) }] }] : [])] });
-    if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(editedAtGoogle && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }) }] });
+    // (Kim keeps her supplier under a label, Suppliers, and starred; a second supplier joins the label later)
+    if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(editedAtGoogle && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
+      ...(me === 'kim@acme.com' && { memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/sup' } }, { contactGroupMembership: { contactGroupResourceName: 'contactGroups/starred' } }] }) },
+    ...(labelGrew && me === 'kim@acme.com' ? [{ resourceName: 'people/2', names: [{ displayName: 'Parts Co' }], emailAddresses: [{ value: 'Parts@example.com' }], memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/sup' } }] }] : [])] });
+    if (url.pathname === '/v1/contactGroups') return me === 'bo@acme.com' ? send(403, { error: { message: 'no' } }) : send(200, { contactGroups: me === 'kim@acme.com' ? [{ resourceName: 'contactGroups/sup', name: 'Suppliers', groupType: 'USER_CONTACT_GROUP' }, { resourceName: 'contactGroups/starred', name: 'starred', groupType: 'SYSTEM_CONTACT_GROUP' }, { resourceName: 'contactGroups/none', name: 'Nobody yet', groupType: 'USER_CONTACT_GROUP' }] : [] });
     // The domain's shared drives: listed and their members read as the administrator, their files as a member.
     if (/^\/drive\/v3\/files\/[^/]+\/comments$/.test(url.pathname)) {
       const id = url.pathname.split('/')[4];
@@ -270,7 +274,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 2 events, 1 room booked, 1 meeting with its guests, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 2 events, 1 room booked, 1 meeting with its guests, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -366,7 +370,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/tasks.readonly'));
   // Kim's Google form came with her things: its questions (the file upload left out), and both responses, Bo's as
   // his, at the times they were sent. It has a new link here.
-  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)');
+  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)');
   const form = q("SELECT * FROM forms WHERE title = 'Team lunch'").get();
   assert.deepEqual([form.owner_id, form.description, form.audience], [q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id, 'Pick a day', 'org']);
   assert.deepEqual(JSON.parse(form.questions).map((x) => [x.type, x.title, x.options || x.rows || null, !!x.required, !!x.other]), [
@@ -405,7 +409,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());
   // Admin → Moving here shows it, as done by an admin.
   const row = (await ana('GET', '/api/orgs/current/migration')).body.people.find((p) => p.email === 'kim@acme.com');
-  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)', true]);
+  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)', true]);
   // Shared by name at Google with Bo, as an editor: he has it here the same way. The outside address, the link and the domain are not shares here.
   const boId = q('SELECT id FROM users WHERE username = ?').get('bo@acme.com').id;
   const kimFile = q("SELECT id FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId).id;
@@ -810,6 +814,31 @@ test('every night: once turned on by an admin, what is new at Google is brought 
   assert.equal((await ana('PUT', '/api/orgs/current/migration/google/nightly', { on: false })).body.nightly, false);
   assert.deepEqual(runNightly({ now: at(13, 3), bring }), []);
   assert.equal(seen.length, 2);
+});
+
+test('labels in Google Contacts become contact groups here, once; someone given the label later is added to the group', async () => {
+  const { bringGoogleData } = await import('../src/mail/googleimport.js');
+  const kimUser = q('SELECT * FROM users WHERE username = ?').get('kim@acme.com');
+  const groups = () => q('SELECT name, members FROM contact_groups WHERE owner_id = ? ORDER BY name').all(kimUser.id).map((g) => [g.name, JSON.parse(g.members).map((m) => m.email).join(' ')]);
+  // The first run made her Suppliers label a group (the empty label and Google's own *starred* aren't groups), and
+  // her supplier, starred at Google, is starred here.
+  assert.deepEqual(groups(), [['Suppliers', 'supplier@example.com']]);
+  assert.equal(q("SELECT starred FROM contacts WHERE owner_id = ? AND email = 'supplier@example.com'").get(kimUser.id).starred, 1);
+  // She takes the supplier out of the group here, and adds someone of her own; at Google, Parts Co joins the label.
+  q('UPDATE contact_groups SET members = ? WHERE owner_id = ?').run(JSON.stringify([{ name: 'Mine', email: 'mine@example.com' }]), kimUser.id);
+  labelGrew = true;
+  const again = await bringGoogleData(kimUser, 'tok:kim@acme.com', { calendar: false });
+  assert.deepEqual([again.contacts.added, again.contacts.groups, again.contacts.groups_grown], [1, undefined, 1]);
+  assert.deepEqual(groups(), [['Suppliers', 'mine@example.com parts@example.com']]); // (the one she took out stays out)
+  // Nothing more the next time; and a group she deletes here doesn't come back.
+  const third = await bringGoogleData(kimUser, 'tok:kim@acme.com', { calendar: false });
+  assert.deepEqual([third.contacts.added, third.contacts.groups, third.contacts.groups_grown], [0, undefined, undefined]);
+  q('DELETE FROM contact_groups WHERE owner_id = ?').run(kimUser.id);
+  await bringGoogleData(kimUser, 'tok:kim@acme.com', { calendar: false });
+  assert.deepEqual(groups(), []);
+  q("DELETE FROM contacts WHERE owner_id = ? AND email = 'parts@example.com'").run(kimUser.id);
+  q("DELETE FROM google_contacts_brought WHERE user_id = ? AND gid = 'people/2'").run(kimUser.id);
+  labelGrew = false;
 });
 
 test('a Gmail filter that files under a label waits until the label names can be read, and is said once', async () => {

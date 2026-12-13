@@ -80,7 +80,10 @@ const g = http.createServer((req, res) => {
       // (Olivia's meeting isn't in the Harbour room at Google any more, and its guests changed too: Kim now says no, the agent was taken off, Bo and a new partner were invited)
       ...(me === 'olivia@acme.com' && { reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 10 }] }, organizer: { email: me, self: true }, attendees: [{ email: 'kim@acme.com', responseStatus: 'declined' }, { email: 'bo@acme.com' }, { email: 'new@partner.example', responseStatus: 'accepted' }] }) }
     : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' }, ...(me === 'olivia@acme.com' && { visibility: 'private', transparency: 'transparent', reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 45 }] }, organizer: { email: me, self: true }, attendees: [{ email: 'harbour@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'kim@acme.com', responseStatus: 'accepted' }, { email: 'agent@partner.example', responseStatus: 'tentative' }] }) }] });
-  if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(more && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }) }] });
+  if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(more && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
+    // (Bo keeps his under a label, Clients, and starred)
+    ...(me === 'bo@acme.com' && { memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/c1' } }, { contactGroupMembership: { contactGroupResourceName: 'contactGroups/starred' } }] }) }] });
+  if (u.pathname === '/v1/contactGroups') return json(200, { contactGroups: me === 'bo@acme.com' ? [{ resourceName: 'contactGroups/c1', name: 'Clients', groupType: 'USER_CONTACT_GROUP' }, { resourceName: 'contactGroups/starred', name: 'starred', groupType: 'SYSTEM_CONTACT_GROUP' }] : [] });
   // One shared drive, listed for the administrator; Kim manages it, Bo edits, and a client outside the company views.
   // Comments: a thread on Olivia's own document (Kim asked, Olivia answered), and one from Bo on the shared drive's file.
   if (u.pathname === '/drive/v3/files/f1/comments') return json(200, { comments: me === 'olivia@acme.com' ? [{ content: 'Can we move the date?', createdTime: '2025-04-01T09:00:00Z', author: { displayName: 'Kim Park' }, quotedFileContent: { value: 'Launch on 3 May' }, replies: [{ content: 'Yes, to the 10th.', createdTime: '2025-04-01T11:00:00Z', author: { displayName: 'Olivia Owner', me: true } }] }] : [] });
@@ -159,7 +162,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
   await prog.getByText('3 of 3 done · finished').waitFor({ timeout: 30000 });
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
-  await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact, vacation auto-reply').waitFor();
+  await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact, 1 contact group, vacation auto-reply').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
   await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 2 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 2 tasks, 1 note, 1 form (1 response)').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact, 1 email signature, 1 mail filter, 1 mail filter left out (can’t be said here), 1 mail filter waiting for mail to be set up here (it files under a label)').waitFor();
@@ -196,7 +199,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|2 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 2 tasks, 1 note, 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|2 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact group)?(, 2 tasks, 1 note, 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);

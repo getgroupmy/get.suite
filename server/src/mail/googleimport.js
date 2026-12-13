@@ -20,11 +20,11 @@ import { bad } from '../util.js';
 import { startImport } from './importer.js';
 import { setRooms } from '../routes/rooms.js';
 import { setReminders, remindersOf, readReminders } from '../reminders.js';
-import { googleCalendars, googleContacts, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
+import { googleCalendars, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { importCalendar } from '../calimport.js';
 import { addCalendar } from '../mycalendars.js';
-import { importContacts } from '../routes/contacts.js';
+import { importContacts, makeGroup } from '../routes/contacts.js';
 import { sendTo } from '../hub.js';
 import { sync as syncShares } from '../groups.js';
 
@@ -125,6 +125,9 @@ q(`CREATE TABLE IF NOT EXISTS google_guests_brought (
 q('CREATE TABLE IF NOT EXISTS google_event_rooms_brought (event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, room_id TEXT NOT NULL, PRIMARY KEY (event_id, room_id))').run();
 // (extra: whether it was shown as free and its reminders, as Google had them when it was brought)
 try { q('ALTER TABLE google_events_brought ADD COLUMN extra TEXT').run(); } catch { /* there already */ }
+// The labels of someone's Google Contacts already made groups here: the group made from each (none when a group of
+// that name was here already) and the addresses it was given from Google, so a later run adds only who is new.
+q('CREATE TABLE IF NOT EXISTS google_contact_groups_brought (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, group_id TEXT, emails TEXT, PRIMARY KEY (user_id, gid))').run();
 // The Google contacts already brought: the contact here made from each, the card as Google had it (card), and the
 // contact here as the move left it (sig), so one changed at Google since can be updated unless it was changed here too.
 q(`CREATE TABLE IF NOT EXISTS google_contacts_brought (
@@ -386,6 +389,9 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     onStep('contacts');
     const people = await googleContacts(token).catch((e) => { throw bad(`Couldn’t read your Google contacts: ${e.message}`); });
     const withCard = people.map((p) => ({ gid: p.resourceName ? String(p.resourceName) : null, card: personToVcard(p) })).filter((x) => x.card);
+    const at = new Map(), inLabel = (p, gid) => (p?.memberships || []).some((m) => m?.contactGroupMembership?.contactGroupResourceName === gid);
+    { let i = 0; for (const [n, p] of people.entries()) if (personToVcard(p)) at.set(withCard[i++], n); }
+    let starred = 0;
     const cards = withCard.map((x) => x.card);
     // A contact brought before and changed at Google since gets its new details, unless it was changed here too.
     const known = new Map(q('SELECT gid, contact_id, card, sig FROM google_contacts_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r]));
@@ -411,10 +417,40 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     const done = cards.length ? importContacts(user, cards.join('\r\n'), { withIds: true }) : { added: 0, skipped: 0 };
     if (done.ids?.length === withCard.length) withCard.forEach((x, i) => {
       if (!x.gid || known.has(x.gid)) return;
+      // (starred at Google, starred here)
+      if (done.ids[i] && inLabel(people[at.get(x)], 'contactGroups/starred')) starred += q('UPDATE contacts SET starred = 1 WHERE id = ? AND owner_id = ?').run(done.ids[i], user.id).changes;
       const row = done.ids[i] ? q('SELECT * FROM contacts WHERE id = ?').get(done.ids[i]) : null;
       q('INSERT OR REPLACE INTO google_contacts_brought (user_id, gid, contact_id, card, sig) VALUES (?, ?, ?, ?, ?)').run(user.id, x.gid, row?.id || null, cardHash(x.card), row ? contactSig(row) : null);
     });
-    out.contacts = { added: done.added, skipped: done.skipped, ...(updated && { updated }), ...(changedHere && { changed_here: changedHere }) };
+    // Labels: each of the person's labels in Google Contacts becomes a group here, of the people in it who have an
+    // email address, once (a group of that name here already is left as it is). On a later run, people given the
+    // label at Google since are added to the group; nobody is taken out, and a group deleted here stays deleted.
+    let groups = 0, grown = 0;
+    const labels = await googleContactGroups(token).catch(() => []); // (not readable: the contacts still come)
+    const keptLabels = new Map(q('SELECT gid, group_id, emails FROM google_contact_groups_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r]));
+    for (const l of labels) {
+      const members = people.filter((p) => inLabel(p, l.gid)).map((p) => ({ name: String(p.names?.[0]?.displayName || ''), email: String((p.emailAddresses || []).find((e) => e?.value)?.value || '').trim().toLowerCase() }))
+        .filter((m) => /^[^\s@<>"(),;:\\]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(m.email)).slice(0, 500);
+      const k = keptLabels.get(l.gid);
+      if (!k) {
+        if (!members.length) continue; // (nobody in it yet: looked at again next time)
+        let id = null;
+        try { id = makeGroup(user.id, l.name, members).id; groups++; } catch { /* a group of that name is here already (or too many groups) */ }
+        q('INSERT OR REPLACE INTO google_contact_groups_brought (user_id, gid, group_id, emails) VALUES (?, ?, ?, ?)').run(user.id, l.gid, id, JSON.stringify([...new Set(members.map((m) => m.email))]));
+        continue;
+      }
+      let before = [];
+      try { before = JSON.parse(k.emails || '[]'); } catch { before = []; }
+      const more = members.filter((m) => !before.includes(m.email));
+      if (!more.length) continue;
+      const g = k.group_id ? q('SELECT * FROM contact_groups WHERE id = ? AND owner_id = ?').get(k.group_id, user.id) : null;
+      if (g) {
+        const cur = JSON.parse(g.members), add = more.filter((m, i) => !cur.some((c) => c.email === m.email) && more.findIndex((o) => o.email === m.email) === i);
+        if (add.length && cur.length + add.length <= 500) { q('UPDATE contact_groups SET members = ? WHERE id = ?').run(JSON.stringify([...cur, ...add.map((m) => ({ name: m.name.trim().slice(0, 200), email: m.email }))]), g.id); grown++; }
+      }
+      q('UPDATE google_contact_groups_brought SET emails = ? WHERE user_id = ? AND gid = ?').run(JSON.stringify([...new Set([...before, ...more.map((m) => m.email)])]), user.id, l.gid);
+    }
+    out.contacts = { added: done.added, skipped: done.skipped, ...(updated && { updated }), ...(changedHere && { changed_here: changedHere }), ...(starred && { starred }), ...(groups && { groups }), ...(grown && { groups_grown: grown }) };
     sendTo([user.id], { type: 'contacts-changed' });
   }
   if (drive) {
