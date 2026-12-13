@@ -210,6 +210,14 @@ await step('Check what Google allows: everything at first; with the Chat API off
   await list.getByText('of 15 need setting at Google. The rest would still be brought.').waitFor({ timeout: 20000 });
   await list.locator('li', { hasText: 'Google Chat history' }).getByText(/Google Chat API has not been used.*turn on the Google Chat API, with a Chat app configured/).waitFor();
   chatOff = false;
+  // Ready to switch?: what is left before the company stops using Google.
+  await card.getByRole('button', { name: 'Ready to switch?' }).click();
+  const left = card.getByRole('group', { name: 'Before you switch' });
+  await left.getByText('still to do before the company stops using Google.').waitFor({ timeout: 20000 });
+  await left.locator('li', { hasText: 'Everyone at Google has an account here' }).getByText('✓').waitFor();
+  await left.locator('li', { hasText: 'Everything was brought over' }).getByText('The last run had no problems').waitFor();
+  await left.locator('li', { hasText: 'Everyone’s Gmail was copied' }).getByText('Mail isn’t set up on this server, so mail stays at Google').waitFor();
+  await left.locator('li', { hasText: 'People have signed in here' }).getByText(/\d of 3 people so far/).waitFor();
   await axe(page, 'checks');
   await list.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-checks.png` });

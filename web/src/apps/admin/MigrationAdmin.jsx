@@ -24,6 +24,7 @@ function GoogleWorkspace() {
   const [error, setError] = useState('');
   const [again, setAgain] = useState(false);
   const [checks, setChecks] = useState(null); // what Google allows, when asked
+  const [ready, setReady] = useState(null); // what is left before switching over, when asked
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
   // While everyone's things are being brought over, the progress is read again every two seconds.
   const running = g?.run?.status === 'running';
@@ -112,8 +113,17 @@ function GoogleWorkspace() {
           <div className="row wrap">
             <button type="button" className="btn" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setChecks(null); setChecks((await get('/orgs/current/migration/google/check')).checks); })}>Check what Google allows</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setReady(null); setReady((await get('/orgs/current/migration/google/switch')).steps); })}>Ready to switch?</button>
             <button type="button" className="link-btn small" disabled={busy} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { clear: true })); setPlan(null); setDone(null); toast('Disconnected: the key is forgotten'); })}>Disconnect</button>
           </div>
+          {ready && (
+            <div className="stack" role="group" aria-label="Before you switch" style={{ gap: 4 }}>
+              <p style={{ margin: 0 }}>{ready.every((c) => c.ok || c.skipped) ? <strong>Everything is here: the company can stop using Google.</strong> : <><strong>{ready.filter((c) => !c.ok && !c.skipped).length}</strong> of {ready.length} still to do before the company stops using Google.</>}</p>
+              <ul className="gws-people small" style={{ maxHeight: 'none' }}>
+                {ready.map((c) => <li key={c.key}>{c.ok ? '✓' : c.skipped ? '–' : '✗'} {c.label} <span className={c.ok || c.skipped ? 'muted' : 'error'}>· {c.detail}</span></li>)}
+              </ul>
+            </div>
+          )}
           {checks && (
             <div className="stack" role="group" aria-label="What Google allows" style={{ gap: 4 }}>
               <p style={{ margin: 0 }}>{checks.every((c) => c.ok || c.skipped) ? <strong>Google allows everything the move uses.</strong> : <><strong>{checks.filter((c) => !c.ok && !c.skipped).length}</strong> of {checks.length} need setting at Google. The rest would still be brought.</>}</p>

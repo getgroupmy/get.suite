@@ -2,7 +2,7 @@ import { signatureHtml } from '../mail/forwardhtml.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
-import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan, bringEveryone, stopEveryone, checkGoogle, runReport, setNightly } from '../migrate/googledomain.js';
+import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan, bringEveryone, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
 import { cleanGoogleApp } from '../mail/googleimport.js';
 import { sweepInboxes } from '../mail/sweep.js';
@@ -374,6 +374,10 @@ export default function orgRoutes() {
   // Before a move: what Google allows of each kind of access the move uses (nothing is brought).
   r.get('/current/migration/google/check', requireAdmin, async (req, res) => {
     try { res.json({ checks: await checkGoogle(req.user.org_id) }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+  });
+  // What is left before switching over from Google: { steps: [{ key, label, ok, skipped, detail, at }] }.
+  r.get('/current/migration/google/switch', requireAdmin, async (req, res) => {
+    try { res.json({ steps: await switchChecklist(req.user.org_id) }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
   });
   // The latest run as a CSV (a row a person, then groups, shared drives, Chat, and what couldn't be done).
   r.get('/current/migration/google/report', requireAdmin, (req, res) => {

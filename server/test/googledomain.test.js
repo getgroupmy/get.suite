@@ -792,6 +792,37 @@ test('every night: once turned on by an admin, what is new at Google is brought 
   assert.equal(seen.length, 2);
 });
 
+test('Ready to switch?: what is left before the company stops using Google, in the order to do it', async () => {
+  const { switchChecklist, bringEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
+  assert.equal((await kim('GET', '/api/orgs/current/migration/google/switch')).status, 403);
+  // (a run that finished, with one person who couldn't be read)
+  const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true, forms: null, tasks: null, keep: null, groups: null, drives: null, chat: null, rooms: null, photos: null, signatures: null, bring: async (u) => { if (u.username === 'lou@acme.com') throw new Error('Google refused: Invalid email or User ID'); return {}; } });
+  for (let i = 0; i < 200 && googleDomainOf(admin.org_id).run.status === 'running'; i++) await new Promise((x) => setTimeout(x, 50));
+  const { status, body } = await ana('GET', '/api/orgs/current/migration/google/switch');
+  assert.equal(status, 200);
+  // One person at Google has no account here; the last run had a problem (Lou isn't at Google); mail isn't set up here.
+  assert.deepEqual(body.steps.map((s) => [s.key, s.ok, !!s.skipped]), [['accounts', false, false], ['run', false, false], ['fresh', true, false], ['mail', false, true], ['signedin', false, false]]);
+  assert.equal(body.steps[0].detail, '1 person at Google has no account here yet: Move the whole company here makes them');
+  assert.match(body.steps[1].detail, /^1 thing couldn’t be brought in the last run/);
+  assert.match(body.steps[4].detail, /^\d of 4 people so far$/);
+  // With mail set up: how many mailboxes were copied, and whether each domain's mail arrives here yet; a day later
+  // the last run is too old to switch on.
+  const orgId = q("SELECT org_id FROM users WHERE username = 'ana@acme.com'").get().org_id;
+  const later = await switchChecklist(orgId, { mail: true, mx: async (d) => d !== 'acme.com', now: Date.now() + 25 * 3600e3 });
+  assert.deepEqual(later.map((s) => [s.key, s.ok]), [['accounts', false], ['run', false], ['fresh', false], ['mail', false], ['mx:acme.com', false], ['signedin', false]]);
+  assert.match(later[3].detail, /^\d of 4 mailboxes copied/);
+  assert.match(later[4].detail, /MX record still points elsewhere/);
+  assert.equal((await switchChecklist(orgId, { mail: true, mx: async () => true })).find((s) => s.key === 'mx:acme.com').ok, true);
+  // Once that person has an account here too, the first line is ticked.
+  const spare = USERS.filter((u) => !u.suspended && /@acme\.com$/i.test(u.primaryEmail) && !q('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE').get(u.primaryEmail));
+  assert.equal(spare.length, 1);
+  USERS.splice(USERS.indexOf(spare[0]), 1);
+  const all = await switchChecklist(orgId);
+  USERS.push(spare[0]);
+  assert.deepEqual([all[0].ok, all[0].detail], [true, 'All 3 at Google']);
+});
+
 test('a run can be stopped: it finishes the person it is on, leaves the rest waiting, and a later run does them', async () => {
   const { bringEveryone, stopEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
   const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');

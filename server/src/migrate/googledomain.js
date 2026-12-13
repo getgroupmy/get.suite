@@ -906,6 +906,50 @@ async function nightlyNote(orgId, run) {
   notify(q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id), { kind: 'system', title: `Last night’s move from Google: ${said}`,
     body: `${problems ? 'Admin → Moving here shows what couldn’t be brought, and Download report (.csv) lists it. ' : ''}${fresh ? 'Move the whole company here makes their accounts and shows their passwords.' : ''}`.trim(), link: '/admin?tab=moving', actor: null });
 }
+const problemsIn = (run) => (run.people || []).filter((p) => p.status === 'error').length + (run.drives || []).filter((d) => d.status === 'error').length
+  + ['error', 'mail_error', 'drives_error', 'chat_error', 'forms_error', 'groups_error', 'tasks_error', 'keep_error'].filter((k) => run[k]).length + (run.notes || []).length;
+/** Is mail for this domain delivered to this server (its MX record)? */
+const mxHere = async (domain) => {
+  const { recordsFor, checkRecord } = await import('../routes/mailAdmin.js');
+  const rec = recordsFor(domain).find((r) => r.type === 'MX');
+  return !!rec && (await checkRecord(rec)).ok;
+};
+/**
+ * What is left before the company stops using Google and works here: [{ key, label, ok, skipped?, detail }], in
+ * the order to do them. `mx(domain)` says whether a domain's mail is delivered here (for tests).
+ */
+export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere, now = Date.now() } = {}) {
+  saved(orgId);
+  const steps = [], n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+  try {
+    const c = directoryPlan(orgId, await directoryPeople(orgId)).counts;
+    steps.push({ key: 'accounts', label: 'Everyone at Google has an account here', ok: c.to_add === 0, detail: c.to_add ? `${n(c.to_add, 'person', 'people')} at Google ${c.to_add === 1 ? 'has' : 'have'} no account here yet: Move the whole company here makes them` : `All ${c.here} at Google` });
+  } catch (e) { steps.push({ key: 'accounts', label: 'Everyone at Google has an account here', ok: false, detail: String(e.message || e).slice(0, 300) }); }
+  const run = JSON.parse(JSON.stringify(latestRun(orgId) || null)); // (as it is shown: a run in memory answers through toJSON)
+  if (!run || run.status !== 'done') steps.push({ key: 'run', label: 'Everything was brought over', ok: false, detail: !run ? 'Nothing has been brought over yet' : run.status === 'running' ? 'A run is going on now' : 'The last run didn’t finish' });
+  else {
+    const bad = problemsIn(run), waiting = (run.people || []).filter((p) => p.status === 'waiting').length;
+    steps.push({ key: 'run', label: 'Everything was brought over', ok: !bad && !waiting, at: run.finished_at, detail: bad ? `${n(bad, 'thing', 'things')} couldn’t be brought in the last run: Download report (.csv) lists ${bad === 1 ? 'it' : 'them'}` : waiting ? `${n(waiting, 'person', 'people')} still to do` : 'The last run had no problems' });
+    const fresh = now - (run.finished_at || 0) < 24 * 3600e3;
+    steps.push({ key: 'fresh', label: 'What changed at Google lately is here too', ok: fresh, at: run.finished_at, detail: fresh ? 'Brought within the last day' : 'The last run was more than a day ago: Bring what’s new since, just before you switch' });
+  }
+  const people = q('SELECT id, last_active FROM users WHERE org_id = ? AND disabled = 0').all(orgId);
+  if (!mail) steps.push({ key: 'mail', label: 'Everyone’s Gmail was copied', ok: false, skipped: true, detail: 'Mail isn’t set up on this server, so mail stays at Google' });
+  else {
+    const done = new Set(q("SELECT DISTINCT m.user_id FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status = 'done'").all(orgId).map((m) => m.user_id));
+    const going = q("SELECT COUNT(DISTINCT m.user_id) AS n FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status = 'running'").get(orgId).n;
+    const have = people.filter((p) => done.has(p.id)).length;
+    steps.push({ key: 'mail', label: 'Everyone’s Gmail was copied', ok: have === people.length, detail: `${have} of ${n(people.length, 'mailbox', 'mailboxes')} copied${going ? `, ${going} copying now` : ''}` });
+    for (const d of q('SELECT name FROM domains WHERE org_id = ? ORDER BY name').all(orgId)) {
+      let here = false;
+      try { here = await mx(d.name); } catch { /* couldn't be looked up */ }
+      steps.push({ key: `mx:${d.name}`, label: `New mail for ${d.name} arrives here`, ok: here, detail: here ? 'Its MX record points to this server' : 'Its MX record still points elsewhere: change it last, when the rest is done (Admin → Email shows the records)' });
+    }
+  }
+  const been = people.filter((p) => p.last_active).length;
+  steps.push({ key: 'signedin', label: 'People have signed in here', ok: been === people.length, detail: `${been} of ${n(people.length, 'person', 'people')} so far` });
+  return steps;
+}
 export function scheduleGoogleNightly() {
   setInterval(() => { try { runNightly(); } catch (e) { console.error('[google nightly]', e.message); } }, 20 * 60e3).unref();
 }

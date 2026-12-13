@@ -118,7 +118,7 @@ let fetchPolicy = async (url) => {
 };
 export function setPolicyFetcher(f) { fetchPolicy = f; }
 
-async function checkRecord(rec) {
+export async function checkRecord(rec) {
   try {
     if (rec.type === 'HTTPS') {
       const body = await fetchPolicy(rec.host);
