@@ -19,6 +19,7 @@ import { snapshot } from '../routes/files.js';
 import { bad } from '../util.js';
 import { startImport } from './importer.js';
 import { setRooms } from '../routes/rooms.js';
+import { setReminders, remindersOf, readReminders } from '../reminders.js';
 import { googleCalendars, googleContacts, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { importCalendar } from '../calimport.js';
@@ -122,6 +123,8 @@ q(`CREATE TABLE IF NOT EXISTS google_guests_brought (
   event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, email TEXT NOT NULL, status TEXT, PRIMARY KEY (event_id, email))`).run();
 // The rooms a meeting was given from Google (so a later run can tell a room it left there from one added here).
 q('CREATE TABLE IF NOT EXISTS google_event_rooms_brought (event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, room_id TEXT NOT NULL, PRIMARY KEY (event_id, room_id))').run();
+// (extra: whether it was shown as free and its reminders, as Google had them when it was brought)
+try { q('ALTER TABLE google_events_brought ADD COLUMN extra TEXT').run(); } catch { /* there already */ }
 // The Google contacts already brought: the contact here made from each, the card as Google had it (card), and the
 // contact here as the move left it (sig), so one changed at Google since can be updated unless it was changed here too.
 q(`CREATE TABLE IF NOT EXISTS google_contacts_brought (
@@ -219,7 +222,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     onStep('calendar');
     const cals = await googleCalendars(token, { aclToken }).catch((e) => { throw bad(`Couldn’t read your Google calendars: ${e.message}`); });
     const res = { added: 0, skipped: 0, calendars: [] };
-    const known = new Map(q('SELECT uid, updated, sig FROM google_events_brought WHERE user_id = ?').all(user.id).map((r) => [r.uid, r]));
+    const known = new Map(q('SELECT uid, updated, sig, extra FROM google_events_brought WHERE user_id = ?').all(user.id).map((r) => [r.uid, r]));
     const fresh = new Set(); // the events added or updated this time
     const me = String(user.username).toLowerCase();
     const uidOf = (ev) => ev.iCalUID || `${ev.id}@google.com`;
@@ -265,6 +268,26 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     for (const ev of cals.flatMap((c) => c.events)) {
       if (ev.status === 'cancelled' || (ev.visibility !== 'private' && ev.visibility !== 'confidential')) continue;
       if (q('UPDATE events SET private = 1 WHERE owner_id = ? AND ical_uid = ? AND COALESCE(private, 0) = 0').run(user.id, uidOf(ev)).changes) res.made_private = (res.made_private || 0) + 1;
+    }
+    // Free or busy, and reminders: an event changed at Google since it was brought has them as they are there now,
+    // each unless it was changed here meanwhile (reminders left on Google's default aren't carried).
+    const extrasOf = (ev) => [ev.transparency === 'transparent' ? 'free' : null,
+      ev.reminders && ev.reminders.useDefault === false ? readReminders([...new Set((ev.reminders.overrides || []).map((o) => Number(o?.minutes)).filter((m) => Number.isInteger(m) && m >= 0 && m <= 40320))].slice(0, 5)) : null];
+    for (const ev of cals.flatMap((c) => c.events)) {
+      const uid = uidOf(ev);
+      if (!fresh.has(uid) || ev.status === 'cancelled') continue;
+      const row = q('SELECT * FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(user.id, uid);
+      if (!row) continue;
+      const g = extrasOf(ev);
+      let b = null;
+      try { b = JSON.parse(known.get(uid)?.extra || 'null'); } catch { b = null; }
+      if (Array.isArray(b)) {
+        let n = 0;
+        if (g[0] !== b[0] && (row.show_as || null) === b[0]) n += q('UPDATE events SET show_as = ? WHERE id = ?').run(g[0], row.id).changes;
+        if (g[1] && JSON.stringify(g[1]) !== JSON.stringify(b[1] || []) && JSON.stringify(remindersOf(row.id, user.id)) === JSON.stringify(b[1] || [])) { setReminders(row.id, user.id, g[1]); n++; }
+        if (n) res.settings_changed = (res.settings_changed || 0) + 1;
+      }
+      q('UPDATE google_events_brought SET extra = ? WHERE user_id = ? AND uid = ?').run(JSON.stringify(g), user.id, uid);
     }
     // Rooms: a meeting this person organised at Google, in a room that was brought over with the company's rooms
     // (migrate/googledomain.js), has that room booked here when it came (or changed) this time and has no room here
