@@ -33,7 +33,7 @@ function GoogleWorkspace() {
     return () => clearInterval(t);
   }, [running]);
   if (!g) return null;
-  const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : []), ...(g.chat_scopes || []), ...(g.forms_scopes || []), ...(g.groups_scope ? [g.groups_scope] : []), ...(g.tasks_scope ? [g.tasks_scope] : []), ...(g.keep_scope ? [g.keep_scope] : []), ...(g.mail_settings_scope ? [g.mail_settings_scope] : []), ...(g.cal_sharing_scope ? [g.cal_sharing_scope] : [])].join(', ');
+  const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : []), ...(g.chat_scopes || []), ...(g.forms_scopes || []), ...(g.groups_scope ? [g.groups_scope] : []), ...(g.tasks_scope ? [g.tasks_scope] : []), ...(g.keep_scope ? [g.keep_scope] : []), ...(g.rooms_scope ? [g.rooms_scope] : []), ...(g.mail_settings_scope ? [g.mail_settings_scope] : []), ...(g.cal_sharing_scope ? [g.cal_sharing_scope] : [])].join(', ');
   const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive', forms: 'forms', tasks: 'tasks', keep: 'notes', mail: 'mail' };
   // The whole company in one go: find the people at Google, make the accounts that are missing, then bring everyone's things.
   // (everyone: also those brought over before, for what is new and changed at Google since)
@@ -159,6 +159,7 @@ function GoogleWorkspace() {
                 </ul>
                 {g.run.drives_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.drives_error}</p>}
                 {g.run.groups_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.groups_error}</p>}
+                {g.run.rooms && <p style={{ margin: 0 }} aria-label="Rooms from Google"><strong>Meeting rooms</strong> <span className="muted small">· ✓ {g.run.rooms.rooms} {g.run.rooms.rooms === 1 ? 'room' : 'rooms'} ({g.run.rooms.created} new) (Admin → Rooms)</span></p>}
                 {g.run.aliases > 0 && <p style={{ margin: 0 }} aria-label="Email addresses from Google"><strong>Other email addresses</strong> <span className="muted small">· ✓ {g.run.aliases} added as mail {g.run.aliases === 1 ? 'alias' : 'aliases'} (Admin → Email)</span></p>}
                 {g.run.profiles > 0 && <p style={{ margin: 0 }} aria-label="Directory details from Google"><strong>Directory details</strong> <span className="muted small">· ✓ job title, department, phone or manager filled in for {g.run.profiles}</span></p>}
                 {g.run.photos > 0 && <p style={{ margin: 0 }} aria-label="Profile photos from Google"><strong>Profile photos</strong> <span className="muted small">· ✓ {g.run.photos} brought</span></p>}

@@ -8,6 +8,7 @@ import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
 import { notify } from '../notifications.js';
 import { setPhotoOf } from '../routes/users.js';
+import { cleanFeatures } from '../routes/rooms.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleMailFilters, googleMailLabels } from './googleapi.js';
@@ -63,7 +64,7 @@ export function cleanServiceAccount(text) {
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin, g_nightly, g_nightly_at FROM orgs WHERE id = ?').get(orgId) || {};
-  return { nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
+  return { nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -379,6 +380,49 @@ export async function bringPhotos(req, sa, people) {
   return n;
 }
 
+/** The read-only scope for the domain's rooms and other things to book (Google's "resource calendars"). */
+export const ROOMS_SCOPE = 'https://www.googleapis.com/auth/admin.directory.resource.calendar.readonly';
+q('CREATE TABLE IF NOT EXISTS google_rooms_brought (org_id TEXT NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, email TEXT NOT NULL, room_id TEXT NOT NULL, PRIMARY KEY (org_id, email))').run();
+/**
+ * The company's meeting rooms and other things to book at Google, each as a room here (Admin → Rooms) with its
+ * name, seats, where it is (building, floor, section) and what's in it. A room already here under that name is
+ * used as it is. Each is remembered by its calendar address at Google. → { status, rooms, created }
+ */
+export async function bringRooms(req, sa) {
+  const orgId = req.user.org_id;
+  const token = await tokenFor(sa, sa.admin, ROOMS_SCOPE);
+  const list = [];
+  let page = '';
+  do {
+    let r, j;
+    try { r = await fetch(`${ADMIN()}/admin/directory/v1/customer/my_customer/resources/calendars?maxResults=500${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) }); j = await r.json().catch(() => ({})); }
+    catch { throw fail('Google couldn’t be reached. Try again in a moment.', 502); }
+    if (!r.ok) throw Object.assign(fail(`Google wouldn’t list the rooms (${j.error?.message || r.status})`), { status: r.status });
+    list.push(...(j.items || []));
+    page = j.nextPageToken || '';
+  } while (page && list.length < 1000);
+  const st = { status: 'done', rooms: 0, created: 0 };
+  for (const g of list) {
+    const name = String(g.resourceName || '').trim().replace(/\s+/g, ' ').slice(0, 100), email = String(g.resourceEmail || '').toLowerCase();
+    if (!name) continue;
+    let id = q('SELECT id FROM rooms WHERE org_id = ? AND lower(name) = lower(?)').get(orgId, name)?.id;
+    if (!id) {
+      if (q('SELECT COUNT(*) AS n FROM rooms WHERE org_id = ?').get(orgId).n >= 200) continue; // (the company's limit)
+      const seats = Number(g.capacity);
+      const where = [g.buildingId, g.floorName && `floor ${g.floorName}`, g.floorSection].map((x) => String(x || '').trim()).filter(Boolean).join(', ').slice(0, 100) || null;
+      let features = [];
+      try { features = cleanFeatures((Array.isArray(g.featureInstances) ? g.featureInstances : []).map((f) => f?.feature?.name).filter(Boolean).slice(0, 10)); } catch { /* none */ }
+      id = crypto.randomUUID();
+      q('INSERT INTO rooms (id, org_id, name, capacity, location, features, admins_only, check_in, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)').run(id, orgId, name, Number.isInteger(seats) && seats >= 1 && seats <= 10000 ? seats : null, where, JSON.stringify(features), Date.now());
+      st.created++;
+    }
+    if (email) q('INSERT OR REPLACE INTO google_rooms_brought (org_id, email, room_id) VALUES (?, ?, ?)').run(orgId, email, id);
+    st.rooms++;
+  }
+  if (st.created) audit(req, 'room.import', { details: { from: 'Google', rooms: st.created } });
+  return st;
+}
+
 /** The read-only scope for the domain's groups and who is in them. */
 export const GROUPS_SCOPE = 'https://www.googleapis.com/auth/admin.directory.group.readonly';
 /**
@@ -496,6 +540,7 @@ export function runReport(orgId) {
     g && !run.groups_error ? `${g.groups} ${g.groups === 1 ? 'group' : 'groups'} (${g.created} new), ${g.members} ${g.members === 1 ? 'member' : 'members'} added${g.addresses ? `, ${g.addresses} given ${g.addresses === 1 ? 'its' : 'their'} email address` : ''}` : '',
     join(run.groups_error, g?.left_out && `${g.left_out} ${g.left_out === 1 ? 'address' : 'addresses'} with no account here left out`)]);
   if (run.profiles) rows.push(['Directory', 'Job titles, departments, phones and managers', '', 'Brought over', `filled in for ${run.profiles} ${run.profiles === 1 ? 'person' : 'people'}`, '']);
+  if (run.rooms) rows.push(['Rooms', 'Meeting rooms', '', 'Brought over', `${run.rooms.rooms} ${run.rooms.rooms === 1 ? 'room' : 'rooms'} (${run.rooms.created} new)`, '']);
   if (run.aliases) rows.push(['Email addresses', 'People’s other addresses, as mail aliases', '', 'Brought over', `${run.aliases} ${run.aliases === 1 ? 'address' : 'addresses'}`, '']);
   if (run.photos) rows.push(['Photos', 'Profile photos', '', 'Brought over', `${run.photos} ${run.photos === 1 ? 'photo' : 'photos'}`, '']);
   for (const d of run.drives || []) rows.push(['Shared drive', d.name, '', STATUS[d.status] || d.status, d.summary || '', d.error || '']);
@@ -586,6 +631,7 @@ export async function checkGoogle(orgId) {
   if (mailEnabled()) await step('mail', 'Gmail', () => token([MAIL_SCOPE]));
   else out.push({ key: 'mail', label: 'Gmail', ok: false, skipped: true, problem: 'Mail isn’t set up on this server, so mail would be left out' });
   await step('chat', 'Google Chat history', async () => googleProbe('chat', await token(CHAT_SCOPES)).catch(api('Google Chat API, with a Chat app configured,')));
+  await step('rooms', 'Meeting rooms', () => admin('/admin/directory/v1/customer/my_customer/resources/calendars?maxResults=1', ROOMS_SCOPE, 'rooms'));
   return out;
 }
 
@@ -648,7 +694,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, filters = bringFilters, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, filters = bringFilters, rooms = bringRooms, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -675,7 +721,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.aliases && { aliases: run.aliases }), tasks_error: run.tasks_error, keep_error: run.keep_error }; } };
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), tasks_error: run.tasks_error, keep_error: run.keep_error }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -691,6 +737,8 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       try { run.groups = await groups(req, sa); tell(); }
       catch (e) { run.groups_error = /Domain-wide delegation/.test(e.message) ? `Groups weren’t brought. ${scopesHint(e, [GROUPS_SCOPE])}` : `Groups weren’t brought: ${String(e.message || e).slice(0, 300)}`; }
     }
+    // The company's meeting rooms (their own scope: without it the rest still comes).
+    if (rooms) { try { const got = await rooms(req, sa); if (got.rooms) { run.rooms = got; tell(); } } catch { /* the rest still comes */ } }
     // What Google's directory says of people already here (title, department, phone, manager), where it is empty here.
     // And their other addresses there, as mail aliases here, so mail sent to those still reaches them.
     if (photos) {

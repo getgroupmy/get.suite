@@ -79,6 +79,10 @@ const google = http.createServer((req, res) => {
     // Gmail filters: Ana has two that can be said here and one that can't; her labels can be read.
     if (url.pathname === '/gmail/v1/users/me/settings/filters') return send(200, me === 'ana@acme.com' ? { filter: [{ id: 'f1', criteria: { from: 'news@shop.example' }, action: { removeLabelIds: ['INBOX', 'UNREAD'] } }, { id: 'f2', criteria: { subject: 'Invoice' }, action: { addLabelIds: ['Label_7'], removeLabelIds: ['INBOX'] } }, { id: 'f3', criteria: { query: 'has:drive' }, action: { addLabelIds: ['STARRED'] } }] } : {});
     if (url.pathname === '/gmail/v1/users/me/labels') return send(200, { labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }, { id: 'Label_7', name: 'Suppliers', type: 'user' }] });
+    // The company's rooms at Google: one with seats, a place and equipment; one that is here already; one with no name.
+    if (url.pathname === '/admin/directory/v1/customer/my_customer/resources/calendars') return send(200, { items: [
+      { resourceId: 'r1', resourceName: 'Room 4', resourceEmail: 'Room4@resource.calendar.google.com', capacity: 8, buildingId: 'HQ', floorName: '2', floorSection: 'East', featureInstances: [{ feature: { name: 'Video' } }, { feature: { name: 'Whiteboard' } }] },
+      { resourceId: 'r2', resourceName: 'boardroom', resourceEmail: 'board@resource.calendar.google.com', capacity: 20 }, { resourceId: 'r3', resourceName: ' ' }] });
     if (url.pathname === '/v1/notes') {
       if (url.searchParams.get('filter') !== 'trashed = false' && !url.searchParams.get('pageSize')) return send(400, { error: { message: 'bad filter' } });
       if (me !== 'kim@acme.com') return send(200, {});
@@ -251,6 +255,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   await ana('POST', '/api/users', { local: 'lou', domain: 'acme.com', name: 'Lou Local', password: 'password123' }); // here, but not at Google
   assert.equal((await kim('POST', '/api/orgs/current/migration/google/bring', {})).status, 403);
   q("UPDATE users SET job_title = 'Head buyer' WHERE username = 'kim@acme.com'").run(); // (changed here since her account was made)
+  q("INSERT INTO rooms (id, org_id, name, capacity, created_at) SELECT 'room-board', org_id, 'Boardroom', 12, 1 FROM users WHERE username = 'ana@acme.com'").run(); // (a room here already)
   q("INSERT INTO aliases (id, org_id, address, targets, created_at) SELECT 'al-buying', org_id, 'buying@acme.com', 'ana@acme.com', 1 FROM users WHERE username = 'ana@acme.com'").run(); // (an alias here already)
   const started = await ana('POST', '/api/orgs/current/migration/google/bring', {});
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
@@ -325,6 +330,10 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(JSON.parse(q("SELECT r.rules FROM mail_rules r JOIN users u ON u.id = r.user_id WHERE u.username = 'ana@acme.com'").get().rules).map((r) => [r.name, r.actions.moveTo, r.actions.markRead]),
     [['From Gmail: from news@shop.example', 'Archive', true], ['From Gmail: subject Invoice', 'Suppliers', false]]);
   assert.equal(q('SELECT COUNT(*) AS n FROM mail_rules').get().n, 1);
+  // The company's rooms at Google are rooms here: Room 4 with its seats, place and equipment; the Boardroom, here already, is left as it was.
+  assert.deepEqual(q('SELECT name, capacity, location, features FROM rooms ORDER BY name').all().map((r) => Object.values(r)), [['Boardroom', 12, null, '[]'], ['Room 4', 8, 'HQ, floor 2, East', '["Video","Whiteboard"]']]);
+  assert.deepEqual(run.rooms, { status: 'done', rooms: 2, created: 1 });
+  assert.deepEqual(q('SELECT email FROM google_rooms_brought ORDER BY 1').all().map((r) => r.email), ['board@resource.calendar.google.com', 'room4@resource.calendar.google.com']);
   // Kim's profile photo at Google is hers here (the others have none there); the run says so.
   assert.deepEqual(q('SELECT username FROM users WHERE photo_v IS NOT NULL').all().map((u) => u.username), ['kim@acme.com']);
   assert.deepEqual([...fs.readFileSync(path.join(process.env.DATA_DIR, 'photos', `${q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id}.jpg`))], [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 0xfb, 0xff]);
@@ -563,7 +572,7 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
 
 test('Check what Google allows: each kind of access is asked for and read once, and what is missing says what to set', async () => {
   const all = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
-  assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['calsharing', true], ['tasks', true], ['signatures', true], ['keep', true], ['forms', true], ['mail', false], ['chat', true]]);
+  assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['calsharing', true], ['tasks', true], ['signatures', true], ['keep', true], ['forms', true], ['mail', false], ['chat', true], ['rooms', true]]);
   assert.deepEqual([all[12].skipped, all[12].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
   // Chat's scopes not delegated, the Chat API off, and Google not listing groups: each said, the rest still checked.
   chatAllowed = false; groupsOn = false;
@@ -578,7 +587,7 @@ test('Check what Google allows: each kind of access is asked for and read once, 
   // The data scopes not delegated: said once, and the reads that need them aren't tried.
   dataAllowed = false;
   const noData = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
-  assert.deepEqual(noData.map((c) => c.key), ['people', 'groups', 'data', 'calsharing', 'tasks', 'signatures', 'keep', 'forms', 'mail', 'chat']);
+  assert.deepEqual(noData.map((c) => c.key), ['people', 'groups', 'data', 'calsharing', 'tasks', 'signatures', 'keep', 'forms', 'mail', 'chat', 'rooms']);
   assert.match(noData[2].problem, /^Not delegated yet\. Scopes to add: .*calendar\.readonly, .*contacts\.readonly, .*drive\.readonly$/);
   dataAllowed = true;
   // Nothing was brought by checking; admins only.

@@ -83,6 +83,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/drive/v3/files/f1/comments') return json(200, { comments: me === 'olivia@acme.com' ? [{ content: 'Can we move the date?', createdTime: '2025-04-01T09:00:00Z', author: { displayName: 'Kim Park' }, quotedFileContent: { value: 'Launch on 3 May' }, replies: [{ content: 'Yes, to the 10th.', createdTime: '2025-04-01T11:00:00Z', author: { displayName: 'Olivia Owner', me: true } }] }] : [] });
   if (u.pathname === '/drive/v3/files/s1/comments') return json(200, { comments: [{ content: 'Add the budget table', createdTime: '2025-04-02T09:00:00Z', author: { displayName: 'Bo Lind' } }] });
   // The domain's groups: one, with all three in it and someone outside.
+  if (u.pathname === '/admin/directory/v1/customer/my_customer/resources/calendars') return json(200, { items: [{ resourceId: 'r1', resourceName: 'Harbour room', resourceEmail: 'harbour@resource.calendar.google.com', capacity: 10, buildingId: 'Quay House', floorName: '3', featureInstances: [{ feature: { name: 'Video' } }] }] });
   if (u.pathname === '/admin/directory/v1/groups') return json(200, { groups: [{ id: 'g1', email: 'sales@acme.com', name: 'Sales team', description: 'Everyone who sells' }] });
   if (u.pathname === '/admin/directory/v1/groups/g1/members') return json(200, { members: [{ email: 'olivia@acme.com', type: 'USER' }, { email: 'kim@acme.com', type: 'USER' }, { email: 'bo@acme.com', type: 'USER' }, { email: 'agent@partner.example', type: 'USER' }] });
   // Gmail signatures: Kim has one.
@@ -178,6 +179,11 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await prog.getByLabel('Email addresses from Google').getByText('✓ 2 added as mail aliases').waitFor();
   const al = (await api(page, 'GET', '/mail-admin/aliases')).body;
   if (al.map((a) => `${a.address}>${a.targets.join()}`).join(' ') !== 'buying@acme.com>kim@acme.com kim.park@acme.com>kim@acme.com sales@acme.com>bo@acme.com,kim@acme.com,olivia@acme.com') throw new Error(`the aliases: ${JSON.stringify(al)}`);
+  // The company's meeting room at Google is a room here, with its seats, place and equipment.
+  await prog.getByLabel('Rooms from Google').getByText('✓ 1 room (1 new)').waitFor();
+  const rooms = (await api(page, 'GET', '/rooms')).body;
+  const hr = (rooms.rooms || rooms).find((x) => x.name === 'Harbour room');
+  if (!hr || hr.capacity !== 10 || hr.location !== 'Quay House, floor 3' || hr.features.join() !== 'Video') throw new Error(`the room: ${JSON.stringify(rooms).slice(0, 300)}`);
   // Kim's profile photo at Google is hers here.
   await prog.getByLabel('Profile photos from Google').getByText('✓ 1 brought').waitFor();
   const withPhoto = (await api(page, 'GET', '/users/photos')).body;
@@ -196,11 +202,11 @@ await step('Check what Google allows: everything at first; with the Chat API off
   await card.getByRole('button', { name: 'Check what Google allows' }).click();
   const list = card.getByRole('group', { name: 'What Google allows' });
   await list.getByText('Google allows everything the move uses.').waitFor({ timeout: 20000 });
-  for (const t of ['✓ The list of people', '✓ Groups', '✓ Calendars', '✓ Shared drives', '✓ Who calendars are shared with', '✓ Google Tasks', '✓ Email signatures', '✓ Google Keep notes', '✓ Google Chat history']) await list.getByText(t, { exact: false }).first().waitFor();
+  for (const t of ['✓ The list of people', '✓ Groups', '✓ Calendars', '✓ Shared drives', '✓ Who calendars are shared with', '✓ Google Tasks', '✓ Email signatures', '✓ Google Keep notes', '✓ Google Chat history', '✓ Meeting rooms']) await list.getByText(t, { exact: false }).first().waitFor();
   await list.locator('li', { hasText: 'Gmail' }).getByText('Mail isn’t set up on this server, so mail would be left out').waitFor();
   chatOff = true;
   await card.getByRole('button', { name: 'Check what Google allows' }).click();
-  await list.getByText('of 14 need setting at Google. The rest would still be brought.').waitFor({ timeout: 20000 });
+  await list.getByText('of 15 need setting at Google. The rest would still be brought.').waitFor({ timeout: 20000 });
   await list.locator('li', { hasText: 'Google Chat history' }).getByText(/Google Chat API has not been used.*turn on the Google Chat API, with a Chat app configured/).waitFor();
   chatOff = false;
   await axe(page, 'checks');
