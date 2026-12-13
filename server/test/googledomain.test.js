@@ -11,6 +11,7 @@ const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLen
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
 const photoAsks = [];
+let editBroken = false; // (Google won't give the newer copy of Ana's plan, for one run)
 let brokenAtGoogle = true; // (one of Bo's files can't be downloaded at first)
 const SOON = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10), SOON_END = new Date(Date.now() + 8 * 864e5).toISOString().slice(0, 10);
 let forwardingOn = false, planName = null, labelGrew = false, refusedScopes = null, labelsReadable = true, kimFilters = {}, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
@@ -177,7 +178,10 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/drive/v3/files' && url.searchParams.get('driveId')) {
       driveReads.push([me, url.searchParams.get('driveId'), url.searchParams.get('corpora'), url.searchParams.get('supportsAllDrives')]);
       const q0 = url.searchParams.get('q');
-      return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', permissions: [{ type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'user', role: 'writer', emailAddress: 'partner@other.example' }, { type: 'anyone', role: 'commenter' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }], mimeType: 'text/plain', size: '6', modifiedTime: editedAtGoogle ? '2024-08-08T00:00:00Z' : '2024-05-05T00:00:00Z' }, ...(moreAtGoogle ? [{ id: 'sf2', name: 'spend.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
+      return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', permissions: [{ type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'user', role: 'writer', emailAddress: 'partner@other.example' }, { type: 'anyone', role: 'commenter' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }], mimeType: 'text/plain', size: '6', modifiedTime: editedAtGoogle ? '2024-08-08T00:00:00Z' : '2024-05-05T00:00:00Z' }, ...(moreAtGoogle ? [{ id: 'sf2', name: 'spend.txt', mimeType: 'text/plain', size: '4' }, { id: 'sf3', name: 'lost.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
+    }
+    if (url.pathname === '/drive/v3/files/sf3') return send(404, { error: { message: 'File not found' } }); // (a new file in the shared drive that Google won't give)
+    {
     }
     if (url.pathname === '/drive/v3/files/sf2') { res.writeHead(200); return res.end('900\n'); }
     if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end(editedAtGoogle ? 'brief, second draft\n' : 'brief\n'); }
@@ -195,6 +199,7 @@ const google = http.createServer((req, res) => {
       ...(editedAtGoogle ? [{ type: 'user', role: 'commenter', emailAddress: 'ana@acme.com' }] : [])] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
     if (url.pathname === '/drive/v3/files/bad1') { if (brokenAtGoogle) return send(404, { error: { message: 'File not found' } }); res.writeHead(200); return res.end('mended\n'); }
+    if (url.pathname === '/drive/v3/files/f1' && editBroken && me === 'ana@acme.com') return send(404, { error: { message: 'File not found' } });
     if (url.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end(editedAtGoogle ? 'plan, second draft\n' : 'plan\n'); }
     send(404, {});
   });
@@ -530,7 +535,8 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(q("SELECT COUNT(*) AS n FROM event_guests g JOIN events e ON e.id = g.event_id WHERE e.ical_uid = 'sync@google.com'").get().n, 1);
   moreAtGoogle = false;
   // The shared drive too: its new file comes into it, in a folder of its own with the folder it is in; the old one isn't doubled.
-  assert.deepEqual(third.drives.map((d) => [d.name, d.status, d.summary]), [['Marketing', 'done', '1 new file'], ['Old/Empty', 'skipped', undefined]]);
+  // Another new one there that Google won't give is named, and doesn't stop the first (nor is it remembered as brought).
+  assert.deepEqual(third.drives.map((d) => [d.name, d.status, d.summary]), [['Marketing', 'done', '1 new file, 1 file couldn’t be downloaded from Google (lost.txt): tried again on the next run'], ['Old/Empty', 'skipped', undefined]]);
   const mkDrive = q("SELECT id FROM files WHERE name = 'Marketing' AND is_drive = 1").get().id;
   const under = (id) => q('SELECT id, name FROM files WHERE parent_id = ? AND trashed = 0 ORDER BY name').all(id);
   assert.deepEqual(under(mkDrive).map((f) => f.name.replace(/\d{4}-\d\d-\d\d/, 'DATE')), ['Campaigns', 'New from Google DATE']);
@@ -538,6 +544,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([under(under(mkDrive)[1].id).map((f) => f.name), inNew.map((f) => f.name), under(under(mkDrive)[0].id).map((f) => f.name)], [['Campaigns'], ['spend.txt'], ['brief.txt']]);
   // Bo, a member of the drive, can open the new file.
   assert.equal((await bo('GET', `/api/files/${inNew[0].id}`)).status, 200);
+  assert.deepEqual(q("SELECT gid FROM google_drive_files_brought WHERE gid IN ('sf2', 'sf3')").all().map((r) => r.gid), ['sf2']);
   assert.deepEqual(third.people.map((p) => p.status), ['done', 'done', 'done', 'error']);
   assert.match(third.people.find((p) => p.email === 'kim@acme.com').summary, /^1 new file\b/);
   const kimFiles = (name) => q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name = ?').get(kimId, name).n;
@@ -591,8 +598,10 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   const kimReview = q("SELECT id, owner_id FROM events WHERE ical_uid = 'e-kim@acme.com@google.com'").get();
   q('INSERT INTO event_reminders (event_id, user_id, minutes) VALUES (?, ?, 5)').run(kimReview.id, kimReview.owner_id);
   editedAtGoogle = true;
+  editBroken = true;
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
   const fourth = await finished();
+  editBroken = false;
   // The plans are shared with Ana by name at Google now: Kim's is here too (to comment); Bo, whom Kim took off here, isn't put back.
   assert.deepEqual(q('SELECT u.username, s.direct_role FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = ? AND s.direct_role IS NOT NULL ORDER BY 1').all(kimPlan.id).map((s) => Object.values(s)), [['ana@acme.com', 'commenter']]);
   // The reviews are marked free at Google now, with a reminder 20 minutes before: so are Ana's and Kim's here, but
@@ -618,7 +627,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   const briefNow = q("SELECT * FROM files WHERE name = 'brief.txt'").get();
   assert.deepEqual([fs.readFileSync(path.join(process.env.DATA_DIR, 'files', briefNow.storage), 'utf8'), briefNow.version, briefNow.updated_at], ['brief, second draft\n', 2, Date.parse('2024-08-08T00:00:00Z')]);
   assert.equal(q("SELECT s.direct_role FROM shares s JOIN files f ON f.id = s.file_id JOIN users u ON u.id = s.user_id WHERE f.name = 'Marketing' AND f.is_drive = 1 AND u.username = 'ana@acme.com'").get().direct_role, 'editor');
-  assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 file updated, 1 event updated, 1 event made private (as at Google), 1 event’s reminders, colour and free/busy brought up to date, 1 meeting’s rooms brought up to date, 1 meeting’s guests brought up to date, 1 contact updated', 'no new files, 1 file changed here too (left as here), 1 file shared with more people (as at Google), 1 event changed here too (left as here), 1 event made private (as at Google), 1 contact changed here too (left as here)', 'no new files, 1 file updated, 1 file moved to the bin (gone at Google), 1 file shared with more people (as at Google), 1 event updated, 1 event removed (gone at Google), 1 event made private (as at Google), 1 event’s reminders, colour and free/busy brought up to date, 1 contact updated']);
+  assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 changed file couldn’t be downloaded from Google (plan of ana@acme.com.txt): tried again on the next run, 1 event updated, 1 event made private (as at Google), 1 event’s reminders, colour and free/busy brought up to date, 1 meeting’s rooms brought up to date, 1 meeting’s guests brought up to date, 1 contact updated', 'no new files, 1 file changed here too (left as here), 1 file shared with more people (as at Google), 1 event changed here too (left as here), 1 event made private (as at Google), 1 contact changed here too (left as here)', 'no new files, 1 file updated, 1 file moved to the bin (gone at Google), 1 file shared with more people (as at Google), 1 event updated, 1 event removed (gone at Google), 1 event made private (as at Google), 1 event’s reminders, colour and free/busy brought up to date, 1 contact updated']);
   // The reviews were made private at Google since: private here too, also Bo's, which he had renamed here.
   assert.deepEqual(q("SELECT private FROM events WHERE ical_uid LIKE 'e-%' ORDER BY ical_uid").all().map((e) => e.private), [1, 1, 1]);
   // Kim's budget.txt isn't in her Google Drive any more: it is in her bin here (where she can put it back); her plan stays.
@@ -626,7 +635,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Kim's On call was deleted at Google since: gone here too (her Review, still at Google, stays).
   assert.deepEqual(q('SELECT title FROM events WHERE owner_id = ? ORDER BY title').all(kimId).map((e) => e.title), ['Review for kim@acme.com']);
   assert.deepEqual(['ana@acme.com', 'bo@acme.com', 'kim@acme.com'].map((w) => [text(planOf(w)), planOf(w).version, q('SELECT COUNT(*) AS n FROM file_versions WHERE file_id = ?').get(planOf(w).id).n]),
-    [['plan, second draft\n', 2, 1], ['plan\n', 1, 0], ['plan, second draft\n', 2, 1]]);
+    [['plan\n', 1, 0], ['plan\n', 1, 0], ['plan, second draft\n', 2, 1]]); // (Google wouldn't give Ana's newer copy this time: hers stays as it was, and the rest of the run went on)
   const keptVersion = q('SELECT storage FROM file_versions WHERE file_id = ?').get(planOf('kim@acme.com').id);
   assert.equal(text(keptVersion), 'plan\n');
   assert.equal(planOf('kim@acme.com').updated_at, Date.parse('2025-06-01T00:00:00Z')); // its newer day at Google
@@ -635,6 +644,9 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
   const fifth = await finished();
   assert.equal(fifth.people[2].summary, 'no new files');
+  // Ana's newer copy, which Google gives now, comes on this run.
+  assert.equal(fifth.people[0].summary, 'no new files, 1 file updated');
+  assert.deepEqual([text(planOf('ana@acme.com')), planOf('ana@acme.com').version], ['plan, second draft\n', 2]);
   assert.deepEqual(fifth.drives.map((d) => d.status), ['skipped', 'skipped']);
   assert.equal(planOf('kim@acme.com').version, 2);
   // The data scopes not delegated: it stops at the first person and says which to add.

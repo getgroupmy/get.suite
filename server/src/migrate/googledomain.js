@@ -164,19 +164,22 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
           }
         }
         let noted = 0;
+        const failed = []; // (new files Google wouldn't give: left for the next run)
         if (fresh.length) {
           // The new files, with the folders they are in, in a folder of their own inside the drive here.
           const part = items.filter((x) => (x.dir ? fresh.some((f) => f.path.startsWith(`${x.path}/`)) : fresh.includes(x)));
           const ids = new Map();
-          const out = await intoDrive(owner, { drive: part.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `New from Google ${new Date().toISOString().slice(0, 10)}`, ids });
-          q('UPDATE files SET parent_id = ? WHERE id = ?').run(root.id, out.drive.folder_id);
+          const out = await intoDrive(owner, { drive: part.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `New from Google ${new Date().toISOString().slice(0, 10)}`, ids, failed });
+          if (out.drive?.folder_id) q('UPDATE files SET parent_id = ? WHERE id = ?').run(root.id, out.drive.folder_id);
           syncShares(root.id);
           remember(part, ids);
           detailsAsAtGoogle(part, ids);
           noted = (await commentsAsAtGoogle(owner, memberToken, part, ids, { me: reader })).comments || 0;
         }
         const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
-        const what = [fresh.length && n(fresh.length, 'new file', 'new files'), changed.updated && n(changed.updated, 'file updated', 'files updated'),
+        const names = (l) => `${l.slice(0, 3).map((f) => (f.path || f).split('/').pop()).join(', ')}${l.length > 3 ? '…' : ''}`;
+        const what = [fresh.length - failed.length > 0 && n(fresh.length - failed.length, 'new file', 'new files'), changed.updated && n(changed.updated, 'file updated', 'files updated'),
+          failed.length + changed.failed.length > 0 && `${n(failed.length + changed.failed.length, 'file', 'files')} couldn’t be downloaded from Google (${names([...failed, ...changed.failed])}): tried again on the next run`,
           changed.left && `${n(changed.left, 'file', 'files')} changed here too (left as here)`, binned && `${n(binned, 'file', 'files')} moved to the bin (gone at Google)`, joined && n(joined, 'new member', 'new members'), noted && n(noted, 'comment', 'comments')].filter(Boolean);
         if (what.length) sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
         Object.assign(d, what.length ? { status: 'done', summary: what.join(', ') } : { status: 'skipped' });

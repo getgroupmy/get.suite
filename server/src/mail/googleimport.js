@@ -204,13 +204,15 @@ export function detailsAsAtGoogle(items, ids, starFor = null) {
 /**
  * Files brought before that have changed at Google since: the copy here becomes the newer one, with what was here
  * kept as an earlier version. One changed here as well since it was brought is left as it is here (counted).
- * → { updated, left }
+ * A newer copy Google won't give is left for the next run (the one here stays): its name is in `failed`.
+ * → { updated, left, failed: [names] }
  */
 export async function updateChanged(user, items, kept = null) {
   // (kept: for a shared drive, its own record of what was brought: { rows: gid → { file_id, modified, at }, mark(gid, modified, at) })
   const rows = kept?.rows || new Map(q('SELECT gid, file_id, modified, at FROM google_files_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r]));
   const mark = kept?.mark || ((gid, modified, t) => q('UPDATE google_files_brought SET modified = ?, at = ? WHERE user_id = ? AND gid = ?').run(modified, t, user.id, gid));
   let updated = 0, left = 0;
+  const failed = [];
   for (const x of items) {
     const r = !x.dir && x.gid ? rows.get(x.gid) : null;
     if (!r || !r.modified || !x.modified || x.modified <= r.modified) continue;
@@ -219,8 +221,9 @@ export async function updateChanged(user, items, kept = null) {
     if (f.updated_at > r.at) { left++; continue; }
     const storage = crypto.randomUUID();
     const at = path.join(FILES_DIR, storage);
+    try { await pipeline(x.stream(), fs.createWriteStream(at)); }
+    catch { fs.rmSync(at, { force: true }); failed.push(x.path.split('/').pop()); continue; }
     try {
-      await pipeline(x.stream(), fs.createWriteStream(at));
       const size = fs.statSync(at).size;
       checkQuota(user.org_id, size, user.id);
       const t = Date.now();
@@ -232,7 +235,7 @@ export async function updateChanged(user, items, kept = null) {
       updated++;
     } catch (e) { fs.rmSync(at, { force: true }); throw bad(`Couldn’t read “${x.path}” from Google Drive: ${e.message}`); }
   }
-  return { updated, left };
+  return { updated, left, failed };
 }
 const CAL_COLORS = ['#039be5', '#7986cb', '#33b679', '#8e24aa', '#e67c73', '#f6bf26', '#f4511e', '#616161'];
 /**
@@ -538,7 +541,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     const fresh = all.filter((x) => !x.dir && !(x.gid && had.has(x.gid)));
     const already = all.filter((x) => !x.dir).length - fresh.length;
     const items = already ? all.filter((x) => (x.dir ? fresh.some((f) => f.path.startsWith(`${x.path}/`)) : fresh.includes(x))) : all;
-    const changed = already ? await updateChanged(user, all) : { updated: 0, left: 0 };
+    const changed = already ? await updateChanged(user, all) : { updated: 0, left: 0, failed: [] };
     // A file brought before that isn't in their Google Drive any more (deleted there since) goes to the bin here, where
     // it can be put back, when it wasn't changed here since. Only when Google still lists files, and all of them.
     let binned = 0;
@@ -554,7 +557,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       }
       if (binned) sendTo([user.id], { type: 'files-changed' });
     }
-    const more = { already, ...(changed.updated && { updated: changed.updated }), ...(changed.left && { changed_here: changed.left }), ...(binned && { binned }) };
+    const more = { already, ...(changed.updated && { updated: changed.updated }), ...(changed.left && { changed_here: changed.left }), ...(changed.failed.length && { update_failed: changed.failed.length, update_failed_names: changed.failed.slice(0, 3) }), ...(binned && { binned }) };
     // A file brought before and shared with more people at Google since (or with a colleague who has an account only
     // now) is shared with them here too. Nobody is taken off, and someone taken off here isn't put back.
     if (already) {

@@ -11,6 +11,7 @@ export function broughtIn(d = {}) {
     d.drive?.from_others ? `${d.drive.from_others} of them ${d.drive.from_others === 1 ? 'a copy of a file' : 'copies of files'} shared by people with no account here` : null,
     d.drive?.failed ? `${n(d.drive.failed, 'file', 'files')} couldn’t be downloaded from Google (${(d.drive.failed_names || []).join(', ')}${d.drive.failed > (d.drive.failed_names || []).length ? '…' : ''}): tried again on the next run` : null,
     d.drive?.updated ? n(d.drive.updated, 'file updated', 'files updated') : null,
+    d.drive?.update_failed ? `${n(d.drive.update_failed, 'changed file', 'changed files')} couldn’t be downloaded from Google (${(d.drive.update_failed_names || []).join(', ')}${d.drive.update_failed > (d.drive.update_failed_names || []).length ? '…' : ''}): tried again on the next run` : null,
     d.drive?.changed_here ? `${n(d.drive.changed_here, 'file', 'files')} changed here too (left as here)` : null,
     d.drive?.binned ? `${n(d.drive.binned, 'file', 'files')} moved to the bin (gone at Google)` : null,
     d.drive?.renamed ? `${n(d.drive.renamed, 'file', 'files')} renamed (as at Google)` : null,
