@@ -171,7 +171,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
           // The new files, with the folders they are in, in a folder of their own inside the drive here.
           const part = items.filter((x) => (x.dir ? fresh.some((f) => f.path.startsWith(`${x.path}/`)) : fresh.includes(x)));
           const ids = new Map();
-          const out = await intoDrive(owner, { drive: part.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `New from Google ${new Date().toISOString().slice(0, 10)}`, ids, failed });
+          const out = await intoDrive(owner, { drive: part.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir, size: x.size })), mail: [], rootName: `New from Google ${new Date().toISOString().slice(0, 10)}`, ids, failed });
           if (out.drive?.folder_id) q('UPDATE files SET parent_id = ? WHERE id = ?').run(root.id, out.drive.folder_id);
           syncShares(root.id);
           remember(part, ids);
@@ -198,7 +198,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       const name = d.name.replace(/[\\/]/g, '_').slice(0, 200) || 'Shared drive';
       const ids = new Map();
       const failed = []; // (files Google wouldn't give: left out and said; they come on a later run, as new ones)
-      const out = await intoDrive(owner, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: name, ids, failed });
+      const out = await intoDrive(owner, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir, size: x.size })), mail: [], rootName: name, ids, failed });
       remember(items, ids);
       detailsAsAtGoogle(items, ids);
       const noted = out.drive ? (await commentsAsAtGoogle(owner, memberToken, items, ids, { me: reader })).comments || 0 : 0;
@@ -777,13 +777,30 @@ export async function checkGoogle(orgId) {
         if (u && u.drive_quota_mb != null) { const free = Math.max(0, u.drive_quota_mb * MB - userStorageUsed(u.id)); if (used > free) tight.push(`${u.name}’s Drive holds about ${size(used)} at Google, with ${size(free)} free of their ${u.drive_quota_mb} MB here`); }
       }));
     }
+    // The shared drives too: each one's files, listed as one of its members (the sizes Google lists; nothing is downloaded).
+    let drivesRead = 0;
+    try {
+      const adminToken = await tokenFor(sa, sa.admin, DATA_SCOPES[2]);
+      for (const d of (await googleSharedDrives(adminToken)).slice(0, 50)) {
+        try {
+          const members = await googleDriveMembers(adminToken, d.id);
+          for (const m of [...members].sort((a, b) => Number(b.manager) - Number(a.manager)).slice(0, 3)) {
+            let items;
+            try { items = await googleDriveItems(await tokenFor(sa, m.email, DATA_SCOPES[2]), { drive: d.id }); } catch { continue; }
+            total += items.reduce((sum, x) => sum + (x.dir ? 0 : x.size || 0), 0); drivesRead += 1;
+            break;
+          }
+        } catch { /* this one can't be sized: not counted */ }
+      }
+    } catch { /* shared drives can't be listed: said on their own line */ }
+    const what = `${read} ${read === 1 ? 'person’s Drive' : 'people’s Drives'}${drivesRead ? ` and ${drivesRead} shared ${drivesRead === 1 ? 'drive' : 'drives'}` : ''}`;
     const problems = [];
     const org = orgSettings(orgId);
-    if (org?.quota_mb) { const free = Math.max(0, org.quota_mb * MB - orgStorageUsed(orgId)); if (total > free) problems.push(`everyone’s Drives hold about ${size(total)} at Google, with ${size(free)} free of the company’s ${org.quota_mb} MB here`); }
-    try { const d = fs.statfsSync(FILES_DIR); const free = Number(d.bavail) * Number(d.bsize); if (total > free) problems.push(`everyone’s Drives hold about ${size(total)} at Google, and this server’s disk has ${size(free)} free`); } catch { /* not knowable here */ }
+    if (org?.quota_mb) { const free = Math.max(0, org.quota_mb * MB - orgStorageUsed(orgId)); if (total > free) problems.push(`${what} hold about ${size(total)} at Google, with ${size(free)} free of the company’s ${org.quota_mb} MB here`); }
+    try { const d = fs.statfsSync(FILES_DIR); const free = Number(d.bavail) * Number(d.bsize); if (total > free) problems.push(`${what} hold about ${size(total)} at Google, and this server’s disk has ${size(free)} free`); } catch { /* not knowable here */ }
     problems.push(...tight.slice(0, 5), ...(tight.length > 5 ? [`and ${tight.length - 5} more people`] : []));
-    if (problems.length) throw fail(`${problems.join('; ').replace(/^./, (c) => c.toUpperCase())}. Give more storage here first (Admin → Storage): what doesn’t fit is left at Google, and named`);
-    return `${read} ${read === 1 ? 'person’s Drive holds' : 'people’s Drives hold'} about ${size(total)} at Google: it fits here`;
+    if (problems.length) throw fail(`${problems.join('; ')}. Give more storage here first (Admin → Storage): what doesn’t fit is left at Google, and named`);
+    return `${what} ${read === 1 && !drivesRead ? 'holds' : 'hold'} about ${size(total)} at Google: it fits here`;
   });
   await step('calsharing', 'Who calendars are shared with', async () => {
     // Its own scope, or else the calendars' scope, must be let read it.

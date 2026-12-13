@@ -167,7 +167,7 @@ export async function intoDrive(user, { drive: driveEntries, mail: mailEntries, 
     for await (const c of x.e.stream()) { n += c.length; if (n > 10 * 1024 * 1024) throw bad(`“${x.path}” is too big to bring in as a ${x.convert === 'doc' ? 'document' : 'spreadsheet'} (10 MB at most)`); chunks.push(c); }
     converts.push({ ...x, text: Buffer.concat(chunks).toString('utf8') });
   }
-  const toWrite = [...driveEntries.filter((x) => !x.dir && !x.convert).map((x) => ({ e: x.e, path: x.path, from: x.from })),
+  const toWrite = [...driveEntries.filter((x) => !x.dir && !x.convert).map((x) => ({ e: x.e, path: x.path, from: x.from, listed: x.size })),
     ...mailEntries.map((x) => ({ e: x.e, path: `${MAILDIR}/${x.path}`, mailFolder: x.folder ?? '', gmail: !!x.gmail }))];
   // Each file straight to disk, one at a time (a big Drive never sits in memory); then all of them recorded at once.
   const written = [];
@@ -176,6 +176,11 @@ export async function intoDrive(user, { drive: driveEntries, mail: mailEntries, 
   try {
     for (const [k, w] of toWrite.entries()) {
       if (k % 20 === 0) onStep({ step: 'drive', done: k, total: toWrite.length });
+      // One whose listed size already can't fit isn't downloaded at all.
+      if (failed && w.mailFolder === undefined && w.listed > 0) {
+        try { checkQuota(user.org_id, room + w.listed, user.id); }
+        catch (e) { failed.push({ path: w.path, error: String(e.message || e).slice(0, 200), room: true }); continue; }
+      }
       const one = { ...w, storage: uid() };
       written.push(one);
       try { await pipeline(w.e.stream(), fs.createWriteStream(path.join(FILES_DIR, one.storage))); }

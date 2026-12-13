@@ -55,6 +55,7 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 const keyPath = `${SP}/acme-mover-key.json`;
 fs.writeFileSync(keyPath, JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) }));
 fs.writeFileSync(`${SP}/not-a-key.json`, '{"hello":"there"}');
+let videoAsked = 0; // (how often Bo's big file was downloaded)
 let bigDrives = false; // (Bo's Drive at Google holds more than the company's storage here)
 let delegated = true, slow = 0, chatOff = false, more = false, noOptional = false;
 const g = http.createServer((req, res) => {
@@ -157,7 +158,7 @@ const g = http.createServer((req, res) => {
   // (one of Bo's files can't be downloaded at first: Google answers 404 for it; later it can)
   if (u.pathname === '/drive/v3/files/bad1') { if (!more) return json(404, { error: { message: 'File not found' } }); res.writeHead(200); return res.end('mended\n'); }
   if (u.pathname === '/drive/v3/about') return json(200, { storageQuota: { usageInDrive: bigDrives && me === 'bo@acme.com' ? String(8 * 1024 * 1024) : '2048' } });
-  if (u.pathname === '/drive/v3/files/vid1') { res.writeHead(200); return res.end(Buffer.alloc(6000000, 1)); } // (too big for the storage here)
+  if (u.pathname === '/drive/v3/files/vid1') { videoAsked += 1; res.writeHead(200); return res.end(Buffer.alloc(6000000, 1)); } // (too big for the storage here)
   if (u.pathname === '/drive/v3/files/bad1/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/x1') { res.writeHead(200); return res.end('prices\n'); }
   if (u.pathname === '/drive/v3/files/x1/comments') return json(200, { comments: [] });
@@ -222,6 +223,8 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await prog.getByLabel('Directory details from Google').getByText('filled in for 1').waitFor();
   // Kim's plan was too big for Google's export: it came all the same (her line above says 1 file), by its own download address.
   if (!bigAsked) throw new Error('the export that refuses a big file was never asked');
+  // Bo's file too big for the storage here was turned away by the size Google lists: never downloaded.
+  if (videoAsked) throw new Error(`the file too big for the storage here was downloaded ${videoAsked} time(s)`);
   // Kim's recovery address at Google is hers here, for a forgotten password.
   await prog.getByLabel('Recovery addresses from Google').getByText('✓ 1 person can be emailed a link for a forgotten password').waitFor();
   const me1 = ((await api(page, 'GET', '/users')).body.users || (await api(page, 'GET', '/users')).body).find((x) => x.username === 'olivia@acme.com');
@@ -297,12 +300,12 @@ await step('Check what Google allows: everything at first; with the Chat API off
   for (const t of ['✓ The list of people', '✓ Groups', '✓ Calendars', '✓ Shared drives', '✓ Room here for everyone’s Drive', '✓ Who calendars are shared with', '✓ Google Tasks', '✓ Email signatures', '✓ Google Keep notes', '✓ Google Chat history', '✓ Meeting rooms', '✓ Other contacts (people written to)']) await list.getByText(t, { exact: false }).first().waitFor();
   await list.locator('li', { hasText: 'Gmail' }).getByText('Mail isn’t set up on this server, so mail would be left out').waitFor();
   // Everyone's Drive at Google was sized up against the storage here: it fits.
-  await list.locator('li', { hasText: 'Room here for everyone’s Drive' }).getByText(/\d people’s Drives hold about \d+ KB at Google: it fits here/).waitFor();
+  await list.locator('li', { hasText: 'Room here for everyone’s Drive' }).getByText(/\d people’s Drives and 1 shared drive hold about \d+ KB at Google: it fits here/).waitFor();
   chatOff = true; bigDrives = true;
   await card.getByRole('button', { name: 'Check what Google allows' }).click();
   await list.getByText('of 17 need setting first. The rest would still be brought.').waitFor({ timeout: 20000 });
   // Bo's Drive at Google has grown past the company's 5 MB here: said before anything is moved, with what to do.
-  await list.locator('li', { hasText: 'Room here for everyone’s Drive' }).getByText(/Everyone’s Drives hold about 8\.0 MB at Google, with [\d.]+ (KB|MB) free of the company’s 5 MB here\. Give more storage here first \(Admin → Storage\): what doesn’t fit is left at Google, and named/).waitFor();
+  await list.locator('li', { hasText: 'Room here for everyone’s Drive' }).getByText(/\d people’s Drives and 1 shared drive hold about 8\.0 MB at Google, with [\d.]+ (KB|MB) free of the company’s 5 MB here\. Give more storage here first \(Admin → Storage\): what doesn’t fit is left at Google, and named/).waitFor();
   bigDrives = false;
   await list.locator('li', { hasText: 'Google Chat history' }).getByText(/Google Chat API has not been used.*turn on the Google Chat API, with a Chat app configured/).waitFor();
   chatOff = false;

@@ -11,6 +11,7 @@ const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLen
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
 const photoAsks = [];
+let videoAsked = 0; // (how often Bo's big file was downloaded)
 let bigDrives = false; // (Bo's Drive at Google holds more than his storage here)
 let editedAgain = false; // (Ana's plan changed at Google once more, to something bigger than her storage here)
 let editBroken = false; // (Google won't give the newer copy of Ana's plan, for one run)
@@ -201,7 +202,7 @@ const google = http.createServer((req, res) => {
       ...(editedAtGoogle ? [{ type: 'user', role: 'commenter', emailAddress: 'ana@acme.com' }] : [])] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
     if (url.pathname === '/drive/v3/about') return send(200, { storageQuota: { usageInDrive: bigDrives && me === 'bo@acme.com' ? String(3 * 1024 * 1024) : '2048' } });
-    if (url.pathname === '/drive/v3/files/vid1') { res.writeHead(200); return res.end(Buffer.alloc(1500000, 1)); } // (bigger than the storage Bo has here at first)
+    if (url.pathname === '/drive/v3/files/vid1') { videoAsked += 1; res.writeHead(200); return res.end(Buffer.alloc(1500000, 1)); } // (bigger than the storage Bo has here at first)
     if (url.pathname === '/drive/v3/files/bad1') { if (brokenAtGoogle) return send(404, { error: { message: 'File not found' } }); res.writeHead(200); return res.end('mended\n'); }
     if (url.pathname === '/drive/v3/files/f1' && editedAgain && me === 'ana@acme.com') { res.writeHead(200); return res.end(Buffer.alloc(1500000, 2)); }
     if (url.pathname === '/drive/v3/files/f1' && editBroken && me === 'ana@acme.com') return send(404, { error: { message: 'File not found' } });
@@ -324,6 +325,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, working locations, 1 room booked, 1 meeting with its guests, 1 contact, 1 colleague given access to their mail (as at Google), 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 file couldn’t be downloaded from Google (Broken.txt): tried again on the next run, 1 file didn’t fit in the storage here (Video.bin): with more storage, the next run brings it, 2 events, calendar settings, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '4 files (1 shared as at Google), 3 of them copies of files shared by people with no account here, 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact photo, 1 contact group, 1 other contact, 2 tasks, 2 notes (1 shared as at Google), 1 picture on notes, 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors'], ['Lou Local', 'error', undefined]]);
   // The file too big for Bo's storage here didn't stop the rest of his Drive, and nothing of it is left behind.
   assert.equal(q("SELECT COUNT(*) AS n FROM files WHERE name = 'Video.bin'").get().n, 0);
+  assert.equal(videoAsked, 0); // (Google lists its size, so it wasn't downloaded just to be turned away)
   assert.deepEqual([run.people[1].missing, run.people[1].missing_names], [2, ['Broken.txt', 'Video.bin']]);
   q("UPDATE users SET drive_quota_mb = NULL WHERE username = 'bo@acme.com'").run(); // (given more storage since)
   brokenAtGoogle = false; // (from here on Google gives the file: it comes on the next run that looks at Bo's Drive, as a new one)
@@ -768,7 +770,8 @@ test('Check what Google allows: each kind of access is asked for and read once, 
   assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['room', true], ['calsharing', true], ['tasks', true], ['signatures', true], ['keep', true], ['forms', true], ['mail', false], ['chat', true], ['rooms', true], ['others', true]]);
   assert.deepEqual([all[13].skipped, all[13].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
   // Will everyone's Drive fit here? What each person's Drive holds at Google was read as them (not the suspended one).
-  assert.equal(all[7].note, '5 people’s Drives hold about 10 KB at Google: it fits here');
+  // The shared drives' files are counted too (by the sizes Google lists).
+  assert.equal(all[7].note, '5 people’s Drives and 2 shared drives hold about 11 KB at Google: it fits here');
   // Bo's holds more than the storage he has here, and all of them more than the company has: both said before the move.
   bigDrives = true;
   q("UPDATE users SET drive_quota_mb = 2 WHERE username = 'bo@acme.com'").run();
@@ -779,7 +782,7 @@ test('Check what Google allows: each kind of access is asked for and read once, 
   q("UPDATE users SET drive_quota_mb = NULL WHERE username = 'bo@acme.com'").run();
   const quotaWas = q('SELECT quota_mb FROM orgs WHERE id = ?').get(orgOf).quota_mb;
   q('UPDATE orgs SET quota_mb = 1 WHERE id = ?').run(orgOf);
-  assert.match((await ana('GET', '/api/orgs/current/migration/google/check')).body.checks.find((c) => c.key === 'room').problem, /^Everyone’s Drives hold about 3\.0 MB at Google, with \d[\d.]* (KB|MB) free of the company’s 1 MB here\. Give more storage/);
+  assert.match((await ana('GET', '/api/orgs/current/migration/google/check')).body.checks.find((c) => c.key === 'room').problem, /^5 people’s Drives and 2 shared drives hold about 3\.0 MB at Google, with \d[\d.]* (KB|MB) free of the company’s 1 MB here\. Give more storage/);
   q('UPDATE orgs SET quota_mb = ? WHERE id = ?').run(quotaWas, orgOf);
   bigDrives = false;
   // Chat's scopes not delegated, the Chat API off, and Google not listing groups: each said, the rest still checked.

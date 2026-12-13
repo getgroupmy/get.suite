@@ -220,6 +220,8 @@ export async function updateChanged(user, items, kept = null) {
     const f = q("SELECT id, parent_id, updated_at FROM files WHERE id = ? AND kind = 'file' AND trashed = 0").get(r.file_id);
     if (!f) continue; // deleted here: not brought back
     if (f.updated_at > r.at) { left++; continue; }
+    // (a newer copy whose listed size already can't fit isn't downloaded at all)
+    if (x.size > 0) { try { checkQuota(user.org_id, x.size, user.id); } catch { tight.push(x.path.split('/').pop()); continue; } }
     const storage = crypto.randomUUID();
     const at = path.join(FILES_DIR, storage);
     try { await pipeline(x.stream(), fs.createWriteStream(at)); }
@@ -591,7 +593,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       // A file Google won't give (too big to export, gone meanwhile…) is left out and said; the rest comes, and it is
       // tried again on the next run (it isn't remembered as brought).
       const failed = [];
-      Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids, failed }));
+      Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir, size: x.size })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids, failed }));
       const base = (l) => l.slice(0, 3).map((f) => f.path.split('/').pop());
       const tight = failed.filter((f) => f.room), refused = failed.filter((f) => !f.room); // (no room for it here / Google wouldn't give it)
       if (failed.length) out.drive = { ...(out.drive || { files: 0, ...more }), ...(refused.length && { failed: refused.length, failed_names: base(refused) }), ...(tight.length && { no_room: tight.length, no_room_names: base(tight) }) };
