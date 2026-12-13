@@ -529,7 +529,8 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
   }
   if (drive) {
     onStep('drive');
-    const all = await googleDriveItems(token).catch((e) => { throw bad(`Couldn’t read your Google Drive: ${e.message}`); });
+    const inside = companyDomains(user.org_id);
+    const all = await googleDriveItems(token, { outsider: (email) => inside.size > 0 && !inside.has(email.split('@')[1]) }).catch((e) => { throw bad(`Couldn’t read your Google Drive: ${e.message}`); });
     // Files brought before (by their id at Google) don't come a second time: only the new ones, in the folders they are in.
     const had = new Set(q('SELECT gid FROM google_files_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
     const fresh = all.filter((x) => !x.dir && !(x.gid && had.has(x.gid)));
@@ -585,6 +586,8 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
         rememberFolders(user.id, items, ids);
         detailsAsAtGoogle(items, ids, user.id);
         Object.assign(out.drive, already && more, shareAsAtGoogle(user, items, ids), await commentsAsAtGoogle(user, token, items, ids));
+        const theirs = items.filter((x) => x.theirs && ids.get(x.path)).length;
+        if (theirs) out.drive.from_others = theirs;
       }
     }
     // Their shortcuts are noted, to be made at the end of the company's run (what they point at may be a colleague's).

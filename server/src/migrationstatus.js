@@ -8,6 +8,7 @@ export function broughtIn(d = {}) {
   const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
   return [
     d.drive?.files ? `${n(d.drive.files, d.drive.already ? 'new file' : 'file', d.drive.already ? 'new files' : 'files')}${d.drive.shared ? ` (${d.drive.shared} shared as at Google)` : ''}` : d.drive?.already ? 'no new files' : null,
+    d.drive?.from_others ? `${d.drive.from_others} of them ${d.drive.from_others === 1 ? 'a copy of a file' : 'copies of files'} shared by people outside the company` : null,
     d.drive?.updated ? n(d.drive.updated, 'file updated', 'files updated') : null,
     d.drive?.changed_here ? `${n(d.drive.changed_here, 'file', 'files')} changed here too (left as here)` : null,
     d.drive?.binned ? `${n(d.drive.binned, 'file', 'files')} moved to the bin (gone at Google)` : null,
