@@ -43,6 +43,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
   const st = { status: 'running', spaces: 0, messages: 0, skipped: 0, left_out: 0 };
   const here = new Map(people.map((p) => [p.email.toLowerCase(), p.id]));
   const idOf = (gname) => here.get(gids.get(gname)) || null;
+  const mention = (gname) => (idOf(gname) ? gids.get(gname) : null); // a colleague here, by their address
   const seen = new Set();
   const touched = new Set();
   // The reactions on the messages that have some, asked for before they are written (up to 2,000 messages a
@@ -119,7 +120,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
           if (st.joined) onChange({ ...st });
         }
         let fresh;
-        try { fresh = (await googleChatMessages(token, s.name, { since })).filter(has); } catch { continue; }
+        try { fresh = (await googleChatMessages(token, s.name, { since, mention })).filter(has); } catch { continue; }
         if (!fresh.length) continue;
         await withUploads(token, fresh);
         await withReactions(token, fresh);
@@ -144,7 +145,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
         continue;
       }
       let members, messages;
-      try { members = await googleChatMembers(token, s.name); messages = await googleChatMessages(token, s.name); } catch { seen.delete(s.name); continue; }
+      try { members = await googleChatMembers(token, s.name); messages = await googleChatMessages(token, s.name, { mention }); } catch { seen.delete(s.name); continue; }
       messages = messages.filter(has);
       if (!messages.length) continue;
       await withUploads(token, messages);

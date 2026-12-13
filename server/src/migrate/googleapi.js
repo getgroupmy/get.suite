@@ -368,25 +368,43 @@ export async function googleChatMedia(token, ref, { max = 50 * 1024 * 1024 } = {
  * What a Chat message says, with what was attached to it said under it: a Drive file as its link at Google (which
  * the end of a company's run points at the copy here), a file uploaded into Chat by its name (those aren't brought).
  */
-export function chatMessageText(m, { uploads = true } = {}) {
+/**
+ * A Chat message's words with the people mentioned in it written as mentions are here (@their address), for those
+ * `mention` knows ("users/…" → an address, or null): Google writes "@Kim Park" and says apart where it is and who.
+ */
+export function chatMentions(m, mention) {
+  let text = String(m?.text || '');
+  if (!mention || !Array.isArray(m?.annotations)) return text;
+  const spots = m.annotations.filter((a) => a?.type === 'USER_MENTION' && Number.isInteger(a.startIndex) && Number.isInteger(a.length) && a.length > 0 && typeof a.userMention?.user?.name === 'string')
+    .sort((a, b) => b.startIndex - a.startIndex);
+  let before = Infinity;
+  for (const a of spots) {
+    const end = a.startIndex + a.length, email = mention(a.userMention.user.name);
+    if (!email || a.startIndex < 0 || end > before || text[a.startIndex] !== '@' || !/^[\w.+-]+@[\w.-]+\.[a-z]{2,}$/i.test(email)) continue;
+    text = `${text.slice(0, a.startIndex)}@${email}${text.slice(end)}`;
+    before = a.startIndex;
+  }
+  return text;
+}
+export function chatMessageText(m, { uploads = true, mention = null } = {}) {
   const lines = [];
   for (const a of Array.isArray(m?.attachment) ? m.attachment.slice(0, 20) : []) {
     const name = String(a?.contentName || 'file').replace(/\s+/g, ' ').slice(0, 200), gid = a?.driveDataRef?.driveFileId;
     if (!uploads && chatUploadRef(a)) continue; // (brought as a file of the message instead)
     lines.push(typeof gid === 'string' && /^[\w-]+$/.test(gid) ? `${name}: https://drive.google.com/file/d/${gid}/view` : `[Attachment: ${name}]`);
   }
-  const text = String(m?.text || '');
+  const text = chatMentions(m, mention);
   return lines.length ? `${text}${text ? '\n' : ''}${lines.join('\n')}` : text;
 }
 /** A Chat conversation's messages, oldest first: [{ sender: "users/…", sender_name, text, at, thread, reply }]. */
 /** (since: only messages made after that time, ms) */
-export async function googleChatMessages(token, space, { max = 100000, since = null } = {}) {
+export async function googleChatMessages(token, space, { max = 100000, since = null, mention = null } = {}) {
   const out = [];
   let page = null;
   do {
     const r = await getJson(`${CHAT()}/v1/${space}/messages?${new URLSearchParams({ pageSize: '1000', orderBy: 'createTime asc', ...(since && { filter: `createTime > "${new Date(since).toISOString()}"` }), ...(page && { pageToken: page }) })}`, token);
     // (A message deleted at Google, or one with nothing to read (an app's card, say), would be a blank line here: left out.)
-    out.push(...(r.messages || []).filter((m) => !m.deleteTime && !m.deletionMetadata && chatMessageText(m).trim()).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), name: String(m.name || ''), reacted: Array.isArray(m.emojiReactionSummaries) && m.emojiReactionSummaries.length > 0, text: chatMessageText(m, { uploads: false }), uploads: chatUploads(m), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
+    out.push(...(r.messages || []).filter((m) => !m.deleteTime && !m.deletionMetadata && chatMessageText(m).trim()).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), name: String(m.name || ''), reacted: Array.isArray(m.emojiReactionSummaries) && m.emojiReactionSummaries.length > 0, text: chatMessageText(m, { uploads: false, mention }), uploads: chatUploads(m), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
     page = r.nextPageToken;
   } while (page && out.length < max);
   return out.filter((m) => !since || m.at > since).sort((a, b) => a.at - b.at);

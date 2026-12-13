@@ -132,7 +132,7 @@ const g = http.createServer((req, res) => {
     { name: 'spaces/S1/messages/m1', emojiReactionSummaries: [{ emoji: { unicode: '👍' }, reactionCount: 3 }], sender: { name: 'users/2' }, createTime: '2025-05-01T08:00:00Z', text: 'Kickoff is on Monday, the plan: https://docs.google.com/document/d/f1/edit', attachment: [{ contentName: 'Launch plan.txt', driveDataRef: { driveFileId: 's1' } }, { contentName: 'whiteboard.png', contentType: 'image/png', attachmentDataRef: { resourceName: 'r1' } }], thread: { name: 'spaces/S1/threads/T1' } },
     { sender: { name: 'users/2' }, createTime: '2025-05-01T08:30:00Z', text: 'Wrong channel, sorry', deleteTime: '2025-05-01T08:31:00Z', deletionMetadata: { deletionType: 'CREATOR' } }, { sender: { name: 'users/2' }, createTime: '2025-05-01T08:40:00Z', text: '', cardsV2: [{ cardId: 'c' }] },
     { sender: { name: 'users/3' }, createTime: '2025-05-01T09:00:00Z', text: 'I will book the room', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
-    { sender: { name: 'users/777', displayName: 'Chris Client' }, createTime: '2025-05-02T09:00:00Z', text: 'Thanks, see you there', thread: { name: 'spaces/S1/threads/T2' } },
+    { sender: { name: 'users/777', displayName: 'Chris Client' }, createTime: '2025-05-02T09:00:00Z', text: 'Thanks, see you there @Kim Park', annotations: [{ type: 'USER_MENTION', startIndex: 22, length: 9, userMention: { user: { name: 'users/2' } } }], thread: { name: 'spaces/S1/threads/T2' } },
     ...(more ? [{ sender: { name: 'users/3' }, createTime: '2025-07-02T08:00:00Z', text: 'Room is booked', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true }] : [])] });
   if (u.pathname === '/v1/spaces/D1/messages') return json(200, { messages: [{ sender: { name: 'users/2' }, createTime: '2025-05-03T08:00:00Z', text: 'Lunch on Friday?' }, { sender: { name: 'users/1' }, createTime: '2025-05-03T08:05:00Z', text: 'Yes please' }, ...(more ? [{ sender: { name: 'users/2' }, createTime: '2025-07-01T08:00:00Z', text: 'Same place as last time' }] : [])] });
   if (u.pathname === '/drive/v3/drives') return me === 'olivia@acme.com' ? json(200, { drives: [{ id: 'd1', name: 'Marketing' }] }) : json(403, { error: { message: 'not an admin' } });
@@ -365,6 +365,8 @@ await step('Chat has the space from Google as a private channel with its message
   await page.getByText('launch-team').first().click();
   await page.getByText('Kickoff is on Monday').first().waitFor({ timeout: 15000 });
   await page.getByText('Thanks, see you there').first().waitFor();
+  // Kim was mentioned in it at Google: she is mentioned in it here.
+  await page.locator('.mention', { hasText: '@kim@acme.com' }).first().waitFor({ timeout: 10000 });
   // The thumbs-up Olivia and Bo gave Kim's message at Google is on it here (the client's, who has no account, isn't).
   await page.getByRole('button', { name: /👍/ }).filter({ hasText: '2' }).first().waitFor({ timeout: 10000 });
   if (await page.getByText('Wrong channel, sorry').count()) throw new Error('a message deleted at Google was brought');

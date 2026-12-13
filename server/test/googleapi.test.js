@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventToIcs, calendarIcs, personToVcard, chatMessageText } from '../src/migrate/googleapi.js';
+import { eventToIcs, calendarIcs, personToVcard, chatMessageText, chatMentions } from '../src/migrate/googleapi.js';
 import { parseIcsEvent } from '../src/ics.js';
 import { contactsFromFile } from '../src/contactfiles.js';
 
@@ -67,6 +67,20 @@ test('what was attached to a Chat message is said under it: a Drive file by its 
   assert.equal(chatMessageText({ attachment: [{ contentName: 'photo\n.png', attachmentDataRef: { resourceName: 'r' } }, { driveDataRef: { driveFileId: 'x y' } }] }), '[Attachment: photo .png]\n[Attachment: file]');
   assert.equal(chatMessageText({ text: 'x', attachment: 'no' }), 'x');
   assert.equal(chatMessageText(null), '');
+});
+
+test('people mentioned in a Chat message are mentioned here by their address, when they have an account', () => {
+  const who = (g) => ({ 'users/1': 'kim@acme.com', 'users/2': 'bo@acme.com' }[g] || null);
+  const at = (startIndex, length, user) => ({ type: 'USER_MENTION', startIndex, length, userMention: { user: { name: user } } });
+  const m = { text: '@Kim Park and @Bo Lind, see @Chris Client', annotations: [at(0, 9, 'users/1'), at(14, 8, 'users/2'), at(28, 13, 'users/9'), { type: 'SLASH_COMMAND', startIndex: 0, length: 3 }] };
+  assert.equal(chatMentions(m, who), '@kim@acme.com and @bo@acme.com, see @Chris Client');
+  assert.equal(chatMessageText({ ...m, attachment: [{ contentName: 'a.png', attachmentDataRef: { resourceName: 'r' } }] }, { mention: who }), '@kim@acme.com and @bo@acme.com, see @Chris Client\n[Attachment: a.png]');
+  assert.equal(chatMentions(m, null), m.text);
+  // A place that isn't a mention in the text, one past the end, and ones that overlap: left as written.
+  assert.equal(chatMentions({ text: 'Hi Kim Park', annotations: [at(3, 8, 'users/1')] }, who), 'Hi Kim Park');
+  assert.equal(chatMentions({ text: '@Kim', annotations: [at(0, 40, 'users/1')] }, who), '@kim@acme.com');
+  assert.equal(chatMentions({ text: '@Kim Park', annotations: [at(0, 9, 'users/1'), at(0, 4, 'users/2')] }, who), '@kim@acme.com');
+  assert.equal(chatMentions({ text: '@Kim', annotations: 'x' }, who), '@Kim');
 });
 
 test('Google contacts become contacts', () => {
