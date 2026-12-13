@@ -56,7 +56,9 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/calendar/v3/calendars/primary/acl') return send(200, { items: [] });
     if (url.pathname === '/calendar/v3/calendars/team/acl') return send(200, { items: [{ scope: { type: 'user', value: 'kim@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'Bo@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'ana@acme.com' }, role: 'reader' },
       { scope: { type: 'group', value: 'all@acme.com' }, role: 'reader' }, { scope: { type: 'user', value: 'client@elsewhere.example' }, role: 'reader' }, { scope: { type: 'user', value: 'lou@acme.com' }, role: 'freeBusyReader' }, { scope: { type: 'default' }, role: 'reader' }, { scope: { type: 'domain', value: 'acme.com' }, role: 'reader' }] });
-    if (url.pathname === '/calendar/v3/calendars/main/events') return send(200, { items: [editedAtGoogle ? { id: `e-${me}`, summary: `Review for ${me}`, location: 'Room 4', visibility: 'private', updated: '2025-06-01T00:00:00Z', start: { dateTime: '2026-12-04T14:00:00Z' }, end: { dateTime: '2026-12-04T15:00:00Z' } }
+    if (url.pathname === '/calendar/v3/calendars/main/events') return send(200, { items: [editedAtGoogle ? { id: `e-${me}`, summary: `Review for ${me}`, location: 'Room 4', visibility: 'private', updated: '2025-06-01T00:00:00Z', start: { dateTime: '2026-12-04T14:00:00Z' }, end: { dateTime: '2026-12-04T15:00:00Z' },
+      // (Ana's guests changed too: Kim said yes, Bo was taken off, the client said no, and a partner was invited)
+      ...(me === 'ana@acme.com' && { organizer: { email: me, self: true }, attendees: [{ email: 'kim@acme.com', responseStatus: 'accepted' }, { email: 'client@elsewhere.example', responseStatus: 'declined' }, { email: 'New@partner.example', responseStatus: 'tentative' }, { email: me, self: true, responseStatus: 'accepted' }] }) }
       // (Ana's is in Room 4, which she booked; Kim was invited to one of Bo's in the Boardroom: his to book, not hers)
       : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' },
         ...(me === 'ana@acme.com' && { organizer: { email: me, self: true }, attendees: [{ email: 'Room4@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'board@resource.calendar.google.com', resource: true, responseStatus: 'declined' }, { email: 'kim@acme.com' }, { email: 'Bo@acme.com', responseStatus: 'declined' }, { email: 'client@elsewhere.example', responseStatus: 'accepted' }, { email: me, self: true, responseStatus: 'accepted' }] }),
@@ -495,9 +497,17 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   q("UPDATE events SET title = 'Review (prep first)' WHERE ical_uid = 'e-bo@acme.com@google.com'").run();
   // Their supplier got a phone number at Google too; Bo had already written a note on his here.
   q("UPDATE contacts SET notes = 'Ask for Sam' WHERE owner_id = (SELECT id FROM users WHERE username = 'bo@acme.com')").run();
+  // Ana's client answered here meanwhile (maybe), and Ana invited someone herself here.
+  const anaReview = q("SELECT id FROM events WHERE ical_uid = 'e-ana@acme.com@google.com'").get().id;
+  q("UPDATE event_outside_guests SET status = 'maybe' WHERE event_id = ? AND email = 'client@elsewhere.example'").run(anaReview);
+  q("INSERT INTO event_outside_guests (event_id, email, status, token) VALUES (?, 'added-here@elsewhere.example', 'needs', 'tok-added-here')").run(anaReview);
   editedAtGoogle = true;
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
   const fourth = await finished();
+  // Her meeting's guests are as at Google now: Kim's yes, Bo taken off, the partner invited since; the client's answer
+  // given here is kept, and so is the guest Ana added here.
+  assert.deepEqual(q('SELECT u.username, g.status FROM event_guests g JOIN users u ON u.id = g.user_id WHERE g.event_id = ?').all(anaReview).map((g) => `${g.username} ${g.status}`), ['kim@acme.com yes']);
+  assert.deepEqual(q('SELECT email, status FROM event_outside_guests WHERE event_id = ? ORDER BY email').all(anaReview).map((g) => `${g.email} ${g.status}`), ['added-here@elsewhere.example needs', 'client@elsewhere.example maybe', 'new@partner.example maybe']);
   assert.deepEqual(q("SELECT u.username, c.phone, c.notes FROM contacts c JOIN users u ON u.id = c.owner_id WHERE c.email = 'supplier@example.com' ORDER BY u.username").all().map((c) => [c.username, c.phone, c.notes]),
     [['ana@acme.com', '+1 555 0100', null], ['bo@acme.com', null, 'Ask for Sam'], ['kim@acme.com', '+1 555 0100', null]]);
   assert.deepEqual(['ana@acme.com', 'bo@acme.com', 'kim@acme.com'].map((w) => Object.values(review(w))), [
@@ -510,7 +520,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   const briefNow = q("SELECT * FROM files WHERE name = 'brief.txt'").get();
   assert.deepEqual([fs.readFileSync(path.join(process.env.DATA_DIR, 'files', briefNow.storage), 'utf8'), briefNow.version, briefNow.updated_at], ['brief, second draft\n', 2, Date.parse('2024-08-08T00:00:00Z')]);
   assert.equal(q("SELECT s.direct_role FROM shares s JOIN files f ON f.id = s.file_id JOIN users u ON u.id = s.user_id WHERE f.name = 'Marketing' AND f.is_drive = 1 AND u.username = 'ana@acme.com'").get().direct_role, 'editor');
-  assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 file updated, 1 event updated, 1 event made private (as at Google), 1 contact updated', 'no new files, 1 file changed here too (left as here), 1 event changed here too (left as here), 1 event made private (as at Google), 1 contact changed here too (left as here)', 'no new files, 1 file updated, 1 file moved to the bin (gone at Google), 1 event updated, 1 event removed (gone at Google), 1 event made private (as at Google), 1 contact updated']);
+  assert.deepEqual(fourth.people.slice(0, 3).map((p) => p.summary), ['no new files, 1 file updated, 1 event updated, 1 event made private (as at Google), 1 meeting’s guests brought up to date, 1 contact updated', 'no new files, 1 file changed here too (left as here), 1 event changed here too (left as here), 1 event made private (as at Google), 1 contact changed here too (left as here)', 'no new files, 1 file updated, 1 file moved to the bin (gone at Google), 1 event updated, 1 event removed (gone at Google), 1 event made private (as at Google), 1 contact updated']);
   // The reviews were made private at Google since: private here too, also Bo's, which he had renamed here.
   assert.deepEqual(q("SELECT private FROM events WHERE ical_uid LIKE 'e-%' ORDER BY ical_uid").all().map((e) => e.private), [1, 1, 1]);
   // Kim's budget.txt isn't in her Google Drive any more: it is in her bin here (where she can put it back); her plan stays.

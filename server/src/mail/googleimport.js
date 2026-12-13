@@ -116,6 +116,10 @@ export async function finishGoogleSignIn(user, { code, state, error, base }, { s
 // brought (so a later run can tell one changed at Google from one changed here).
 q(`CREATE TABLE IF NOT EXISTS google_events_brought (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, uid TEXT NOT NULL, updated INTEGER, sig TEXT, PRIMARY KEY (user_id, uid))`).run();
+// The guests a meeting was given from Google, with what each had answered there (so a later run can tell an answer
+// changed at Google from one given here, and a guest taken off there from one added here).
+q(`CREATE TABLE IF NOT EXISTS google_guests_brought (
+  event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, email TEXT NOT NULL, status TEXT, PRIMARY KEY (event_id, email))`).run();
 // The Google contacts already brought: the contact here made from each, the card as Google had it (card), and the
 // contact here as the move left it (sig), so one changed at Google since can be updated unless it was changed here too.
 q(`CREATE TABLE IF NOT EXISTS google_contacts_brought (
@@ -279,21 +283,38 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     // Guests: a meeting this person organised at Google keeps its guests here, with what each answered there:
     // colleagues who have an account here as guests (their own copy of it, brought earlier and unchanged, is taken
     // away: they see this one), anyone else by email address. Nobody is sent an invitation for it.
+    // When the meeting changed at Google since (and wasn't changed here), its guests are made as they are there now:
+    // someone invited since is added, someone taken off is taken off, and an answer changed there is changed here
+    // unless that guest answered here meanwhile. Guests added here by hand stay.
     const ANSWER = { accepted: 'yes', tentative: 'maybe', declined: 'no' };
     const told = new Set();
     for (const ev of cals.flatMap((c) => c.events)) {
       const uid = uidOf(ev);
       if (!fresh.has(uid) || ev.status === 'cancelled' || !mine(ev)) continue;
       const people = (ev.attendees || []).filter((a) => a && !a.resource && !a.self && a.email && String(a.email).toLowerCase() !== me).slice(0, 200);
-      if (!people.length) continue;
       const row = q('SELECT * FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(user.id, uid);
-      if (!row || q('SELECT 1 FROM event_guests WHERE event_id = ?').get(row.id) || q('SELECT 1 FROM event_outside_guests WHERE event_id = ?').get(row.id)) continue;
-      let outside = 0;
+      if (!row) continue;
+      const had = new Map(q('SELECT email, status FROM google_guests_brought WHERE event_id = ?').all(row.id).map((g) => [g.email, g.status]));
+      // (guests it was given here, or brought before they were remembered: left as they are)
+      if (!had.size && (!people.length || q('SELECT 1 FROM event_guests WHERE event_id = ?').get(row.id) || q('SELECT 1 FROM event_outside_guests WHERE event_id = ?').get(row.id))) continue;
+      let outside = q('SELECT COUNT(*) AS n FROM event_outside_guests WHERE event_id = ?').get(row.id).n, changed = 0;
       tx(() => {
+        const now = new Set();
         for (const a of people) {
           const email = String(a.email).toLowerCase(), status = ANSWER[a.responseStatus] || 'needs', id = colleagues.get(email);
+          now.add(email);
+          if (had.has(email)) {
+            const before = had.get(email);
+            if (status === before) continue;
+            const n = id ? q('UPDATE event_guests SET status = ? WHERE event_id = ? AND user_id = ? AND status = ?').run(status, row.id, id, before).changes
+              : q('UPDATE event_outside_guests SET status = ? WHERE event_id = ? AND email = ? AND status = ?').run(status, row.id, email, before).changes;
+            changed += n;
+            if (n && id) told.add(id);
+            q('UPDATE google_guests_brought SET status = ? WHERE event_id = ? AND email = ?').run(status, row.id, email);
+            continue;
+          }
           if (id) {
-            q('INSERT OR IGNORE INTO event_guests (event_id, user_id, status) VALUES (?, ?, ?)').run(row.id, id, status);
+            changed += q('INSERT OR IGNORE INTO event_guests (event_id, user_id, status) VALUES (?, ?, ?)').run(row.id, id, status).changes;
             const copy = q('SELECT * FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(id, uid);
             const k = copy && q('SELECT sig FROM google_events_brought WHERE user_id = ? AND uid = ?').get(id, uid);
             if (k?.sig && eventSig(copy) === k.sig && !q('SELECT 1 FROM event_guests WHERE event_id = ?').get(copy.id) && !q('SELECT 1 FROM event_rooms WHERE event_id = ?').get(copy.id)) {
@@ -302,11 +323,21 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
             }
             told.add(id);
           } else if (/^[^\s@"\\<>,;]+@[^\s@"\\<>,;]+\.[^\s@"\\<>,;]+$/.test(email) && email.length <= 254 && outside < 50) {
-            outside += q('INSERT OR IGNORE INTO event_outside_guests (event_id, email, status, token) VALUES (?, ?, ?, ?)').run(row.id, email, status, crypto.randomBytes(18).toString('base64url')).changes;
-          }
+            const n = q('INSERT OR IGNORE INTO event_outside_guests (event_id, email, status, token) VALUES (?, ?, ?, ?)').run(row.id, email, status, crypto.randomBytes(18).toString('base64url')).changes;
+            outside += n; changed += n;
+          } else continue;
+          q('INSERT OR REPLACE INTO google_guests_brought (event_id, email, status) VALUES (?, ?, ?)').run(row.id, email, status);
+        }
+        for (const email of had.keys()) { // not a guest at Google any more
+          if (now.has(email)) continue;
+          const id = colleagues.get(email);
+          changed += id ? q('DELETE FROM event_guests WHERE event_id = ? AND user_id = ?').run(row.id, id).changes : q('DELETE FROM event_outside_guests WHERE event_id = ? AND email = ?').run(row.id, email).changes;
+          if (id) told.add(id);
+          q('DELETE FROM google_guests_brought WHERE event_id = ? AND email = ?').run(row.id, email);
         }
       });
-      res.guests = (res.guests || 0) + 1;
+      if (!had.size) res.guests = (res.guests || 0) + 1;
+      else if (changed) res.guests_changed = (res.guests_changed || 0) + 1;
     }
     if (told.size) sendTo([...told], { type: 'events-changed' });
     out.calendar = res;
