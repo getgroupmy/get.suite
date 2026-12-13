@@ -152,8 +152,10 @@ export function notesMarkdown(userId) {
  * Files into one new Drive folder (rootName), keeping their folders: drive [{ e, path, dir? }] and mail [{ e, path, folder, gmail? }]
  * (.mbox files, kept in a "Mail (.mbox)" folder inside it and imported into the mailbox in the background).
  * { drive: { folder, folder_id, files }, mail: { folders, started, error? } } (each only when there was some).
+ * With `failed` (a list), a file that can't be read is left out and noted there ({ path, error }) and the rest still
+ * comes; without it, one file that can't be read stops it all.
  */
-export async function intoDrive(user, { drive: driveEntries, mail: mailEntries, rootName, onStep = () => {}, ids = null }) {
+export async function intoDrive(user, { drive: driveEntries, mail: mailEntries, rootName, onStep = () => {}, ids = null, failed = null }) {
   const out = {};
   if (!driveEntries.some((x) => !x.dir) && !mailEntries.length) return out;
   if (driveEntries.length > 20000) throw bad('That Drive has more than 20,000 files and folders: upload its folders in Drive instead');
@@ -175,11 +177,19 @@ export async function intoDrive(user, { drive: driveEntries, mail: mailEntries, 
       if (k % 20 === 0) onStep({ step: 'drive', done: k, total: toWrite.length });
       const one = { ...w, storage: uid() };
       written.push(one);
-      await pipeline(w.e.stream(), fs.createWriteStream(path.join(FILES_DIR, one.storage)));
+      try { await pipeline(w.e.stream(), fs.createWriteStream(path.join(FILES_DIR, one.storage))); }
+      catch (e) {
+        if (!failed || w.mailFolder !== undefined) throw e;
+        written.pop();
+        fs.rmSync(path.join(FILES_DIR, one.storage), { force: true });
+        failed.push({ path: w.path, error: String(e.message || e).slice(0, 200) });
+        continue;
+      }
       one.size = fs.statSync(path.join(FILES_DIR, one.storage)).size;
     }
     checkQuota(user.org_id, written.reduce((n, w) => n + w.size, 0) + converts.reduce((n, c) => n + Buffer.byteLength(c.text), 0), user.id);
   } catch (e) { drop(); throw e; }
+  if (failed?.length && !written.length && !converts.length) return out; // (nothing could be read: no empty folder is made)
   const mboxes = [];
   try {
     tx(() => {

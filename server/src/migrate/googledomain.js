@@ -187,7 +187,8 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       const owner = q('SELECT * FROM users WHERE id = ?').get(ownerId);
       const name = d.name.replace(/[\\/]/g, '_').slice(0, 200) || 'Shared drive';
       const ids = new Map();
-      const out = await intoDrive(owner, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: name, ids });
+      const failed = []; // (files Google wouldn't give: left out and said; they come on a later run, as new ones)
+      const out = await intoDrive(owner, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: name, ids, failed });
       remember(items, ids);
       detailsAsAtGoogle(items, ids);
       const noted = out.drive ? (await commentsAsAtGoogle(owner, memberToken, items, ids, { me: reader })).comments || 0 : 0;
@@ -198,7 +199,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       audit(req, 'drive.create', { target: name, details: { from: 'Google', files: out.drive?.files || 0, members: people } });
       sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
       const files = out.drive?.files || 0;
-      Object.assign(d, { status: 'done', summary: `${files} ${files === 1 ? 'file' : 'files'}, ${people + 1} ${people === 0 ? 'member' : 'members'}${noted ? `, ${noted} ${noted === 1 ? 'comment' : 'comments'}` : ''}` });
+      Object.assign(d, { status: 'done', summary: `${files} ${files === 1 ? 'file' : 'files'}, ${people + 1} ${people === 0 ? 'member' : 'members'}${noted ? `, ${noted} ${noted === 1 ? 'comment' : 'comments'}` : ''}${failed.length ? `, ${failed.length} ${failed.length === 1 ? 'file' : 'files'} couldn’t be downloaded from Google (${failed.slice(0, 3).map((f) => f.path.split('/').pop()).join(', ')}${failed.length > 3 ? '…' : ''}): tried again on the next run` : ''}` });
     } catch (e) { Object.assign(d, { status: 'error', error: String(e.message || e).slice(0, 300) }); }
     onDrive(drives);
   }

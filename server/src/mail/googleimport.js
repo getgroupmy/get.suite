@@ -583,7 +583,11 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     if (already && !fresh.length) out.drive = { files: 0, ...more };
     const ids = new Map(); // each one's path → its id here
     if (fresh.length) {
-      Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids }));
+      // A file Google won't give (too big to export, gone meanwhile…) is left out and said; the rest comes, and it is
+      // tried again on the next run (it isn't remembered as brought).
+      const failed = [];
+      Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids, failed }));
+      if (failed.length) out.drive = { ...(out.drive || { files: 0, ...more }), failed: failed.length, failed_names: failed.slice(0, 3).map((f) => f.path.split('/').pop()) };
       if (out.drive) {
         const t = Date.now();
         tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_files_brought (user_id, gid, file_id, at, modified, name, theirs) VALUES (?, ?, ?, ?, ?, ?, ?)').run(user.id, x.gid, ids.get(x.path), t, x.modified || null, x.path.split('/').pop(), x.theirs ? 1 : 0); });

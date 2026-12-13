@@ -9,6 +9,7 @@ export function broughtIn(d = {}) {
   return [
     d.drive?.files ? `${n(d.drive.files, d.drive.already ? 'new file' : 'file', d.drive.already ? 'new files' : 'files')}${d.drive.shared ? ` (${d.drive.shared} shared as at Google)` : ''}` : d.drive?.already ? 'no new files' : null,
     d.drive?.from_others ? `${d.drive.from_others} of them ${d.drive.from_others === 1 ? 'a copy of a file' : 'copies of files'} shared by people with no account here` : null,
+    d.drive?.failed ? `${n(d.drive.failed, 'file', 'files')} couldn’t be downloaded from Google (${(d.drive.failed_names || []).join(', ')}${d.drive.failed > (d.drive.failed_names || []).length ? '…' : ''}): tried again on the next run` : null,
     d.drive?.updated ? n(d.drive.updated, 'file updated', 'files updated') : null,
     d.drive?.changed_here ? `${n(d.drive.changed_here, 'file', 'files')} changed here too (left as here)` : null,
     d.drive?.binned ? `${n(d.drive.binned, 'file', 'files')} moved to the bin (gone at Google)` : null,
