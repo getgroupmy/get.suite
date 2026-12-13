@@ -486,7 +486,23 @@ await step('Admin → Shared drives lists the drive from Google: Kim’s, with t
   await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
 });
 await step('a second click brings nothing twice: everyone and the shared drive are skipped; at phone width the card fits', async () => {
+  // The one click looks first at what Google allows: with the Chat API off, it waits and says so, and nothing is moved.
+  chatOff = true;
   await card.getByRole('button', { name: 'Move the whole company here' }).click();
+  const wait = card.getByRole('group', { name: 'Before the move' });
+  await wait.getByText('1 thing needs setting first, or it is left out of the move: What Google allows, below, says what and how.').waitFor({ timeout: 20000 });
+  await card.getByRole('group', { name: 'What Google allows' }).locator('li', { hasText: 'Google Chat history' }).getByText(/turn on the Google Chat API/).waitFor();
+  await axe(page, 'held');
+  await page.screenshot({ path: `${SP}/shots/move-held.png` });
+  const before = (await api(page, 'GET', '/orgs/current/migration/google')).body.run.started_at;
+  await wait.getByRole('button', { name: 'Fix first' }).click();
+  await wait.waitFor({ state: 'hidden' });
+  if ((await api(page, 'GET', '/orgs/current/migration/google')).body.run.started_at !== before) throw new Error('a run was started all the same');
+  // Again, and this time Move anyway: the move goes ahead (Chat was turned on at Google in the meantime).
+  await card.getByRole('button', { name: 'Move the whole company here' }).click();
+  await wait.getByRole('button', { name: 'Move anyway' }).waitFor({ timeout: 20000 });
+  chatOff = false;
+  await wait.getByRole('button', { name: 'Move anyway' }).click();
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
   await prog.getByText('3 skipped (already brought over) · finished').waitFor({ timeout: 20000 });
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('already brought over').waitFor({ timeout: 15000 });

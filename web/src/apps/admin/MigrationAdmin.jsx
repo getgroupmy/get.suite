@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { get, post, put } from '../../api.js';
 import { Empty, Modal, useToast } from '../../components/ui.jsx';
 import { csvCell } from '../../csvcell.js';
+import { needSetting, holdLine } from './movecheck.js';
 
 const when = (t) => (t ? new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const SHOW = [['all', 'Everyone'], ['nothing', 'Not started'], ['failed', 'Import stopped'], ['running', 'Importing now'], ['done', 'Mail imported']];
@@ -24,6 +25,7 @@ function GoogleWorkspace() {
   const [error, setError] = useState('');
   const [again, setAgain] = useState(false);
   const [checks, setChecks] = useState(null); // what Google allows, when asked
+  const [hold, setHold] = useState(false); // the move waits: the check found things to set first
   const [ready, setReady] = useState(null); // what is left before switching over, when asked
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
   // While everyone's things are being brought over, the progress is read again every two seconds.
@@ -38,7 +40,14 @@ function GoogleWorkspace() {
   const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive', forms: 'forms', tasks: 'tasks', keep: 'notes', mail: 'mail' };
   // The whole company in one go: find the people at Google, make the accounts that are missing, then bring everyone's things.
   // (everyone: also those brought over before, for what is new and changed at Google since)
-  const moveAll = (everyone = again) => run(async () => {
+  // (check: look first at what Google allows; if something needs setting, wait for Move anyway or Fix first)
+  const moveAll = (everyone = again, check = false) => run(async () => {
+    setHold(false);
+    if (check) {
+      let list = null;
+      try { list = (await get('/orgs/current/migration/google/check')).checks; } catch { /* the move itself says what is wrong */ }
+      if (needSetting(list).length) { setChecks(list); setHold(true); return; }
+    }
     setDone(null);
     let found = await get('/orgs/current/migration/google/people');
     setPlan(found);
@@ -99,9 +108,18 @@ function GoogleWorkspace() {
           <p className="small" style={{ margin: 0 }}>Connected as <strong>{g.client_email}</strong>, reading the list of people as <strong>{g.admin}</strong>.{g.client_id && <span className="muted"> Client ID for domain-wide delegation: <code>{g.client_id}</code>, scopes <code>{scopes}</code>.</span>}</p>
           <div className="stack gws-all">
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn primary" disabled={busy || running} onClick={() => moveAll()}>Move the whole company here</button>
+              <button type="button" className="btn primary" disabled={busy || running} onClick={() => moveAll(again, true)}>Move the whole company here</button>
               {g.run && !running && <button type="button" className="btn" disabled={busy} onClick={() => moveAll(true)}>Bring what’s new since</button>}
             </div>
+            {hold && checks && (
+              <div className="stack" role="group" aria-label="Before the move" style={{ gap: 6 }}>
+                <p role="alert" style={{ margin: 0 }}><strong>Nothing has been moved yet.</strong> {holdLine(checks)}: What Google allows, below, says what and how.</p>
+                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                  <button type="button" className="btn" disabled={busy} onClick={() => setHold(false)}>Fix first</button>
+                  <button type="button" className="btn" disabled={busy || running} onClick={() => moveAll(again)}>Move anyway</button>
+                </div>
+              </div>
+            )}
             {(g.run || g.nightly) && (
               <label className="row small" style={{ gap: 6, alignItems: 'baseline' }}>
                 <input type="checkbox" checked={!!g.nightly} disabled={busy} onChange={(e) => { const on = e.target.checked; run(async () => { setG(await put('/orgs/current/migration/google/nightly', { on })); toast(on ? 'What’s new at Google will be brought over every night' : 'Not every night any more'); }); }} />
