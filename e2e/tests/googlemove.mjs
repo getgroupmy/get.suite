@@ -53,7 +53,7 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 const keyPath = `${SP}/acme-mover-key.json`;
 fs.writeFileSync(keyPath, JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) }));
 fs.writeFileSync(`${SP}/not-a-key.json`, '{"hello":"there"}');
-let delegated = true, slow = 0, chatOff = false, more = false;
+let delegated = true, slow = 0, chatOff = false, more = false, noOptional = false;
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const json = (code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
@@ -62,7 +62,8 @@ const g = http.createServer((req, res) => {
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       if (!delegated) return json(401, { error: 'unauthorized_client' });
-      const sub = JSON.parse(Buffer.from(String(new URLSearchParams(body).get('assertion')).split('.')[1], 'base64url')).sub;
+      const { sub, scope } = JSON.parse(Buffer.from(String(new URLSearchParams(body).get('assertion')).split('.')[1], 'base64url'));
+      if (noOptional && /resource\.calendar|gmail\.settings/.test(scope)) return json(401, { error: 'unauthorized_client' });
       if (sub === 'lou@acme.com') return json(400, { error: 'invalid_grant', error_description: 'Invalid email or User ID' }); // not at Google
       json(200, { access_token: `tok:${sub}`, expires_in: 3600 });
     });
@@ -452,6 +453,16 @@ await step('a file deleted at Google since goes to the bin here on the next run,
   let plans = 0;
   for (const f of (top.files || top).filter((x) => /^From Google/.test(x.name))) { const l = (await api(page, 'GET', `/files?parent=${f.id}`)).body; plans += (l.files || l).filter((x) => /^Plan of olivia/.test(x.name)).length; }
   if (plans !== 1) throw new Error(`her Plan, still at Google, should stay: ${plans}`);
+});
+await step('without the scopes for rooms and Gmail settings the rest still comes, and the card says which to add', async () => {
+  noOptional = true;
+  await card.getByRole('button', { name: 'Bring what’s new since' }).click();
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.getByText(/Meeting rooms weren’t brought\. .*admin\.directory\.resource\.calendar\.readonly/).waitFor({ timeout: 30000 });
+  await prog.getByText(/Email signatures, vacation replies and mail filters weren’t brought\. .*gmail\.settings\.basic/).waitFor({ timeout: 30000 });
+  await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
+  noOptional = false;
+  await axe(page, 'left-out');
 });
 await step('Bring what’s new every night can be turned on, stays on after a reload, and can be turned off', async () => {
   const box = card.getByLabel(/Bring what’s new every night/);

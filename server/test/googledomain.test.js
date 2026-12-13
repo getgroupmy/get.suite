@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
+let refusedScopes = null, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }], aliases: ['Kim.Park@acme.com', 'bo@acme.com', 'kp@other.example', 'buying@acme.com'], nonEditableAliases: ['kim@acme.co.uk'] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -31,7 +31,7 @@ const google = http.createServer((req, res) => {
       const claims = JSON.parse(Buffer.from(c, 'base64url'));
       asked.push({ grant: p.get('grant_type'), claims, signed: crypto.verify('RSA-SHA256', Buffer.from(`${h}.${c}`), publicKey, Buffer.from(s, 'base64url')) });
       const forData = /calendar\.readonly/.test(claims.scope);
-      if (!delegated || (forData && !dataAllowed) || (claims.scope === 'https://mail.google.com/' && !mailAllowed) || (/chat\.spaces/.test(claims.scope) && !chatAllowed) || (/forms\.body/.test(claims.scope) && !formsAllowed) || (/keep\.readonly/.test(claims.scope) && !keepAllowed)) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
+      if (!delegated || (refusedScopes && refusedScopes.test(claims.scope)) || (forData && !dataAllowed) || (claims.scope === 'https://mail.google.com/' && !mailAllowed) || (/chat\.spaces/.test(claims.scope) && !chatAllowed) || (/forms\.body/.test(claims.scope) && !formsAllowed) || (/keep\.readonly/.test(claims.scope) && !keepAllowed)) return send(401, { error: 'unauthorized_client', error_description: 'Client is unauthorized to retrieve access tokens using this method' });
       if (forData && claims.sub === 'lou@acme.com') return send(400, { error: 'invalid_grant', error_description: 'Invalid email or User ID' }); // not at Google
       return send(200, { access_token: `tok:${claims.sub}`, expires_in: 3600 });
     }
@@ -643,7 +643,7 @@ test('someone brought over before Forms and Tasks were gets just those on the ne
 });
 
 test('Google Keep notes come into each person’s Notes, once; without its scope the rest still comes and it says which to add', async () => {
-  const { bringEveryone, googleDomainOf } = await import('../src/migrate/googledomain.js');
+  const { bringEveryone, googleDomainOf, runReport } = await import('../src/migrate/googledomain.js');
   const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
   const settle = async () => { for (let i = 0; i < 200; i++) { const r = googleDomainOf(admin.org_id).run; if (r.status !== 'running') return JSON.parse(JSON.stringify(r)); await new Promise((x) => setTimeout(x, 50)); } throw new Error('never finished'); };
   const kimId = q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id;
@@ -669,6 +669,15 @@ test('Google Keep notes come into each person’s Notes, once; without its scope
   const got = await settle();
   assert.match(got.people.find((p) => p.name === 'Kim Park').summary, /\b2 notes\b/);
   assert.deepEqual([got.keep_error, notes().length], [null, 2]);
+  assert.equal(got.notes, undefined);
+  // The scope for meeting rooms not delegated: the run still finishes, and says which to add (in the report too).
+  refusedScopes = /resource\.calendar/;
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, opts);
+  const noRooms = await settle();
+  refusedScopes = null;
+  assert.equal(noRooms.notes.length, 1);
+  assert.match(noRooms.notes[0], /^Meeting rooms weren’t brought\. .*Domain-wide delegation.*admin\.directory\.resource\.calendar\.readonly$/);
+  assert.match(runReport(admin.org_id), /Everyone,Meeting rooms,,Not brought,,"Meeting rooms weren’t brought/);
   // Looked for once; and including her again later brings no note twice.
   bringEveryone({ user: admin, ip: '127.0.0.1' }, opts);
   assert.equal((await settle()).people.find((p) => p.name === 'Kim Park').status, 'skipped');

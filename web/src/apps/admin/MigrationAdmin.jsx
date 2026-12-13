@@ -167,6 +167,7 @@ function GoogleWorkspace() {
                   <p style={{ margin: 0 }} aria-label="Groups from Google"><strong>Groups</strong> <span className="muted small">· ✓ {g.run.groups.groups} {g.run.groups.groups === 1 ? 'group' : 'groups'} ({g.run.groups.created} new), {g.run.groups.members} {g.run.groups.members === 1 ? 'member' : 'members'} added{g.run.groups.addresses > 0 && `, ${g.run.groups.addresses} given ${g.run.groups.addresses === 1 ? 'its' : 'their'} email address`}{g.run.groups.left_out > 0 && ` · ${g.run.groups.left_out} ${g.run.groups.left_out === 1 ? 'address' : 'addresses'} with no account here left out`}</span></p>
                 )}
                 {g.run.tasks_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.tasks_error}</p>}
+                {(g.run.notes || []).map((n) => <p key={n} className="error small" role="alert" style={{ margin: 0 }}>{n}</p>)}
                 {g.run.keep_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.keep_error}</p>}
                 {g.run.forms_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.forms_error}</p>}
                 {g.run.chat_error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.chat_error}</p>}

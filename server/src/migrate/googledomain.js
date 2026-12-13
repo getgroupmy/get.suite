@@ -549,6 +549,7 @@ export function runReport(orgId) {
   if (c || run.chat_error) rows.push(['Chat', 'Google Chat history', '', run.chat_error ? 'Not brought' : 'Brought over',
     c && !run.chat_error ? `${c.spaces} ${c.spaces === 1 ? 'conversation' : 'conversations'}, ${c.messages} ${c.messages === 1 ? 'message' : 'messages'}${c.skipped ? ` (${c.skipped} already brought over${c.updated ? `, ${c.updated} with new messages` : ''})` : ''}${c.joined ? `, ${c.joined} ${c.joined === 1 ? 'person' : 'people'} who joined since added` : ''}` : '',
     join(run.chat_error, c?.left_out && `${c.left_out} with people who have no account here left out`)]);
+  for (const note of run.notes || []) rows.push(['Everyone', note.split(/ weren’t brought/)[0], '', 'Not brought', '', note]);
   for (const [what, e] of [['Gmail', run.mail_error], ['Google Forms', run.forms_error], ['Google Tasks', run.tasks_error], ['Google Keep notes', run.keep_error]]) if (e) rows.push(['Everyone', what, '', 'Not brought', '', e]);
   const END = { done: 'Finished', stopped: 'Stopped before the end', interrupted: 'Cut short by a server restart', running: 'Still going' };
   rows.push(['Run', 'The whole run', '', END[run.status] || run.status, `${run.started_at ? new Date(run.started_at).toISOString() : ''}${run.finished_at ? ` to ${new Date(run.finished_at).toISOString()}` : ''}`, run.error || '']);
@@ -718,10 +719,10 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     return { id: u.id, name: u.name, email: u.username, status: data || post || f || t || k ? 'waiting' : 'skipped', needs: { data, mail: post, forms: f, tasks: t, keep: k }, user: u };
   });
   // (With nobody left to do, the run still looks for shared drives not brought yet.)
-  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, stop: false };
+  const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, notes: [], stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), tasks_error: run.tasks_error, keep_error: run.keep_error }; } };
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -738,7 +739,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       catch (e) { run.groups_error = /Domain-wide delegation/.test(e.message) ? `Groups weren’t brought. ${scopesHint(e, [GROUPS_SCOPE])}` : `Groups weren’t brought: ${String(e.message || e).slice(0, 300)}`; }
     }
     // The company's meeting rooms (their own scope: without it the rest still comes).
-    if (rooms) { try { const got = await rooms(req, sa); if (got.rooms) { run.rooms = got; tell(); } } catch { /* the rest still comes */ } }
+    if (rooms) { try { const got = await rooms(req, sa); if (got.rooms) { run.rooms = got; tell(); } } catch (e) { if (/Domain-wide delegation/.test(e.message)) { run.notes.push(`Meeting rooms weren’t brought. ${scopesHint(e, [ROOMS_SCOPE])}`); tell(); } } }
     // What Google's directory says of people already here (title, department, phone, manager), where it is empty here.
     // And their other addresses there, as mail aliases here, so mail sent to those still reaches them.
     if (photos) {
@@ -809,7 +810,10 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
               // And their filters (those that can be said here).
               if (filters) { const got = await filters(p.user, t, mailOn ? () => tokenFor(sa, p.email, MAIL_SCOPE) : null); if (got.added || got.left_out) result.filters = got; }
             }
-            catch (e) { if (/Domain-wide delegation/.test(e.message) || e.status === 403) sigOn = false; }
+            catch (e) {
+              if (/Domain-wide delegation/.test(e.message)) { sigOn = false; run.notes.push(`Email signatures, vacation replies and mail filters weren’t brought. ${scopesHint(e, [MAIL_SETTINGS_SCOPE])}`); }
+              else if (e.status === 403) { sigOn = false; run.notes.push(`Email signatures, vacation replies and mail filters weren’t brought: ${String(e.message || e).slice(0, 300)} (the Gmail API needs to be turned on in the service account’s project)`); }
+            }
           }
           audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });
           p.summary = broughtIn(result);
