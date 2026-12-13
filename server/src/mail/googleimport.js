@@ -254,6 +254,12 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
         q('DELETE FROM google_events_brought WHERE user_id = ? AND uid = ?').run(user.id, uid);
       }
     }
+    // Private at Google, private here: also for an event brought earlier (before that was kept, or made private
+    // there since), whether or not it was changed here. Never the other way: what is private here stays private.
+    for (const ev of cals.flatMap((c) => c.events)) {
+      if (ev.status === 'cancelled' || (ev.visibility !== 'private' && ev.visibility !== 'confidential')) continue;
+      if (q('UPDATE events SET private = 1 WHERE owner_id = ? AND ical_uid = ? AND COALESCE(private, 0) = 0').run(user.id, uidOf(ev)).changes) res.made_private = (res.made_private || 0) + 1;
+    }
     // Rooms: a meeting this person organised at Google, in a room that was brought over with the company's rooms
     // (migrate/googledomain.js), has that room booked here when it came (or changed) this time and has no room here
     // yet: booked when the room is free then, as when someone adds it by hand.
