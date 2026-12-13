@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventToIcs, calendarIcs, personToVcard, chatMessageText, chatMentions, googleContactPhoto, googleWorkLocations } from '../src/migrate/googleapi.js';
+import { eventToIcs, calendarIcs, personToVcard, chatMessageText, chatMentions, googleContactPhoto, googleWorkLocations, googleDriveItems, exportLink } from '../src/migrate/googleapi.js';
 import { parseIcsEvent } from '../src/ics.js';
 import { contactsFromFile } from '../src/contactfiles.js';
 
@@ -169,4 +169,31 @@ test('working locations on a Google calendar: the usual week from weekly entries
   ], '2026-12-13');
   assert.deepEqual(got, { week: { 1: 'home', 5: 'home', 2: 'office' }, days: [{ date: '2026-12-14', place: 'other', label: 'Client site' }, { date: '2026-12-15', place: 'other', label: 'Client site' }] });
   assert.deepEqual(googleWorkLocations(null), { week: {}, days: [] });
+});
+
+test('a Google Doc too big for Google’s export (over 10 MB) is downloaded from its own export address instead', async () => {
+  const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  // Only Google's own addresses are asked (the person's token goes with the request).
+  assert.equal(exportLink({ exportLinks: { [DOCX]: 'https://docs.google.com/feeds/download/documents/export/Export?id=d1&exportFormat=docx' } }, DOCX), 'https://docs.google.com/feeds/download/documents/export/Export?id=d1&exportFormat=docx');
+  for (const bad of ['https://evil.example.com/x', 'http://docs.google.com/x', 'https://docs.google.com.evil.example/x', '', undefined]) assert.equal(exportLink({ exportLinks: { [DOCX]: bad } }, DOCX), null);
+  const asked = [], real = globalThis.fetch;
+  globalThis.fetch = async (u, init) => {
+    const url = new URL(String(u));
+    asked.push(`${url.hostname}${url.pathname}`);
+    assert.equal(init.headers.authorization, 'Bearer tok');
+    if (url.pathname === '/drive/v3/files') return Response.json(url.searchParams.get('q').startsWith("'root'") ? { files: [
+      { id: 'big', name: 'Handbook', mimeType: 'application/vnd.google-apps.document', exportLinks: { [DOCX]: 'https://docs.google.com/feeds/download/documents/export/Export?id=big&exportFormat=docx' } },
+      { id: 'big2', name: 'No way round', mimeType: 'application/vnd.google-apps.document' }] } : { files: [] });
+    if (url.pathname.endsWith('/export')) return Response.json({ error: { message: 'This file is too large to be exported.', errors: [{ reason: 'exportSizeLimitExceeded' }] } }, { status: 403 });
+    if (url.hostname === 'docs.google.com') return new Response('the whole handbook');
+    return new Response('', { status: 404 });
+  };
+  try {
+    const items = await googleDriveItems('tok');
+    assert.deepEqual(items.map((x) => x.path), ['Handbook.docx', 'No way round.docx']);
+    const read = async (x) => { let s = ''; for await (const c of x.stream()) s += c; return s; };
+    assert.equal(await read(items[0]), 'the whole handbook');
+    assert.deepEqual(asked.slice(-2), ['www.googleapis.com/drive/v3/files/big/export', 'docs.google.com/feeds/download/documents/export/Export']);
+    await assert.rejects(read(items[1]), /Couldn’t download No way round\.docx \(403\)/); // (no address for it: said as before)
+  } finally { globalThis.fetch = real; }
 });

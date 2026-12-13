@@ -291,10 +291,22 @@ const EXPORTS = {
 };
 const FOLDER = 'application/vnd.google-apps.folder';
 
+/**
+ * The address Google gives for downloading a Doc, Sheet or Slides in a format (a file's exportLinks), when it is one
+ * of Google's own (the person's token is sent to it), else null.
+ */
+export function exportLink(f, mime) {
+  const url = String(f?.exportLinks?.[mime] || '');
+  if (process.env.GOOGLE_API_URL && url.startsWith(`${API()}/`)) return url; // (a stand-in for Google, in tests)
+  try { const u = new URL(url); return u.protocol === 'https:' && /^(docs\.google\.com|[\w-]+\.googleusercontent\.com|www\.googleapis\.com)$/.test(u.hostname) ? url : null; } catch { return null; }
+}
 /** A stream that reads an address when asked (one file at a time, never all in memory). */
-function lazyStream(url, token, name) {
+function lazyStream(url, token, name, big = null) {
   return async () => {
-    const r = await googleFetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30 * 60 * 1000) });
+    let r = await googleFetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30 * 60 * 1000) });
+    // Google's export refuses a Doc, Sheet or Slides over 10 MB (403): its own download address for that format
+    // (which has no such limit) is asked instead.
+    if (r.status === 403 && big) r = await googleFetch(big, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30 * 60 * 1000) });
     if (!r.ok) throw new Error(`Couldn’t download ${name} (${r.status})`);
     return r.body;
   };
@@ -558,7 +570,7 @@ export async function googleDriveItems(token, { max = 20000, drive = null, outsi
     let page = null;
     do {
       const qs = new URLSearchParams({ q: drive || others ? `'${parent}' in parents and trashed = false` : `'${parent}' in parents and trashed = false and 'me' in owners`,
-        ...(drive && { corpora: 'drive', driveId: drive, includeItemsFromAllDrives: 'true', supportsAllDrives: 'true' }), fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, createdTime, starred, description, shortcutDetails(targetId), permissions(type, role, emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
+        ...(drive && { corpora: 'drive', driveId: drive, includeItemsFromAllDrives: 'true', supportsAllDrives: 'true' }), fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, createdTime, starred, description, exportLinks, shortcutDetails(targetId), permissions(type, role, emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
       const r = await getJson(`${API()}/drive/v3/files?${qs}`, token);
       items.push(...(r.files || []));
       page = r.nextPageToken;
@@ -582,14 +594,15 @@ export async function googleDriveItems(token, { max = 20000, drive = null, outsi
       // A shortcut has no file of its own: where it is and what it points at are kept (out.shortcuts), to be made
       // a shortcut here once what it points at has been brought.
       if (f.mimeType === 'application/vnd.google-apps.shortcut') { if (f.shortcutDetails?.targetId && out.shortcuts.length < 500) out.shortcuts.push({ gid: String(f.id), target: String(f.shortcutDetails.targetId), folder: prefix }); continue; }
-      let url, name = base;
+      let url, name = base, big = null;
       if (EXPORTS[f.mimeType]) {
         const [mime, ext] = EXPORTS[f.mimeType];
+        big = exportLink(f, mime);
         url = `${API()}/drive/v3/files/${encodeURIComponent(f.id)}/export?mimeType=${encodeURIComponent(mime)}`; // (export reaches shared drives as it is)
         if (!name.toLowerCase().endsWith(`.${ext}`)) name = `${name}.${ext}`;
       } else if (String(f.mimeType).startsWith('application/vnd.google-apps.')) continue;
       else url = `${API()}/drive/v3/files/${encodeURIComponent(f.id)}?alt=media${drive ? '&supportsAllDrives=true' : ''}`;
-      const get = lazyStream(url, token, name);
+      const get = lazyStream(url, token, name, big);
       out.push({
         path: prefix ? `${prefix}/${name}` : name, dir: false, size: Number(f.size) || 0, shared: others ? [] : sharedWith(f), ...(others && { theirs: true }),
         gid: String(f.id), modified: Date.parse(f.modifiedTime) || 0, // (when it was last changed at Google)
@@ -610,7 +623,7 @@ export async function googleDriveItems(token, { max = 20000, drive = null, outsi
     const theirs = [];
     let page = null;
     do {
-      const qs = new URLSearchParams({ q: "sharedWithMe = true and trashed = false and not 'me' in owners", fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, createdTime, starred, description, owners(emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
+      const qs = new URLSearchParams({ q: "sharedWithMe = true and trashed = false and not 'me' in owners", fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, createdTime, starred, description, exportLinks, owners(emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
       let r;
       try { r = await getJson(`${API()}/drive/v3/files?${qs}`, token); } catch { break; } // (Google wouldn't list them: their own files still come)
       for (const f of r.files || []) {
