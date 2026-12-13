@@ -828,6 +828,10 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   assert.equal(lines[1], 'Person,Ana Admin,ana@acme.com,Brought over,no new files,');
   assert.match(lines.find((l) => l.startsWith('Person,Lou')), /^Person,Lou [^,]*,lou@acme\.com,Couldn’t be read,,.+/); // not at Google: why is said
   assert.equal(lines.find((l) => l.startsWith('Groups,')), 'Groups,Google groups,,Brought over,"1 group (0 new), 0 members added",1 address with no account here left out');
+  // What was shared outside the company at Google isn’t shared outside here: the report lists it, with whom.
+  assert.equal(lines.find((l) => l.startsWith('Shared outside,') && l.includes('kim@acme.com')), `Shared outside,${q("SELECT f.name FROM files f JOIN users u ON u.id = f.owner_id WHERE u.username = 'kim@acme.com' AND f.id IN (SELECT file_id FROM google_shared_outside)").get().name},kim@acme.com,Not shared outside here,,At Google: anyone with the link (view); client@elsewhere.example (view)`);
+  assert.equal(q("SELECT COUNT(*) AS n FROM share_links").get().n, 0);
+  assert.equal(lines.some((l) => l.startsWith('Shared outside,') && /unknown-group|acme\.com/i.test(l.split('At Google:')[1])), false);
   assert.equal(lines.find((l) => l.startsWith('Shared drive,Marketing')), 'Shared drive,Marketing,,Already brought over,,');
   assert.match(lines.find((l) => l.startsWith('Chat,')), /^Chat,Google Chat history,,Not brought,,.*chat\.spaces\.readonly/);
   assert.match(lines.at(-1), /^Run,The whole run,,Finished,\d{4}-.* to \d{4}-.*,$/);

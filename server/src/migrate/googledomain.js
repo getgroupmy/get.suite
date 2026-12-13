@@ -580,6 +580,16 @@ export function latestRun(orgId) {
  * The latest run as a CSV to keep or pass on: a row for each person (what came, or why not), then the groups, each
  * shared drive and the Chat history, and what the run couldn't do at all. Null when there has been no run.
  */
+/** The files and folders people here had shared outside the company at Google (up to 5,000): [{ name, owner, who: [{ who, role }] }]. */
+export function sharedOutside(orgId) {
+  const out = new Map();
+  for (const r of q(`SELECT f.id, f.name, u.username AS owner, o.who, o.role FROM google_shared_outside o JOIN files f ON f.id = o.file_id JOIN users u ON u.id = f.owner_id
+                     WHERE u.org_id = ? AND f.trashed = 0 ORDER BY u.username, f.name COLLATE NOCASE, f.id, o.who = 'link' DESC, o.who LIMIT 20000`).all(orgId)) {
+    if (!out.has(r.id)) { if (out.size >= 5000) break; out.set(r.id, { name: r.name, owner: r.owner, who: [] }); }
+    out.get(r.id).who.push({ who: r.who, role: r.role });
+  }
+  return [...out.values()];
+}
 export function runReport(orgId) {
   const live = latestRun(orgId);
   if (!live) return null;
@@ -599,6 +609,10 @@ export function runReport(orgId) {
   if (run.rooms) rows.push(['Rooms', 'Meeting rooms', '', 'Brought over', `${run.rooms.rooms} ${run.rooms.rooms === 1 ? 'room' : 'rooms'} (${run.rooms.created} new)`, '']);
   if (run.aliases) rows.push(['Email addresses', 'People’s other addresses, as mail aliases', '', 'Brought over', `${run.aliases} ${run.aliases === 1 ? 'address' : 'addresses'}`, '']);
   if (run.photos) rows.push(['Photos', 'Profile photos', '', 'Brought over', `${run.photos} ${run.photos === 1 ? 'photo' : 'photos'}`, '']);
+  // What was shared outside the company at Google: not shared that way here, so listed to be shared again by hand.
+  const SAY = { viewer: 'view', commenter: 'comment', editor: 'edit' };
+  for (const f of sharedOutside(orgId)) rows.push(['Shared outside', f.name, f.owner, 'Not shared outside here', '',
+    `At Google: ${f.who.map((w) => `${w.who === 'link' ? 'anyone with the link' : w.who}${SAY[w.role] ? ` (${SAY[w.role]})` : ''}`).join('; ')}`]);
   for (const d of run.drives || []) rows.push(['Shared drive', d.name, '', STATUS[d.status] || d.status, d.summary || '', d.error || '']);
   if (run.drives_error) rows.push(['Shared drive', 'Shared drives', '', 'Not brought', '', run.drives_error]);
   const c = run.chat;
@@ -778,7 +792,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, notes: [], stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -920,6 +934,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     // Last: links to Google files in what was brought (chat, events, notes, tasks) now lead to the copies here.
     try { const n = attachGoogleFiles(orgId, run.people.map((x) => x.id).filter(Boolean)); if (n) run.attached = n; } catch (e) { console.error('[google move] attachments', e.message); }
     try { const n = makeGoogleShortcuts(orgId, run.people.map((x) => x.id).filter(Boolean)); if (n) run.shortcuts = n; } catch (e) { console.error('[google move] shortcuts', e.message); }
+    try { const n = sharedOutside(orgId).length; if (n) run.outside = n; } catch (e) { console.error('[google move] shared outside', e.message); }
     try { const n = relinkGoogle(orgId, run.people.map((x) => x.id).filter(Boolean), baseOf(req)); if (n) run.links = n; } catch (e) { console.error('[google move] links', e.message); }
     run.status = run.stop ? 'stopped' : 'done'; run.finished_at = Date.now(); tell();
     try { await onDone?.(JSON.parse(JSON.stringify(view))); } catch (e) { console.error('[google move]', e.message); }

@@ -516,7 +516,9 @@ export async function googleDriveItems(token, { max = 20000, drive = null } = {}
   const ROLE = { reader: 'viewer', commenter: 'commenter', writer: 'editor', fileOrganizer: 'editor', organizer: 'editor' };
   const sharedWith = (f) => [...(f.permissions || []).filter((p) => (p.type === 'user' || p.type === 'group') && p.emailAddress && ROLE[p.role])
     .map((p) => ({ [p.type === 'group' ? 'group' : 'email']: String(p.emailAddress).toLowerCase(), role: ROLE[p.role] })),
-  ...(f.permissions || []).filter((p) => p.type === 'domain' && ROLE[p.role]).slice(0, 1).map((p) => ({ everyone: true, role: ROLE[p.role] }))];
+  ...(f.permissions || []).filter((p) => p.type === 'domain' && ROLE[p.role]).slice(0, 1).map((p) => ({ everyone: true, role: ROLE[p.role] })),
+  // (anyone with the link: never opened up here, only noted so the run's report can list it)
+  ...(f.permissions || []).filter((p) => p.type === 'anyone' && ROLE[p.role]).slice(0, 1).map((p) => ({ link: true, role: ROLE[p.role] }))];
   const walk = async (parent, prefix) => {
     for (const f of await list(parent)) {
       if (out.length >= max) return;

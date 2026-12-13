@@ -603,7 +603,13 @@ if (!q('PRAGMA table_info(google_files_brought)').all().some((c) => c.name === '
 // shares it only with who is new there: someone taken off here since isn't put back.
 q('CREATE TABLE IF NOT EXISTS google_shares_brought (file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, who TEXT NOT NULL, PRIMARY KEY (file_id, who))').run();
 
+// What was shared outside the company at Google (with an address at another domain, or `link`: anyone with the
+// link). Never shared that way here by a move: kept so the run's report can list what to share again by hand.
+q('CREATE TABLE IF NOT EXISTS google_shared_outside (file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, who TEXT NOT NULL, role TEXT, PRIMARY KEY (file_id, who))').run();
+
 export function shareAsAtGoogle(user, items, ids, { later = false } = {}) {
+  const domain = String(user.username || '').split('@')[1]?.toLowerCase();
+  const outside = (id, who, role) => q('INSERT OR IGNORE INTO google_shared_outside (file_id, who, role) VALUES (?, ?, ?)').run(id, who, role);
   const seen = (id, who) => !!q('SELECT 1 FROM google_shares_brought WHERE file_id = ? AND who = ?').get(id, who);
   const note = (id, who) => q('INSERT OR IGNORE INTO google_shares_brought (file_id, who) VALUES (?, ?)').run(id, who);
   const colleagues = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id).map((u) => [u.username.toLowerCase(), u.id]));
@@ -615,6 +621,7 @@ export function shareAsAtGoogle(user, items, ids, { later = false } = {}) {
     if (!id || !x.shared?.length) continue;
     let any = false;
     for (const s of x.shared) {
+      if (s.link) { outside(id, 'link', s.role); continue; }
       if (seen(id, s.everyone ? '*' : s.group ? `group:${s.group}` : s.email)) continue; // (done on an earlier run)
       if (s.everyone) {
         // Shared with the whole company at Google (its domain): shared with everyone in the company here.
@@ -630,7 +637,7 @@ export function shareAsAtGoogle(user, items, ids, { later = false } = {}) {
       }
       const to = colleagues.get(s.email);
       if (to === user.id) continue;
-      if (!to) { missing.add(s.email); continue; }
+      if (!to) { missing.add(s.email); if (domain && s.email.split('@')[1] !== domain) outside(id, s.email, s.role); continue; }
       // (on a later run, someone who has it here already keeps what they have)
       const had = later && q('SELECT 1 FROM shares WHERE file_id = ? AND user_id = ? AND direct_role IS NOT NULL').get(id, to);
       if (!had) {
