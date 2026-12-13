@@ -323,6 +323,16 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
   assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, working locations, 1 room booked, 1 meeting with its guests, 1 contact, 1 colleague given access to their mail (as at Google), 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 file couldn’t be downloaded from Google (Broken.txt): tried again on the next run, 1 file didn’t fit in the storage here (Video.bin): with more storage, the next run brings it, 2 events, calendar settings, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '4 files (1 shared as at Google), 3 of them copies of files shared by people with no account here, 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact photo, 1 contact group, 1 other contact, 2 tasks, 2 notes (1 shared as at Google), 1 picture on notes, 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors'], ['Lou Local', 'error', undefined]]);
+  // Verify the move: what each person has at Google, listed again and held against what was brought. Bo's two
+  // files that didn't come are named; everyone's contacts are here; someone at Google with no account here is said.
+  assert.equal((await kim('GET', '/api/orgs/current/migration/google/verify')).status, 403);
+  const proof = (await ana('GET', '/api/orgs/current/migration/google/verify')).body;
+  assert.equal(proof.ok, false);
+  const of = (email) => proof.people.find((p) => p.email === email);
+  assert.deepEqual([of('ana@acme.com').files, of('ana@acme.com').contacts, of('ana@acme.com').ok], [{ google: 1, here: 1, missing: [] }, { google: 1, here: 1 }, true]);
+  assert.deepEqual([of('bo@acme.com').files, of('bo@acme.com').contacts, of('bo@acme.com').ok], [{ google: 3, here: 1, missing: ['Broken.txt', 'Video.bin'] }, { google: 1, here: 1 }, false]);
+  assert.equal(of('kim@acme.com').ok, true);
+  assert.ok(proof.people.some((p) => p.error === 'No account here yet'));
   // The file too big for Bo's storage here didn't stop the rest of his Drive, and nothing of it is left behind.
   assert.equal(q("SELECT COUNT(*) AS n FROM files WHERE name = 'Video.bin'").get().n, 0);
   assert.equal(videoAsked, 0); // (Google lists its size, so it wasn't downloaded just to be turned away)

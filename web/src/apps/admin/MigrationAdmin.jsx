@@ -27,6 +27,7 @@ function GoogleWorkspace() {
   const [checks, setChecks] = useState(null); // what Google allows, when asked
   const [checking, setChecking] = useState(false); // the one click is looking at what Google allows
   const [hold, setHold] = useState(false); // the move waits: the check found things to set first
+  const [proof, setProof] = useState(null); // what is at Google against what arrived here, when asked
   const [ready, setReady] = useState(null); // what is left before switching over, when asked
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
   // While everyone's things are being brought over, the progress is read again every two seconds.
@@ -136,8 +137,27 @@ function GoogleWorkspace() {
             <button type="button" className="btn" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setChecks(null); setChecks((await get('/orgs/current/migration/google/check')).checks); })}>Check what Google allows</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setReady(null); setReady((await get('/orgs/current/migration/google/switch')).steps); })}>Ready to switch?</button>
+            {g.run && <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { setProof(null); setProof(await get('/orgs/current/migration/google/verify')); })}>Verify the move</button>}
             <button type="button" className="link-btn small" disabled={busy} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { clear: true })); setPlan(null); setDone(null); toast('Disconnected: the key is forgotten'); })}>Disconnect</button>
           </div>
+          {proof && (() => {
+            const seen = proof.people.filter((p) => !p.error), short = proof.people.filter((p) => !p.ok);
+            const sum = (k, part) => seen.reduce((a, p) => a + p[part][k], 0);
+            const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+            return (
+              <div className="stack" role="group" aria-label="What arrived" style={{ gap: 4 }}>
+                <p style={{ margin: 0 }}>{proof.ok
+                  ? <strong>Everything at Google is here: {n(sum('here', 'files'), 'file', 'files')} and {n(sum('here', 'contacts'), 'contact', 'contacts')}, for {n(seen.length, 'person', 'people')}.</strong>
+                  : <><strong>{short.length}</strong> of {n(proof.people.length, 'person', 'people')} {short.length === 1 ? 'has' : 'have'} things at Google that aren’t here. For everyone together: {sum('here', 'files')} of {n(sum('google', 'files'), 'file', 'files')} and {sum('here', 'contacts')} of {n(sum('google', 'contacts'), 'contact', 'contacts')} arrived.</>}
+                  <span className="muted small"> Counted just now from Google (files each person owns, and their contacts); nothing was downloaded.</span></p>
+                {short.length > 0 && (
+                  <ul className="gws-people small" style={{ maxHeight: 'none' }}>
+                    {short.map((p) => <li key={p.email}>✗ {p.name} <span className="error">· {p.error || `${p.files.here} of ${n(p.files.google, 'file', 'files')}${p.files.missing.length ? ` (not here: ${p.files.missing.join(', ')}${p.files.google - p.files.here > p.files.missing.length ? '…' : ''})` : ''}, ${p.contacts.here} of ${n(p.contacts.google, 'contact', 'contacts')}`}</span></li>)}
+                  </ul>
+                )}
+              </div>
+            );
+          })()}
           {ready && (
             <div className="stack" role="group" aria-label="Before you switch" style={{ gap: 4 }}>
               <p style={{ margin: 0 }}>{ready.every((c) => c.ok || c.skipped) ? <strong>Everything is here: the company can stop using Google.</strong> : <><strong>{ready.filter((c) => !c.ok && !c.skipped).length}</strong> of {ready.length} still to do before the company stops using Google.</>}</p>

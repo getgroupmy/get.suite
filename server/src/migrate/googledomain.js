@@ -14,7 +14,7 @@ import { cleanFeatures } from '../routes/rooms.js';
 import { sendTo } from '../hub.js';
 import { rememberFolders, noteSharedOutside, companyDomains, bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
 import '../othercontacts.js';
-import { googleDriveUsage, googleOtherContacts, googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
+import { googleContacts, personToVcard, googleDriveUsage, googleOtherContacts, googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
 import { gmailFilterRules } from './gmailfilters.js';
 import { forwardingAllowed, cleanAddress, rowOf as forwardingOf } from '../mail/forwarding.js';
 import { setVacation } from '../mail/vacation.js';
@@ -1113,6 +1113,34 @@ export async function nightlyNote(orgId, run) {
   const said = [problems && n(problems, 'problem', 'problems'), fresh && `${n(fresh, 'person', 'people')} new at Google with no account here`, miss.n && `${n(miss.n, 'file', 'files')} that didn’t come`].filter(Boolean).join(', ');
   notify(q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id), { kind: 'system', title: `Last night’s move from Google: ${said}`,
     body: `${problems ? 'Admin → Moving here shows what couldn’t be brought, and Download report (.csv) lists it. ' : ''}${fresh ? 'Move the whole company here makes their accounts and shows their passwords. ' : ''}${miss.n ? `Still at Google: ${miss.names.slice(0, 5).join(', ')}${miss.n > Math.min(5, miss.names.length) ? '…' : ''}. If there was no room here, give more storage (Admin → Storage): tonight’s run tries again.` : ''}`.trim(), link: '/admin?tab=moving', actor: null });
+}
+/**
+ * Proof that it arrived: for each person at Google with an account here, the files they own in Google Drive and
+ * their contacts are listed again (as them; nothing is downloaded) and held against what was brought here.
+ * → { ok, checked_at, people: [{ name, email, files: { google, here, missing: [names] }, contacts: { google, here }, ok } | { name, email, error }] }
+ */
+export async function verifyMove(orgId) {
+  const sa = saved(orgId);
+  const at = (await directoryPeople(orgId)).filter((p) => !p.suspended).slice(0, 500);
+  const people = [], domains = companyDomains(orgId);
+  for (let i = 0; i < at.length; i += 4) {
+    people.push(...(await Promise.all(at.slice(i, i + 4).map(async (p) => {
+      const u = q('SELECT id, name FROM users WHERE org_id = ? AND username = ? COLLATE NOCASE AND disabled = 0').get(orgId, p.email);
+      if (!u) return domains.size && !domains.has(String(p.email).split('@')[1]?.toLowerCase()) ? null : { name: p.name, email: p.email, error: 'No account here yet' }; // (someone of another domain isn't moved)
+      try {
+        const token = await tokenFor(sa, p.email, DATA_SCOPES.join(' '));
+        const files = (await googleDriveItems(token)).filter((x) => !x.dir && x.gid);
+        const got = new Set(q('SELECT gid FROM google_files_brought WHERE user_id = ?').all(u.id).map((r) => r.gid));
+        const lost = files.filter((x) => !got.has(x.gid));
+        const cards = (await googleContacts(token)).filter((c) => c.resourceName && personToVcard(c)).map((c) => String(c.resourceName));
+        const had = new Set(q('SELECT gid FROM google_contacts_brought WHERE user_id = ?').all(u.id).map((r) => r.gid));
+        const contactsHere = cards.filter((g) => had.has(g)).length;
+        return { name: u.name, email: p.email, files: { google: files.length, here: files.length - lost.length, missing: lost.slice(0, 5).map((x) => x.path.split('/').pop()) },
+          contacts: { google: cards.length, here: contactsHere }, ok: !lost.length && contactsHere === cards.length };
+      } catch (e) { return { name: u.name, email: p.email, error: String(e.message || e).slice(0, 200) }; }
+    }))).filter(Boolean));
+  }
+  return { ok: people.every((p) => p.ok), checked_at: Date.now(), people };
 }
 /**
  * The files Google wouldn't give in a run, across people and shared drives (the next run tries them again).

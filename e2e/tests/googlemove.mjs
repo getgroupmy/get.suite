@@ -321,6 +321,15 @@ await step('Check what Google allows: everything at first; with the Chat API off
   await left.locator('li', { hasText: 'Suspended accounts at Google aren’t moved' }).getByText(/1 account \(left@acme\.com\): Google lets nobody read a suspended account.*un-suspend the account, then run the move again/).waitFor();
   await left.locator('li', { hasText: 'Everyone’s Gmail was copied' }).getByText('Mail isn’t set up on this server, so mail stays at Google').waitFor();
   await left.locator('li', { hasText: 'People have signed in here' }).getByText(/\d of 3 people so far/).waitFor();
+  // Verify the move: what each person has at Google is counted again and held against what arrived. Bo's two files
+  // that didn't come are named; everyone else's files and contacts are all here.
+  await card.getByRole('button', { name: 'Verify the move' }).click();
+  const arrived = card.getByRole('group', { name: 'What arrived' });
+  await arrived.waitFor({ timeout: 20000 });
+  const said = await arrived.textContent();
+  if (!/^1 of 3 people has things at Google that aren’t here\. For everyone together: \d+ of \d+ files and \d+ of \d+ contacts arrived\./.test(said)) throw new Error(`what arrived: ${said}`);
+  await arrived.locator('li', { hasText: 'Bo Lind' }).getByText(/1 of 3 files \(not here: Broken\.txt, Video\.bin\), \d of \d contacts?/).waitFor();
+  if (await arrived.locator('li').count() !== 1) throw new Error(`who is short: ${await arrived.textContent()}`);
   await axe(page, 'checks');
   await list.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-checks.png` });
