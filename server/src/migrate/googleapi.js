@@ -356,7 +356,8 @@ export async function googleChatMessages(token, space, { max = 100000, since = n
   let page = null;
   do {
     const r = await getJson(`${CHAT()}/v1/${space}/messages?${new URLSearchParams({ pageSize: '1000', orderBy: 'createTime asc', ...(since && { filter: `createTime > "${new Date(since).toISOString()}"` }), ...(page && { pageToken: page }) })}`, token);
-    out.push(...(r.messages || []).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), text: chatMessageText(m), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
+    // (A message deleted at Google, or one with nothing to read (an app's card, say), would be a blank line here: left out.)
+    out.push(...(r.messages || []).filter((m) => !m.deleteTime && !m.deletionMetadata && chatMessageText(m).trim()).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), text: chatMessageText(m), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
     page = r.nextPageToken;
   } while (page && out.length < max);
   return out.filter((m) => !since || m.at > since).sort((a, b) => a.at - b.at);

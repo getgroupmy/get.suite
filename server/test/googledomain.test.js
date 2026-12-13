@@ -154,6 +154,7 @@ const google = http.createServer((req, res) => {
       if (url.pathname === '/v1/spaces/D2/members') return send(200, { memberships: [human(K, 'Kim Park'), human(C, 'Chris Client')] });
       if (url.pathname === '/v1/spaces/S1/messages') return send(200, { messages: [
         { sender: { name: K }, createTime: at(1), text: 'Kickoff is Monday', thread: { name: 'spaces/S1/threads/T1' } },
+        { sender: { name: K }, createTime: at(1), text: 'Wrong channel', deleteTime: '2025-05-01T08:31:00Z' }, { sender: { name: K }, createTime: at(1), text: ' ', cardsV2: [{ cardId: 'c' }] },
         { sender: { name: B }, createTime: at(2), text: 'I’ll book the room', attachment: [{ contentName: 'brief.txt', driveDataRef: { driveFileId: 'sf' } }, { contentName: 'photo.png', attachmentDataRef: { resourceName: 'x' } }], thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
         { sender: { name: C }, createTime: at(3), text: 'Thanks all', thread: { name: 'spaces/S1/threads/T2' } },
         { sender: { name: K }, createTime: at(4), text: '', thread: { name: 'spaces/S1/threads/T3' } },
