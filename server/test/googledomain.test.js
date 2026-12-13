@@ -939,6 +939,58 @@ test('labels in Google Contacts become contact groups here, once; someone given 
   labelGrew = false;
 });
 
+test('links to Google files in what was brought (chat, events, notes, tasks) are pointed at the copies here', async () => {
+  const { relinkGoogle, googleIdIn, baseOf } = await import('../src/migrate/googlelinks.js');
+  const { eventSig } = await import('../src/mail/googleimport.js');
+  const kimUser = q('SELECT * FROM users WHERE username = ?').get('kim@acme.com'), boUser = q('SELECT * FROM users WHERE username = ?').get('bo@acme.com');
+  const mine = (u) => q("SELECT file_id FROM google_files_brought WHERE user_id = ? AND gid = 'f1'").get(u.id).file_id;
+  q('UPDATE files SET trashed = 0 WHERE id IN (?, ?)').run(mine(kimUser), mine(boUser));
+  const sf = q("SELECT file_id FROM google_drive_files_brought WHERE org_id = ? AND gid = 'sf'").get(kimUser.org_id).file_id;
+  assert.ok(sf);
+  q('UPDATE files SET trashed = 0 WHERE id = ?').run(sf);
+  assert.deepEqual(['https://docs.google.com/document/d/abc-1_2/edit#heading=h.1', 'https://drive.google.com/open?id=xyz', 'https://drive.google.com/drive/folders/fo1?usp=sharing', 'https://docs.google.com/'].map(googleIdIn), ['abc-1_2', 'xyz', 'fo1', null]);
+  const base = 'https://ws.example';
+  // A chat message of Bo's: his own copy of f1 (Kim has one too), the shared drive's file, and a file that never came.
+  const ch = q("SELECT id FROM channels WHERE name = 'launch-team'").get().id;
+  const said = 'Plan: https://docs.google.com/document/d/f1/edit, brief (https://drive.google.com/file/d/sf/view?usp=sharing) and https://docs.google.com/spreadsheets/d/never/edit';
+  q('INSERT INTO messages (id, channel_id, user_id, body, created_at) VALUES (?, ?, ?, ?, ?)').run('relink-m', ch, boUser.id, said, Date.now());
+  // One of Kim's events from Google, as if its description had come with a link.
+  const ev = q('SELECT e.* FROM events e JOIN google_events_brought b ON b.user_id = e.owner_id AND b.uid = e.ical_uid WHERE e.owner_id = ? AND e.recur_parent IS NULL LIMIT 1').get(kimUser.id);
+  const withLink = { ...ev, description: 'Agenda in https://drive.google.com/open?id=f1.' };
+  q('UPDATE events SET description = ? WHERE id = ?').run(withLink.description, ev.id);
+  q('UPDATE google_events_brought SET sig = ? WHERE user_id = ? AND uid = ?').run(eventSig(withLink), kimUser.id, ev.ical_uid);
+  const t = Date.now() - 5000;
+  q("INSERT INTO notes (id, owner_id, title, body, position, created_at, updated_at) VALUES ('relink-n', ?, 'Read', 'https://docs.google.com/document/d/f1/edit?tab=t.0', 0, ?, ?)").run(kimUser.id, t, t);
+  q("INSERT INTO task_lists (id, owner_id, name, created_at) VALUES ('relink-l', ?, 'Reading', ?)").run(kimUser.id, t);
+  q("INSERT INTO tasks (id, list_id, title, notes, position, created_by, created_at, updated_at) VALUES ('relink-t', 'relink-l', 'Read the brief', 'see https://drive.google.com/file/d/sf/view', 0, ?, ?, ?)").run(kimUser.id, t, t);
+  const ids = [kimUser.id, boUser.id];
+  assert.equal(relinkGoogle(kimUser.org_id, ids, ''), 0); // the site's address isn't known: nothing is touched
+  assert.equal(q("SELECT body FROM messages WHERE id = 'relink-m'").get().body, said);
+  assert.equal(relinkGoogle(kimUser.org_id, ids, base), 5);
+  assert.equal(q("SELECT body FROM messages WHERE id = 'relink-m'").get().body,
+    `Plan: ${base}/drive?preview=${mine(boUser)}, brief (${base}/drive?preview=${sf}) and https://docs.google.com/spreadsheets/d/never/edit`);
+  const after = q('SELECT * FROM events WHERE id = ?').get(ev.id);
+  assert.equal(after.description, `Agenda in ${base}/drive?preview=${mine(kimUser)}.`);
+  assert.equal(q('SELECT sig FROM google_events_brought WHERE user_id = ? AND uid = ?').get(kimUser.id, ev.ical_uid).sig, eventSig(after)); // still "as it came", for the next run
+  assert.deepEqual({ ...q("SELECT body, updated_at FROM notes WHERE id = 'relink-n'").get() }, { body: `${base}/drive?preview=${mine(kimUser)}`, updated_at: t });
+  assert.equal(q("SELECT notes FROM tasks WHERE id = 'relink-t'").get().notes, `see ${base}/drive?preview=${sf}`);
+  assert.equal(relinkGoogle(kimUser.org_id, ids, base), 0); // again: nothing left to change
+  // A Google Doc that became a document here opens in the editor; a file in the bin is not linked to.
+  q("UPDATE files SET kind = 'doc' WHERE id = ?").run(mine(kimUser));
+  q("UPDATE notes SET body = 'https://docs.google.com/document/d/f1/edit and https://drive.google.com/file/d/sf/view' WHERE id = 'relink-n'").run();
+  q('UPDATE files SET trashed = 1 WHERE id = ?').run(sf);
+  assert.equal(relinkGoogle(kimUser.org_id, ids, base), 1);
+  assert.equal(q("SELECT body FROM notes WHERE id = 'relink-n'").get().body, `${base}/docs/${mine(kimUser)} and https://drive.google.com/file/d/sf/view`);
+  q("UPDATE files SET kind = 'file' WHERE id = ?").run(mine(kimUser));
+  q('UPDATE files SET trashed = 0 WHERE id = ?').run(sf);
+  q("DELETE FROM messages WHERE id = 'relink-m'").run(); q("DELETE FROM notes WHERE id = 'relink-n'").run(); q("DELETE FROM task_lists WHERE id = 'relink-l'").run();
+  q('UPDATE events SET description = ? WHERE id = ?').run(ev.description, ev.id);
+  q('UPDATE google_events_brought SET sig = ? WHERE user_id = ? AND uid = ?').run(eventSig(ev), kimUser.id, ev.ical_uid);
+  // The site's address: the configured one, else the one the admin is on; a nightly run without either changes nothing.
+  assert.equal(baseOf({ protocol: 'https', get: () => 'ws.example' }), process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/+$/, '') : 'https://ws.example');
+  if (!process.env.PUBLIC_URL) assert.equal(baseOf({ user: kimUser, ip: null }), '');
+});
+
 test('a Gmail filter that files under a label waits until the label names can be read, and is said once', async () => {
   const { bringFilters } = await import('../src/migrate/googledomain.js');
   const kimUser = q('SELECT * FROM users WHERE username = ?').get('kim@acme.com');

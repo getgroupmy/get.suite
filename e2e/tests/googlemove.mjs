@@ -127,7 +127,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/v1/spaces/S1/members') return json(200, { memberships: [human(1, 'Olivia Owner'), human(2, 'Kim Park'), human(3, 'Bo Lind')] });
   if (u.pathname === '/v1/spaces/D1/members') return json(200, { memberships: [human(1, 'Olivia Owner'), human(2, 'Kim Park')] });
   if (u.pathname === '/v1/spaces/S1/messages') return json(200, { messages: [
-    { sender: { name: 'users/2' }, createTime: '2025-05-01T08:00:00Z', text: 'Kickoff is on Monday', thread: { name: 'spaces/S1/threads/T1' } },
+    { sender: { name: 'users/2' }, createTime: '2025-05-01T08:00:00Z', text: 'Kickoff is on Monday, the plan: https://docs.google.com/document/d/f1/edit', thread: { name: 'spaces/S1/threads/T1' } },
     { sender: { name: 'users/3' }, createTime: '2025-05-01T09:00:00Z', text: 'I will book the room', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
     { sender: { name: 'users/777', displayName: 'Chris Client' }, createTime: '2025-05-02T09:00:00Z', text: 'Thanks, see you there', thread: { name: 'spaces/S1/threads/T2' } },
     ...(more ? [{ sender: { name: 'users/3' }, createTime: '2025-07-02T08:00:00Z', text: 'Room is booked', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true }] : [])] });
@@ -202,6 +202,8 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   if (!hr || hr.capacity !== 10 || hr.location !== 'Quay House, floor 3' || hr.features.join() !== 'Video') throw new Error(`the room: ${JSON.stringify(rooms).slice(0, 300)}`);
   // Kim's profile photo at Google is hers here.
   await prog.getByLabel('Profile photos from Google').getByText('✓ 1 brought').waitFor();
+  // Kim's chat message linked to her Google Doc: the link now leads to the copy here.
+  await prog.getByLabel('Links to Google files').getByText('✓ 1 in chat, events, notes and tasks now open the copy here').waitFor();
   const withPhoto = (await api(page, 'GET', '/users/photos')).body;
   if (withPhoto.map((x) => x.email).join() !== 'kim@acme.com') throw new Error(`who has a photo: ${JSON.stringify(withPhoto)}`);
   await card.getByText('5 people at Google · 3 already here').waitFor();
@@ -348,6 +350,10 @@ await step('Chat has the space from Google as a private channel with its message
   await page.getByText('launch-team').first().click();
   await page.getByText('Kickoff is on Monday').first().waitFor({ timeout: 15000 });
   await page.getByText('Thanks, see you there').first().waitFor();
+  // The link Kim had pasted to her Google Doc opens her document here instead.
+  // (Her Google Doc came as a Word file, so it opens in Drive's preview.)
+  const planLink = await page.locator(`a[href^="${B}/drive?preview="]`).first().getAttribute('href', { timeout: 10000 });
+  if (await page.getByText('docs.google.com').count()) throw new Error(`the link in chat: ${planLink}`);
   await page.getByText('Chris Client').first().waitFor();
   await page.screenshot({ path: `${SP}/shots/move-chat.png` });
   const chans = (await api(page, 'GET', '/chat/channels')).body;
@@ -432,7 +438,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   const chans = (await api(page, 'GET', '/chat/channels')).body;
   const space = (chans.channels || chans).find((c) => c.name === 'launch-team');
   const msgs = (await api(page, 'GET', `/chat/channels/${space.id}/messages`)).body;
-  const kick = (msgs.messages || msgs).find((m) => m.body === 'Kickoff is on Monday');
+  const kick = (msgs.messages || msgs).find((m) => m.body.startsWith('Kickoff is on Monday'));
   if (kick?.reply_count !== 2) throw new Error(`the thread: ${JSON.stringify(kick).slice(0, 300)}`);
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, and Olivia who joined it there
   await card.scrollIntoViewIfNeeded();

@@ -135,7 +135,7 @@ q(`CREATE TABLE IF NOT EXISTS google_contacts_brought (
 const CONTACT_COLS = ['name', 'email', 'phone', 'company', 'title', 'address', 'website', 'notes', 'birthday', 'more_emails', 'more_phones'];
 const contactSig = (c) => JSON.stringify(CONTACT_COLS.map((k) => c[k] ?? null));
 const cardHash = (card) => createHash('sha1').update(card).digest('hex');
-const eventSig = (e) => JSON.stringify([e.title, e.description || '', e.location || '', e.start, e.end, e.all_day ? 1 : 0, e.rrule || '', e.exdates || '[]']);
+export const eventSig = (e) => JSON.stringify([e.title, e.description || '', e.location || '', e.start, e.end, e.all_day ? 1 : 0, e.rrule || '', e.exdates || '[]']);
 // The files of someone's Google Drive already brought here, by their id at Google (so a later run brings only new ones).
 q(`CREATE TABLE IF NOT EXISTS google_files_brought (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, file_id TEXT NOT NULL, at INTEGER NOT NULL,
