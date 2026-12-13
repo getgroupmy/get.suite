@@ -27,7 +27,7 @@ import { sync as syncShares, syncGroups, syncGroupAlias, MAX_GROUPS } from '../g
 import { startImport } from '../mail/importer.js';
 import { mailEnabled, scheduleMailConfig } from '../mail/config.js';
 import { isSharedAddress, delegatesOf, MAX_DELEGATES } from '../mail/shared.js';
-import { broughtIn } from '../migrationstatus.js';
+import { broughtIn, noRoom } from '../migrationstatus.js';
 import { bringChat, CHAT_SCOPES } from './googlechat.js';
 import { bringForms, FORMS_SCOPES } from './googleforms.js';
 import { relinkGoogle, attachGoogleFiles, makeGoogleShortcuts, baseOf } from './googlelinks.js';
@@ -177,9 +177,11 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
           noted = (await commentsAsAtGoogle(owner, memberToken, part, ids, { me: reader })).comments || 0;
         }
         const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+        const tight = failed.filter((f) => f.room), refused = failed.filter((f) => !f.room); // (no room for it here / Google wouldn't give it)
         const names = (l) => `${l.slice(0, 3).map((f) => (f.path || f).split('/').pop()).join(', ')}${l.length > 3 ? '…' : ''}`;
         const what = [fresh.length - failed.length > 0 && n(fresh.length - failed.length, 'new file', 'new files'), changed.updated && n(changed.updated, 'file updated', 'files updated'),
-          failed.length + changed.failed.length > 0 && `${n(failed.length + changed.failed.length, 'file', 'files')} couldn’t be downloaded from Google (${names([...failed, ...changed.failed])}): tried again on the next run`,
+          refused.length + changed.failed.length > 0 && `${n(refused.length + changed.failed.length, 'file', 'files')} couldn’t be downloaded from Google (${names([...refused, ...changed.failed])}): tried again on the next run`,
+          tight.length > 0 && noRoom(tight.length, tight.slice(0, 3).map((f) => f.path.split('/').pop())),
           changed.left && `${n(changed.left, 'file', 'files')} changed here too (left as here)`, binned && `${n(binned, 'file', 'files')} moved to the bin (gone at Google)`, joined && n(joined, 'new member', 'new members'), noted && n(noted, 'comment', 'comments')].filter(Boolean);
         const lost = [...failed, ...changed.failed].map((f) => (f.path || f).split('/').pop());
         if (lost.length) Object.assign(d, { missing: lost.length, missing_names: lost.slice(0, 3) });
@@ -204,8 +206,9 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       audit(req, 'drive.create', { target: name, details: { from: 'Google', files: out.drive?.files || 0, members: people } });
       sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
       const files = out.drive?.files || 0;
+      const tight = failed.filter((f) => f.room), refused = failed.filter((f) => !f.room);
       if (failed.length) Object.assign(d, { missing: failed.length, missing_names: failed.slice(0, 3).map((f) => f.path.split('/').pop()) });
-      Object.assign(d, { status: 'done', summary: `${files} ${files === 1 ? 'file' : 'files'}, ${people + 1} ${people === 0 ? 'member' : 'members'}${noted ? `, ${noted} ${noted === 1 ? 'comment' : 'comments'}` : ''}${failed.length ? `, ${failed.length} ${failed.length === 1 ? 'file' : 'files'} couldn’t be downloaded from Google (${failed.slice(0, 3).map((f) => f.path.split('/').pop()).join(', ')}${failed.length > 3 ? '…' : ''}): tried again on the next run` : ''}` });
+      Object.assign(d, { status: 'done', summary: `${files} ${files === 1 ? 'file' : 'files'}, ${people + 1} ${people === 0 ? 'member' : 'members'}${noted ? `, ${noted} ${noted === 1 ? 'comment' : 'comments'}` : ''}${refused.length ? `, ${refused.length} ${refused.length === 1 ? 'file' : 'files'} couldn’t be downloaded from Google (${refused.slice(0, 3).map((f) => f.path.split('/').pop()).join(', ')}${refused.length > 3 ? '…' : ''}): tried again on the next run` : ''}${tight.length ? `, ${noRoom(tight.length, tight.slice(0, 3).map((f) => f.path.split('/').pop()))}` : ''}` });
     } catch (e) { Object.assign(d, { status: 'error', error: String(e.message || e).slice(0, 300) }); }
     onDrive(drives);
   }
@@ -675,7 +678,7 @@ export function runReport(orgId) {
   if (run.photos) rows.push(['Photos', 'Profile photos', '', 'Brought over', `${run.photos} ${run.photos === 1 ? 'photo' : 'photos'}`, '']);
   // The files Google wouldn't give, gathered: what a further run still has to fetch.
   const miss = missingIn(run);
-  if (miss.n) rows.push(['Still at Google', `${miss.n} ${miss.n === 1 ? 'file' : 'files'} Google wouldn’t give`, '', 'Not brought', '', `${miss.names.join('; ')}${miss.n > miss.names.length ? '; and more' : ''}. Bring what’s new since tries ${miss.n === 1 ? 'it' : 'them'} again`]);
+  if (miss.n) rows.push(['Still at Google', `${miss.n} ${miss.n === 1 ? 'file' : 'files'} that didn’t come`, '', 'Not brought', '', `${miss.names.join('; ')}${miss.n > miss.names.length ? '; and more' : ''}. Bring what’s new since tries ${miss.n === 1 ? 'it' : 'them'} again`]);
   // What was shared outside the company at Google: not shared that way here, so listed to be shared again by hand.
   const SAY = { viewer: 'view', commenter: 'comment', editor: 'edit' };
   for (const f of sharedOutside(orgId)) rows.push(['Shared outside', f.name, f.owner, 'Not shared outside here', '',
@@ -969,8 +972,8 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
           }
           audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });
           p.summary = broughtIn(result);
-          const lost = (result.drive?.failed || 0) + (result.drive?.update_failed || 0);
-          if (lost) Object.assign(p, { missing: lost, missing_names: [...(result.drive.failed_names || []), ...(result.drive.update_failed_names || [])] });
+          const lost = (result.drive?.failed || 0) + (result.drive?.update_failed || 0) + (result.drive?.no_room || 0);
+          if (lost) Object.assign(p, { missing: lost, missing_names: [...(result.drive.failed_names || []), ...(result.drive.update_failed_names || []), ...(result.drive.no_room_names || [])] });
         }
         if (p.needs.mail && mailOn) {
           p.step = 'mail'; tell();
@@ -1102,8 +1105,8 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
   else {
     const bad = problemsIn(run), waiting = (run.people || []).filter((p) => p.status === 'waiting').length;
     steps.push({ key: 'run', label: 'Everything was brought over', ok: !bad && !waiting, at: run.finished_at, detail: bad ? `${n(bad, 'thing', 'things')} couldn’t be brought in the last run: Download report (.csv) lists ${bad === 1 ? 'it' : 'them'}` : waiting ? `${n(waiting, 'person', 'people')} still to do` : 'The last run had no problems' });
-    const miss = missingIn(run);
-    if (miss.n) steps.push({ key: 'missing', label: 'Every file came from Google', ok: false, at: run.finished_at, detail: `${n(miss.n, 'file', 'files')} couldn’t be downloaded from Google in the last run (${miss.names.slice(0, 5).join(', ')}${miss.n > Math.min(5, miss.names.length) ? '…' : ''}): Bring what’s new since tries ${miss.n === 1 ? 'it' : 'them'} again` });
+    const miss = missingIn(run); // (Google wouldn't give them, or there was no room for them here)
+    if (miss.n) steps.push({ key: 'missing', label: 'Every file came from Google', ok: false, at: run.finished_at, detail: `${n(miss.n, 'file', 'files')} didn’t come from Google in the last run (${miss.names.slice(0, 5).join(', ')}${miss.n > Math.min(5, miss.names.length) ? '…' : ''}): Bring what’s new since tries ${miss.n === 1 ? 'it' : 'them'} again (the report says why ${miss.n === 1 ? 'it' : 'each'} didn’t come)` });
     const fresh = now - (run.finished_at || 0) < 24 * 3600e3;
     steps.push({ key: 'fresh', label: 'What changed at Google lately is here too', ok: fresh, at: run.finished_at, detail: fresh ? 'Brought within the last day' : 'The last run was more than a day ago: Bring what’s new since, just before you switch' });
   }

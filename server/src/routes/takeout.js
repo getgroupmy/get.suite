@@ -171,6 +171,7 @@ export async function intoDrive(user, { drive: driveEntries, mail: mailEntries, 
     ...mailEntries.map((x) => ({ e: x.e, path: `${MAILDIR}/${x.path}`, mailFolder: x.folder ?? '', gmail: !!x.gmail }))];
   // Each file straight to disk, one at a time (a big Drive never sits in memory); then all of them recorded at once.
   const written = [];
+  let room = 0; // (bytes written so far, for the storage check file by file)
   const drop = () => { for (const w of written) fs.rmSync(path.join(FILES_DIR, w.storage), { force: true }); };
   try {
     for (const [k, w] of toWrite.entries()) {
@@ -186,6 +187,17 @@ export async function intoDrive(user, { drive: driveEntries, mail: mailEntries, 
         continue;
       }
       one.size = fs.statSync(path.join(FILES_DIR, one.storage)).size;
+      // With a list for what can't come: a file there is no room for here is left out (smaller ones may still fit).
+      if (failed && w.mailFolder === undefined) {
+        try { checkQuota(user.org_id, room + one.size, user.id); }
+        catch (e) {
+          written.pop();
+          fs.rmSync(path.join(FILES_DIR, one.storage), { force: true });
+          failed.push({ path: w.path, error: String(e.message || e).slice(0, 200), room: true });
+          continue;
+        }
+      }
+      room += one.size;
     }
     checkQuota(user.org_id, written.reduce((n, w) => n + w.size, 0) + converts.reduce((n, c) => n + Buffer.byteLength(c.text), 0), user.id);
   } catch (e) { drop(); throw e; }

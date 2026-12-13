@@ -590,7 +590,9 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       // tried again on the next run (it isn't remembered as brought).
       const failed = [];
       Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids, failed }));
-      if (failed.length) out.drive = { ...(out.drive || { files: 0, ...more }), failed: failed.length, failed_names: failed.slice(0, 3).map((f) => f.path.split('/').pop()) };
+      const base = (l) => l.slice(0, 3).map((f) => f.path.split('/').pop());
+      const tight = failed.filter((f) => f.room), refused = failed.filter((f) => !f.room); // (no room for it here / Google wouldn't give it)
+      if (failed.length) out.drive = { ...(out.drive || { files: 0, ...more }), ...(refused.length && { failed: refused.length, failed_names: base(refused) }), ...(tight.length && { no_room: tight.length, no_room_names: base(tight) }) };
       if (out.drive) {
         const t = Date.now();
         tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_files_brought (user_id, gid, file_id, at, modified, name, theirs) VALUES (?, ?, ?, ?, ?, ?, ?)').run(user.id, x.gid, ids.get(x.path), t, x.modified || null, x.path.split('/').pop(), x.theirs ? 1 : 0); });

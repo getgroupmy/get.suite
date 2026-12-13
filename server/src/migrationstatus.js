@@ -3,6 +3,8 @@
 // (or an admin, for them) brought in an export .zip, with what came in.
 import { q } from './db.js';
 
+/** “2 files didn’t fit in the storage here (a, b…): …” for files left at Google for want of room. */
+export const noRoom = (k, names = []) => `${k} ${k === 1 ? 'file' : 'files'} didn’t fit in the storage here (${names.join(', ')}${k > names.length ? '…' : ''}): with more storage, the next run brings ${k === 1 ? 'it' : 'them'}`;
 /** A short line for what an export brought in ("120 files, 35 events, 80 contacts…"). */
 export function broughtIn(d = {}) {
   const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
@@ -11,6 +13,7 @@ export function broughtIn(d = {}) {
     d.drive?.from_others ? `${d.drive.from_others} of them ${d.drive.from_others === 1 ? 'a copy of a file' : 'copies of files'} shared by people with no account here` : null,
     d.drive?.failed ? `${n(d.drive.failed, 'file', 'files')} couldn’t be downloaded from Google (${(d.drive.failed_names || []).join(', ')}${d.drive.failed > (d.drive.failed_names || []).length ? '…' : ''}): tried again on the next run` : null,
     d.drive?.updated ? n(d.drive.updated, 'file updated', 'files updated') : null,
+    d.drive?.no_room ? noRoom(d.drive.no_room, d.drive.no_room_names) : null,
     d.drive?.update_failed ? `${n(d.drive.update_failed, 'changed file', 'changed files')} couldn’t be downloaded from Google (${(d.drive.update_failed_names || []).join(', ')}${d.drive.update_failed > (d.drive.update_failed_names || []).length ? '…' : ''}): tried again on the next run` : null,
     d.drive?.changed_here ? `${n(d.drive.changed_here, 'file', 'files')} changed here too (left as here)` : null,
     d.drive?.binned ? `${n(d.drive.binned, 'file', 'files')} moved to the bin (gone at Google)` : null,
