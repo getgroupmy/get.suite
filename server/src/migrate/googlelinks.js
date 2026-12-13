@@ -4,6 +4,7 @@
 // changed; anything else (a file that wasn't brought, somebody else's Drive) is left exactly as written.
 import { q, tx } from '../db.js';
 import { eventSig } from '../mail/googleimport.js';
+import { shareAttachments } from '../routes/calendar.js';
 
 const LINK = /https?:\/\/(?:docs|drive)\.google\.com\/[^\s<>"')\]]+/g;
 /** The Google file id in a Docs/Drive link, or null. */
@@ -19,6 +20,62 @@ export function baseOf(req) {
   try { const host = req?.get?.('host'); return host ? `${req.protocol}://${host}` : ''; } catch { return ''; }
 }
 
+/** What the files of these people (and the company's shared drives) at Google became here: (Google id, whose) → file or null. */
+function broughtFiles(orgId, ids) {
+  const marks = ids.map(() => '?').join(',');
+  const own = new Map(), any = new Map(); // gid → (person → file), gid → the files it became
+  for (const r of q(`SELECT b.gid, b.user_id, f.id, f.kind, f.name, f.mime FROM google_files_brought b JOIN files f ON f.id = b.file_id WHERE f.trashed = 0 AND b.user_id IN (${marks})`).all(...ids)) {
+    const f = { id: r.id, kind: r.kind, name: r.name, mime: r.mime };
+    if (!own.has(r.gid)) own.set(r.gid, new Map());
+    own.get(r.gid).set(r.user_id, f);
+    if (!any.has(r.gid)) any.set(r.gid, new Map());
+    any.get(r.gid).set(f.id, f);
+  }
+  const shared = new Map();
+  for (const r of q('SELECT b.gid, f.id, f.kind, f.name, f.mime FROM google_drive_files_brought b JOIN files f ON f.id = b.file_id WHERE f.trashed = 0 AND b.org_id = ?').all(orgId)) shared.set(r.gid, { id: r.id, kind: r.kind, name: r.name, mime: r.mime });
+  for (const r of q('SELECT b.drive_id AS gid, f.id, f.kind, f.name, f.mime FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE f.trashed = 0 AND b.org_id = ?').all(orgId)) shared.set(r.gid, { id: r.id, kind: r.kind, name: r.name, mime: r.mime });
+  if (!any.size && !shared.size) return null;
+  // Their own copy first, then the company's shared drives, then a copy only one person has.
+  return (gid, userId) => own.get(gid)?.get(userId) || shared.get(gid) || (any.get(gid)?.size === 1 ? [...any.get(gid).values()][0] : null);
+}
+
+const MAX_ATTACHED = 20;
+/**
+ * The Drive files that were attached to these people's events at Google are attached to the events here, now that
+ * the files have been brought (and shown to the guests, as attaching one here does). Each is attached once: one
+ * taken off here afterwards stays off; one whose file hasn't come yet is tried again next run. → how many were attached
+ */
+export function attachGoogleFiles(orgId, ids) {
+  if (!ids?.length) return 0;
+  const fileFor = broughtFiles(orgId, ids);
+  if (!fileFor) return 0;
+  let n = 0;
+  for (const r of q(`SELECT * FROM google_event_files WHERE user_id IN (${ids.map(() => '?').join(',')})`).all(...ids)) {
+    let gids, done;
+    try { gids = JSON.parse(r.gids); done = JSON.parse(r.done || '[]'); } catch { continue; }
+    const todo = gids.filter((g) => !done.includes(g));
+    if (!todo.length) continue;
+    const ev = q('SELECT id, attachments FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(r.user_id, r.uid);
+    if (!ev) continue;
+    const have = ev.attachments ? JSON.parse(ev.attachments) : [];
+    let added = 0;
+    for (const g of todo) {
+      const f = fileFor(g, r.user_id);
+      if (!f || f.kind === 'folder') continue;
+      done.push(g);
+      if (have.some((a) => a.id === f.id) || have.length >= MAX_ATTACHED) continue;
+      have.push({ id: f.id, name: f.name, kind: f.kind, mime: f.mime || null });
+      added++;
+    }
+    tx(() => {
+      if (added) q('UPDATE events SET attachments = ? WHERE id = ?').run(JSON.stringify(have), ev.id);
+      q('UPDATE google_event_files SET done = ? WHERE user_id = ? AND uid = ?').run(JSON.stringify(done), r.user_id, r.uid);
+    });
+    if (added) { n += added; try { shareAttachments(q('SELECT * FROM users WHERE id = ?').get(r.user_id), ev.id); } catch { /* attached all the same */ } }
+  }
+  return n;
+}
+
 /**
  * Point the Google file links in what these people (`ids`, user ids of one company) brought at the copies here.
  * Safe to run again: a link that was changed is no longer a Google link. → how many links were changed
@@ -26,19 +83,8 @@ export function baseOf(req) {
 export function relinkGoogle(orgId, ids, base) {
   if (!base || !ids?.length) return 0;
   const marks = ids.map(() => '?').join(',');
-  const own = new Map(), any = new Map(); // gid → (person → file), gid → the files it became
-  const note = (gid, userId, f) => {
-    if (userId) { if (!own.has(gid)) own.set(gid, new Map()); own.get(gid).set(userId, f); }
-    if (!any.has(gid)) any.set(gid, new Map());
-    any.get(gid).set(f.id, f);
-  };
-  for (const r of q(`SELECT b.gid, b.user_id, f.id, f.kind FROM google_files_brought b JOIN files f ON f.id = b.file_id WHERE f.trashed = 0 AND b.user_id IN (${marks})`).all(...ids)) note(r.gid, r.user_id, { id: r.id, kind: r.kind });
-  const shared = new Map();
-  for (const r of q('SELECT b.gid, f.id, f.kind FROM google_drive_files_brought b JOIN files f ON f.id = b.file_id WHERE f.trashed = 0 AND b.org_id = ?').all(orgId)) shared.set(r.gid, { id: r.id, kind: r.kind });
-  for (const r of q('SELECT b.drive_id AS gid, f.id, f.kind FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE f.trashed = 0 AND b.org_id = ?').all(orgId)) shared.set(r.gid, { id: r.id, kind: r.kind });
-  if (!any.size && !shared.size) return 0;
-  // The writer's own copy first, then the company's shared drives, then a copy only one person has.
-  const fileFor = (gid, userId) => own.get(gid)?.get(userId) || shared.get(gid) || (any.get(gid)?.size === 1 ? [...any.get(gid).values()][0] : null);
+  const fileFor = broughtFiles(orgId, ids);
+  if (!fileFor) return 0;
   let n = 0;
   const fix = (text, userId) => String(text).replace(LINK, (url) => {
     const tail = /[.,;:!?]+$/.exec(url)?.[0] || '', gid = googleIdIn(url), f = gid && fileFor(gid, userId);

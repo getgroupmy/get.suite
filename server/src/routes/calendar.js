@@ -216,7 +216,7 @@ function readAttachments(user, ids, existing = []) {
   });
 }
 /** Guests (on the server) can view the attachments the organizer owns, and edit its meeting notes; nobody loses access they had. */
-function shareAttachments(owner, eventId) {
+export function shareAttachments(owner, eventId) {
   const ev = q('SELECT attachments, notes_id FROM events WHERE id = ?').get(eventId);
   const files = ev?.attachments ? JSON.parse(ev.attachments) : [];
   const guests = q('SELECT user_id FROM event_guests WHERE event_id = ?').all(eventId).map((g) => g.user_id);

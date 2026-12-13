@@ -29,7 +29,7 @@ import { isSharedAddress, delegatesOf, MAX_DELEGATES } from '../mail/shared.js';
 import { broughtIn } from '../migrationstatus.js';
 import { bringChat, CHAT_SCOPES } from './googlechat.js';
 import { bringForms, FORMS_SCOPES } from './googleforms.js';
-import { relinkGoogle, baseOf } from './googlelinks.js';
+import { relinkGoogle, attachGoogleFiles, baseOf } from './googlelinks.js';
 
 for (const col of ['g_sa_email', 'g_sa_key', 'g_sa_client_id', 'g_sa_admin']) {
   if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === col)) q(`ALTER TABLE orgs ADD COLUMN ${col} TEXT`).run();
@@ -777,7 +777,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, notes: [], stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -917,6 +917,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       }
     }
     // Last: links to Google files in what was brought (chat, events, notes, tasks) now lead to the copies here.
+    try { const n = attachGoogleFiles(orgId, run.people.map((x) => x.id).filter(Boolean)); if (n) run.attached = n; } catch (e) { console.error('[google move] attachments', e.message); }
     try { const n = relinkGoogle(orgId, run.people.map((x) => x.id).filter(Boolean), baseOf(req)); if (n) run.links = n; } catch (e) { console.error('[google move] links', e.message); }
     run.status = run.stop ? 'stopped' : 'done'; run.finished_at = Date.now(); tell();
     try { await onDone?.(JSON.parse(JSON.stringify(view))); } catch (e) { console.error('[google move]', e.message); }

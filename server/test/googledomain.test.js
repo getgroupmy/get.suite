@@ -63,7 +63,7 @@ const google = http.createServer((req, res) => {
       // (Ana's meeting moved to the Boardroom, and its guests changed too: Kim said yes, Bo was taken off, the client said no, and a partner was invited)
       ...(me === 'ana@acme.com' && { organizer: { email: me, self: true }, attendees: [{ email: 'board@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'kim@acme.com', responseStatus: 'accepted' }, { email: 'client@elsewhere.example', responseStatus: 'declined' }, { email: 'New@partner.example', responseStatus: 'tentative' }, { email: me, self: true, responseStatus: 'accepted' }] }) }
       // (Ana's is in Room 4, which she booked; Kim was invited to one of Bo's in the Boardroom: his to book, not hers)
-      : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' },
+      : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', attachments: [{ fileId: 'f1', title: 'Plan', fileUrl: 'https://docs.google.com/document/d/f1/edit' }, { fileId: 'gone', title: 'Not brought' }], start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' },
         ...(me === 'ana@acme.com' && { colorId: '11', organizer: { email: me, self: true }, attendees: [{ email: 'Room4@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'board@resource.calendar.google.com', resource: true, responseStatus: 'declined' }, { email: 'kim@acme.com' }, { email: 'Bo@acme.com', responseStatus: 'declined' }, { email: 'client@elsewhere.example', responseStatus: 'accepted' }, { email: me, self: true, responseStatus: 'accepted' }] }),
         ...(me === 'kim@acme.com' && { organizer: { email: 'bo@acme.com' }, attendees: [{ email: 'board@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }] }) },
       // The weekly sync is Bo's, with Ana as a guest who said yes: at Google each has a copy of it.
@@ -986,6 +986,22 @@ test('links to Google files in what was brought (chat, events, notes, tasks) are
   q("DELETE FROM messages WHERE id = 'relink-m'").run(); q("DELETE FROM notes WHERE id = 'relink-n'").run(); q("DELETE FROM task_lists WHERE id = 'relink-l'").run();
   q('UPDATE events SET description = ? WHERE id = ?').run(ev.description, ev.id);
   q('UPDATE google_events_brought SET sig = ? WHERE user_id = ? AND uid = ?').run(eventSig(ev), kimUser.id, ev.ical_uid);
+  // The Drive file attached to Kim's review at Google was attached to it here once her Drive had come; the one
+  // that never came is still waited for. Taken off here, it stays off; it is attached once.
+  const { attachGoogleFiles } = await import('../src/migrate/googlelinks.js');
+  const rec = () => q("SELECT gids, done FROM google_event_files WHERE user_id = ? AND uid = 'e-kim@acme.com@google.com'").get(kimUser.id);
+  assert.deepEqual({ ...rec() }, { gids: '["f1","gone"]', done: '["f1"]' });
+  const review = q("SELECT id FROM events WHERE owner_id = ? AND ical_uid = 'e-kim@acme.com@google.com' AND recur_parent IS NULL").get(kimUser.id).id;
+  const attached = () => JSON.parse(q('SELECT attachments FROM events WHERE id = ?').get(review).attachments || '[]').map((a) => a.id);
+  assert.deepEqual(attached(), [mine(kimUser)]);
+  q('UPDATE events SET attachments = NULL WHERE id = ?').run(review);
+  assert.equal(attachGoogleFiles(kimUser.org_id, ids), 0);
+  assert.deepEqual(attached(), []);
+  q("UPDATE google_event_files SET done = NULL WHERE user_id = ? AND uid = 'e-kim@acme.com@google.com'").run(kimUser.id);
+  assert.equal(attachGoogleFiles(kimUser.org_id, [kimUser.id]), 1);
+  assert.deepEqual(attached(), [mine(kimUser)]);
+  assert.equal(attachGoogleFiles(kimUser.org_id, [kimUser.id]), 0);
+  assert.equal(attachGoogleFiles(kimUser.org_id, []), 0);
   // The site's address: the configured one, else the one the admin is on; a nightly run without either changes nothing.
   assert.equal(baseOf({ protocol: 'https', get: () => 'ws.example' }), process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/+$/, '') : 'https://ws.example');
   if (!process.env.PUBLIC_URL) assert.equal(baseOf({ user: kimUser, ip: null }), '');

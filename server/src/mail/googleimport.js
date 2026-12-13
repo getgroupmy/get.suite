@@ -135,6 +135,10 @@ q(`CREATE TABLE IF NOT EXISTS google_contacts_brought (
 const CONTACT_COLS = ['name', 'email', 'phone', 'company', 'title', 'address', 'website', 'notes', 'birthday', 'more_emails', 'more_phones'];
 const contactSig = (c) => JSON.stringify(CONTACT_COLS.map((k) => c[k] ?? null));
 const cardHash = (card) => createHash('sha1').update(card).digest('hex');
+// The Drive files attached to an event at Google (their ids there), and which of them were attached here since
+// (once the files themselves had been brought): one taken off the event here afterwards isn't put back.
+q(`CREATE TABLE IF NOT EXISTS google_event_files (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, uid TEXT NOT NULL, gids TEXT NOT NULL, done TEXT, PRIMARY KEY (user_id, uid))`).run();
 export const eventSig = (e) => JSON.stringify([e.title, e.description || '', e.location || '', e.start, e.end, e.all_day ? 1 : 0, e.rrule || '', e.exdates || '[]']);
 // The files of someone's Google Drive already brought here, by their id at Google (so a later run brings only new ones).
 q(`CREATE TABLE IF NOT EXISTS google_files_brought (
@@ -257,6 +261,10 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
         update: (uid, row) => { const k = known.get(uid), at = stamp.get(uid); return !k?.updated || !at || at <= k.updated ? null : eventSig(row) === k.sig ? 'update' : 'leave'; },
         saved: (uid, row) => { fresh.add(uid); q('INSERT OR REPLACE INTO google_events_brought (user_id, uid, updated, sig) VALUES (?, ?, ?, ?)').run(user.id, uid, stamp.get(uid) || null, eventSig(row)); },
       });
+      for (const ev of c.events) {
+        const gids = ev.recurringEventId || ev.status === 'cancelled' ? [] : [...new Set((ev.attachments || []).map((a) => a?.fileId).filter((x) => typeof x === 'string' && x))].slice(0, 20);
+        if (gids.length && !guestCopy(ev)) q('INSERT INTO google_event_files (user_id, uid, gids) VALUES (?, ?, ?) ON CONFLICT(user_id, uid) DO UPDATE SET gids = excluded.gids').run(user.id, uidOf(ev), JSON.stringify(gids));
+      }
       if (!r.error) { res.added += r.added; res.skipped += r.skipped; if (r.updated) res.updated = (res.updated || 0) + r.updated; if (r.changed_here) res.changed_here = (res.changed_here || 0) + r.changed_here; }
     }
     // An event brought before that Google no longer has (deleted there since) is removed here too, when it is as it
