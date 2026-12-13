@@ -18,6 +18,7 @@ import { checkQuota } from '../tenancy.js';
 import { snapshot } from '../routes/files.js';
 import { bad } from '../util.js';
 import { startImport } from './importer.js';
+import { setRooms } from '../routes/rooms.js';
 import { googleCalendars, googleContacts, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { importCalendar } from '../calimport.js';
@@ -213,6 +214,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     const cals = await googleCalendars(token, { aclToken }).catch((e) => { throw bad(`Couldn’t read your Google calendars: ${e.message}`); });
     const res = { added: 0, skipped: 0, calendars: [] };
     const known = new Map(q('SELECT uid, updated, sig FROM google_events_brought WHERE user_id = ?').all(user.id).map((r) => [r.uid, r]));
+    const fresh = new Set(); // the events added or updated this time
     for (const [i, c] of cals.entries()) {
       let calId = null;
       if (!c.primary) {
@@ -227,7 +229,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       const stamp = new Map(c.events.map((ev) => [ev.iCalUID || `${ev.id}@google.com`, Date.parse(ev.updated) || 0]));
       const r = importCalendar(user.id, calendarIcs(c.events), 'UTC', calId, null, {
         update: (uid, row) => { const k = known.get(uid), at = stamp.get(uid); return !k?.updated || !at || at <= k.updated ? null : eventSig(row) === k.sig ? 'update' : 'leave'; },
-        saved: (uid, row) => q('INSERT OR REPLACE INTO google_events_brought (user_id, uid, updated, sig) VALUES (?, ?, ?, ?)').run(user.id, uid, stamp.get(uid) || null, eventSig(row)),
+        saved: (uid, row) => { fresh.add(uid); q('INSERT OR REPLACE INTO google_events_brought (user_id, uid, updated, sig) VALUES (?, ?, ?, ?)').run(user.id, uid, stamp.get(uid) || null, eventSig(row)); },
       });
       if (!r.error) { res.added += r.added; res.skipped += r.skipped; if (r.updated) res.updated = (res.updated || 0) + r.updated; if (r.changed_here) res.changed_here = (res.changed_here || 0) + r.changed_here; }
     }
@@ -240,6 +242,22 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
         const row = q('SELECT * FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(user.id, uid);
         if (row && eventSig(row) === k.sig) { q('DELETE FROM events WHERE id = ? OR recur_parent = ?').run(row.id, row.id); res.removed = (res.removed || 0) + 1; }
         q('DELETE FROM google_events_brought WHERE user_id = ? AND uid = ?').run(user.id, uid);
+      }
+    }
+    // Rooms: a meeting this person organised at Google, in a room that was brought over with the company's rooms
+    // (migrate/googledomain.js), has that room booked here when it came (or changed) this time and has no room here
+    // yet: booked when the room is free then, as when someone adds it by hand.
+    let roomOf = new Map();
+    try { roomOf = new Map(q('SELECT email, room_id FROM google_rooms_brought WHERE org_id = ?').all(user.org_id).map((r) => [r.email, r.room_id])); } catch { /* no rooms were ever brought */ }
+    if (roomOf.size) {
+      for (const ev of cals.flatMap((c) => c.events)) {
+        const uid = ev.iCalUID || `${ev.id}@google.com`;
+        if (!fresh.has(uid) || ev.status === 'cancelled' || (ev.organizer && !ev.organizer.self && String(ev.organizer.email || '').toLowerCase() !== String(user.username).toLowerCase())) continue;
+        const ids = [...new Set((ev.attendees || []).filter((a) => a?.resource && a.responseStatus !== 'declined').map((a) => roomOf.get(String(a.email || '').toLowerCase())).filter(Boolean))];
+        if (!ids.length) continue;
+        const row = q('SELECT * FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(user.id, uid);
+        if (!row || q('SELECT 1 FROM event_rooms WHERE event_id = ?').get(row.id)) continue;
+        try { if (setRooms(user, row, ids).some((r) => r.status === 'yes')) res.rooms = (res.rooms || 0) + 1; } catch { /* the room has gone since */ }
       }
     }
     out.calendar = res;
