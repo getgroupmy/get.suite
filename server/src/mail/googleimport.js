@@ -246,7 +246,8 @@ const CAL_COLORS = ['#039be5', '#7986cb', '#33b679', '#8e24aa', '#e67c73', '#f6b
  * Bring the person's Google calendars (the main one into theirs, each other as a calendar of its own, the
  * same one again next time) and contacts (people already here are skipped). → { calendar, contacts }
  */
-export async function bringGoogleData(user, token, { calendar = true, contacts = true, drive = false, aclToken = null, sayUnshared = false } = {}, onStep = () => {}) {
+export async function bringGoogleData(user, token, { calendar = true, contacts = true, drive = false, aclToken = null, sayUnshared = false, seen = null } = {}, onStep = () => {}) {
+  // (seen: filled with what was listed at Google — files: [{ gid, name }], contacts: [gid] — for the run's own count afterwards)
   const out = {};
   if (calendar) {
     onStep('calendar');
@@ -454,6 +455,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     onStep('contacts');
     const people = await googleContacts(token).catch((e) => { throw bad(`Couldn’t read your Google contacts: ${e.message}`); });
     const withCard = people.map((p) => ({ gid: p.resourceName ? String(p.resourceName) : null, card: personToVcard(p) })).filter((x) => x.card);
+    if (seen) seen.contacts = withCard.filter((x) => x.gid).map((x) => x.gid);
     const at = new Map(), inLabel = (p, gid) => (p?.memberships || []).some((m) => m?.contactGroupMembership?.contactGroupResourceName === gid);
     { let i = 0; for (const [n, p] of people.entries()) if (personToVcard(p)) at.set(withCard[i++], n); }
     let starred = 0;
@@ -540,6 +542,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     // former colleague whose Google account is suspended, so isn't moved)
     const inside = new Set(q('SELECT username FROM users WHERE org_id = ?').all(user.org_id).map((u) => String(u.username).toLowerCase()));
     const all = await googleDriveItems(token, { outsider: (email) => !inside.has(email) }).catch((e) => { throw bad(`Couldn’t read your Google Drive: ${e.message}`); });
+    if (seen) seen.files = all.filter((x) => !x.dir && x.gid && !x.theirs).map((x) => ({ gid: x.gid, name: x.path.split('/').pop() }));
     // Files brought before (by their id at Google) don't come a second time: only the new ones, in the folders they are in.
     const had = new Set(q('SELECT gid FROM google_files_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
     const fresh = all.filter((x) => !x.dir && !(x.gid && had.has(x.gid)));

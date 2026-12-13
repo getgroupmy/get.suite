@@ -101,7 +101,8 @@ q(`CREATE TABLE IF NOT EXISTS google_drives_brought (
  * drive's files are read as one of its members. Here it belongs to its first manager with an account, or else
  * to the admin who runs this. One already brought (and still here) is skipped. Each: { name, status, summary|error }.
  */
-export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = () => false) {
+export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = () => false, seen = null) {
+  // (seen: a Map filled with each drive's files as listed at Google, drive id → [{ gid, name }], for the run's own count)
   const orgId = req.user.org_id;
   const adminToken = await tokenFor(sa, sa.admin, DATA_SCOPES[2]);
   const drives = (await googleSharedDrives(adminToken)).map((d) => ({ id: d.id, name: d.name, status: 'waiting' }));
@@ -149,6 +150,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       }
       if (!items) throw last;
       if (had) {
+        seen?.set(d.id, items.filter((x) => !x.dir && x.gid).map((x) => ({ gid: x.gid, name: x.path.split('/').pop() })));
         const fresh = items.filter((x) => !x.dir && !known.has(x.gid));
         const root = q('SELECT * FROM files WHERE id = ?').get(had.file_id);
         const owner = q('SELECT * FROM users WHERE id = ?').get(root.owner_id);
@@ -202,6 +204,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       const name = d.name.replace(/[\\/]/g, '_').slice(0, 200) || 'Shared drive';
       const ids = new Map();
       const failed = []; // (files Google wouldn't give: left out and said; they come on a later run, as new ones)
+      seen?.set(d.id, items.filter((x) => !x.dir && x.gid).map((x) => ({ gid: x.gid, name: x.path.split('/').pop() })));
       const out = await intoDrive(owner, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir, size: x.size })), mail: [], rootName: name, ids, failed });
       remember(items, ids);
       detailsAsAtGoogle(items, ids);
@@ -912,10 +915,11 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     return { id: u.id, name: u.name, email: u.username, status: data || post || f || t || k ? 'waiting' : 'skipped', needs: { data, mail: post, forms: f, tasks: t, keep: k }, user: u };
   });
   // (With nobody left to do, the run still looks for shared drives not brought yet.)
+  const listed = { people: new Map(), drives: new Map() }; // what this run lists at Google, kept for its own count at the end
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, notes: [], stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), ...(run.verifying && { verifying: true }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -953,7 +957,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
         if (p.needs.data || (p.needs.forms && formsOn) || (p.needs.tasks && tasksOn) || (p.needs.keep && keepOn)) {
           // Their calendars, contacts and Drive; or, for someone who has those already, what that brought, to add to.
           const { from: _f, forms: _fo, tasks: _ta, ...before } = last.get(p.id) || {};
-          const result = p.needs.data ? await bring(p.user, await tokenFor(sa, p.email, DATA_SCOPES.join(' ')), { calendar: true, contacts: true, drive: true, sayUnshared: true, aclToken: await tokenFor(sa, p.email, CAL_SHARING_SCOPE).catch(() => null) }, (step) => { p.step = step; tell(); })
+          const result = p.needs.data ? await bring(p.user, await tokenFor(sa, p.email, DATA_SCOPES.join(' ')), { calendar: true, contacts: true, drive: true, sayUnshared: true, seen: listed.people.set(p.email.toLowerCase(), {}).get(p.email.toLowerCase()), aclToken: await tokenFor(sa, p.email, CAL_SHARING_SCOPE).catch(() => null) }, (step) => { p.step = step; tell(); })
             : { ...before, ...(last.get(p.id)?.forms && { forms: last.get(p.id).forms }), ...(last.get(p.id)?.tasks && { tasks: last.get(p.id).tasks }) };
           // Their Google forms, with the responses they got (its own scopes: without them the rest still comes).
           if (formsOn && p.needs.forms) {
@@ -1047,7 +1051,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     }
     // Then the company's shared drives (once everyone's account and own things are in, so their members are here).
     if (!run.error && !run.stop && drives) {
-      try { await drives(req, sa, (list) => { run.drives = list.map((d) => ({ ...d })); tell(); }, () => run.stop); }
+      try { await drives(req, sa, (list) => { run.drives = list.map((d) => ({ ...d })); tell(); }, () => run.stop, listed.drives); }
       catch (e) { run.drives_error = /Domain-wide delegation/.test(e.message) ? scopesHint(e, [DATA_SCOPES[2]]) : `The shared drives couldn’t be listed: ${String(e.message || e).slice(0, 300)} (the Google administrator needs to be a super admin, with the Drive API turned on for the service account’s project)`; }
     }
     // And everyone's Google Chat history: spaces, group conversations and direct messages, once each.
@@ -1070,9 +1074,11 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     // A run that got to the end verifies itself: what is at Google is counted against what is here, and remembered.
     run.finished_at = Date.now();
     if (!run.stop && verify) {
-      try { await verify(orgId); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, drive_files: v.drive_files, short: v.short.slice(0, 20) }; }
+      run.verifying = true; tell();
+      try { await verify(orgId, { listed }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, drive_files: v.drive_files, short: v.short.slice(0, 20) }; }
       catch (e) { console.error('[google move] verifying', e.message); }
     }
+    run.verifying = false;
     run.status = run.stop ? 'stopped' : 'done'; tell();
     try { await onDone?.(JSON.parse(JSON.stringify(view))); } catch (e) { console.error('[google move]', e.message); }
   })();
@@ -1133,7 +1139,9 @@ export async function nightlyNote(orgId, run) {
  * The shared drives' files likewise (drives: [{ name, files: { google, here, missing }, ok } | { name, error }]).
  * → { ok, checked_at, drives, people: [{ name, email, files: { google, here, missing: [names] }, contacts: { google, here }, ok } | { name, email, error }] }
  */
-export async function verifyMove(orgId) {
+export async function verifyMove(orgId, { listed = null } = {}) {
+  // (listed: what a run that just finished already listed at Google — people: email → { files, contacts }, drives: id → files —
+  // so those aren't asked for a second time)
   const sa = saved(orgId);
   const at = (await directoryPeople(orgId)).filter((p) => !p.suspended).slice(0, 500);
   const people = [], domains = companyDomains(orgId);
@@ -1142,14 +1150,15 @@ export async function verifyMove(orgId) {
       const u = q('SELECT id, name FROM users WHERE org_id = ? AND username = ? COLLATE NOCASE AND disabled = 0').get(orgId, p.email);
       if (!u) return domains.size && !domains.has(String(p.email).split('@')[1]?.toLowerCase()) ? null : { name: p.name, email: p.email, error: 'No account here yet' }; // (someone of another domain isn't moved)
       try {
-        const token = await tokenFor(sa, p.email, DATA_SCOPES.join(' '));
-        const files = (await googleDriveItems(token)).filter((x) => !x.dir && x.gid);
+        const had0 = listed?.people.get(p.email.toLowerCase());
+        const token = had0?.files && had0?.contacts ? null : await tokenFor(sa, p.email, DATA_SCOPES.join(' '));
+        const files = had0?.files || (await googleDriveItems(token)).filter((x) => !x.dir && x.gid).map((x) => ({ gid: x.gid, name: x.path.split('/').pop() }));
         const got = new Set(q('SELECT gid FROM google_files_brought WHERE user_id = ?').all(u.id).map((r) => r.gid));
         const lost = files.filter((x) => !got.has(x.gid));
-        const cards = (await googleContacts(token)).filter((c) => c.resourceName && personToVcard(c)).map((c) => String(c.resourceName));
+        const cards = had0?.contacts || (await googleContacts(token)).filter((c) => c.resourceName && personToVcard(c)).map((c) => String(c.resourceName));
         const had = new Set(q('SELECT gid FROM google_contacts_brought WHERE user_id = ?').all(u.id).map((r) => r.gid));
         const contactsHere = cards.filter((g) => had.has(g)).length;
-        return { name: u.name, email: p.email, files: { google: files.length, here: files.length - lost.length, missing: lost.slice(0, 5).map((x) => x.path.split('/').pop()) },
+        return { name: u.name, email: p.email, files: { google: files.length, here: files.length - lost.length, missing: lost.slice(0, 5).map((x) => x.name) },
           contacts: { google: cards.length, here: contactsHere }, ok: !lost.length && contactsHere === cards.length };
       } catch (e) { return { name: u.name, email: p.email, error: String(e.message || e).slice(0, 200) }; }
     }))).filter(Boolean));
@@ -1159,18 +1168,18 @@ export async function verifyMove(orgId) {
   try {
     const adminToken = await tokenFor(sa, sa.admin, DATA_SCOPES[2]);
     for (const d of (await googleSharedDrives(adminToken)).slice(0, 100)) {
-      let items = null, why = null;
-      try {
+      let items = listed?.drives.get(d.id) || null, why = null;
+      if (!items) try {
         const members = await googleDriveMembers(adminToken, d.id);
         for (const m of [...members].sort((a, b) => Number(b.manager) - Number(a.manager)).slice(0, 5)) {
-          try { items = await googleDriveItems(await tokenFor(sa, m.email, DATA_SCOPES[2]), { drive: d.id }); break; } catch (e) { why = e; }
+          try { items = (await googleDriveItems(await tokenFor(sa, m.email, DATA_SCOPES[2]), { drive: d.id })).filter((x) => !x.dir && x.gid).map((x) => ({ gid: x.gid, name: x.path.split('/').pop() })); break; } catch (e) { why = e; }
         }
       } catch (e) { why = e; }
       if (!items) { drives.push({ name: d.name, error: String(why?.message || 'None of its members could read it').slice(0, 200) }); continue; }
-      const files = items.filter((x) => !x.dir && x.gid);
+      const files = items;
       const got = new Set(q('SELECT gid FROM google_drive_files_brought WHERE org_id = ? AND drive_id = ?').all(orgId, d.id).map((r) => r.gid));
       const lost = files.filter((x) => !got.has(x.gid));
-      drives.push({ name: d.name, files: { google: files.length, here: files.length - lost.length, missing: lost.slice(0, 5).map((x) => x.path.split('/').pop()) }, ok: !lost.length });
+      drives.push({ name: d.name, files: { google: files.length, here: files.length - lost.length, missing: lost.slice(0, 5).map((x) => x.name) }, ok: !lost.length });
     }
   } catch { /* the shared drives can't be listed: the people alone */ }
   const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok), checked_at: Date.now(), people, drives };

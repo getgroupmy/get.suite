@@ -11,6 +11,7 @@ const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLen
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
 const photoAsks = [];
+let contactsAsked = 0, rootsAsked = 0; // (how often Kim's contacts and the top of her Drive were listed)
 let videoAsked = 0; // (how often Bo's big file was downloaded)
 let bigDrives = false; // (Bo's Drive at Google holds more than his storage here)
 let editedAgain = false; // (Ana's plan changed at Google once more, to something bigger than her storage here)
@@ -81,6 +82,8 @@ const google = http.createServer((req, res) => {
       ...(me === 'ana@acme.com' ? [{ id: 'ooo-ana', eventType: 'outOfOffice', summary: 'Out of office', start: { dateTime: '2026-12-21T00:00:00Z' }, end: { dateTime: '2026-12-23T00:00:00Z' } },
         { id: 'wl-ana', eventType: 'workingLocation', workingLocationProperties: { type: 'homeOffice' }, summary: 'Home', start: { date: '2026-12-08' }, end: { date: '2026-12-09' }, recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU,TH'] }, { id: 'wl-ana2', eventType: 'workingLocation', workingLocationProperties: { type: 'officeLocation', officeLocation: { label: 'Leeds office' } }, summary: 'Leeds office', start: { date: SOON }, end: { date: SOON_END } }, { id: 'bd-ana', eventType: 'birthday', summary: 'Sam’s birthday', start: { date: '2026-12-09' }, end: { date: '2026-12-10' }, recurrence: ['RRULE:FREQ=YEARLY'] }] : [])] });
     // (Kim keeps her supplier under a label, Suppliers, and starred; a second supplier joins the label later)
+    if (url.pathname === '/v1/people/me/connections' && me === 'kim@acme.com') contactsAsked += 1;
+    if (url.pathname === '/drive/v3/files' && me === 'kim@acme.com' && !url.searchParams.get('driveId') && String(url.searchParams.get('q')).startsWith("'root'")) rootsAsked += 1;
     if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], photos: [me === 'kim@acme.com' ? { url: `${G}/photo/p1` } : { url: `${G}/photo/letter`, default: true }], ...(editedAtGoogle && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
       ...(me === 'kim@acme.com' && { memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/sup' } }, { contactGroupMembership: { contactGroupResourceName: 'contactGroups/starred' } }] }) },
     ...(labelGrew && me === 'kim@acme.com' ? [{ resourceName: 'people/2', names: [{ displayName: 'Parts Co' }], emailAddresses: [{ value: 'Parts@example.com' }], memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/sup' } }] }] : [])] });
@@ -318,10 +321,14 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   q("INSERT INTO rooms (id, org_id, name, capacity, created_at) SELECT 'room-board', org_id, 'Boardroom', 12, 1 FROM users WHERE username = 'ana@acme.com'").run(); // (a room here already)
   q("INSERT INTO aliases (id, org_id, address, targets, created_at) SELECT 'al-buying', org_id, 'buying@acme.com', 'ana@acme.com', 1 FROM users WHERE username = 'ana@acme.com'").run(); // (an alias here already)
   q("UPDATE users SET drive_quota_mb = 1 WHERE username = 'bo@acme.com'").run(); // (Bo has 1 MB of storage here: one of his files at Google is bigger)
+  contactsAsked = 0; rootsAsked = 0;
   const started = await ana('POST', '/api/orgs/current/migration/google/bring', {});
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
+  // The run counted Google against here when it finished, from what it had listed already: Kim's contacts and her
+  // Drive were each asked for once, not a second time for the count.
+  assert.deepEqual([contactsAsked, rootsAsked, run.verified.ok, run.verifying], [1, 1, false, undefined]);
   assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, working locations, 1 room booked, 1 meeting with its guests, 1 contact, 1 colleague given access to their mail (as at Google), 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 file couldn’t be downloaded from Google (Broken.txt): tried again on the next run, 1 file didn’t fit in the storage here (Video.bin): with more storage, the next run brings it, 2 events, calendar settings, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '4 files (1 shared as at Google), 3 of them copies of files shared by people with no account here, 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact photo, 1 contact group, 1 other contact, 2 tasks, 2 notes (1 shared as at Google), 1 picture on notes, 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors'], ['Lou Local', 'error', undefined]]);
   // Verify the move: what each person has at Google, listed again and held against what was brought. Bo's two
   // files that didn't come are named; everyone's contacts are here; someone at Google with no account here is said.

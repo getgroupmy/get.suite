@@ -55,6 +55,7 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 const keyPath = `${SP}/acme-mover-key.json`;
 fs.writeFileSync(keyPath, JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) }));
 fs.writeFileSync(`${SP}/not-a-key.json`, '{"hello":"there"}');
+let kimContactsAsked = 0; // (how often Kim's contacts were listed)
 let videoAsked = 0; // (how often Bo's big file was downloaded)
 let bigDrives = false; // (Bo's Drive at Google holds more than the company's storage here)
 let delegated = true, slow = 0, chatOff = false, more = false, noOptional = false;
@@ -90,6 +91,7 @@ const g = http.createServer((req, res) => {
     : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', hangoutLink: 'https://meet.google.com/abc-defg-hij', attachments: [{ fileId: 'f1', title: 'Plan', fileUrl: 'https://docs.google.com/document/d/f1/edit' }, { fileId: 'gone', title: 'Not brought' }], start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' }, ...(me === 'olivia@acme.com' && { colorId: '11', visibility: 'private', transparency: 'transparent', reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 45 }] }, organizer: { email: me, self: true }, attendees: [{ email: 'harbour@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'kim@acme.com', responseStatus: 'accepted' }, { email: 'agent@partner.example', responseStatus: 'tentative' }] }) },
     // (Olivia also has focus time, and her calendar shows where she works that day)
     ...(me === 'olivia@acme.com' ? [{ id: 'focus-o', eventType: 'focusTime', summary: 'Deep work', start: { dateTime: '2026-12-16T13:00:00Z' }, end: { dateTime: '2026-12-16T15:00:00Z' } }, { id: 'wl-o', eventType: 'workingLocation', workingLocationProperties: { type: 'homeOffice' }, summary: 'Home', start: { date: '2026-12-16' }, end: { date: '2026-12-17' }, recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=WE'] }, { id: 'wl-o2', eventType: 'workingLocation', workingLocationProperties: { type: 'customLocation', customLocation: { label: 'Client site' } }, summary: 'Client site', start: { date: SOON }, end: { date: SOON_END } }] : [])] });
+  if (u.pathname === '/v1/people/me/connections' && me === 'kim@acme.com') kimContactsAsked += 1;
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], photos: [me === 'olivia@acme.com' ? { url: 'http://127.0.0.1:8192/photo/p1' } : { url: 'http://127.0.0.1:8192/photo/letter', default: true }], ...(more && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
     // (Bo keeps his under a label, Clients, and starred)
     ...(me === 'bo@acme.com' && { memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/c1' } }, { contactGroupMembership: { contactGroupResourceName: 'contactGroups/starred' } }] }) }] });
@@ -205,6 +207,8 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await prog.getByText('3 of 3 done · finished').waitFor({ timeout: 30000 });
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 file couldn’t be downloaded from Google (Broken.txt): tried again on the next run, 1 file didn’t fit in the storage here (Video.bin): with more storage, the next run brings it, 1 event, 1 contact, 1 contact group, vacation auto-reply, 1 colleague given access to their mail (as at Google), mail forwarding').waitFor();
+  // (from what it had listed while bringing: nobody's contacts were asked for a second time just to count them)
+  if (kimContactsAsked !== 1) throw new Error(`Kim’s contacts were listed ${kimContactsAsked} times`);
   // When it finished the run counted what is at Google against what is here, by itself: Bo is short two files.
   await prog.getByLabel('Verified against Google').getByText('1 short of what it has at Google: Bo Lind (1 of 3 files). Counted when the run finished').waitFor({ timeout: 30000 });
   // Olivia's document had a comment thread at Google: it came with the file.
