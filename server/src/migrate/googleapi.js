@@ -276,6 +276,26 @@ export const googleVacation = (token) => getJson(`${GMAIL()}/gmail/v1/users/me/s
 export const googleMailFilters = async (token) => (await getJson(`${GMAIL()}/gmail/v1/users/me/settings/filters`, token)).filter || [];
 /** The person's own Gmail labels: Map of id → name. */
 export const googleMailLabels = async (token) => new Map(((await getJson(`${GMAIL()}/gmail/v1/users/me/labels`, token)).labels || []).filter((l) => l && l.id && l.name && l.type !== 'system').map((l) => [String(l.id), String(l.name)]));
+const KEEP_PICTURES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+/**
+ * The pictures on a Keep note (as the API gives it): [{ mime, data }], up to 10 of at most `max` bytes each.
+ * One that can't be had (or isn't a picture, a drawing or recording say) is left out.
+ */
+export async function googleKeepPictures(token, note, { max = 10 * 1024 * 1024 } = {}) {
+  const out = [];
+  for (const a of Array.isArray(note?.attachments) ? note.attachments : []) {
+    if (out.length >= 10) break;
+    const mime = (Array.isArray(a?.mimeType) ? a.mimeType : [a?.mimeType]).map((m) => String(m).toLowerCase().replace('image/jpg', 'image/jpeg')).find((m) => KEEP_PICTURES.includes(m));
+    if (!mime || !/^notes\/[\w-]+\/attachments\/[\w-]+$/.test(String(a.name))) continue;
+    try {
+      const r = await googleFetch(`${KEEP()}/v1/${a.name}?${new URLSearchParams({ mimeType: mime, alt: 'media' })}`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5 * 60 * 1000) });
+      if (!r.ok || Number(r.headers.get('content-length')) > max) continue;
+      const data = Buffer.from(await r.arrayBuffer());
+      if (data.length && data.length <= max) out.push({ line: null, mime, data });
+    } catch { /* without it */ }
+  }
+  return out;
+}
 export async function googleKeepNotes(token, { max = 5000 } = {}) {
   const out = [];
   let page = null;

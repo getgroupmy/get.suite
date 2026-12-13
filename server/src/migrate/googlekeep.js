@@ -2,7 +2,7 @@
 import { q } from '../db.js';
 import { importNotes, keepNote, cleanItems } from '../routes/notes.js';
 import { sendTo } from '../hub.js';
-import { googleKeepNotes } from './googleapi.js';
+import { googleKeepNotes, googleKeepPictures } from './googleapi.js';
 
 /** The read-only scope for someone's Google Keep notes. */
 export const KEEP_SCOPE = 'https://www.googleapis.com/auth/keep.readonly';
@@ -54,7 +54,7 @@ export async function bringKeep(user, token) {
     if (got) shared++;
   };
   const fresh = all.filter((n) => !had.has(String(n.name)));
-  let added = 0, updated = 0, changedHere = 0;
+  let added = 0, updated = 0, changedHere = 0, pictures = 0;
   for (const n of all) {
     const was = had.get(String(n.name));
     if (!was?.note_id || !was.updated || !n.updateTime || was.updated === String(n.updateTime)) continue;
@@ -76,7 +76,16 @@ export async function bringKeep(user, token) {
   if (updated) sendTo([user.id], { type: 'notes-changed' });
   for (let i = 0; i < fresh.length; i += 1000) {
     const part = fresh.slice(i, i + 1000);
-    const done = await importNotes(user, { files: part.map((n, k) => ({ name: `keep-${i + k}.json`, text: JSON.stringify(keepFromApi(n)) })) }, { withIds: true });
+    // (Their pictures come with them: asked for one note at a time, before the notes are written.)
+    const pics = [];
+    for (const n of part) { const got = Array.isArray(n.attachments) && n.attachments.length ? await googleKeepPictures(token, n) : []; pics.push(got); pictures += got.length; }
+    let done;
+    try { done = await importNotes(user, { files: part.map((n, k) => ({ name: `keep-${i + k}.json`, text: JSON.stringify(keepFromApi(n)), pictures: pics[k] })) }, { withIds: true }); }
+    catch (e) { // (no room for the pictures, say: the notes still come, without them)
+      if (!pics.some((x) => x.length)) throw e;
+      pictures -= pics.reduce((s, x) => s + x.length, 0);
+      done = await importNotes(user, { files: part.map((n, k) => ({ name: `keep-${i + k}.json`, text: JSON.stringify(keepFromApi(n)) })) }, { withIds: true });
+    }
     added += done.added;
     part.forEach((n, k) => {
       const id = done.ids?.length === part.length ? done.ids[k] : null;
@@ -86,5 +95,5 @@ export async function bringKeep(user, token) {
     });
   }
   if (told.size) sendTo([...told], { type: 'notes-changed' });
-  return { added, updated, changed_here: changedHere, ...(shared && { shared }) };
+  return { added, updated, changed_here: changedHere, ...(shared && { shared }), ...(pictures && { pictures }) };
 }

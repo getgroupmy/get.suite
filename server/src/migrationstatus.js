@@ -36,6 +36,7 @@ export function broughtIn(d = {}) {
     d.tasks?.tasks ? n(d.tasks.tasks, 'task', 'tasks') : null,
     d.tasks?.ticked ? `${n(d.tasks.ticked, 'task', 'tasks')} ticked off` : null,
     d.notes?.added ? `${n(d.notes.added, 'note', 'notes')}${d.notes.shared ? ` (${d.notes.shared} shared as at Google)` : ''}` : null,
+    d.notes?.pictures ? `${n(d.notes.pictures, 'picture', 'pictures')} on notes` : null,
     d.notes?.updated ? n(d.notes.updated, 'note updated', 'notes updated') : null,
     d.notes?.changed_here ? `${n(d.notes.changed_here, 'note', 'notes')} changed here too (left as here)` : null,
     d.signatures ? n(d.signatures, 'email signature', 'email signatures') : null,
