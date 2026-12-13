@@ -552,11 +552,12 @@ export const SHARED_WITH_ME = 'Shared with me at Google';
 export async function googleDriveItems(token, { max = 20000, drive = null, outsider = null } = {}) {
   const { Readable } = await import('node:stream');
   const out = [];
+  let others = false; // (reading what people outside shared with them: whoever owns each thing in it)
   const list = async (parent) => {
     const items = [];
     let page = null;
     do {
-      const qs = new URLSearchParams({ q: drive ? `'${parent}' in parents and trashed = false` : `'${parent}' in parents and trashed = false and 'me' in owners`,
+      const qs = new URLSearchParams({ q: drive || others ? `'${parent}' in parents and trashed = false` : `'${parent}' in parents and trashed = false and 'me' in owners`,
         ...(drive && { corpora: 'drive', driveId: drive, includeItemsFromAllDrives: 'true', supportsAllDrives: 'true' }), fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, createdTime, starred, description, shortcutDetails(targetId), permissions(type, role, emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
       const r = await getJson(`${API()}/drive/v3/files?${qs}`, token);
       items.push(...(r.files || []));
@@ -575,8 +576,9 @@ export async function googleDriveItems(token, { max = 20000, drive = null, outsi
   const walk = async (parent, prefix, given = null) => {
     for (const f of given || await list(parent)) {
       if (out.length >= max) return;
+      if (others && out.some((x) => x.gid === String(f.id))) continue; // (theirs already: their own, inside the outsider's folder)
       const base = String(f.name || 'untitled').replace(/[\\/]/g, '_');
-      if (f.mimeType === FOLDER) { const path = prefix ? `${prefix}/${base}` : base; out.push({ path, dir: true, gid: String(f.id), shared: sharedWith(f), starred: !!f.starred, description: String(f.description || '') }); await walk(f.id, path); continue; }
+      if (f.mimeType === FOLDER) { const path = prefix ? `${prefix}/${base}` : base; out.push({ path, dir: true, gid: String(f.id), shared: others ? [] : sharedWith(f), starred: !!f.starred, description: String(f.description || '') }); await walk(f.id, path); continue; }
       // A shortcut has no file of its own: where it is and what it points at are kept (out.shortcuts), to be made
       // a shortcut here once what it points at has been brought.
       if (f.mimeType === 'application/vnd.google-apps.shortcut') { if (f.shortcutDetails?.targetId && out.shortcuts.length < 500) out.shortcuts.push({ gid: String(f.id), target: String(f.shortcutDetails.targetId), folder: prefix }); continue; }
@@ -589,7 +591,7 @@ export async function googleDriveItems(token, { max = 20000, drive = null, outsi
       else url = `${API()}/drive/v3/files/${encodeURIComponent(f.id)}?alt=media${drive ? '&supportsAllDrives=true' : ''}`;
       const get = lazyStream(url, token, name);
       out.push({
-        path: prefix ? `${prefix}/${name}` : name, dir: false, size: Number(f.size) || 0, shared: given ? [] : sharedWith(f), ...(given && { theirs: true }),
+        path: prefix ? `${prefix}/${name}` : name, dir: false, size: Number(f.size) || 0, shared: others ? [] : sharedWith(f), ...(others && { theirs: true }),
         gid: String(f.id), modified: Date.parse(f.modifiedTime) || 0, // (when it was last changed at Google)
         created: Date.parse(f.createdTime) || 0, starred: !!f.starred, description: String(f.description || ''),
         stream: () => {
@@ -602,8 +604,8 @@ export async function googleDriveItems(token, { max = 20000, drive = null, outsi
   };
   out.shortcuts = [];
   await walk(drive || 'root', '');
-  // Files someone outside the company shared with them (not folders, and not a colleague's: those are shared here
-  // as at Google): a copy of each, in a folder of their own. `outsider(email)` says who is outside.
+  // Files and folders someone outside the company shared with them (not a colleague's: those are shared here as at
+  // Google): a copy of each, with what is in the folders, in a folder of their own. `outsider(email)` says who is outside.
   if (!drive && outsider && out.length < max) {
     const theirs = [];
     let page = null;
@@ -613,7 +615,7 @@ export async function googleDriveItems(token, { max = 20000, drive = null, outsi
       try { r = await getJson(`${API()}/drive/v3/files?${qs}`, token); } catch { break; } // (Google wouldn't list them: their own files still come)
       for (const f of r.files || []) {
         const owner = String(f.owners?.[0]?.emailAddress || '').toLowerCase();
-        if (f.mimeType !== FOLDER && f.mimeType !== 'application/vnd.google-apps.shortcut' && owner && outsider(owner) && theirs.length < 2000) theirs.push(f);
+        if (f.mimeType !== 'application/vnd.google-apps.shortcut' && owner && outsider(owner) && theirs.length < 2000) theirs.push(f);
       }
       page = r.nextPageToken;
     } while (page && theirs.length < 2000);
@@ -622,7 +624,9 @@ export async function googleDriveItems(token, { max = 20000, drive = null, outsi
       // (two of the same name: the later one says whose it is)
       for (const f of theirs) { const n = String(f.name || 'untitled'); if (seen.has(n.toLowerCase())) f.name = `${n} (${f.owners[0].emailAddress})`; seen.add(String(f.name).toLowerCase()); }
       const at = out.length;
-      await walk(null, SHARED_WITH_ME, theirs);
+      others = true;
+      try { await walk(null, SHARED_WITH_ME, theirs); } catch { /* a folder of theirs couldn't be read: what was read so far comes */ }
+      others = false;
       if (out.length > at) out.splice(at, 0, { path: SHARED_WITH_ME, dir: true, shared: [], starred: false, description: '' });
     }
   }
