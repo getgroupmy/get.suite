@@ -1069,8 +1069,12 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
   saved(orgId);
   const steps = [], n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
   try {
-    const c = directoryPlan(orgId, await directoryPeople(orgId)).counts;
+    const plan = directoryPlan(orgId, await directoryPeople(orgId)), c = plan.counts;
     steps.push({ key: 'accounts', label: 'Everyone at Google has an account here', ok: c.to_add === 0, detail: c.to_add ? `${n(c.to_add, 'person', 'people')} at Google ${c.to_add === 1 ? 'has' : 'have'} no account here yet: Move the whole company here makes them` : `All ${c.here} at Google` });
+    // Suspended accounts aren't moved (Google lets nobody read as them): said, so what they hold isn't lost unnoticed.
+    const gone = plan.people.filter((p) => p.suspended && !p.here);
+    if (gone.length) steps.push({ key: 'suspended', label: 'Suspended accounts at Google aren’t moved', ok: false, skipped: true,
+      detail: `${n(gone.length, 'account', 'accounts')} (${gone.slice(0, 5).map((p) => p.email).join(', ')}${gone.length > 5 ? ` and ${gone.length - 5} more` : ''}): Google lets nobody read a suspended account, so ${gone.length === 1 ? 'its' : 'their'} own files, calendar and mail stay at Google. To keep them, transfer the files to someone else at Google or un-suspend the account, then run the move again. What they shared with colleagues has come, as copies` });
   } catch (e) { steps.push({ key: 'accounts', label: 'Everyone at Google has an account here', ok: false, detail: String(e.message || e).slice(0, 300) }); }
   const run = JSON.parse(JSON.stringify(latestRun(orgId) || null)); // (as it is shown: a run in memory answers through toJSON)
   if (!run || run.status !== 'done') steps.push({ key: 'run', label: 'Everything was brought over', ok: false, detail: !run ? 'Nothing has been brought over yet' : run.status === 'running' ? 'A run is going on now' : 'The last run didn’t finish' });

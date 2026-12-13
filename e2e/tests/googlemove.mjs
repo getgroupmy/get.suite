@@ -290,6 +290,8 @@ await step('Check what Google allows: everything at first; with the Chat API off
   await left.getByText('still to do before the company stops using Google.').waitFor({ timeout: 20000 });
   await left.locator('li', { hasText: 'Everyone at Google has an account here' }).getByText('✓').waitFor();
   await left.locator('li', { hasText: 'Everything was brought over' }).getByText('The last run had no problems').waitFor();
+  // Lee is suspended at Google, so isn't moved: said, with what to do to keep what Lee has there.
+  await left.locator('li', { hasText: 'Suspended accounts at Google aren’t moved' }).getByText(/1 account \(left@acme\.com\): Google lets nobody read a suspended account.*un-suspend the account, then run the move again/).waitFor();
   await left.locator('li', { hasText: 'Everyone’s Gmail was copied' }).getByText('Mail isn’t set up on this server, so mail stays at Google').waitFor();
   await left.locator('li', { hasText: 'People have signed in here' }).getByText(/\d of 3 people so far/).waitFor();
   await axe(page, 'checks');

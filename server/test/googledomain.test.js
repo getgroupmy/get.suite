@@ -1152,17 +1152,19 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const { status, body } = await ana('GET', '/api/orgs/current/migration/google/switch');
   assert.equal(status, 200);
   // One person at Google has no account here; the last run had a problem (Lou isn't at Google); mail isn't set up here.
-  assert.deepEqual(body.steps.map((s) => [s.key, s.ok, !!s.skipped]), [['accounts', false, false], ['run', false, false], ['fresh', true, false], ['mail', false, true], ['signedin', false, false]]);
+  assert.deepEqual(body.steps.map((s) => [s.key, s.ok, !!s.skipped]), [['accounts', false, false], ['suspended', false, true], ['run', false, false], ['fresh', true, false], ['mail', false, true], ['signedin', false, false]]);
+  // Someone suspended at Google isn't moved: said (it doesn't hold the switch up), with what to do to keep what they have.
+  assert.match(body.steps[1].detail, /^1 account \(gone@acme\.com\): Google lets nobody read a suspended account, so its own files, calendar and mail stay at Google\. To keep them, transfer the files/);
   assert.equal(body.steps[0].detail, '1 person at Google has no account here yet: Move the whole company here makes them');
-  assert.match(body.steps[1].detail, /^1 thing couldn’t be brought in the last run/);
-  assert.match(body.steps[4].detail, /^\d of 4 people so far$/);
+  assert.match(body.steps[2].detail, /^1 thing couldn’t be brought in the last run/);
+  assert.match(body.steps[5].detail, /^\d of 4 people so far$/);
   // With mail set up: how many mailboxes were copied, and whether each domain's mail arrives here yet; a day later
   // the last run is too old to switch on.
   const orgId = q("SELECT org_id FROM users WHERE username = 'ana@acme.com'").get().org_id;
   const later = await switchChecklist(orgId, { mail: true, mx: async (d) => d !== 'acme.com', now: Date.now() + 25 * 3600e3 });
-  assert.deepEqual(later.map((s) => [s.key, s.ok]), [['accounts', false], ['run', false], ['fresh', false], ['mail', false], ['mx:acme.com', false], ['signedin', false]]);
-  assert.match(later[3].detail, /^\d of 4 mailboxes copied/);
-  assert.match(later[4].detail, /MX record still points elsewhere/);
+  assert.deepEqual(later.map((s) => [s.key, s.ok]), [['accounts', false], ['suspended', false], ['run', false], ['fresh', false], ['mail', false], ['mx:acme.com', false], ['signedin', false]]);
+  assert.match(later[4].detail, /^\d of 4 mailboxes copied/);
+  assert.match(later[5].detail, /MX record still points elsewhere/);
   assert.equal((await switchChecklist(orgId, { mail: true, mx: async () => true })).find((s) => s.key === 'mx:acme.com').ok, true);
   // Once that person has an account here too, the first line is ticked.
   const spare = USERS.filter((u) => !u.suspended && /@acme\.com$/i.test(u.primaryEmail) && !q('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE').get(u.primaryEmail));
