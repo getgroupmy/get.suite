@@ -39,6 +39,7 @@ export function broughtIn(d = {}) {
     d.notes?.changed_here ? `${n(d.notes.changed_here, 'note', 'notes')} changed here too (left as here)` : null,
     d.signatures ? n(d.signatures, 'email signature', 'email signatures') : null,
     d.auto_reply ? 'vacation auto-reply' : null,
+    d.delegates ? `${n(d.delegates, 'colleague', 'colleagues')} given access to their mail (as at Google)` : null,
     d.forwarding === 'on' ? 'mail forwarding' : d.forwarding === 'not_allowed' ? 'mail forwarding left out (the company allows it only to its own addresses)' : null,
     d.filters?.added ? n(d.filters.added, 'mail filter', 'mail filters') : null,
     d.filters?.left_out ? `${n(d.filters.left_out, 'mail filter', 'mail filters')} left out (can’t be said here)` : null,

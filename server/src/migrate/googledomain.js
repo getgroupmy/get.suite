@@ -11,7 +11,7 @@ import { setPhotoOf } from '../routes/users.js';
 import { cleanFeatures } from '../routes/rooms.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
-import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailFilters, googleMailLabels } from './googleapi.js';
+import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
 import { gmailFilterRules } from './gmailfilters.js';
 import { forwardingAllowed, cleanAddress, rowOf as forwardingOf } from '../mail/forwarding.js';
 import { setVacation } from '../mail/vacation.js';
@@ -25,7 +25,7 @@ import { insertFile } from '../routes/files.js';
 import { sync as syncShares, syncGroups, syncGroupAlias, MAX_GROUPS } from '../groups.js';
 import { startImport } from '../mail/importer.js';
 import { mailEnabled, scheduleMailConfig } from '../mail/config.js';
-import { isSharedAddress } from '../mail/shared.js';
+import { isSharedAddress, delegatesOf, MAX_DELEGATES } from '../mail/shared.js';
 import { broughtIn } from '../migrationstatus.js';
 import { bringChat, CHAT_SCOPES } from './googlechat.js';
 import { bringForms, FORMS_SCOPES } from './googleforms.js';
@@ -278,6 +278,32 @@ export async function bringVacation(user, token, now = Date.now()) {
   const day = (ms) => new Date(ms).toISOString().slice(0, 10);
   setVacation(user.id, { enabled: true, subject: String(v.responseSubject || '').trim().slice(0, 200) || 'Out of office', body, start_date: start ? day(start) : null, end_date: end ? day(end - 1) : null });
   return true;
+}
+
+// The Gmail delegates already looked at for each person (by address): one taken off here since doesn't come back.
+q('CREATE TABLE IF NOT EXISTS google_delegates_seen (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, email TEXT NOT NULL, PRIMARY KEY (user_id, email))').run();
+/**
+ * The colleagues the person lets read and answer their Gmail (an assistant, a stand-in) can do so here: each who
+ * has an account here gets their mailbox under Mailbox in Mail, and is told. Each is looked at once.
+ * → how many got it
+ */
+export async function bringDelegates(user, token) {
+  let emails;
+  try { emails = await googleMailDelegates(token); } catch { return 0; } // (not readable: the rest still comes)
+  const seen = new Set(q('SELECT email FROM google_delegates_seen WHERE user_id = ?').all(user.id).map((r) => r.email));
+  let got = 0;
+  for (const email of emails) {
+    if (seen.has(email)) continue;
+    const d = q('SELECT id, username FROM users WHERE org_id = ? AND username = ? COLLATE NOCASE AND disabled = 0').get(user.org_id, email);
+    if (!d || d.id === user.id) continue; // (no account here yet: looked at again next time)
+    q('INSERT OR IGNORE INTO google_delegates_seen (user_id, email) VALUES (?, ?)').run(user.id, email);
+    if (delegatesOf(user.id).length >= MAX_DELEGATES) continue;
+    if (!q('INSERT OR IGNORE INTO mail_delegates (owner_id, delegate_id, created_at) VALUES (?, ?, ?)').run(user.id, d.id, Date.now()).changes) continue;
+    audit({ user, ip: null }, 'mail.delegate', { target: d.username, details: { from: 'Google' } });
+    notify([d.id], { kind: 'share', title: `${user.name || user.username} gave you access to their mail`, body: 'As at Google. Pick it under Mailbox in Mail.', link: '/mail', actor: user.name });
+    got++;
+  }
+  return got;
 }
 
 // Whose Gmail forwarding was looked at and dealt with (brought, or left out and said so): once each.
@@ -723,7 +749,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, filters = bringFilters, rooms = bringRooms, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -838,6 +864,9 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
               // And their automatic forwarding, when it is on there.
               const fwd = forwarding ? await forwarding(p.user, t) : null;
               if (fwd) result.forwarding = fwd;
+              // And the colleagues who may read and answer their mail.
+              const dels = delegates ? await delegates(p.user, t) : 0;
+              if (dels) result.delegates = dels;
               // And their filters (those that can be said here).
               if (filters) { const got = await filters(p.user, t, mailOn ? () => tokenFor(sa, p.email, MAIL_SCOPE) : null); if (got.added || got.left_out || got.waiting) result.filters = got; }
             }

@@ -238,6 +238,11 @@ export async function googleSignatures(token) {
 }
 /** The person's Gmail automatic forwarding, as Google gives it ({ enabled, emailAddress, disposition }). */
 export const googleAutoForwarding = (token) => getJson(`${GMAIL()}/gmail/v1/users/me/settings/autoForwarding`, token);
+/** The addresses of the people the person lets read and answer their Gmail (delegates who accepted). */
+export async function googleMailDelegates(token) {
+  const r = await getJson(`${GMAIL()}/gmail/v1/users/me/settings/delegates`, token);
+  return (r.delegates || []).filter((d) => d?.delegateEmail && (!d.verificationStatus || d.verificationStatus === 'accepted')).map((d) => String(d.delegateEmail).toLowerCase()).slice(0, 100);
+}
 /** The person's Gmail vacation responder, as Google gives it ({ enableAutoReply, responseSubject, responseBodyPlainText, responseBodyHtml, startTime, endTime }). */
 export const googleVacation = (token) => getJson(`${GMAIL()}/gmail/v1/users/me/settings/vacation`, token);
 /** The person's Gmail filters, as Google gives them ([{ id, criteria, action }]). */

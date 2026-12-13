@@ -94,6 +94,8 @@ const google = http.createServer((req, res) => {
     // Gmail's vacation responder: Bo's is on until the end of 2099 (written as HTML only); Ana's ended long ago; Kim's is off.
     // (Kim's mail is forwarded to an archive address, her own copy archived; Bo's to an address outside the company)
     if (url.pathname === '/gmail/v1/users/me/settings/autoForwarding') return send(200, me === 'kim@acme.com' ? { enabled: true, emailAddress: 'Records@acme.com', disposition: 'archive' } : me === 'bo@acme.com' ? { enabled: forwardingOn, emailAddress: 'bo@home.example', disposition: 'markRead' } : { enabled: false });
+    // (Ana lets Kim read and answer her mail; someone outside the company too, and one who hasn't accepted yet)
+    if (url.pathname === '/gmail/v1/users/me/settings/delegates') return send(200, me === 'ana@acme.com' ? { delegates: [{ delegateEmail: 'Kim@acme.com', verificationStatus: 'accepted' }, { delegateEmail: 'pa@elsewhere.example', verificationStatus: 'accepted' }, { delegateEmail: 'bo@acme.com', verificationStatus: 'pending' }] } : {});
     if (url.pathname === '/gmail/v1/users/me/settings/vacation') return send(200, me === 'bo@acme.com' ? { enableAutoReply: true, responseSubject: 'Away until spring', responseBodyHtml: '<div>I am away.<br>Ask <b>Kim</b> &amp; co.</div>', startTime: '1767225600000', endTime: '4102444800000' }
       : me === 'ana@acme.com' ? { enableAutoReply: true, responseSubject: 'Old', responseBodyPlainText: 'Back in 2020', endTime: '1577836800000' } : { enableAutoReply: false, responseBodyPlainText: 'Not on' });
     // Gmail filters: Ana has two that can be said here and one that can't; her labels can be read.
@@ -287,7 +289,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, 1 room booked, 1 meeting with its guests, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, 1 room booked, 1 meeting with its guests, 1 contact, 1 colleague given access to their mail (as at Google), 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -855,6 +857,15 @@ test('every night: once turned on by an admin, what is new at Google is brought 
 test('Gmail’s automatic forwarding comes over, once; not to an address the company doesn’t allow', async () => {
   const { bringForwarding } = await import('../src/migrate/googledomain.js');
   const fwd = (who) => q('SELECT f.address, f.confirmed, f.enabled, f.keep FROM mail_forwarding f JOIN users u ON u.id = f.user_id WHERE u.username = ?').get(who);
+  // Ana let Kim read and answer her mail at Google: Kim can here (not the outsider, nor Bo who hadn't accepted),
+  // and when Ana takes her off here, a later run doesn't put her back.
+  const { bringDelegates } = await import('../src/migrate/googledomain.js');
+  const anaUser = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
+  const dels = () => q('SELECT u.username FROM mail_delegates d JOIN users u ON u.id = d.delegate_id WHERE d.owner_id = ?').all(anaUser.id).map((r) => r.username);
+  assert.deepEqual(dels(), ['kim@acme.com']);
+  q('DELETE FROM mail_delegates WHERE owner_id = ?').run(anaUser.id);
+  assert.equal(await bringDelegates(anaUser, 'tok:ana@acme.com'), 0);
+  assert.deepEqual(dels(), []);
   // The first run brought Kim's: on, to the same address, her copy archived, with no code to type again.
   assert.deepEqual({ ...fwd('kim@acme.com') }, { address: 'records@acme.com', confirmed: 1, enabled: 1, keep: 'archive' });
   assert.equal(fwd('bo@acme.com'), undefined);

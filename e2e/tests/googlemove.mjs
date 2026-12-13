@@ -102,6 +102,8 @@ const g = http.createServer((req, res) => {
   // Gmail's vacation responder: Bo's is on.
   // (Bo's mail is forwarded on to the company's records address at Google, his own copy marked read)
   if (u.pathname === '/gmail/v1/users/me/settings/autoForwarding') return json(200, me === 'bo@acme.com' ? { enabled: true, emailAddress: 'records@acme.com', disposition: 'markRead' } : { enabled: false });
+  // (Bo lets Olivia read and answer his mail)
+  if (u.pathname === '/gmail/v1/users/me/settings/delegates') return json(200, me === 'bo@acme.com' ? { delegates: [{ delegateEmail: 'olivia@acme.com', verificationStatus: 'accepted' }] } : {});
   if (u.pathname === '/gmail/v1/users/me/settings/vacation') return json(200, me === 'bo@acme.com' ? { enableAutoReply: true, responseSubject: 'Away this month', responseBodyPlainText: 'I am away. Kim covers for me.', endTime: '4102444800000' } : { enableAutoReply: false });
   // Gmail filters: Kim has one that skips the Inbox, and one that can't be said here.
   if (u.pathname === '/gmail/v1/users/me/settings/filters') return json(200, me === 'kim@acme.com' ? { filter: [{ id: 'f1', criteria: { from: 'news@shop.example' }, action: { removeLabelIds: ['INBOX', 'UNREAD'] } }, { id: 'f2', criteria: { query: 'has:drive' }, action: { addLabelIds: ['STARRED'] } }, { id: 'f3', criteria: { subject: 'Invoice' }, action: { addLabelIds: ['Label_7'], removeLabelIds: ['INBOX'] } }] } : {});
@@ -170,7 +172,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
   await prog.getByText('3 of 3 done · finished').waitFor({ timeout: 30000 });
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
-  await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact, 1 contact group, vacation auto-reply, mail forwarding').waitFor();
+  await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact, 1 contact group, vacation auto-reply, 1 colleague given access to their mail (as at Google), mail forwarding').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
   await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 2 tasks, 1 note (1 shared as at Google), 1 form (1 response), 1 form shared with its editors').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact, 1 email signature, 1 mail filter, 1 mail filter left out (can’t be said here), 1 mail filter waiting for mail to be set up here (it files under a label)').waitFor();
