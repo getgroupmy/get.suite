@@ -494,6 +494,23 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       const old = all.filter((x) => !x.dir && x.gid && mine.has(x.gid));
       const got = shareAsAtGoogle(user, old, new Map(old.map((x) => [x.path, mine.get(x.gid)])), { later: true });
       if (got.shared) more.shared_more = got.shared;
+      // A file renamed at Google since it was brought gets its new name here, when it still has the name it came with
+      // (renamed here too: left as it is here) and nothing beside it has that name.
+      const names = new Map(q('SELECT gid, name FROM google_files_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r.name]));
+      let renamed = 0;
+      for (const x of old) {
+        const now = x.path.split('/').pop(), was = names.get(x.gid);
+        if (was === now) continue;
+        if (was) {
+          const f = q('SELECT id, name, parent_id FROM files WHERE id = ?').get(mine.get(x.gid));
+          if (f && f.name === was && !q('SELECT 1 FROM files WHERE parent_id IS ? AND owner_id = ? AND name = ? COLLATE NOCASE AND trashed = 0').get(f.parent_id, user.id, now)) {
+            q('UPDATE files SET name = ? WHERE id = ?').run(now, f.id);
+            renamed++;
+          }
+        }
+        q('UPDATE google_files_brought SET name = ? WHERE user_id = ? AND gid = ?').run(now, user.id, x.gid);
+      }
+      if (renamed) { more.renamed = renamed; sendTo([user.id], { type: 'files-changed' }); }
     }
     if (already && !fresh.length) out.drive = { files: 0, ...more };
     if (fresh.length) {
@@ -501,7 +518,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids }));
       if (out.drive) {
         const t = Date.now();
-        tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_files_brought (user_id, gid, file_id, at, modified) VALUES (?, ?, ?, ?, ?)').run(user.id, x.gid, ids.get(x.path), t, x.modified || null); });
+        tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_files_brought (user_id, gid, file_id, at, modified, name) VALUES (?, ?, ?, ?, ?, ?)').run(user.id, x.gid, ids.get(x.path), t, x.modified || null, x.path.split('/').pop()); });
         detailsAsAtGoogle(items, ids, user.id);
         Object.assign(out.drive, already && more, shareAsAtGoogle(user, items, ids), await commentsAsAtGoogle(user, token, items, ids));
       }
@@ -524,6 +541,8 @@ q(`CREATE TABLE IF NOT EXISTS google_groups_brought (
 /** The group here that a Google group (by its address) was brought as, if it was. */
 export const groupFromGoogle = (orgId, email) => q('SELECT b.group_id FROM google_groups_brought b JOIN groups g ON g.id = b.group_id WHERE b.org_id = ? AND b.email = ?').get(orgId, String(email).toLowerCase())?.group_id || null;
 
+// (name: what the file was called at Google when brought, or when last looked at)
+if (!q('PRAGMA table_info(google_files_brought)').all().some((c) => c.name === 'name')) q('ALTER TABLE google_files_brought ADD COLUMN name TEXT').run();
 // What each file was shared with from Google (an address, group:address, or * for the whole company), so a later run
 // shares it only with who is new there: someone taken off here since isn't put back.
 q('CREATE TABLE IF NOT EXISTS google_shares_brought (file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, who TEXT NOT NULL, PRIMARY KEY (file_id, who))').run();

@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let labelGrew = false, refusedScopes = null, labelsReadable = true, kimFilters = {}, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
+let planName = null, labelGrew = false, refusedScopes = null, labelsReadable = true, kimFilters = {}, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }], aliases: ['Kim.Park@acme.com', 'bo@acme.com', 'kp@other.example', 'buying@acme.com'], nonEditableAliases: ['kim@acme.co.uk'] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -164,7 +164,7 @@ const google = http.createServer((req, res) => {
     }
     if (url.pathname === '/drive/v3/files/sf2') { res.writeHead(200); return res.end('900\n'); }
     if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end(editedAtGoogle ? 'brief, second draft\n' : 'brief\n'); }
-    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', modifiedTime: editedAtGoogle ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'kim@acme.com', description: me === 'kim@acme.com' ? 'The plan for Q1' : undefined, permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' },
+    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: planName && me === 'kim@acme.com' ? planName : `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', modifiedTime: editedAtGoogle ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'kim@acme.com', description: me === 'kim@acme.com' ? 'The plan for Q1' : undefined, permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' },
       // (later, each plan is shared with Ana by name too)
       ...(editedAtGoogle ? [{ type: 'user', role: 'commenter', emailAddress: 'ana@acme.com' }] : [])] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
@@ -840,6 +840,31 @@ test('every night: once turned on by an admin, what is new at Google is brought 
   assert.equal((await ana('PUT', '/api/orgs/current/migration/google/nightly', { on: false })).body.nightly, false);
   assert.deepEqual(runNightly({ now: at(13, 3), bring }), []);
   assert.equal(seen.length, 2);
+});
+
+test('a file renamed at Google after it was brought is renamed here, unless it was renamed here too', async () => {
+  const { bringGoogleData } = await import('../src/mail/googleimport.js');
+  const kimUser = q('SELECT * FROM users WHERE username = ?').get('kim@acme.com');
+  const id = q("SELECT file_id FROM google_files_brought WHERE user_id = ? AND gid = 'f1'").get(kimUser.id).file_id;
+  const name = () => q('SELECT name FROM files WHERE id = ?').get(id).name;
+  const run = async () => (await bringGoogleData(kimUser, 'tok:kim@acme.com', { calendar: false, contacts: false, drive: true })).drive;
+  q("UPDATE files SET trashed = 0 WHERE id = ?").run(id);
+  q("UPDATE google_files_brought SET name = 'plan of kim@acme.com.txt' WHERE user_id = ? AND gid = 'f1'").run(kimUser.id);
+  assert.equal((await run()).renamed, undefined);
+  // Renamed at Google: renamed here, and its day here isn't touched (it wasn't changed here).
+  const before = q('SELECT updated_at FROM files WHERE id = ?').get(id).updated_at;
+  planName = 'plan (final).txt';
+  assert.equal((await run()).renamed, 1);
+  assert.deepEqual([name(), q('SELECT updated_at FROM files WHERE id = ?').get(id).updated_at], ['plan (final).txt', before]);
+  assert.equal((await run()).renamed, undefined); // (once)
+  // Kim renames it here; a new name at Google then doesn't replace hers, and isn't tried again.
+  q("UPDATE files SET name = 'Kim’s plan.txt' WHERE id = ?").run(id);
+  planName = 'plan (final 2).txt';
+  assert.equal((await run()).renamed, undefined);
+  assert.equal(name(), 'Kim’s plan.txt');
+  planName = null;
+  q("UPDATE files SET name = 'plan of kim@acme.com.txt' WHERE id = ?").run(id);
+  await run();
 });
 
 test('labels in Google Contacts become contact groups here, once; someone given the label later is added to the group', async () => {

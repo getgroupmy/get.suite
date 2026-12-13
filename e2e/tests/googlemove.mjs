@@ -133,7 +133,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/drive/v3/files/s2') { res.writeHead(200); return res.end('900\n'); }
   if (u.pathname === '/drive/v3/files/s2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/s1') { res.writeHead(200); return res.end(more ? 'plan, second draft\n' : 'plan\n'); }
-  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', modifiedTime: more ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'olivia@acme.com', description: 'The launch plan', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }, ...(me === 'bo@acme.com' ? [{ type: 'domain', role: 'commenter', domain: 'acme.com' }, ...(more ? [{ type: 'user', role: 'writer', emailAddress: 'olivia@acme.com' }] : [])] : [])] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
+  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: more && me === 'bo@acme.com' ? 'Plan B of bo@acme.com' : `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', modifiedTime: more ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'olivia@acme.com', description: 'The launch plan', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }, ...(me === 'bo@acme.com' ? [{ type: 'domain', role: 'commenter', domain: 'acme.com' }, ...(more ? [{ type: 'user', role: 'writer', emailAddress: 'olivia@acme.com' }] : [])] : [])] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
   if (u.pathname === '/drive/v3/files/f2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end(more ? 'docx bytes, second draft' : 'docx bytes'); }
@@ -408,7 +408,9 @@ await step('run again later for what is new at Google: the new file comes, in a 
   // Bo shared his plan with Olivia by name at Google since, to edit: it is shared with her here now too.
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText(/1 file shared with more people \(as at Google\)/).waitFor();
   const boPlan = (await api(page, 'GET', '/files?view=shared')).body;
-  const boRole = (boPlan.files || boPlan).find((x) => /^Plan of bo@acme\.com/.test(x.name))?.role;
+  // (he also renamed it there: it has its new name here)
+  await prog.locator('li', { hasText: 'Bo Lind' }).getByText(/1 file renamed \(as at Google\)/).waitFor();
+  const boRole = (boPlan.files || boPlan).find((x) => /^Plan B of bo@acme\.com/.test(x.name))?.role;
   if (boRole !== 'editor') throw new Error(`Bo’s plan for Olivia: ${boRole}`); // (Kim made hers private at Google since)
   // What was written in Google Chat since comes into the conversation already here.
   await prog.getByLabel('Chat history from Google').getByText('✓ 0 conversations, 2 messages · 2 already brought over (2 with new messages)').waitFor({ timeout: 20000 });
