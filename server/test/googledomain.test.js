@@ -439,6 +439,9 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   moreAtGoogle = true;
   await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
   const third = await finished();
+  // Ana's copy of Bo's weekly sync is still at Google, but doesn't come back: she is a guest of his, here.
+  assert.deepEqual(q("SELECT u.username FROM events e JOIN users u ON u.id = e.owner_id WHERE e.ical_uid = 'sync@google.com'").all().map((e) => e.username), ['bo@acme.com']);
+  assert.equal(q("SELECT COUNT(*) AS n FROM event_guests g JOIN events e ON e.id = g.event_id WHERE e.ical_uid = 'sync@google.com'").get().n, 1);
   moreAtGoogle = false;
   // The shared drive too: its new file comes into it, in a folder of its own with the folder it is in; the old one isn't doubled.
   assert.deepEqual(third.drives.map((d) => [d.name, d.status, d.summary]), [['Marketing', 'done', '1 new file'], ['Old/Empty', 'skipped', undefined]]);

@@ -283,6 +283,11 @@ await step('Calendar has the Team rota from Google, shared as it was there: Kim 
   const rota = cals.find((c) => c.name === 'Team rota');
   const who = JSON.stringify((rota?.members || []).map((m) => [m.email, m.can_edit]).sort());
   if (who !== '[["bo@acme.com",false],["kim@acme.com",true]]') throw new Error(`shared with: ${who}`);
+  // Olivia's review keeps its guests with their answers (Kim said yes, the partner maybe) and its room, booked.
+  const review = (await api(page, 'GET', '/events')).body.find((e) => e.title === 'Review for olivia@acme.com');
+  const guests = JSON.stringify((review?.guests || []).map((x) => [x.email || x.username, x.status]).sort());
+  if (guests !== '[["agent@partner.example","maybe"],["kim@acme.com","yes"]]') throw new Error(`the guests: ${JSON.stringify(review?.guests)}`);
+  if (JSON.stringify((review.rooms || []).map((x) => [x.name, x.status])) !== '[["Harbour room","yes"]]') throw new Error(`the rooms: ${JSON.stringify(review.rooms)}`);
   await page.goto(`${B}/calendar`);
   await page.getByText('Team rota').first().waitFor({ timeout: 15000 });
   await page.screenshot({ path: `${SP}/shots/move-calendar.png` });
