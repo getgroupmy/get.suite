@@ -41,6 +41,10 @@ for (const col of ['g_sa_email', 'g_sa_key', 'g_sa_client_id', 'g_sa_admin']) {
 for (const [col, type] of [['g_nightly', 'INTEGER'], ['g_nightly_by', 'TEXT'], ['g_nightly_at', 'INTEGER']]) {
   if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === col)) q(`ALTER TABLE orgs ADD COLUMN ${col} ${type}`).run();
 }
+// The last "Verify the move": g_verified (JSON: { at, ok, files, contacts, drive_files, short: ['who (what)'] }).
+if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === 'g_verified')) q('ALTER TABLE orgs ADD COLUMN g_verified TEXT').run();
+/** The last verification of the move, as remembered: { at, ok, files, contacts, drive_files, short } or null. */
+export const lastVerified = (orgId) => { try { return JSON.parse(q('SELECT g_verified FROM orgs WHERE id = ?').get(orgId)?.g_verified || 'null'); } catch { return null; } };
 const TOKEN = () => process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
 const ADMIN = () => (process.env.GOOGLE_ADMIN_URL || 'https://admin.googleapis.com').replace(/\/$/, '');
 export const DIRECTORY_SCOPE = 'https://www.googleapis.com/auth/admin.directory.user.readonly';
@@ -78,7 +82,7 @@ export function saveGoogleDomain(orgId, { key, admin }) {
   return googleDomainOf(orgId);
 }
 export function clearGoogleDomain(orgId) {
-  q('UPDATE orgs SET g_sa_email = NULL, g_sa_key = NULL, g_sa_client_id = NULL, g_sa_admin = NULL, g_nightly = NULL, g_nightly_by = NULL, g_nightly_at = NULL WHERE id = ?').run(orgId);
+  q('UPDATE orgs SET g_sa_email = NULL, g_sa_key = NULL, g_sa_client_id = NULL, g_sa_admin = NULL, g_nightly = NULL, g_nightly_by = NULL, g_nightly_at = NULL, g_verified = NULL WHERE id = ?').run(orgId);
   q('DELETE FROM google_runs WHERE org_id = ?').run(orgId);
 }
 // Google's shared drives already brought here (so a later run doesn't bring one twice).
@@ -695,6 +699,8 @@ export function runReport(orgId) {
   for (const note of run.notes || []) rows.push(['Everyone', note.split(/ weren’t brought/)[0], '', 'Not brought', '', note]);
   for (const [what, e] of [['Gmail', run.mail_error], ['Google Forms', run.forms_error], ['Google Tasks', run.tasks_error], ['Google Keep notes', run.keep_error]]) if (e) rows.push(['Everyone', what, '', 'Not brought', '', e]);
   const END = { done: 'Finished', stopped: 'Stopped before the end', interrupted: 'Cut short by a server restart', running: 'Still going' };
+  const v = lastVerified(orgId);
+  if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
   rows.push(['Run', 'The whole run', '', END[run.status] || run.status, `${run.started_at ? new Date(run.started_at).toISOString() : ''}${run.finished_at ? ` to ${new Date(run.finished_at).toISOString()}` : ''}`, run.error || '']);
   return csvText(rows);
 }
@@ -1160,7 +1166,13 @@ export async function verifyMove(orgId) {
       drives.push({ name: d.name, files: { google: files.length, here: files.length - lost.length, missing: lost.slice(0, 5).map((x) => x.path.split('/').pop()) }, ok: !lost.length });
     }
   } catch { /* the shared drives can't be listed: the people alone */ }
-  return { ok: people.every((p) => p.ok) && drives.every((d) => d.ok), checked_at: Date.now(), people, drives };
+  const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok), checked_at: Date.now(), people, drives };
+  // Remembered (for Ready to switch? and the report): the totals, and who is short of what.
+  const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`].filter(Boolean).join(', ');
+  const sum = (l, part, k) => l.filter((x) => !x.error).reduce((a, x) => a + x[part][k], 0);
+  q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')],
+    drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`) }), orgId);
+  return out;
 }
 /**
  * The files Google wouldn't give in a run, across people and shared drives (the next run tries them again).
@@ -1202,7 +1214,15 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
     const miss = missingIn(run); // (Google wouldn't give them, or there was no room for them here)
     if (miss.n) steps.push({ key: 'missing', label: 'Every file came from Google', ok: false, at: run.finished_at, detail: `${n(miss.n, 'file', 'files')} didn’t come from Google in the last run (${miss.names.slice(0, 5).join(', ')}${miss.n > Math.min(5, miss.names.length) ? '…' : ''}): Bring what’s new since tries ${miss.n === 1 ? 'it' : 'them'} again (the report says why ${miss.n === 1 ? 'it' : 'each'} didn’t come)` });
     const fresh = now - (run.finished_at || 0) < 24 * 3600e3;
+    // The last Verify the move: proof that it arrived, if it was made after the last run.
+    const v = lastVerified(orgId), day = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
+    const counted = v && `${v.files[0]} of ${n(v.files[1], 'file', 'files')}, ${v.contacts[0]} of ${n(v.contacts[1], 'contact', 'contacts')}${v.drive_files[1] ? `, ${v.drive_files[0]} of ${n(v.drive_files[1], 'file', 'files')} in shared drives` : ''}`;
+    const verifiedStep = !v ? { ok: false, skipped: true, detail: 'Not verified yet: Verify the move counts what is at Google against what is here' }
+      : v.at < (run.finished_at || 0) ? { ok: false, skipped: true, at: v.at, detail: `Verified ${day(v.at)} UTC, before the last run: Verify the move again` }
+        : v.ok ? { ok: true, at: v.at, detail: `Verified ${day(v.at)} UTC: everything at Google is here (${counted})` }
+          : { ok: false, at: v.at, detail: `Verified ${day(v.at)} UTC: ${n(v.short.length, 'is', 'are')} short (${v.short.slice(0, 5).join('; ')}${v.short.length > 5 ? '…' : ''}). Bring what’s new since, then Verify the move again` };
     steps.push({ key: 'fresh', label: 'What changed at Google lately is here too', ok: fresh, at: run.finished_at, detail: fresh ? 'Brought within the last day' : 'The last run was more than a day ago: Bring what’s new since, just before you switch' });
+    steps.push({ key: 'verified', label: 'Verified against Google', ...verifiedStep });
   }
   const people = q('SELECT id, last_active FROM users WHERE org_id = ? AND disabled = 0').all(orgId);
   if (!mail) steps.push({ key: 'mail', label: 'Everyone’s Gmail was copied', ok: false, skipped: true, detail: 'Mail isn’t set up on this server, so mail stays at Google' });
