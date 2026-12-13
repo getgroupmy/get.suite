@@ -1000,6 +1000,12 @@ test('every night: once turned on by an admin, what is new at Google is brought 
   assert.match(note.title, /^Last night’s move from Google: \d+ problems?/);
   assert.deepEqual([note.link, /Download report/.test(note.body)], ['/admin?tab=moving', true]);
   assert.equal(q("SELECT COUNT(*) AS n FROM notifications n JOIN users u ON u.id = n.user_id WHERE n.title LIKE 'Last night%' AND u.username = 'kim@acme.com'").get().n, 0); // not to someone who isn't an admin
+  // Files that didn't come (no room here, or Google wouldn't give them) are said too, by name, even with no other problem.
+  const { nightlyNote } = await import('../src/migrate/googledomain.js');
+  await nightlyNote(admin.org_id, { people: [{ name: 'Bo Lind', status: 'done', missing: 2, missing_names: ['Video.bin', 'Broken.txt'] }], drives: [{ name: 'Marketing', status: 'done', missing: 1, missing_names: ['lost.txt'] }] });
+  const short = q("SELECT title, body FROM notifications WHERE user_id = ? AND title LIKE '%didn’t come' ORDER BY created_at DESC, rowid DESC").get(admin.id);
+  assert.match(short.title, /^Last night’s move from Google: (\d+ (person|people) new at Google with no account here, )?3 files that didn’t come$/);
+  assert.match(short.body, /Still at Google: Video\.bin \(Bo Lind\), Broken\.txt \(Bo Lind\), lost\.txt \(Marketing\)\. If there was no room here, give more storage \(Admin → Storage\): tonight’s run tries again\.$/);
   assert.deepEqual(runNightly({ now: at(11, 4), bring }), []); // done tonight
   assert.deepEqual(runNightly({ now: at(12, 2), bring }), [admin.org_id]); // the next night
   await settle();

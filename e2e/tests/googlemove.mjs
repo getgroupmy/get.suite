@@ -487,8 +487,11 @@ await step('Admin → Shared drives lists the drive from Google: Kim’s, with t
 });
 await step('a second click brings nothing twice: everyone and the shared drive are skipped; at phone width the card fits', async () => {
   // The one click looks first at what Google allows: with the Chat API off, it waits and says so, and nothing is moved.
-  chatOff = true;
+  chatOff = true; slow = 1500; // (Google answers slowly: the button says what it is doing meanwhile)
   await card.getByRole('button', { name: 'Move the whole company here' }).click();
+  await card.getByRole('button', { name: 'Checking what Google allows…' }).waitFor();
+  await card.getByText('Looking at what Google allows and whether everyone’s Drive fits here, before anything is moved.').waitFor();
+  slow = 0;
   const wait = card.getByRole('group', { name: 'Before the move' });
   await wait.getByText('1 thing needs setting first, or it is left out of the move: What Google allows, below, says what and how.').waitFor({ timeout: 20000 });
   await card.getByRole('group', { name: 'What Google allows' }).locator('li', { hasText: 'Google Chat history' }).getByText(/turn on the Google Chat API/).waitFor();

@@ -25,6 +25,7 @@ function GoogleWorkspace() {
   const [error, setError] = useState('');
   const [again, setAgain] = useState(false);
   const [checks, setChecks] = useState(null); // what Google allows, when asked
+  const [checking, setChecking] = useState(false); // the one click is looking at what Google allows
   const [hold, setHold] = useState(false); // the move waits: the check found things to set first
   const [ready, setReady] = useState(null); // what is left before switching over, when asked
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
@@ -45,7 +46,9 @@ function GoogleWorkspace() {
     setHold(false);
     if (check) {
       let list = null;
+      setChecking(true);
       try { list = (await get('/orgs/current/migration/google/check')).checks; } catch { /* the move itself says what is wrong */ }
+      setChecking(false);
       if (needSetting(list).length) { setChecks(list); setHold(true); return; }
     }
     setDone(null);
@@ -108,7 +111,8 @@ function GoogleWorkspace() {
           <p className="small" style={{ margin: 0 }}>Connected as <strong>{g.client_email}</strong>, reading the list of people as <strong>{g.admin}</strong>.{g.client_id && <span className="muted"> Client ID for domain-wide delegation: <code>{g.client_id}</code>, scopes <code>{scopes}</code>.</span>}</p>
           <div className="stack gws-all">
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn primary" disabled={busy || running} onClick={() => moveAll(again, true)}>Move the whole company here</button>
+              <button type="button" className="btn primary" disabled={busy || running} onClick={() => moveAll(again, true)}>{checking ? 'Checking what Google allows…' : 'Move the whole company here'}</button>
+              {checking && <span className="muted small" role="status">Looking at what Google allows and whether everyone’s Drive fits here, before anything is moved. With many people this takes a minute or two.</span>}
               {g.run && !running && <button type="button" className="btn" disabled={busy} onClick={() => moveAll(true)}>Bring what’s new since</button>}
             </div>
             {hold && checks && (

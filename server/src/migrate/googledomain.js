@@ -1099,18 +1099,20 @@ export function runNightly({ now = Date.now(), bring = bringEveryone } = {}) {
 }
 /**
  * After a nightly run: the company's admins are told when something couldn't be brought, or when people new at
- * Google have no account here yet (the nightly run doesn't make accounts). Nothing is sent when all went well.
+ * Google have no account here yet (the nightly run doesn't make accounts), or when files didn't come (no room
+ * for them here, or Google wouldn't give them). Nothing is sent when all went well.
  */
-async function nightlyNote(orgId, run) {
+export async function nightlyNote(orgId, run) {
   const problems = (run.people || []).filter((p) => p.status === 'error').length + (run.drives || []).filter((d) => d.status === 'error').length
     + ['error', 'mail_error', 'drives_error', 'chat_error', 'forms_error', 'groups_error', 'tasks_error', 'keep_error'].filter((k) => run[k]).length;
   let fresh = 0;
   try { fresh = directoryPlan(orgId, await directoryPeople(orgId)).counts.to_add; } catch { /* Google couldn't be asked: the problems alone */ }
-  if (!problems && !fresh) return;
+  const miss = missingIn(run);
+  if (!problems && !fresh && !miss.n) return;
   const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
-  const said = [problems && n(problems, 'problem', 'problems'), fresh && `${n(fresh, 'person', 'people')} new at Google with no account here`].filter(Boolean).join(', ');
+  const said = [problems && n(problems, 'problem', 'problems'), fresh && `${n(fresh, 'person', 'people')} new at Google with no account here`, miss.n && `${n(miss.n, 'file', 'files')} that didn’t come`].filter(Boolean).join(', ');
   notify(q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id), { kind: 'system', title: `Last night’s move from Google: ${said}`,
-    body: `${problems ? 'Admin → Moving here shows what couldn’t be brought, and Download report (.csv) lists it. ' : ''}${fresh ? 'Move the whole company here makes their accounts and shows their passwords.' : ''}`.trim(), link: '/admin?tab=moving', actor: null });
+    body: `${problems ? 'Admin → Moving here shows what couldn’t be brought, and Download report (.csv) lists it. ' : ''}${fresh ? 'Move the whole company here makes their accounts and shows their passwords. ' : ''}${miss.n ? `Still at Google: ${miss.names.slice(0, 5).join(', ')}${miss.n > Math.min(5, miss.names.length) ? '…' : ''}. If there was no room here, give more storage (Admin → Storage): tonight’s run tries again.` : ''}`.trim(), link: '/admin?tab=moving', actor: null });
 }
 /**
  * The files Google wouldn't give in a run, across people and shared drives (the next run tries them again).
