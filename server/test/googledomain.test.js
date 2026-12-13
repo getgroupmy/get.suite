@@ -59,8 +59,11 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/calendar/v3/calendars/main/events') return send(200, { items: [editedAtGoogle ? { id: `e-${me}`, summary: `Review for ${me}`, location: 'Room 4', updated: '2025-06-01T00:00:00Z', start: { dateTime: '2026-12-04T14:00:00Z' }, end: { dateTime: '2026-12-04T15:00:00Z' } }
       // (Ana's is in Room 4, which she booked; Kim was invited to one of Bo's in the Boardroom: his to book, not hers)
       : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' },
-        ...(me === 'ana@acme.com' && { organizer: { email: me, self: true }, attendees: [{ email: 'Room4@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'board@resource.calendar.google.com', resource: true, responseStatus: 'declined' }, { email: 'kim@acme.com' }] }),
-        ...(me === 'kim@acme.com' && { organizer: { email: 'bo@acme.com' }, attendees: [{ email: 'board@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }] }) }] });
+        ...(me === 'ana@acme.com' && { organizer: { email: me, self: true }, attendees: [{ email: 'Room4@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'board@resource.calendar.google.com', resource: true, responseStatus: 'declined' }, { email: 'kim@acme.com' }, { email: 'Bo@acme.com', responseStatus: 'declined' }, { email: 'client@elsewhere.example', responseStatus: 'accepted' }, { email: me, self: true, responseStatus: 'accepted' }] }),
+        ...(me === 'kim@acme.com' && { organizer: { email: 'bo@acme.com' }, attendees: [{ email: 'board@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }] }) },
+      // The weekly sync is Bo's, with Ana as a guest who said yes: at Google each has a copy of it.
+      ...(me === 'bo@acme.com' || me === 'ana@acme.com' ? [{ id: `sync-${me}`, iCalUID: 'sync@google.com', summary: 'Weekly sync', start: { dateTime: '2026-12-05T09:00:00Z' }, end: { dateTime: '2026-12-05T09:30:00Z' },
+        organizer: { email: 'bo@acme.com', ...(me === 'bo@acme.com' && { self: true }) }, attendees: [{ email: 'bo@acme.com', responseStatus: 'accepted', ...(me === 'bo@acme.com' && { self: true }) }, { email: 'ana@acme.com', responseStatus: 'accepted', ...(me === 'ana@acme.com' && { self: true }) }] }] : [])] });
     if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(editedAtGoogle && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }) }] });
     // The domain's shared drives: listed and their members read as the administrator, their files as a member.
     if (/^\/drive\/v3\/files\/[^/]+\/comments$/.test(url.pathname)) {
@@ -264,7 +267,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 room booked, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 event, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 2 events, 1 room booked, 1 meeting with its guests, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -340,6 +343,14 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Ana's meeting was in Room 4 at Google: the room is booked for it here (not the room that had declined; and not
   // the Boardroom for Kim's copy of a meeting Bo organised).
   assert.deepEqual(q('SELECT r.name, u.username, er.status FROM event_rooms er JOIN rooms r ON r.id = er.room_id JOIN events e ON e.id = er.event_id JOIN users u ON u.id = e.owner_id').all().map((r) => Object.values(r)), [['Room 4', 'ana@acme.com', 'yes']]);
+  // Ana's meeting keeps its guests, with what each answered at Google: Bo (no) and Kim (not yet) as guests here,
+  // the client by email address (yes). Bo's weekly sync has Ana as a guest (yes), and Ana's own copy of it, brought
+  // before his, is gone: she sees his.
+  const guestsOf = (uid) => q('SELECT u.username, g.status FROM event_guests g JOIN events e ON e.id = g.event_id JOIN users u ON u.id = g.user_id WHERE e.ical_uid = ? ORDER BY 1').all(uid).map((g) => `${g.username} ${g.status}`);
+  assert.deepEqual(guestsOf('e-ana@acme.com@google.com'), ['bo@acme.com no', 'kim@acme.com needs']);
+  assert.deepEqual(q("SELECT o.email, o.status FROM event_outside_guests o JOIN events e ON e.id = o.event_id WHERE e.ical_uid = 'e-ana@acme.com@google.com'").all().map((o) => `${o.email} ${o.status}`), ['client@elsewhere.example yes']);
+  assert.deepEqual(guestsOf('sync@google.com'), ['ana@acme.com yes']);
+  assert.deepEqual(q("SELECT u.username FROM events e JOIN users u ON u.id = e.owner_id WHERE e.ical_uid = 'sync@google.com'").all().map((e) => e.username), ['bo@acme.com']);
   // Kim's profile photo at Google is hers here (the others have none there); the run says so.
   assert.deepEqual(q('SELECT username FROM users WHERE photo_v IS NOT NULL').all().map((u) => u.username), ['kim@acme.com']);
   assert.deepEqual([...fs.readFileSync(path.join(process.env.DATA_DIR, 'photos', `${q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id}.jpg`))], [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 0xfb, 0xff]);

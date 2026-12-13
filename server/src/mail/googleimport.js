@@ -215,6 +215,16 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     const res = { added: 0, skipped: 0, calendars: [] };
     const known = new Map(q('SELECT uid, updated, sig FROM google_events_brought WHERE user_id = ?').all(user.id).map((r) => [r.uid, r]));
     const fresh = new Set(); // the events added or updated this time
+    const me = String(user.username).toLowerCase();
+    const uidOf = (ev) => ev.iCalUID || `${ev.id}@google.com`;
+    const colleagues = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id).map((u) => [u.username.toLowerCase(), u.id]));
+    const mine = (ev) => !ev.organizer || !!ev.organizer.self || String(ev.organizer.email || '').toLowerCase() === me;
+    // Their copy of a meeting a colleague organised isn't brought when that colleague's meeting is here already
+    // with them as a guest: they see that one (it would show twice).
+    const guestCopy = (ev) => {
+      const by = mine(ev) ? null : colleagues.get(String(ev.organizer.email || '').toLowerCase());
+      return !!by && by !== user.id && !!q('SELECT 1 FROM events e JOIN event_guests g ON g.event_id = e.id AND g.user_id = ? WHERE e.owner_id = ? AND e.ical_uid = ? AND e.recur_parent IS NULL').get(user.id, by, uidOf(ev));
+    };
     for (const [i, c] of cals.entries()) {
       let calId = null;
       if (!c.primary) {
@@ -227,7 +237,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       }
       // An event brought before and changed at Google since is made as it is there now, unless it was changed here too.
       const stamp = new Map(c.events.map((ev) => [ev.iCalUID || `${ev.id}@google.com`, Date.parse(ev.updated) || 0]));
-      const r = importCalendar(user.id, calendarIcs(c.events), 'UTC', calId, null, {
+      const r = importCalendar(user.id, calendarIcs(c.events.filter((ev) => !guestCopy(ev))), 'UTC', calId, null, {
         update: (uid, row) => { const k = known.get(uid), at = stamp.get(uid); return !k?.updated || !at || at <= k.updated ? null : eventSig(row) === k.sig ? 'update' : 'leave'; },
         saved: (uid, row) => { fresh.add(uid); q('INSERT OR REPLACE INTO google_events_brought (user_id, uid, updated, sig) VALUES (?, ?, ?, ?)').run(user.id, uid, stamp.get(uid) || null, eventSig(row)); },
       });
@@ -260,6 +270,39 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
         try { if (setRooms(user, row, ids).some((r) => r.status === 'yes')) res.rooms = (res.rooms || 0) + 1; } catch { /* the room has gone since */ }
       }
     }
+    // Guests: a meeting this person organised at Google keeps its guests here, with what each answered there:
+    // colleagues who have an account here as guests (their own copy of it, brought earlier and unchanged, is taken
+    // away: they see this one), anyone else by email address. Nobody is sent an invitation for it.
+    const ANSWER = { accepted: 'yes', tentative: 'maybe', declined: 'no' };
+    const told = new Set();
+    for (const ev of cals.flatMap((c) => c.events)) {
+      const uid = uidOf(ev);
+      if (!fresh.has(uid) || ev.status === 'cancelled' || !mine(ev)) continue;
+      const people = (ev.attendees || []).filter((a) => a && !a.resource && !a.self && a.email && String(a.email).toLowerCase() !== me).slice(0, 200);
+      if (!people.length) continue;
+      const row = q('SELECT * FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(user.id, uid);
+      if (!row || q('SELECT 1 FROM event_guests WHERE event_id = ?').get(row.id) || q('SELECT 1 FROM event_outside_guests WHERE event_id = ?').get(row.id)) continue;
+      let outside = 0;
+      tx(() => {
+        for (const a of people) {
+          const email = String(a.email).toLowerCase(), status = ANSWER[a.responseStatus] || 'needs', id = colleagues.get(email);
+          if (id) {
+            q('INSERT OR IGNORE INTO event_guests (event_id, user_id, status) VALUES (?, ?, ?)').run(row.id, id, status);
+            const copy = q('SELECT * FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(id, uid);
+            const k = copy && q('SELECT sig FROM google_events_brought WHERE user_id = ? AND uid = ?').get(id, uid);
+            if (k?.sig && eventSig(copy) === k.sig && !q('SELECT 1 FROM event_guests WHERE event_id = ?').get(copy.id) && !q('SELECT 1 FROM event_rooms WHERE event_id = ?').get(copy.id)) {
+              q('DELETE FROM events WHERE id = ? OR recur_parent = ?').run(copy.id, copy.id);
+              q('DELETE FROM google_events_brought WHERE user_id = ? AND uid = ?').run(id, uid);
+            }
+            told.add(id);
+          } else if (/^[^\s@"\\<>,;]+@[^\s@"\\<>,;]+\.[^\s@"\\<>,;]+$/.test(email) && email.length <= 254 && outside < 50) {
+            outside += q('INSERT OR IGNORE INTO event_outside_guests (event_id, email, status, token) VALUES (?, ?, ?, ?)').run(row.id, email, status, crypto.randomBytes(18).toString('base64url')).changes;
+          }
+        }
+      });
+      res.guests = (res.guests || 0) + 1;
+    }
+    if (told.size) sendTo([...told], { type: 'events-changed' });
     out.calendar = res;
     sendTo([user.id], { type: 'events-changed' });
   }
