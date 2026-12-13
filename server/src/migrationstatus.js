@@ -29,6 +29,7 @@ export function broughtIn(d = {}) {
     d.calendar?.shared ? `${n(d.calendar.shared, 'calendar', 'calendars')} shared as at Google` : null,
     d.calendar?.sharing_unread ? `${d.calendar.sharing_unread === 1 ? '1 calendar’s' : `${d.calendar.sharing_unread} calendars’`} sharing couldn’t be read` : null,
     d.contacts?.added ? n(d.contacts.added, 'contact', 'contacts') : null,
+    d.contacts?.photos ? n(d.contacts.photos, 'contact photo', 'contact photos') : null,
     d.contacts?.updated ? n(d.contacts.updated, 'contact updated', 'contacts updated') : null,
     d.contacts?.changed_here ? `${n(d.contacts.changed_here, 'contact', 'contacts')} changed here too (left as here)` : null,
     d.contacts?.groups ? n(d.contacts.groups, 'contact group', 'contact groups') : null,

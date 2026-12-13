@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventToIcs, calendarIcs, personToVcard, chatMessageText, chatMentions } from '../src/migrate/googleapi.js';
+import { eventToIcs, calendarIcs, personToVcard, chatMessageText, chatMentions, googleContactPhoto } from '../src/migrate/googleapi.js';
 import { parseIcsEvent } from '../src/ics.js';
 import { contactsFromFile } from '../src/contactfiles.js';
 
@@ -136,4 +136,19 @@ test('Google saying "slow down" is waited out and tried again; a real refusal is
     assert.equal((await googleFetch(`${base}/always`)).status, 429);
     assert.equal(hits['/always'], 5);
   } finally { Object.assign(googleWaits, real); delete process.env.GOOGLE_TASKS_URL; srv.close(); }
+});
+
+test('a contact’s photo is only fetched from Google’s picture servers, and never the letter Google draws', async () => {
+  const asked = [], real = globalThis.fetch;
+  globalThis.fetch = async (u) => { asked.push(String(u)); return new Response(Buffer.from('pic'), { status: 200 }); };
+  try {
+    assert.equal(await googleContactPhoto({ photos: [{ url: 'https://lh3.googleusercontent.com/a/letter=s100', default: true }] }), null);
+    assert.equal(await googleContactPhoto({ photos: [{ url: 'https://evil.example.com/p.png' }] }), null);
+    assert.equal(await googleContactPhoto({ photos: [{ url: 'http://lh3.googleusercontent.com/p' }] }), null);
+    assert.equal(await googleContactPhoto({}), null);
+    assert.deepEqual(asked, []);
+    assert.equal(String(await googleContactPhoto({ photos: [{ url: 'https://lh3.googleusercontent.com/contacts/abc=s100' }] })), 'pic');
+    assert.deepEqual(asked, ['https://lh3.googleusercontent.com/contacts/abc=s256']);
+    assert.equal(await googleContactPhoto({ photos: [{ url: 'https://lh3.googleusercontent.com/contacts/abc' }] }, { max: 2 }), null); // (too big)
+  } finally { globalThis.fetch = real; }
 });

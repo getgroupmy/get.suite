@@ -187,8 +187,24 @@ export async function googleCalendars(token, { maxEvents = 20000, aclToken = nul
 }
 
 /** The person's Google contacts (People API connections). */
+/**
+ * The photo a contact was given in Google Contacts (not the letter Google draws when there is none), small: its
+ * bytes, or null. Only from Google's picture servers; nothing over `max` bytes.
+ */
+export async function googleContactPhoto(person, { max = 300 * 1024 } = {}) {
+  const ph = (Array.isArray(person?.photos) ? person.photos : []).find((x) => x?.url && !x.default);
+  const url = String(ph?.url || '');
+  const ours = process.env.GOOGLE_PEOPLE_URL && url.startsWith(`${PEOPLE()}/`); // (a stand-in for Google, in tests)
+  if (!/^https:\/\/lh\d\.googleusercontent\.com\/[^\s]+$/.test(url) && !ours) return null;
+  try {
+    const r = await googleFetch(ours ? url : `${url.replace(/=[sw]\d+[^/]*$/, '')}=s256`, { signal: AbortSignal.timeout(60000) });
+    if (!r.ok || Number(r.headers.get('content-length')) > max) return null;
+    const data = Buffer.from(await r.arrayBuffer());
+    return data.length && data.length <= max ? data : null;
+  } catch { return null; }
+}
 export async function googleContacts(token, { max = 10000 } = {}) {
-  const fields = 'names,emailAddresses,phoneNumbers,organizations,addresses,birthdays,biographies,relations,memberships';
+  const fields = 'names,emailAddresses,phoneNumbers,organizations,addresses,birthdays,biographies,relations,memberships,photos';
   const out = [];
   let page = null;
   do {

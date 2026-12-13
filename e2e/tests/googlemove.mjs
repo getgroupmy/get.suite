@@ -86,7 +86,7 @@ const g = http.createServer((req, res) => {
     : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', hangoutLink: 'https://meet.google.com/abc-defg-hij', attachments: [{ fileId: 'f1', title: 'Plan', fileUrl: 'https://docs.google.com/document/d/f1/edit' }, { fileId: 'gone', title: 'Not brought' }], start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' }, ...(me === 'olivia@acme.com' && { colorId: '11', visibility: 'private', transparency: 'transparent', reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 45 }] }, organizer: { email: me, self: true }, attendees: [{ email: 'harbour@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'kim@acme.com', responseStatus: 'accepted' }, { email: 'agent@partner.example', responseStatus: 'tentative' }] }) },
     // (Olivia also has focus time, and her calendar shows where she works that day)
     ...(me === 'olivia@acme.com' ? [{ id: 'focus-o', eventType: 'focusTime', summary: 'Deep work', start: { dateTime: '2026-12-16T13:00:00Z' }, end: { dateTime: '2026-12-16T15:00:00Z' } }, { id: 'wl-o', eventType: 'workingLocation', summary: 'Home', start: { date: '2026-12-16' }, end: { date: '2026-12-17' } }] : [])] });
-  if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(more && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
+  if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], photos: [me === 'olivia@acme.com' ? { url: 'http://127.0.0.1:8192/photo/p1' } : { url: 'http://127.0.0.1:8192/photo/letter', default: true }], ...(more && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
     // (Bo keeps his under a label, Clients, and starred)
     ...(me === 'bo@acme.com' && { memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/c1' } }, { contactGroupMembership: { contactGroupResourceName: 'contactGroups/starred' } }] }) }] });
   if (u.pathname === '/v1/contactGroups') return json(200, { contactGroups: me === 'bo@acme.com' ? [{ resourceName: 'contactGroups/c1', name: 'Clients', groupType: 'USER_CONTACT_GROUP' }, { resourceName: 'contactGroups/starred', name: 'starred', groupType: 'SYSTEM_CONTACT_GROUP' }] : [] });
@@ -128,6 +128,7 @@ const g = http.createServer((req, res) => {
   const human = (id, displayName) => ({ member: { name: `users/${id}`, displayName, type: 'HUMAN' } });
   if (u.pathname === '/v1/spaces/S1/members') return json(200, { memberships: [human(1, 'Olivia Owner'), human(2, 'Kim Park'), human(3, 'Bo Lind')] });
   if (u.pathname === '/v1/spaces/D1/members') return json(200, { memberships: [human(1, 'Olivia Owner'), human(2, 'Kim Park')] });
+  if (u.pathname.startsWith('/photo/')) { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')); }
   if (u.pathname === '/v1/media/r1') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')); }
   if (u.pathname === '/v1/spaces/S1/messages/m1/reactions') return json(200, { reactions: [{ user: { name: 'users/1' }, emoji: { unicode: '👍' } }, { user: { name: 'users/3' }, emoji: { unicode: '👍' } }, { user: { name: 'users/777' }, emoji: { unicode: '👍' } }, { user: { name: 'users/3' }, emoji: { customEmoji: { uid: 'x' } } }] });
   if (u.pathname === '/v1/spaces/S1/messages') return json(200, { messages: [
@@ -179,7 +180,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact, 1 contact group, vacation auto-reply, 1 colleague given access to their mail (as at Google), mail forwarding').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
-  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 2 tasks, 1 note (1 shared as at Google), 1 picture on notes, 1 form (1 response), 1 form shared with its editors').waitFor();
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 1 contact photo, 2 tasks, 1 note (1 shared as at Google), 1 picture on notes, 1 form (1 response), 1 form shared with its editors').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact, 1 email signature, 1 mail filter, 1 mail filter left out (can’t be said here), 1 mail filter waiting for mail to be set up here (it files under a label)').waitFor();
   // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
@@ -215,6 +216,11 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // How Olivia had Google Calendar set (weeks from Monday, weekends hidden, half-hour events) is how hers is set here.
   const cp = (await api(page, 'GET', '/auth/me')).body.user.cal_prefs;
   if (cp.weekStart !== 1 || cp.weekends !== false || cp.length !== 30) throw new Error(`calendar settings: ${JSON.stringify(cp)}`);
+  // The photo she gave her supplier in Google Contacts is on the contact here.
+  const mine = (await api(page, 'GET', '/contacts')).body, sup = (mine.contacts || mine).find((c) => /^Supplier of olivia/.test(c.name));
+  if (!sup || !sup.photo_at) throw new Error(`the supplier's photo: ${JSON.stringify(sup)}`);
+  const pic = await page.evaluate(async (id) => { const r = await fetch(`/api/contacts/${id}/photo`, { credentials: 'include' }); return [r.status, r.headers.get('content-type')]; }, sup.id);
+  if (pic[0] !== 200 || pic[1] !== 'image/png') throw new Error(`the supplier's photo, read: ${pic}`);
   // Olivia's shortcut in her Google Drive is a shortcut in her My Drive here, to her plan.
   await prog.getByLabel('Drive shortcuts').getByText('✓ 2 made here, to the files they pointed at').waitFor();
   const myDrive = (await api(page, 'GET', '/files')).body, cut = (myDrive.files || myDrive).find((f) => f.shortcut_id);
@@ -229,7 +235,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact group)?(, 2 tasks, 1 note \(1 shared as at Google\), 1 picture on notes, 1 form \(1 response\), 1 form shared with its editors)?/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact photo)?(, 1 contact group)?(, 2 tasks, 1 note \(1 shared as at Google\), 1 picture on notes, 1 form \(1 response\), 1 form shared with its editors)?/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);

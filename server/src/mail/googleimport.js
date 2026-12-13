@@ -21,7 +21,8 @@ import { startImport } from './importer.js';
 import { setRooms } from '../routes/rooms.js';
 import { setReminders, remindersOf, readReminders } from '../reminders.js';
 import { cleanCalPrefs } from '../calprefs.js';
-import { googleCalendars, googleCalendarSettings, googleEventColor, googleEventKind, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
+import { setPhoto } from '../contactphotos.js';
+import { googleCalendars, googleCalendarSettings, googleContactPhoto, googleEventColor, googleEventKind, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { importCalendar } from '../calimport.js';
 import { addCalendar } from '../mycalendars.js';
@@ -151,6 +152,8 @@ q('CREATE TABLE IF NOT EXISTS google_folders_brought (whose TEXT NOT NULL, gid T
 export const rememberFolders = (whose, items, ids) => tx(() => { for (const x of items) if (x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_folders_brought (whose, gid, file_id) VALUES (?, ?, ?)').run(whose, x.gid, ids.get(x.path)); });
 // Whose Google Calendar settings were looked at (and taken, when they had set none here): once each.
 q('CREATE TABLE IF NOT EXISTS google_calprefs_seen (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE)').run();
+// The contacts whose photo at Google was looked at (and taken, when they had one and none here): once each.
+q('CREATE TABLE IF NOT EXISTS google_contact_photos_seen (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, PRIMARY KEY (user_id, gid))').run();
 export const eventSig = (e) => JSON.stringify([e.title, e.description || '', e.location || '', e.start, e.end, e.all_day ? 1 : 0, e.rrule || '', e.exdates || '[]']);
 // The files of someone's Google Drive already brought here, by their id at Google (so a later run brings only new ones).
 q(`CREATE TABLE IF NOT EXISTS google_files_brought (
@@ -495,7 +498,23 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       }
       q('UPDATE google_contact_groups_brought SET emails = ? WHERE user_id = ? AND gid = ?').run(JSON.stringify([...new Set([...before, ...more.map((m) => m.email)])]), user.id, l.gid);
     }
-    out.contacts = { added: done.added, skipped: done.skipped, ...(updated && { updated }), ...(changedHere && { changed_here: changedHere }), ...(starred && { starred }), ...(groups && { groups }), ...(grown && { groups_grown: grown }) };
+    // The photos they gave their contacts at Google are on the contacts here: once each, for a contact that came
+    // from Google and has no photo here (up to 2,000 a run).
+    let photos = 0;
+    {
+      const seen = new Set(q('SELECT gid FROM google_contact_photos_seen WHERE user_id = ?').all(user.id).map((r) => r.gid));
+      const here = new Map(q('SELECT b.gid, b.contact_id FROM google_contacts_brought b JOIN contacts c ON c.id = b.contact_id WHERE b.user_id = ? AND c.owner_id = ?').all(user.id, user.id).map((r) => [r.gid, r.contact_id]));
+      let asked = 0;
+      for (const p of people) {
+        const gid = p.resourceName ? String(p.resourceName) : null, id = gid && here.get(gid);
+        if (!id || seen.has(gid) || asked >= 2000 || !(p.photos || []).some((x) => x?.url && !x.default)) continue;
+        asked++;
+        const data = q('SELECT 1 FROM contact_photos WHERE contact_id = ?').get(id) ? null : await googleContactPhoto(p);
+        if (data) { try { setPhoto(id, data); photos++; } catch { /* not a picture kept here */ } }
+        q('INSERT OR IGNORE INTO google_contact_photos_seen (user_id, gid) VALUES (?, ?)').run(user.id, gid);
+      }
+    }
+    out.contacts = { added: done.added, skipped: done.skipped, ...(photos && { photos }), ...(updated && { updated }), ...(changedHere && { changed_here: changedHere }), ...(starred && { starred }), ...(groups && { groups }), ...(grown && { groups_grown: grown }) };
     sendTo([user.id], { type: 'contacts-changed' });
   }
   if (drive) {

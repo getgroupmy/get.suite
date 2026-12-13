@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
+const photoAsks = [];
 let forwardingOn = false, planName = null, labelGrew = false, refusedScopes = null, labelsReadable = true, kimFilters = {}, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }], aliases: ['Kim.Park@acme.com', 'bo@acme.com', 'kp@other.example', 'buying@acme.com'], nonEditableAliases: ['kim@acme.co.uk'] },
@@ -74,7 +75,7 @@ const google = http.createServer((req, res) => {
       ...(me === 'ana@acme.com' ? [{ id: 'ooo-ana', eventType: 'outOfOffice', summary: 'Out of office', start: { dateTime: '2026-12-21T00:00:00Z' }, end: { dateTime: '2026-12-23T00:00:00Z' } },
         { id: 'wl-ana', eventType: 'workingLocation', summary: 'Home', start: { date: '2026-12-08' }, end: { date: '2026-12-09' } }, { id: 'bd-ana', eventType: 'birthday', summary: 'Sam’s birthday', start: { date: '2026-12-09' }, end: { date: '2026-12-10' }, recurrence: ['RRULE:FREQ=YEARLY'] }] : [])] });
     // (Kim keeps her supplier under a label, Suppliers, and starred; a second supplier joins the label later)
-    if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(editedAtGoogle && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
+    if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], photos: [me === 'kim@acme.com' ? { url: `${G}/photo/p1` } : { url: `${G}/photo/letter`, default: true }], ...(editedAtGoogle && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
       ...(me === 'kim@acme.com' && { memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/sup' } }, { contactGroupMembership: { contactGroupResourceName: 'contactGroups/starred' } }] }) },
     ...(labelGrew && me === 'kim@acme.com' ? [{ resourceName: 'people/2', names: [{ displayName: 'Parts Co' }], emailAddresses: [{ value: 'Parts@example.com' }], memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/sup' } }] }] : [])] });
     if (url.pathname === '/v1/contactGroups') return me === 'bo@acme.com' ? send(403, { error: { message: 'no' } }) : send(200, { contactGroups: me === 'kim@acme.com' ? [{ resourceName: 'contactGroups/sup', name: 'Suppliers', groupType: 'USER_CONTACT_GROUP' }, { resourceName: 'contactGroups/starred', name: 'starred', groupType: 'SYSTEM_CONTACT_GROUP' }, { resourceName: 'contactGroups/none', name: 'Nobody yet', groupType: 'USER_CONTACT_GROUP' }] : [] });
@@ -144,6 +145,7 @@ const google = http.createServer((req, res) => {
         { responseId: 'r2', createTime: '2025-06-02T10:00:00Z', lastSubmittedTime: '2025-06-02T11:00:00Z', answers: { q1: t('Tuesday') } }] });
     }
     // Google Chat: a space Kim and Bo are in with a client, their direct messages, and Kim's with the client.
+    if (url.pathname.startsWith('/photo/')) { photoAsks.push(url.pathname); res.writeHead(200, { 'content-type': 'image/png' }); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')); }
     if (url.pathname === '/v1/media/x') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(Buffer.from('PNG bytes')); }
     if (url.pathname.startsWith('/v1/spaces')) {
       if (!chatOn) return send(403, { error: { message: 'Google Chat API has not been used in project 1 before or it is disabled' } });
@@ -294,7 +296,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, 1 room booked, 1 meeting with its guests, 1 contact, 1 colleague given access to their mail (as at Google), 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, calendar settings, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 1 picture on notes, 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, 1 room booked, 1 meeting with its guests, 1 contact, 1 colleague given access to their mail (as at Google), 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, calendar settings, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact photo, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 1 picture on notes, 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -402,7 +404,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/tasks.readonly'));
   // Kim's Google form came with her things: its questions (the file upload left out), and both responses, Bo's as
   // his, at the times they were sent. It has a new link here.
-  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 1 picture on notes, 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors');
+  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact photo, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 1 picture on notes, 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors');
   const form = q("SELECT * FROM forms WHERE title = 'Team lunch'").get();
   assert.deepEqual([form.owner_id, form.description, form.audience], [q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id, 'Pick a day', 'org']);
   assert.deepEqual(JSON.parse(form.questions).map((x) => [x.type, x.title, x.options || x.rows || null, !!x.required, !!x.other]), [
@@ -467,7 +469,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());
   // Admin → Moving here shows it, as done by an admin.
   const row = (await ana('GET', '/api/orgs/current/migration')).body.people.find((p) => p.email === 'kim@acme.com');
-  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 1 picture on notes, 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors', true]);
+  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact photo, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 1 picture on notes, 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors', true]);
   // Shared by name at Google with Bo, as an editor: he has it here the same way. The outside address, the link and the domain are not shares here.
   const boId = q('SELECT id FROM users WHERE username = ?').get('bo@acme.com').id;
   const kimFile = q("SELECT id FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId).id;
@@ -623,6 +625,11 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.match(stopped.error, /Domain-wide delegation.*calendar\.readonly, .*contacts\.readonly, .*drive\.readonly/);
   assert.equal(stopped.people.every((p) => p.status === 'waiting'), true);
   dataAllowed = true;
+  // The photo Kim gave her supplier at Google is on the contact here; it was fetched once over all these runs, and
+  // the letter Google draws for a contact without a photo was never asked for.
+  assert.deepEqual(q('SELECT p.mime FROM contact_photos p JOIN contacts c ON c.id = p.contact_id WHERE c.owner_id = ?').all(kimId).map((r) => r.mime), ['image/png']);
+  assert.equal(q('SELECT COUNT(*) AS n FROM contact_photos').get().n, 1);
+  assert.deepEqual(photoAsks, ['/photo/p1']);
 });
 
 test('with mail set up here, the run starts each person’s Gmail import too, as them; Gmail’s scope missing is said once', async () => {
