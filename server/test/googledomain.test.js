@@ -51,7 +51,10 @@ const google = http.createServer((req, res) => {
     if (emptied && (/\/calendars\/[^/]+\/events$/.test(url.pathname) || (url.pathname === '/drive/v3/files' && !/google-apps\.form/.test(url.searchParams.get('q') || '')))) return send(200, { items: [], files: [] });
     if (url.pathname === '/calendar/v3/users/me/calendarList') return send(200, { items: [{ id: 'main', summary: me, primary: true }, ...(me === 'kim@acme.com' ? [{ id: 'team', summary: 'Team rota', backgroundColor: '#AB8B00' }] : [])] });
     // Kim's Team rota: shared with Bo (to change it), Ana (to see it), the Everyone group, a client, and Lou for free/busy only.
-    if (url.pathname === '/calendar/v3/calendars/team/events') return send(200, { items: editedAtGoogle ? [] : [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }] });
+    if (url.pathname === '/calendar/v3/calendars/team/events') return send(200, { items: editedAtGoogle ? [] : [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' }, recurrence: ['RRULE:FREQ=WEEKLY;COUNT=3'] },
+      // (it repeats for three weeks: the second week was moved a day and is Kim's, the third was deleted)
+      { id: 'rota1_20261214', recurringEventId: 'rota1', originalStartTime: { date: '2026-12-14' }, summary: 'On call: Kim', start: { date: '2026-12-15' }, end: { date: '2026-12-16' } },
+      { id: 'rota1_20261221', recurringEventId: 'rota1', originalStartTime: { date: '2026-12-21' }, status: 'cancelled' }] });
     if (/^\/calendar\/v3\/calendars\/[^/]+\/acl$/.test(url.pathname) && !aclReadable) return send(403, { error: { message: 'Request had insufficient authentication scopes.' } });
     if (url.pathname === '/calendar/v3/calendars/primary/acl') return send(200, { items: [] });
     if (url.pathname === '/calendar/v3/calendars/team/acl') return send(200, { items: [{ scope: { type: 'user', value: 'kim@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'Bo@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'ana@acme.com' }, role: 'reader' },
@@ -350,6 +353,11 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Ana's meeting was in Room 4 at Google: the room is booked for it here (not the room that had declined; and not
   // the Boardroom for Kim's copy of a meeting Bo organised).
   assert.deepEqual(q('SELECT r.name, u.username, er.status FROM event_rooms er JOIN rooms r ON r.id = er.room_id JOIN events e ON e.id = er.event_id JOIN users u ON u.id = e.owner_id').all().map((r) => Object.values(r)), [['Room 4', 'ana@acme.com', 'yes']]);
+  // Kim's rota repeats for three weeks; at Google the second week was moved a day and renamed, the third deleted:
+  // the same here (one series, with that week changed and that week left out).
+  const rotaEv = q("SELECT * FROM events WHERE ical_uid = 'rota1@google.com'").get();
+  assert.deepEqual([JSON.parse(rotaEv.rrule).freq, JSON.parse(rotaEv.exdates)], ['weekly', [Date.UTC(2026, 11, 14), Date.UTC(2026, 11, 21)]]);
+  assert.deepEqual(q('SELECT title, start, recur_id FROM events WHERE recur_parent = ?').all(rotaEv.id).map((o) => Object.values(o)), [['On call: Kim', Date.UTC(2026, 11, 15), Date.UTC(2026, 11, 14)]]);
   // Ana's meeting was red (Tomato) at Google: the same here; and Kim's Team rota keeps the colour it had there.
   assert.deepEqual(q("SELECT ical_uid, color FROM events WHERE ical_uid LIKE 'e-%' ORDER BY 1").all().map((e) => e.color), ['#d50000', null, null]);
   assert.equal(q("SELECT color FROM user_calendars WHERE name = 'Team rota'").get().color, '#ab8b00');
@@ -406,7 +414,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([asKim.signed, asKim.claims.scope], [true, 'https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/drive.readonly']);
   // Kim has her own event, contact and file (in a "From Google" folder), not anyone else's.
   const kimId = q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id;
-  assert.deepEqual(q('SELECT title FROM events WHERE owner_id = ?').all(kimId).map((e) => e.title), ['Review for kim@acme.com', 'On call: Bo']);
+  assert.deepEqual(q('SELECT title FROM events WHERE owner_id = ? AND recur_parent IS NULL').all(kimId).map((e) => e.title), ['Review for kim@acme.com', 'On call: Bo']);
   assert.deepEqual(q('SELECT name FROM contacts WHERE owner_id = ?').all(kimId).map((c) => c.name), ['Supplier of kim@acme.com']);
   const files = q('SELECT name FROM files WHERE owner_id = ? ORDER BY name').all(kimId).map((f) => f.name);
   assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());

@@ -20,9 +20,18 @@ const EVENT_COLORS = { 1: '#7986cb', 2: '#33b679', 3: '#8e24aa', 4: '#e67c73', 5
 /** The colour an event was given at Google ('#rrggbb'), or null when it just has its calendar's. */
 export const googleEventColor = (e) => EVENT_COLORS[e?.colorId] || null;
 export function eventToIcs(e) {
+  // One occurrence of a repeating event changed on its own at Google (moved, renamed) or deleted there: Google lists
+  // it apart, pointing at the series (recurringEventId) and at when it would have been (originalStartTime). It goes
+  // with the series, under its id, as that occurrence (RECURRENCE-ID): changed the same way here, or left out.
+  const once = e?.recurringEventId && (e.originalStartTime?.date || e.originalStartTime?.dateTime) ? e.originalStartTime : null;
+  const uid = e && (e.iCalUID || `${once ? e.recurringEventId : e.id}@google.com`);
+  const rid = once && (once.date ? `RECURRENCE-ID;VALUE=DATE:${icsTime(once)}` : `RECURRENCE-ID:${icsTime(once)}`);
+  if (once && e.status === 'cancelled') {
+    return ['BEGIN:VEVENT', `UID:${uid}`, rid, 'SUMMARY:(deleted)', once.date ? `DTSTART;VALUE=DATE:${icsTime(once)}` : `DTSTART:${icsTime(once)}`, once.date ? `DTEND;VALUE=DATE:${icsTime(once)}` : `DTEND:${icsTime(once)}`, 'STATUS:CANCELLED', 'END:VEVENT'].join('\r\n');
+  }
   if (!e || e.status === 'cancelled' || !e.start || !e.end) return null;
   const allDay = !!e.start.date;
-  const lines = ['BEGIN:VEVENT', `UID:${e.iCalUID || `${e.id}@google.com`}`, `SUMMARY:${esc(e.summary || '(No title)')}`,
+  const lines = ['BEGIN:VEVENT', `UID:${uid}`, ...(rid ? [rid] : []), `SUMMARY:${esc(e.summary || '(No title)')}`,
     allDay ? `DTSTART;VALUE=DATE:${icsTime(e.start)}` : e.start.timeZone ? `DTSTART;TZID=${e.start.timeZone}:${localIcs(e.start)}` : `DTSTART:${icsTime(e.start)}`,
     allDay ? `DTEND;VALUE=DATE:${icsTime(e.end)}` : e.end.timeZone ? `DTEND;TZID=${e.end.timeZone}:${localIcs(e.end)}` : `DTEND:${icsTime(e.end)}`];
   if (e.location) lines.push(`LOCATION:${esc(e.location)}`);

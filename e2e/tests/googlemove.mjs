@@ -73,7 +73,10 @@ const g = http.createServer((req, res) => {
   const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
   if (u.pathname === '/calendar/v3/users/me/calendarList') return setTimeout(() => json(200, { items: [{ id: 'main', summary: me, primary: true }, ...(me === 'olivia@acme.com' ? [{ id: 'team', summary: 'Team rota' }] : [])] }), slow);
   // Olivia's Team rota: Kim may change it, Bo sees it.
-  if (u.pathname === '/calendar/v3/calendars/team/events') return json(200, { items: more ? [] : [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }] });
+  if (u.pathname === '/calendar/v3/calendars/team/events') return json(200, { items: more ? [] : [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' }, recurrence: ['RRULE:FREQ=WEEKLY;COUNT=3'] },
+      // (it repeats for three weeks: the second week was moved a day and is Kim's, the third was deleted)
+      { id: 'rota1_20261214', recurringEventId: 'rota1', originalStartTime: { date: '2026-12-14' }, summary: 'On call: Kim', start: { date: '2026-12-15' }, end: { date: '2026-12-16' } },
+      { id: 'rota1_20261221', recurringEventId: 'rota1', originalStartTime: { date: '2026-12-21' }, status: 'cancelled' }] });
   if (u.pathname === '/calendar/v3/calendars/primary/acl') return json(200, { items: [] });
   if (u.pathname === '/calendar/v3/calendars/team/acl') return json(200, { items: [{ scope: { type: 'user', value: 'olivia@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'kim@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'bo@acme.com' }, role: 'reader' }, { scope: { type: 'default' }, role: 'freeBusyReader' }] });
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [more ? { id: `e-${me}`, summary: `Review for ${me}`, ...(me === 'kim@acme.com' && { visibility: 'private' }), updated: '2025-06-01T00:00:00Z', start: { dateTime: '2026-12-10T09:00:00Z' }, end: { dateTime: '2026-12-10T10:00:00Z' },
@@ -297,6 +300,10 @@ await step('Calendar has the Team rota from Google, shared as it was there: Kim 
   const rota = cals.find((c) => c.name === 'Team rota');
   const who = JSON.stringify((rota?.members || []).map((m) => [m.email, m.can_edit]).sort());
   if (who !== '[["bo@acme.com",false],["kim@acme.com",true]]') throw new Error(`shared with: ${who}`);
+  // The rota repeats for three weeks; at Google the second week was moved a day and is Kim's, the third was deleted.
+  const dec = (await api(page, 'GET', `/events?from=${Date.parse('2026-12-01T00:00:00Z')}&to=${Date.parse('2026-12-31T00:00:00Z')}`)).body;
+  const onCall = JSON.stringify((dec.events || dec).filter((x) => /^On call/.test(x.title)).map((x) => [x.title, new Date(x.start).toISOString().slice(0, 10)]).sort());
+  if (onCall !== '[["On call: Bo","2026-12-07"],["On call: Kim","2026-12-15"]]') throw new Error(`the rota: ${onCall}`);
   // Olivia's review keeps its guests with their answers (Kim said yes, the partner maybe) and its room, booked.
   const review = (await api(page, 'GET', '/events')).body.find((e) => e.title === 'Review for olivia@acme.com');
   const guests = JSON.stringify((review?.guests || []).map((x) => [x.email || x.username, x.status]).sort());

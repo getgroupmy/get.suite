@@ -4,6 +4,24 @@ import { eventToIcs, calendarIcs, personToVcard } from '../src/migrate/googleapi
 import { parseIcsEvent } from '../src/ics.js';
 import { contactsFromFile } from '../src/contactfiles.js';
 
+test('a repeating event’s occurrences changed or deleted on their own at Google come with the series', () => {
+  const series = { id: 's1', summary: 'Standup', updated: '2026-01-01T00:00:00Z', start: { dateTime: '2026-12-07T09:00:00Z', timeZone: 'Europe/London' }, end: { dateTime: '2026-12-07T09:15:00Z', timeZone: 'Europe/London' }, recurrence: ['RRULE:FREQ=DAILY;COUNT=5'] };
+  const moved = { id: 's1_20261208T090000Z', recurringEventId: 's1', originalStartTime: { dateTime: '2026-12-08T09:00:00Z', timeZone: 'Europe/London' }, summary: 'Standup (late)', start: { dateTime: '2026-12-08T11:00:00Z' }, end: { dateTime: '2026-12-08T11:15:00Z' } };
+  const gone = { id: 's1_20261209T090000Z', recurringEventId: 's1', originalStartTime: { dateTime: '2026-12-09T09:00:00Z' }, status: 'cancelled' };
+  const e = parseIcsEvent(calendarIcs([moved, series, gone]), { tz: 'UTC' });
+  assert.equal(e.uid, 's1@google.com');
+  assert.equal(e.title, 'Standup');
+  assert.deepEqual(e.overrides.map((o) => [o.recurrenceId, !!o.cancelled, o.cancelled ? null : o.title, o.cancelled ? null : o.start]),
+    [[Date.UTC(2026, 11, 8, 9), false, 'Standup (late)', Date.UTC(2026, 11, 8, 11)], [Date.UTC(2026, 11, 9, 9), true, null, null]]);
+  // All-day ones the same way, by their day.
+  const days = parseIcsEvent(calendarIcs([{ id: 'r1', summary: 'On call', start: { date: '2026-12-07' }, end: { date: '2026-12-08' }, recurrence: ['RRULE:FREQ=WEEKLY;COUNT=3'] },
+    { id: 'r1_20261214', recurringEventId: 'r1', originalStartTime: { date: '2026-12-14' }, summary: 'On call: Kim', start: { date: '2026-12-15' }, end: { date: '2026-12-16' } },
+    { id: 'r1_20261221', recurringEventId: 'r1', originalStartTime: { date: '2026-12-21' }, status: 'cancelled' }]), { tz: 'UTC' });
+  assert.deepEqual(days.overrides.map((o) => [o.recurrenceId, !!o.cancelled, o.cancelled ? null : o.start]), [[Date.UTC(2026, 11, 14), false, Date.UTC(2026, 11, 15)], [Date.UTC(2026, 11, 21), true, null]]);
+  // A cancelled event that isn't an occurrence is still left out.
+  assert.equal(eventToIcs({ id: 'x', status: 'cancelled' }), null);
+});
+
 test('Google Calendar events become calendar entries: timed, all-day, repeating, cancelled left out', () => {
   const timed = eventToIcs({ id: 'a1', iCalUID: 'a1@google.com', summary: 'Board, Q4', location: 'Room 2', description: 'Agenda<br>1. Budget', start: { dateTime: '2026-12-03T09:00:00+08:00' }, end: { dateTime: '2026-12-03T10:00:00+08:00' } });
   const e = parseIcsEvent(timed, { tz: 'UTC' });

@@ -228,7 +228,9 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     const known = new Map(q('SELECT uid, updated, sig, extra FROM google_events_brought WHERE user_id = ?').all(user.id).map((r) => [r.uid, r]));
     const fresh = new Set(); // the events added or updated this time
     const me = String(user.username).toLowerCase();
-    const uidOf = (ev) => ev.iCalUID || `${ev.id}@google.com`;
+    // (an occurrence of a repeating event changed or deleted on its own is listed apart, and goes by its series' id)
+    const uidOf = (ev) => ev.iCalUID || `${ev.recurringEventId || ev.id}@google.com`;
+    const mains = cals.flatMap((c) => c.events).filter((ev) => !ev.recurringEventId);
     const colleagues = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id).map((u) => [u.username.toLowerCase(), u.id]));
     const mine = (ev) => !ev.organizer || !!ev.organizer.self || String(ev.organizer.email || '').toLowerCase() === me;
     // Their copy of a meeting a colleague organised isn't brought when that colleague's meeting is here already
@@ -248,7 +250,9 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
         if (calId && c.shared === null && sayUnshared) res.sharing_unread = (res.sharing_unread || 0) + 1; // Google wouldn't say who it is shared with
       }
       // An event brought before and changed at Google since is made as it is there now, unless it was changed here too.
-      const stamp = new Map(c.events.map((ev) => [ev.iCalUID || `${ev.id}@google.com`, Date.parse(ev.updated) || 0]));
+      // (a series counts as changed when any occurrence changed on its own was)
+      const stamp = new Map();
+      for (const ev of c.events) stamp.set(uidOf(ev), Math.max(stamp.get(uidOf(ev)) || 0, Date.parse(ev.updated) || 0));
       const r = importCalendar(user.id, calendarIcs(c.events.filter((ev) => !guestCopy(ev))), 'UTC', calId, null, {
         update: (uid, row) => { const k = known.get(uid), at = stamp.get(uid); return !k?.updated || !at || at <= k.updated ? null : eventSig(row) === k.sig ? 'update' : 'leave'; },
         saved: (uid, row) => { fresh.add(uid); q('INSERT OR REPLACE INTO google_events_brought (user_id, uid, updated, sig) VALUES (?, ?, ?, ?)').run(user.id, uid, stamp.get(uid) || null, eventSig(row)); },
@@ -257,7 +261,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     }
     // An event brought before that Google no longer has (deleted there since) is removed here too, when it is as it
     // was brought; one changed here is kept. Only when every calendar was read in full and Google still has events.
-    const still = new Set(cals.flatMap((c) => c.events.map((ev) => ev.iCalUID || `${ev.id}@google.com`)));
+    const still = new Set(mains.map(uidOf));
     if (still.size && !cals.some((c) => c.partial)) {
       for (const [uid, k] of known) {
         if (still.has(uid) || !k.sig) continue;
@@ -268,7 +272,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     }
     // Private at Google, private here: also for an event brought earlier (before that was kept, or made private
     // there since), whether or not it was changed here. Never the other way: what is private here stays private.
-    for (const ev of cals.flatMap((c) => c.events)) {
+    for (const ev of mains) {
       if (ev.status === 'cancelled' || (ev.visibility !== 'private' && ev.visibility !== 'confidential')) continue;
       if (q('UPDATE events SET private = 1 WHERE owner_id = ? AND ical_uid = ? AND COALESCE(private, 0) = 0').run(user.id, uidOf(ev)).changes) res.made_private = (res.made_private || 0) + 1;
     }
@@ -276,7 +280,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     // each unless it was changed here meanwhile (reminders left on Google's default aren't carried).
     const extrasOf = (ev) => [ev.transparency === 'transparent' ? 'free' : null,
       ev.reminders && ev.reminders.useDefault === false ? readReminders([...new Set((ev.reminders.overrides || []).map((o) => Number(o?.minutes)).filter((m) => Number.isInteger(m) && m >= 0 && m <= 40320))].slice(0, 5)) : null, googleEventColor(ev)];
-    for (const ev of cals.flatMap((c) => c.events)) {
+    for (const ev of mains) {
       const uid = uidOf(ev);
       if (!fresh.has(uid) || ev.status === 'cancelled') continue;
       const row = q('SELECT * FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(user.id, uid);
@@ -299,7 +303,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     let roomOf = new Map();
     try { roomOf = new Map(q('SELECT email, room_id FROM google_rooms_brought WHERE org_id = ?').all(user.org_id).map((r) => [r.email, r.room_id])); } catch { /* no rooms were ever brought */ }
     if (roomOf.size) {
-      for (const ev of cals.flatMap((c) => c.events)) {
+      for (const ev of mains) {
         const uid = uidOf(ev);
         if (!fresh.has(uid) || ev.status === 'cancelled' || !mine(ev)) continue;
         const want = [...new Set((ev.attendees || []).filter((a) => a?.resource && a.responseStatus !== 'declined').map((a) => roomOf.get(String(a.email || '').toLowerCase())).filter(Boolean))];
@@ -331,7 +335,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     // unless that guest answered here meanwhile. Guests added here by hand stay.
     const ANSWER = { accepted: 'yes', tentative: 'maybe', declined: 'no' };
     const told = new Set();
-    for (const ev of cals.flatMap((c) => c.events)) {
+    for (const ev of mains) {
       const uid = uidOf(ev);
       if (!fresh.has(uid) || ev.status === 'cancelled' || !mine(ev)) continue;
       const people = (ev.attendees || []).filter((a) => a && !a.resource && !a.self && a.email && String(a.email).toLowerCase() !== me).slice(0, 200);
