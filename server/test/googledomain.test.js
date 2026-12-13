@@ -791,6 +791,24 @@ test('Check what Google allows: each kind of access is asked for and read once, 
   assert.deepEqual(some.filter((c) => !c.ok && !c.skipped).map((c) => c.key), ['groups', 'chat']);
   assert.match(some.find((c) => c.key === 'chat').problem, /^Not delegated yet\. Scopes to add: .*chat\.spaces\.readonly, .*chat\.messages\.readonly$/);
   assert.match(some.find((c) => c.key === 'groups').problem, /^Not Authorized.*must be an administrator at Google.*to list groups\)$/);
+  // A whole-company move asked for now is refused by the server itself, with what needs setting: nothing is moved.
+  const runAt = async () => (await ana('GET', '/api/orgs/current/migration/google')).body.run;
+  const idle = async () => { for (let i = 0; i < 200; i++) { const r = await runAt(); if (r?.status !== 'running') return r; await new Promise((x) => setTimeout(x, 50)); } throw new Error('the run never finished'); };
+  const wasAt = (await runAt()).started_at;
+  const refused = await ana('POST', '/api/orgs/current/migration/google/bring', {});
+  assert.deepEqual([refused.status, refused.body.error, refused.body.checks.filter((c) => !c.ok && !c.skipped).map((c) => c.key)],
+    [412, 'Nothing was moved: 2 things need setting first (Groups, Google Chat history). Check what Google allows says how; Move anyway leaves them out', ['groups', 'chat']]);
+  assert.equal((await runAt()).started_at, wasAt);
+  // Told to go ahead anyway, it does (those parts are left out); what is new since isn't held up by the check either.
+  const anyway = await ana('POST', '/api/orgs/current/migration/google/bring', { anyway: true });
+  assert.equal(anyway.status, 202);
+  assert.notEqual((await idle()).started_at, wasAt);
+  assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', { again: true })).status, 202);
+  await idle();
+  // Once it is set at Google, the move starts without being told anyway: the server looks again, not at what it saw before.
+  chatAllowed = true; groupsOn = true;
+  assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 202);
+  await idle();
   chatAllowed = true; groupsOn = true; chatOn = false;
   const off = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
   assert.match(off.find((c) => c.key === 'chat').problem, /Google Chat API has not been used.*turn on the Google Chat API, with a Chat app configured, in the service account’s Google Cloud project\)$/);

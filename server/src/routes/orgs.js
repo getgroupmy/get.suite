@@ -82,6 +82,7 @@ function describe(full) {
   };
 }
 
+const lastCheck = new Map(); // org → { at, checks }: what Google allowed when last asked (before a whole-company move)
 function updateOrg(orgId, body, { asSuper, user }) {
   if (body.name !== undefined) q('UPDATE orgs SET name = ? WHERE id = ?').run(str(body.name, { required: true, name: 'Company name', max: 100 }), orgId);
   if (body.allow_external !== undefined) q('UPDATE orgs SET allow_external = ? WHERE id = ?').run(body.allow_external ? 1 : 0, orgId);
@@ -358,7 +359,21 @@ export default function orgRoutes() {
   });
   // Everyone's calendars, contacts and Drive from Google, in the background ({ again: true } to include people already done).
   // GET …/migration/google carries the run: { status, people: [{ name, email, status, step, summary, error }] }.
-  r.post('/current/migration/google/bring', requireAdmin, (req, res) => {
+  // A whole-company move (not { again: true }) looks first at what Google allows: when something needs setting it
+  // answers 412 with { error, checks } and nothing is moved, unless { anyway: true }. A check that passed in the
+  // last ten minutes (GET …/check) isn't made again.
+  r.post('/current/migration/google/bring', requireAdmin, async (req, res) => {
+    if (req.body?.again !== true && req.body?.anyway !== true) {
+      const orgId = req.user.org_id;
+      const failing = (c) => c.checks.filter((x) => !x.ok && !x.skipped);
+      let c = lastCheck.get(orgId);
+      if (!c || Date.now() - c.at > 10 * 60e3 || failing(c).length) {
+        try { c = { at: Date.now(), checks: await checkGoogle(orgId) }; } catch (e) { throw new HttpError(e.status || 400, e.message); }
+        lastCheck.set(orgId, c);
+      }
+      const k = failing(c).length;
+      if (k) { res.status(412).json({ error: `Nothing was moved: ${k} ${k === 1 ? 'thing needs' : 'things need'} setting first (${failing(c).map((x) => x.label).slice(0, 4).join(', ')}${k > 4 ? '…' : ''}). Check what Google allows says how; Move anyway leaves ${k === 1 ? 'it' : 'them'} out`, checks: c.checks }); return; }
+    }
     let run;
     try { run = bringEveryone(req, { again: req.body?.again === true }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
     audit(req, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people` });
@@ -373,7 +388,7 @@ export default function orgRoutes() {
   });
   // Before a move: what Google allows of each kind of access the move uses (nothing is brought).
   r.get('/current/migration/google/check', requireAdmin, async (req, res) => {
-    try { res.json({ checks: await checkGoogle(req.user.org_id) }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+    try { const checks = await checkGoogle(req.user.org_id); lastCheck.set(req.user.org_id, { at: Date.now(), checks }); res.json({ checks }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
   });
   // What is left before switching over from Google: { steps: [{ key, label, ok, skipped, detail, at }] }.
   r.get('/current/migration/google/switch', requireAdmin, async (req, res) => {

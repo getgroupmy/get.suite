@@ -12,7 +12,7 @@ const mk = async (who) => {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   const p = await ctx.newPage();
   p.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
-  p.on('console', (m) => m.type() === 'error' && !/40[0-4]|503|Content Security|sandboxed/.test(m.text()) && errors.push(`${who}: ${m.text()}`));
+  p.on('console', (m) => m.type() === 'error' && !/40[0-4]|412|503|Content Security|sandboxed/.test(m.text()) && errors.push(`${who}: ${m.text()}`));
   return p;
 };
 const page = await mk('olivia');
@@ -501,6 +501,9 @@ await step('a second click brings nothing twice: everyone and the shared drive a
   await wait.getByRole('button', { name: 'Fix first' }).click();
   await wait.waitFor({ state: 'hidden' });
   if ((await api(page, 'GET', '/orgs/current/migration/google')).body.run.started_at !== before) throw new Error('a run was started all the same');
+  // The server holds the same rule for a move asked of it directly: refused, with what needs setting.
+  const direct = await api(page, 'POST', '/orgs/current/migration/google/bring', {});
+  if (direct.status !== 412 || !/^Nothing was moved: 1 thing needs setting first \(Google Chat history\)/.test(direct.body.error) || !Array.isArray(direct.body.checks)) throw new Error(`asked directly: ${direct.status} ${JSON.stringify(direct.body).slice(0, 300)}`);
   // Again, and this time Move anyway: the move goes ahead (Chat was turned on at Google in the meantime).
   await card.getByRole('button', { name: 'Move the whole company here' }).click();
   await wait.getByRole('button', { name: 'Move anyway' }).waitFor({ timeout: 20000 });

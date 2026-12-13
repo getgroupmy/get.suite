@@ -60,7 +60,7 @@ function GoogleWorkspace() {
       found = await get('/orgs/current/migration/google/people');
       setPlan(found);
     }
-    await post('/orgs/current/migration/google/bring', { again: everyone });
+    await post('/orgs/current/migration/google/bring', { again: everyone, anyway: !check }); // (the server looks again unless it was told Move anyway)
     setG(await get('/orgs/current/migration/google'));
     toast(everyone ? 'Bringing over what’s new: it carries on in the background' : 'Moving everyone over: it carries on in the background');
   });
@@ -175,7 +175,7 @@ function GoogleWorkspace() {
             <h3 style={{ margin: 0 }}>Their calendars, contacts and Drive</h3>
             <p className="muted small" style={{ margin: 0 }}>Brings each person’s own Google calendars, contacts and the files they own in My Drive into their account here, one person after another in the background, after the company’s Google groups are made here with their members (Google Docs, Sheets and Slides as Word, Excel and PowerPoint files, in a <em>From Google</em> folder), with who each was shared with and the comments on it, and their Google forms with the responses they got and their Google Tasks lists and Google Keep notes. People already brought over from Google are skipped. The company’s shared drives come last, each as a shared drive here with the same members, then everyone’s Google Chat history (spaces as private channels, direct messages between colleagues). {g.mail ? 'Each person’s Gmail is copied into their mailbox here too (a few mailboxes at a time; the table below shows how far each has got).' : 'Mail isn’t set up on this server, so mail is left out; once it is, run this again and everyone’s Gmail is copied too.'}</p>
             <div className="row wrap">
-              <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { await post('/orgs/current/migration/google/bring', { again }); setG(await get('/orgs/current/migration/google')); })}>{running ? 'Bringing them over…' : 'Bring them over'}</button>
+              <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { await post('/orgs/current/migration/google/bring', { again, anyway: true }); setG(await get('/orgs/current/migration/google')); })}>{running ? 'Bringing them over…' : 'Bring them over'}</button>
               {running && <button type="button" className="btn" disabled={busy || g.run.stopping} onClick={() => run(async () => { await post('/orgs/current/migration/google/stop', {}); setG(await get('/orgs/current/migration/google')); })}>{g.run.stopping ? 'Stopping…' : 'Stop'}</button>}
               {g.run && !running && <button type="button" className="btn" disabled={busy} onClick={report}>Download report (.csv)</button>}
               <label className="row small" style={{ gap: 6 }}><input type="checkbox" checked={again} disabled={running} onChange={(e) => setAgain(e.target.checked)} /> Include people already brought over (for what is new at Google since: files and task lists already here don’t come twice)</label>
