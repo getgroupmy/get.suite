@@ -36,6 +36,15 @@ function broughtFiles(orgId, ids) {
   const shared = new Map();
   for (const r of q('SELECT b.gid, f.id, f.kind, f.name, f.mime FROM google_drive_files_brought b JOIN files f ON f.id = b.file_id WHERE f.trashed = 0 AND b.org_id = ?').all(orgId)) shared.set(r.gid, { id: r.id, kind: r.kind, name: r.name, mime: r.mime });
   for (const r of q('SELECT b.drive_id AS gid, f.id, f.kind, f.name, f.mime FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE f.trashed = 0 AND b.org_id = ?').all(orgId)) shared.set(r.gid, { id: r.id, kind: r.kind, name: r.name, mime: r.mime });
+  // Folders too (for links and shortcuts to them): a person's own, and the shared drives'.
+  for (const r of q(`SELECT b.gid, b.whose, f.id, f.kind, f.name FROM google_folders_brought b JOIN files f ON f.id = b.file_id WHERE f.trashed = 0 AND b.whose IN (${marks})`).all(...ids)) {
+    const f = { id: r.id, kind: r.kind, name: r.name, mime: null };
+    if (!own.has(r.gid)) own.set(r.gid, new Map());
+    own.get(r.gid).set(r.whose, f);
+    if (!any.has(r.gid)) any.set(r.gid, new Map());
+    any.get(r.gid).set(f.id, f);
+  }
+  for (const r of q('SELECT b.gid, f.id, f.kind, f.name FROM google_folders_brought b JOIN files f ON f.id = b.file_id WHERE f.trashed = 0 AND b.whose = ?').all(`drive:${orgId}`)) shared.set(r.gid, { id: r.id, kind: r.kind, name: r.name, mime: null });
   if (!any.size && !shared.size) return null;
   // Their own copy first, then the company's shared drives, then a copy only one person has.
   return (gid, userId) => own.get(gid)?.get(userId) || shared.get(gid) || (any.get(gid)?.size === 1 ? [...any.get(gid).values()][0] : null);
@@ -58,7 +67,10 @@ export function makeGoogleShortcuts(orgId, ids) {
     const parent = s.parent_id && q("SELECT id FROM files WHERE id = ? AND kind = 'folder' AND trashed = 0 AND owner_id = ?").get(s.parent_id, s.user_id) ? s.parent_id : null;
     const dup = parent ? q('SELECT 1 FROM file_shortcuts WHERE parent_id = ? AND target_id = ?').get(parent, f.id)
       : q('SELECT 1 FROM file_shortcuts WHERE parent_id IS NULL AND owner_id = ? AND target_id = ?').get(s.user_id, f.id);
-    if (!dup && parent !== f.id && q('SELECT COUNT(*) AS n FROM file_shortcuts WHERE owner_id = ?').get(s.user_id).n < 500) {
+    // (A folder can't hold a shortcut to itself, or to a folder it is in.)
+    let inside = false;
+    for (let at = parent, i = 0; at && i < 100; i++) { if (at === f.id) { inside = true; break; } at = q('SELECT parent_id FROM files WHERE id = ?').get(at)?.parent_id; }
+    if (!dup && !inside && q('SELECT COUNT(*) AS n FROM file_shortcuts WHERE owner_id = ?').get(s.user_id).n < 500) {
       q('INSERT INTO file_shortcuts (id, owner_id, parent_id, target_id, created_at) VALUES (?, ?, ?, ?, ?)').run(uid(), s.user_id, parent, f.id, Date.now());
       n++;
     }

@@ -408,7 +408,7 @@ export async function googleDriveItems(token, { max = 20000, drive = null } = {}
     for (const f of await list(parent)) {
       if (out.length >= max) return;
       const base = String(f.name || 'untitled').replace(/[\\/]/g, '_');
-      if (f.mimeType === FOLDER) { const path = prefix ? `${prefix}/${base}` : base; out.push({ path, dir: true, shared: sharedWith(f), starred: !!f.starred, description: String(f.description || '') }); await walk(f.id, path); continue; }
+      if (f.mimeType === FOLDER) { const path = prefix ? `${prefix}/${base}` : base; out.push({ path, dir: true, gid: String(f.id), shared: sharedWith(f), starred: !!f.starred, description: String(f.description || '') }); await walk(f.id, path); continue; }
       // A shortcut has no file of its own: where it is and what it points at are kept (out.shortcuts), to be made
       // a shortcut here once what it points at has been brought.
       if (f.mimeType === 'application/vnd.google-apps.shortcut') { if (f.shortcutDetails?.targetId && out.shortcuts.length < 500) out.shortcuts.push({ gid: String(f.id), target: String(f.shortcutDetails.targetId), folder: prefix }); continue; }

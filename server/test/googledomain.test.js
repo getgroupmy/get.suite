@@ -1014,6 +1014,18 @@ test('links to Google files in what was brought (chat, events, notes, tasks) are
   assert.equal(makeGoogleShortcuts(kimUser.org_id, ids), 1);
   assert.deepEqual(cuts(), [{ parent_id: null, target_id: mine(boUser) }]);
   assert.equal(makeGoogleShortcuts(kimUser.org_id, ids), 0);
+  // Folders are remembered too: a link to a shared drive's folder leads to the folder here, and a shortcut to it is made.
+  const sd = q("SELECT b.file_id, f.owner_id FROM google_folders_brought b JOIN files f ON f.id = b.file_id WHERE b.whose = ? AND b.gid = 'sd'").get(`drive:${kimUser.org_id}`);
+  assert.ok(sd);
+  q("INSERT INTO notes (id, owner_id, title, body, position, created_at, updated_at) VALUES ('relink-f', ?, 'Where', 'https://drive.google.com/drive/folders/sd?usp=sharing', 0, ?, ?)").run(kimUser.id, t, t);
+  assert.equal(relinkGoogle(kimUser.org_id, ids, base), 1);
+  assert.equal(q("SELECT body FROM notes WHERE id = 'relink-f'").get().body, `${base}/drive/folder/${sd.file_id}`);
+  q("DELETE FROM notes WHERE id = 'relink-f'").run();
+  q("INSERT INTO google_shortcuts (user_id, gid, target, parent_id) VALUES (?, 'sc-folder', 'sd', NULL), (?, 'sc-self', 'sd', ?)").run(sd.owner_id, sd.owner_id, sd.file_id);
+  assert.equal(makeGoogleShortcuts(kimUser.org_id, [sd.owner_id]), 1); // (not the one that would sit inside the folder it points at)
+  assert.equal(q('SELECT COUNT(*) AS n FROM file_shortcuts WHERE owner_id = ? AND target_id = ? AND parent_id IS NULL').get(sd.owner_id, sd.file_id).n, 1);
+  q('DELETE FROM file_shortcuts WHERE target_id = ?').run(sd.file_id);
+  q("DELETE FROM google_shortcuts WHERE gid IN ('sc-folder', 'sc-self')").run();
   // The site's address: the configured one, else the one the admin is on; a nightly run without either changes nothing.
   assert.equal(baseOf({ protocol: 'https', get: () => 'ws.example' }), process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/+$/, '') : 'https://ws.example');
   if (!process.env.PUBLIC_URL) assert.equal(baseOf({ user: kimUser, ip: null }), '');

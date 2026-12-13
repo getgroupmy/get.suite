@@ -143,6 +143,11 @@ q(`CREATE TABLE IF NOT EXISTS google_event_files (
 // in (when that folder came in the same run; else their My Drive), and whether it has been made here (done).
 q(`CREATE TABLE IF NOT EXISTS google_shortcuts (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, target TEXT NOT NULL, parent_id TEXT, done INTEGER, PRIMARY KEY (user_id, gid))`).run();
+// The folders that came from Google (by their id there) and the folders here they became: whose is a person's id,
+// or drive:<company id> for the folders of the company's shared drives. (For links and shortcuts to them.)
+q('CREATE TABLE IF NOT EXISTS google_folders_brought (whose TEXT NOT NULL, gid TEXT NOT NULL, file_id TEXT NOT NULL, PRIMARY KEY (whose, gid))').run();
+/** Remember which folders here the folders among these items became (ids: each one's path → its id here). */
+export const rememberFolders = (whose, items, ids) => tx(() => { for (const x of items) if (x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_folders_brought (whose, gid, file_id) VALUES (?, ?, ?)').run(whose, x.gid, ids.get(x.path)); });
 export const eventSig = (e) => JSON.stringify([e.title, e.description || '', e.location || '', e.start, e.end, e.all_day ? 1 : 0, e.rrule || '', e.exdates || '[]']);
 // The files of someone's Google Drive already brought here, by their id at Google (so a later run brings only new ones).
 q(`CREATE TABLE IF NOT EXISTS google_files_brought (
@@ -531,6 +536,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       if (out.drive) {
         const t = Date.now();
         tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_files_brought (user_id, gid, file_id, at, modified, name) VALUES (?, ?, ?, ?, ?, ?)').run(user.id, x.gid, ids.get(x.path), t, x.modified || null, x.path.split('/').pop()); });
+        rememberFolders(user.id, items, ids);
         detailsAsAtGoogle(items, ids, user.id);
         Object.assign(out.drive, already && more, shareAsAtGoogle(user, items, ids), await commentsAsAtGoogle(user, token, items, ids));
       }

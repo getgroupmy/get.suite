@@ -10,7 +10,7 @@ import { notify } from '../notifications.js';
 import { setPhotoOf } from '../routes/users.js';
 import { cleanFeatures } from '../routes/rooms.js';
 import { sendTo } from '../hub.js';
-import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
+import { rememberFolders, bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
 import { gmailFilterRules } from './gmailfilters.js';
 import { forwardingAllowed, cleanAddress, rowOf as forwardingOf } from '../mail/forwarding.js';
@@ -107,7 +107,8 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
     const known = had ? new Map(q('SELECT gid, file_id, modified, at FROM google_drive_files_brought WHERE org_id = ? AND drive_id = ?').all(orgId, d.id).map((r) => [r.gid, r])) : null;
     if (had && !known.size) { d.status = 'skipped'; onDrive(drives); continue; }
     if (!had) { d.status = 'running'; onDrive(drives); }
-    const remember = (items, ids) => tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_drive_files_brought (org_id, drive_id, gid, at, file_id, modified) VALUES (?, ?, ?, ?, ?, ?)').run(orgId, d.id, x.gid, Date.now(), ids.get(x.path), x.modified || null); });
+    const remember = (items, ids) => { rememberFolders(`drive:${orgId}`, items, ids); rememberFiles(items, ids); };
+    const rememberFiles = (items, ids) => tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_drive_files_brought (org_id, drive_id, gid, at, file_id, modified) VALUES (?, ?, ?, ?, ?, ?)').run(orgId, d.id, x.gid, Date.now(), ids.get(x.path), x.modified || null); });
     // Its members at Google who have an account here get the drive (a role changed at Google is changed here); Google
     // groups that are members, the same groups here. Nobody is taken off. → how many people it wasn't shared with before
     const shareWith = (root, ownerId, members) => {
