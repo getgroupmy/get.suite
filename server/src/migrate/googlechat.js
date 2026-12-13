@@ -132,8 +132,8 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
             if (m.thread && !threads.has(m.thread)) { const first = old(m.thread); if (first) threads.set(m.thread, first); }
             const parent = m.thread && m.reply ? threads.get(m.thread) || null : null;
             if (m.thread && !threads.has(m.thread)) { threads.set(m.thread, id); q('INSERT OR REPLACE INTO google_chat_threads (org_id, thread, message_id) VALUES (?, ?, ?)').run(orgId, m.thread, id); }
-            q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-              .run(id, had.id, user, user ? null : (m.sender_name || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent, filesOf(user, m));
+            q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id, files, edited_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(id, had.id, user, user ? null : (m.sender_name || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent, filesOf(user, m), m.edited || null);
             react(id, m);
             st.messages++;
           }
@@ -172,7 +172,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
           if (taken(name)) name = `${base}-google`;
           for (let i = 2; taken(name); i++) name = `${base}-google-${i}`;
           channelId = crypto.randomUUID();
-          q('INSERT INTO channels (id, org_id, name, created_by, created_at, private, topic) VALUES (?, ?, ?, ?, ?, 1, ?)').run(channelId, orgId, name, p.id, messages[0].at, `From Google Chat: ${title}`.slice(0, 250));
+          q('INSERT INTO channels (id, org_id, name, created_by, created_at, private, topic) VALUES (?, ?, ?, ?, ?, 1, ?)').run(channelId, orgId, name, p.id, messages[0].at, `From Google Chat: ${title}${s.about ? ` · ${s.about}` : ''}`.slice(0, 250)); // (with what the space said it was for)
           for (const u of memberIds) q('INSERT INTO channel_members (channel_id, user_id) VALUES (?, ?)').run(channelId, u);
         }
         const threads = new Map(); // Google's thread → the first message of it here
@@ -180,8 +180,8 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
           const id = crypto.randomUUID(), user = idOf(m.sender);
           const parent = m.thread && m.reply ? threads.get(m.thread) || null : null;
           if (m.thread && !threads.has(m.thread)) { threads.set(m.thread, id); q('INSERT OR REPLACE INTO google_chat_threads (org_id, thread, message_id) VALUES (?, ?, ?)').run(orgId, m.thread, id); }
-          q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-            .run(id, channelId, user, user ? null : (m.sender_name || names.get(m.sender) || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent, filesOf(user, m));
+          q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id, files, edited_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(id, channelId, user, user ? null : (m.sender_name || names.get(m.sender) || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent, filesOf(user, m), m.edited || null);
           react(id, m);
           st.messages++;
         }

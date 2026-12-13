@@ -320,7 +320,7 @@ export async function googleChatSpaces(token) {
   let page = null;
   do {
     const r = await getJson(`${CHAT()}/v1/spaces?${new URLSearchParams({ pageSize: '1000', ...(page && { pageToken: page }) })}`, token);
-    out.push(...(r.spaces || []).filter((s) => /^spaces\/[\w-]+$/.test(String(s.name))).map((s) => ({ name: s.name, title: String(s.displayName || ''), type: s.spaceType || (s.type === 'DM' ? 'DIRECT_MESSAGE' : 'SPACE') })));
+    out.push(...(r.spaces || []).filter((s) => /^spaces\/[\w-]+$/.test(String(s.name))).map((s) => ({ name: s.name, title: String(s.displayName || ''), about: String(s.spaceDetails?.description || '').replace(/\s+/g, ' ').trim(), type: s.spaceType || (s.type === 'DM' ? 'DIRECT_MESSAGE' : 'SPACE') })));
     page = r.nextPageToken;
   } while (page && out.length < 5000);
   return out;
@@ -404,7 +404,7 @@ export async function googleChatMessages(token, space, { max = 100000, since = n
   do {
     const r = await getJson(`${CHAT()}/v1/${space}/messages?${new URLSearchParams({ pageSize: '1000', orderBy: 'createTime asc', ...(since && { filter: `createTime > "${new Date(since).toISOString()}"` }), ...(page && { pageToken: page }) })}`, token);
     // (A message deleted at Google, or one with nothing to read (an app's card, say), would be a blank line here: left out.)
-    out.push(...(r.messages || []).filter((m) => !m.deleteTime && !m.deletionMetadata && chatMessageText(m).trim()).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), name: String(m.name || ''), reacted: Array.isArray(m.emojiReactionSummaries) && m.emojiReactionSummaries.length > 0, text: chatMessageText(m, { uploads: false, mention }), uploads: chatUploads(m), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
+    out.push(...(r.messages || []).filter((m) => !m.deleteTime && !m.deletionMetadata && chatMessageText(m).trim()).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), name: String(m.name || ''), reacted: Array.isArray(m.emojiReactionSummaries) && m.emojiReactionSummaries.length > 0, text: chatMessageText(m, { uploads: false, mention }), uploads: chatUploads(m), edited: Date.parse(m.lastUpdateTime) > Date.parse(m.createTime) ? Date.parse(m.lastUpdateTime) : null, at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
     page = r.nextPageToken;
   } while (page && out.length < max);
   return out.filter((m) => !since || m.at > since).sort((a, b) => a.at - b.at);

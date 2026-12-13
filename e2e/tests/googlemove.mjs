@@ -122,14 +122,14 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/v1/forms/form1/responses') return json(200, { responses: [...(more ? [{ responseId: 'r2', createTime: '2025-07-01T10:00:00Z', lastSubmittedTime: '2025-07-01T10:00:00Z', respondentEmail: 'bo@acme.com', answers: { q1: { textAnswers: { answers: [{ value: 'Tuesday' }] } } } }] : []), { responseId: 'r1', createTime: '2025-06-01T10:00:00Z', lastSubmittedTime: '2025-06-01T10:00:00Z', respondentEmail: 'kim@acme.com', answers: { q1: { textAnswers: { answers: [{ value: 'Thursday' }] } }, q2: { textAnswers: { answers: [{ value: 'No nuts for me' }] } } } }] });
   // Google Chat: one space with all three in it, and Olivia's direct messages with Kim.
   if (u.pathname === '/v1/spaces' && chatOff) return json(403, { error: { message: 'Google Chat API has not been used in project 1234 before or it is disabled' } });
-  if (u.pathname === '/v1/spaces') return json(200, { spaces: [{ name: 'spaces/S1', displayName: 'Launch team', spaceType: 'SPACE' }, ...(me === 'bo@acme.com' ? [] : [{ name: 'spaces/D1', spaceType: 'DIRECT_MESSAGE' }])] });
+  if (u.pathname === '/v1/spaces') return json(200, { spaces: [{ name: 'spaces/S1', displayName: 'Launch team', spaceType: 'SPACE', spaceDetails: { description: 'Everything for the launch' } }, ...(me === 'bo@acme.com' ? [] : [{ name: 'spaces/D1', spaceType: 'DIRECT_MESSAGE' }])] });
   const human = (id, displayName) => ({ member: { name: `users/${id}`, displayName, type: 'HUMAN' } });
   if (u.pathname === '/v1/spaces/S1/members') return json(200, { memberships: [human(1, 'Olivia Owner'), human(2, 'Kim Park'), human(3, 'Bo Lind')] });
   if (u.pathname === '/v1/spaces/D1/members') return json(200, { memberships: [human(1, 'Olivia Owner'), human(2, 'Kim Park')] });
   if (u.pathname === '/v1/media/r1') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')); }
   if (u.pathname === '/v1/spaces/S1/messages/m1/reactions') return json(200, { reactions: [{ user: { name: 'users/1' }, emoji: { unicode: '👍' } }, { user: { name: 'users/3' }, emoji: { unicode: '👍' } }, { user: { name: 'users/777' }, emoji: { unicode: '👍' } }, { user: { name: 'users/3' }, emoji: { customEmoji: { uid: 'x' } } }] });
   if (u.pathname === '/v1/spaces/S1/messages') return json(200, { messages: [
-    { name: 'spaces/S1/messages/m1', emojiReactionSummaries: [{ emoji: { unicode: '👍' }, reactionCount: 3 }], sender: { name: 'users/2' }, createTime: '2025-05-01T08:00:00Z', text: 'Kickoff is on Monday, the plan: https://docs.google.com/document/d/f1/edit', attachment: [{ contentName: 'Launch plan.txt', driveDataRef: { driveFileId: 's1' } }, { contentName: 'whiteboard.png', contentType: 'image/png', attachmentDataRef: { resourceName: 'r1' } }], thread: { name: 'spaces/S1/threads/T1' } },
+    { name: 'spaces/S1/messages/m1', emojiReactionSummaries: [{ emoji: { unicode: '👍' }, reactionCount: 3 }], sender: { name: 'users/2' }, createTime: '2025-05-01T08:00:00Z', lastUpdateTime: '2025-05-01T08:10:00Z', text: 'Kickoff is on Monday, the plan: https://docs.google.com/document/d/f1/edit', attachment: [{ contentName: 'Launch plan.txt', driveDataRef: { driveFileId: 's1' } }, { contentName: 'whiteboard.png', contentType: 'image/png', attachmentDataRef: { resourceName: 'r1' } }], thread: { name: 'spaces/S1/threads/T1' } },
     { sender: { name: 'users/2' }, createTime: '2025-05-01T08:30:00Z', text: 'Wrong channel, sorry', deleteTime: '2025-05-01T08:31:00Z', deletionMetadata: { deletionType: 'CREATOR' } }, { sender: { name: 'users/2' }, createTime: '2025-05-01T08:40:00Z', text: '', cardsV2: [{ cardId: 'c' }] },
     { sender: { name: 'users/3' }, createTime: '2025-05-01T09:00:00Z', text: 'I will book the room', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
     { sender: { name: 'users/777', displayName: 'Chris Client' }, createTime: '2025-05-02T09:00:00Z', text: 'Thanks, see you there @Kim Park', annotations: [{ type: 'USER_MENTION', startIndex: 22, length: 9, userMention: { user: { name: 'users/2' } } }], thread: { name: 'spaces/S1/threads/T2' } },
@@ -386,6 +386,9 @@ await step('Chat has the space from Google as a private channel with its message
   const list = chans.channels || chans;
   const space = list.find((c) => c.name === 'launch-team');
   if (!space || !space.private || space.unread) throw new Error(`the channel: ${JSON.stringify(space)}`);
+  // What the space said it was for at Google is in the channel's topic, and Kim's edited message says it was edited.
+  if (space.topic !== 'From Google Chat: Launch team · Everything for the launch') throw new Error(`the topic: ${space.topic}`);
+  if (!(kickoff.messages || kickoff).some((m) => m.body.startsWith('Kickoff is on Monday') && m.edited_at === Date.parse('2025-05-01T08:10:00Z'))) throw new Error('the edited message isn’t marked edited');
   await page.getByText('Kim Park').first().click();
   await page.getByText('Lunch on Friday?').first().waitFor({ timeout: 15000 });
   await page.getByText('Yes please').first().waitFor();
