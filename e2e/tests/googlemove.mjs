@@ -127,7 +127,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/v1/spaces/S1/members') return json(200, { memberships: [human(1, 'Olivia Owner'), human(2, 'Kim Park'), human(3, 'Bo Lind')] });
   if (u.pathname === '/v1/spaces/D1/members') return json(200, { memberships: [human(1, 'Olivia Owner'), human(2, 'Kim Park')] });
   if (u.pathname === '/v1/spaces/S1/messages') return json(200, { messages: [
-    { sender: { name: 'users/2' }, createTime: '2025-05-01T08:00:00Z', text: 'Kickoff is on Monday, the plan: https://docs.google.com/document/d/f1/edit', thread: { name: 'spaces/S1/threads/T1' } },
+    { sender: { name: 'users/2' }, createTime: '2025-05-01T08:00:00Z', text: 'Kickoff is on Monday, the plan: https://docs.google.com/document/d/f1/edit', attachment: [{ contentName: 'Launch plan.txt', driveDataRef: { driveFileId: 's1' } }, { contentName: 'whiteboard.png', attachmentDataRef: { resourceName: 'r1' } }], thread: { name: 'spaces/S1/threads/T1' } },
     { sender: { name: 'users/3' }, createTime: '2025-05-01T09:00:00Z', text: 'I will book the room', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
     { sender: { name: 'users/777', displayName: 'Chris Client' }, createTime: '2025-05-02T09:00:00Z', text: 'Thanks, see you there', thread: { name: 'spaces/S1/threads/T2' } },
     ...(more ? [{ sender: { name: 'users/3' }, createTime: '2025-07-02T08:00:00Z', text: 'Room is booked', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true }] : [])] });
@@ -213,7 +213,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   if (!cut || !/^Plan of olivia@acme.com/.test(cut.name)) throw new Error(`the shortcut: ${JSON.stringify(cut)}`);
   // And her shortcut to a folder of hers is a shortcut to that folder here.
   if (!(myDrive.files || myDrive).some((f) => f.shortcut_id && f.kind === 'folder' && f.name === 'Archive')) throw new Error(`the folder shortcut: ${JSON.stringify((myDrive.files || myDrive).map((f) => [f.name, f.kind, !!f.shortcut_id]))}`);
-  await prog.getByLabel('Links to Google files').getByText('✓ 1 in chat, events, notes and tasks now open the copy here').waitFor();
+  await prog.getByLabel('Links to Google files').getByText('✓ 2 in chat, events, notes and tasks now open the copies here').waitFor();
   const withPhoto = (await api(page, 'GET', '/users/photos')).body;
   if (withPhoto.map((x) => x.email).join() !== 'kim@acme.com') throw new Error(`who has a photo: ${JSON.stringify(withPhoto)}`);
   await card.getByText('5 people at Google · 3 already here').waitFor();
@@ -366,6 +366,10 @@ await step('Chat has the space from Google as a private channel with its message
   // (Her Google Doc came as a Word file, so it opens in Drive's preview.)
   const planLink = await page.locator(`a[href^="${B}/drive?preview="]`).first().getAttribute('href', { timeout: 10000 });
   if (await page.getByText('docs.google.com').count()) throw new Error(`the link in chat: ${planLink}`);
+  // What was attached to her message: the shared drive's file as a link to it here, the picture by its name.
+  await page.getByText('[Attachment: whiteboard.png]').first().waitFor();
+  await page.getByText('Launch plan.txt:').first().waitFor();
+  if (await page.locator(`a[href^="${B}/drive?preview="]`).count() < 2 || await page.getByText('drive.google.com').count()) throw new Error('the attached Drive file isn’t a link to the copy here');
   await page.getByText('Chris Client').first().waitFor();
   await page.screenshot({ path: `${SP}/shots/move-chat.png` });
   const chans = (await api(page, 'GET', '/chat/channels')).body;

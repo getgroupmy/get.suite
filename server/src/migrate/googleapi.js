@@ -336,6 +336,19 @@ export async function googleChatMembers(token, space) {
   } while (page && out.length < 5000);
   return out;
 }
+/**
+ * What a Chat message says, with what was attached to it said under it: a Drive file as its link at Google (which
+ * the end of a company's run points at the copy here), a file uploaded into Chat by its name (those aren't brought).
+ */
+export function chatMessageText(m) {
+  const lines = [];
+  for (const a of Array.isArray(m?.attachment) ? m.attachment.slice(0, 20) : []) {
+    const name = String(a?.contentName || 'file').replace(/\s+/g, ' ').slice(0, 200), gid = a?.driveDataRef?.driveFileId;
+    lines.push(typeof gid === 'string' && /^[\w-]+$/.test(gid) ? `${name}: https://drive.google.com/file/d/${gid}/view` : `[Attachment: ${name}]`);
+  }
+  const text = String(m?.text || '');
+  return lines.length ? `${text}${text ? '\n' : ''}${lines.join('\n')}` : text;
+}
 /** A Chat conversation's messages, oldest first: [{ sender: "users/…", sender_name, text, at, thread, reply }]. */
 /** (since: only messages made after that time, ms) */
 export async function googleChatMessages(token, space, { max = 100000, since = null } = {}) {
@@ -343,7 +356,7 @@ export async function googleChatMessages(token, space, { max = 100000, since = n
   let page = null;
   do {
     const r = await getJson(`${CHAT()}/v1/${space}/messages?${new URLSearchParams({ pageSize: '1000', orderBy: 'createTime asc', ...(since && { filter: `createTime > "${new Date(since).toISOString()}"` }), ...(page && { pageToken: page }) })}`, token);
-    out.push(...(r.messages || []).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), text: String(m.text || ''), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
+    out.push(...(r.messages || []).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), text: chatMessageText(m), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
     page = r.nextPageToken;
   } while (page && out.length < max);
   return out.filter((m) => !since || m.at > since).sort((a, b) => a.at - b.at);

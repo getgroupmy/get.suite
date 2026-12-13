@@ -154,7 +154,7 @@ const google = http.createServer((req, res) => {
       if (url.pathname === '/v1/spaces/D2/members') return send(200, { memberships: [human(K, 'Kim Park'), human(C, 'Chris Client')] });
       if (url.pathname === '/v1/spaces/S1/messages') return send(200, { messages: [
         { sender: { name: K }, createTime: at(1), text: 'Kickoff is Monday', thread: { name: 'spaces/S1/threads/T1' } },
-        { sender: { name: B }, createTime: at(2), text: 'I’ll book the room', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
+        { sender: { name: B }, createTime: at(2), text: 'I’ll book the room', attachment: [{ contentName: 'brief.txt', driveDataRef: { driveFileId: 'sf' } }, { contentName: 'photo.png', attachmentDataRef: { resourceName: 'x' } }], thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
         { sender: { name: C }, createTime: at(3), text: 'Thanks all', thread: { name: 'spaces/S1/threads/T2' } },
         { sender: { name: K }, createTime: at(4), text: '', thread: { name: 'spaces/S1/threads/T3' } },
         ...(moreAtGoogle ? [{ sender: { name: B }, createTime: '2025-07-02T08:00:00Z', text: 'Room is booked', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true }] : [])] });
@@ -418,8 +418,9 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([ch.private, ch.topic], [1, 'From Google Chat: Launch Team!']);
   assert.deepEqual(q('SELECT u.username FROM channel_members m JOIN users u ON u.id = m.user_id WHERE m.channel_id = ? ORDER BY 1').all(ch.id).map((r) => r.username), ['bo@acme.com', 'kim@acme.com']);
   const ms = q('SELECT m.id, m.body, m.bot, m.parent_id, m.created_at, u.username FROM messages m LEFT JOIN users u ON u.id = m.user_id WHERE m.channel_id = ? ORDER BY m.created_at').all(ch.id);
-  assert.deepEqual(ms.map((m) => [m.username, m.bot, m.body, m.parent_id === ms[0].id]), [['kim@acme.com', null, 'Kickoff is Monday', false], ['bo@acme.com', null, 'I’ll book the room', true], [null, 'Chris Client', 'Thanks all', false]]);
+  assert.deepEqual(ms.map((m) => [m.username, m.bot, m.body, m.parent_id === ms[0].id]), [['kim@acme.com', null, 'Kickoff is Monday', false], ['bo@acme.com', null, `I’ll book the room\nbrief.txt: ${ms[1].body.match(/https?:\/\/[^/]+/)?.[0]}/drive?preview=${q("SELECT file_id FROM google_drive_files_brought WHERE gid = 'sf'").get().file_id}\n[Attachment: photo.png]`, true], [null, 'Chris Client', 'Thanks all', false]]);
   assert.equal(ms[0].created_at, Date.parse('2025-05-01T08:00:00Z'));
+  assert.equal(run.links, 1); // (the Drive file attached to Bo’s message: its link leads to the shared drive’s copy here)
   const dm = q('SELECT c.id FROM channels c WHERE c.dm_key IS NOT NULL AND c.id IN (SELECT channel_id FROM google_chat_brought)').get();
   assert.deepEqual(q('SELECT body FROM messages WHERE channel_id = ? ORDER BY created_at').all(dm.id).map((m) => m.body), ['Lunch?', 'Sure']);
   assert.equal(q("SELECT COUNT(*) AS n FROM messages WHERE body = 'Invoice attached'").get().n, 0);

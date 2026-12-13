@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventToIcs, calendarIcs, personToVcard } from '../src/migrate/googleapi.js';
+import { eventToIcs, calendarIcs, personToVcard, chatMessageText } from '../src/migrate/googleapi.js';
 import { parseIcsEvent } from '../src/ics.js';
 import { contactsFromFile } from '../src/contactfiles.js';
 
@@ -59,6 +59,14 @@ test('an event’s video call (Google Meet or another) is kept as a link at the 
   assert.equal(about({ location: 'https://meet.google.com/abc-defg-hij', hangoutLink: 'https://meet.google.com/abc-defg-hij' }), null);
   assert.equal(about({ hangoutLink: 'javascript:alert(1)' }), null);
   assert.equal(about({ conferenceData: { entryPoints: 'x' } }), null);
+});
+
+test('what was attached to a Chat message is said under it: a Drive file by its link, an upload by its name', () => {
+  assert.equal(chatMessageText({ text: 'Here' }), 'Here');
+  assert.equal(chatMessageText({ text: 'Here', attachment: [{ contentName: 'Plan', driveDataRef: { driveFileId: 'abc-1_2' } }] }), 'Here\nPlan: https://drive.google.com/file/d/abc-1_2/view');
+  assert.equal(chatMessageText({ attachment: [{ contentName: 'photo\n.png', attachmentDataRef: { resourceName: 'r' } }, { driveDataRef: { driveFileId: 'x y' } }] }), '[Attachment: photo .png]\n[Attachment: file]');
+  assert.equal(chatMessageText({ text: 'x', attachment: 'no' }), 'x');
+  assert.equal(chatMessageText(null), '');
 });
 
 test('Google contacts become contacts', () => {

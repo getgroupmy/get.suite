@@ -28,7 +28,7 @@ const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a
  * - A direct message between two people who both have an account lands in their direct messages here; one with
  *   someone who has no account here is left out (and counted).
  * Messages keep their time, their author (or the author's name, when they have no account here) and their threads.
- * Everything is marked read, so years of history don't show as unread. Attachments are not brought.
+ * Everything is marked read, so years of history don't show as unread. What was attached is named under the message (see chatMessageText); uploads aren't brought.
  * A conversation brought before isn't brought twice: the messages written in it at Google since are added to it here
  * (a reply lands under its thread when the thread was remembered), and colleagues who joined a space there since
  * are added to the channel here; nobody is taken out.
