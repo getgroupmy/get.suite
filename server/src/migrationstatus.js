@@ -29,6 +29,8 @@ export function broughtIn(d = {}) {
     d.notes?.changed_here ? `${n(d.notes.changed_here, 'note', 'notes')} changed here too (left as here)` : null,
     d.signatures ? n(d.signatures, 'email signature', 'email signatures') : null,
     d.auto_reply ? 'vacation auto-reply' : null,
+    d.filters?.added ? n(d.filters.added, 'mail filter', 'mail filters') : null,
+    d.filters?.left_out ? `${n(d.filters.left_out, 'mail filter', 'mail filters')} left out (can’t be said here)` : null,
     d.forms?.forms ? `${n(d.forms.forms, 'form', 'forms')}${d.forms.responses ? ` (${n(d.forms.responses, 'response', 'responses')})` : ''}` : null,
     d.forms?.new_responses ? n(d.forms.new_responses, 'new form response', 'new form responses') : null,
   ].filter(Boolean).join(', ') || 'nothing new';

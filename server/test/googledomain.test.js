@@ -76,6 +76,9 @@ const google = http.createServer((req, res) => {
     // Gmail's vacation responder: Bo's is on until the end of 2099 (written as HTML only); Ana's ended long ago; Kim's is off.
     if (url.pathname === '/gmail/v1/users/me/settings/vacation') return send(200, me === 'bo@acme.com' ? { enableAutoReply: true, responseSubject: 'Away until spring', responseBodyHtml: '<div>I am away.<br>Ask <b>Kim</b> &amp; co.</div>', startTime: '1767225600000', endTime: '4102444800000' }
       : me === 'ana@acme.com' ? { enableAutoReply: true, responseSubject: 'Old', responseBodyPlainText: 'Back in 2020', endTime: '1577836800000' } : { enableAutoReply: false, responseBodyPlainText: 'Not on' });
+    // Gmail filters: Ana has two that can be said here and one that can't; her labels can be read.
+    if (url.pathname === '/gmail/v1/users/me/settings/filters') return send(200, me === 'ana@acme.com' ? { filter: [{ id: 'f1', criteria: { from: 'news@shop.example' }, action: { removeLabelIds: ['INBOX', 'UNREAD'] } }, { id: 'f2', criteria: { subject: 'Invoice' }, action: { addLabelIds: ['Label_7'], removeLabelIds: ['INBOX'] } }, { id: 'f3', criteria: { query: 'has:drive' }, action: { addLabelIds: ['STARRED'] } }] } : {});
+    if (url.pathname === '/gmail/v1/users/me/labels') return send(200, { labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }, { id: 'Label_7', name: 'Suppliers', type: 'user' }] });
     if (url.pathname === '/v1/notes') {
       if (url.searchParams.get('filter') !== 'trashed = false' && !url.searchParams.get('pageSize')) return send(400, { error: { message: 'bad filter' } });
       if (me !== 'kim@acme.com') return send(200, {});
@@ -253,7 +256,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 event, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 1 event, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 1 event, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -318,6 +321,10 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Bo's vacation responder at Google is his auto-reply here, as text, with its days; Ana's (ended) and Kim's (off) aren't.
   assert.deepEqual(q('SELECT u.username, v.enabled, v.subject, v.body, v.start_date, v.end_date FROM vacations v JOIN users u ON u.id = v.user_id').all().map((v) => Object.values(v)),
     [['bo@acme.com', 1, 'Away until spring', 'I am away.\nAsk Kim & co.', '2026-01-01', '2099-12-31']]);
+  // Ana's Gmail filters are filters in Mail here: skip the Inbox and mark read; and file under the label's name.
+  assert.deepEqual(JSON.parse(q("SELECT r.rules FROM mail_rules r JOIN users u ON u.id = r.user_id WHERE u.username = 'ana@acme.com'").get().rules).map((r) => [r.name, r.actions.moveTo, r.actions.markRead]),
+    [['From Gmail: from news@shop.example', 'Archive', true], ['From Gmail: subject Invoice', 'Suppliers', false]]);
+  assert.equal(q('SELECT COUNT(*) AS n FROM mail_rules').get().n, 1);
   // Kim's profile photo at Google is hers here (the others have none there); the run says so.
   assert.deepEqual(q('SELECT username FROM users WHERE photo_v IS NOT NULL').all().map((u) => u.username), ['kim@acme.com']);
   assert.deepEqual([...fs.readFileSync(path.join(process.env.DATA_DIR, 'photos', `${q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id}.jpg`))], [0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 0xfb, 0xff]);

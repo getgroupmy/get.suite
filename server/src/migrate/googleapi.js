@@ -200,6 +200,10 @@ export async function googleSignatures(token) {
 }
 /** The person's Gmail vacation responder, as Google gives it ({ enableAutoReply, responseSubject, responseBodyPlainText, responseBodyHtml, startTime, endTime }). */
 export const googleVacation = (token) => getJson(`${GMAIL()}/gmail/v1/users/me/settings/vacation`, token);
+/** The person's Gmail filters, as Google gives them ([{ id, criteria, action }]). */
+export const googleMailFilters = async (token) => (await getJson(`${GMAIL()}/gmail/v1/users/me/settings/filters`, token)).filter || [];
+/** The person's own Gmail labels: Map of id → name. */
+export const googleMailLabels = async (token) => new Map(((await getJson(`${GMAIL()}/gmail/v1/users/me/labels`, token)).labels || []).filter((l) => l && l.id && l.name && l.type !== 'system').map((l) => [String(l.id), String(l.name)]));
 export async function googleKeepNotes(token, { max = 5000 } = {}) {
   const out = [];
   let page = null;

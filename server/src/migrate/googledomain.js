@@ -10,10 +10,12 @@ import { notify } from '../notifications.js';
 import { setPhotoOf } from '../routes/users.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
-import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation } from './googleapi.js';
+import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleMailFilters, googleMailLabels } from './googleapi.js';
+import { gmailFilterRules } from './gmailfilters.js';
+import { forwardingAllowed } from '../mail/forwarding.js';
 import { setVacation } from '../mail/vacation.js';
 import { htmlText } from '../mail/emlview.js';
-import { importSignatures } from '../routes/webmail.js';
+import { importSignatures, importMailRules } from '../routes/webmail.js';
 import { signatureHtml } from '../mail/forwardhtml.js';
 import { importGoogleTasks, addGoogleTasksTo } from '../routes/tasks.js';
 import { KEEP_SCOPE, bringKeep } from './googlekeep.js';
@@ -275,6 +277,28 @@ export async function bringVacation(user, token, now = Date.now()) {
   const day = (ms) => new Date(ms).toISOString().slice(0, 10);
   setVacation(user.id, { enabled: true, subject: String(v.responseSubject || '').trim().slice(0, 200) || 'Out of office', body, start_date: start ? day(start) : null, end_date: end ? day(end - 1) : null });
   return true;
+}
+
+/**
+ * The person's Gmail filters, as filters in Mail here (after the ones they have; one that is here already isn't
+ * added twice). A filter that files under a label needs the label's name: read with `labelsToken()` (Gmail's own
+ * scope, when mail is brought), else those are left out, as is whatever can't be said here (gmailfilters.js).
+ * Each filter is looked at once (remembered by its id at Google): one removed here since doesn't come back, and
+ * what was left out is said once.
+ * → { added, left_out }
+ */
+q('CREATE TABLE IF NOT EXISTS google_filters_brought (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, PRIMARY KEY (user_id, gid))').run();
+export async function bringFilters(user, token, labelsToken = null) {
+  const seen = new Set(q('SELECT gid FROM google_filters_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
+  const list = (await googleMailFilters(token)).filter((f) => f && f.id && !seen.has(String(f.id)));
+  if (!list.length) return { added: 0, left_out: 0 };
+  let labels = new Map();
+  try { labels = await googleMailLabels(token); } catch { try { if (labelsToken) labels = await googleMailLabels(await labelsToken()); } catch { /* without the names */ } }
+  const { rules, left_out } = gmailFilterRules(list, { labels, canForward: (a) => forwardingAllowed(user.org_id, a) });
+  const room = Math.max(0, 100 - JSON.parse(q('SELECT rules FROM mail_rules WHERE user_id = ?').get(user.id)?.rules || '[]').length);
+  const fit = rules.slice(0, room);
+  tx(() => { for (const f of list) q('INSERT OR IGNORE INTO google_filters_brought (user_id, gid) VALUES (?, ?)').run(user.id, String(f.id)); });
+  return { added: fit.length ? importMailRules(user, { rules: fit }).added : 0, left_out: left_out + rules.length - fit.length };
 }
 
 /**
@@ -624,7 +648,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, filters = bringFilters, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -734,6 +758,8 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
               const n = await signatures(p.user, t); if (n) result.signatures = n;
               // And their vacation responder, when it is on there.
               if (vacation && await vacation(p.user, t)) result.auto_reply = true;
+              // And their filters (those that can be said here).
+              if (filters) { const got = await filters(p.user, t, mailOn ? () => tokenFor(sa, p.email, MAIL_SCOPE) : null); if (got.added || got.left_out) result.filters = got; }
             }
             catch (e) { if (/Domain-wide delegation/.test(e.message) || e.status === 403) sigOn = false; }
           }
