@@ -20,7 +20,8 @@ import { bad } from '../util.js';
 import { startImport } from './importer.js';
 import { setRooms } from '../routes/rooms.js';
 import { setReminders, remindersOf, readReminders } from '../reminders.js';
-import { googleCalendars, googleEventColor, googleEventKind, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
+import { cleanCalPrefs } from '../calprefs.js';
+import { googleCalendars, googleCalendarSettings, googleEventColor, googleEventKind, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { importCalendar } from '../calimport.js';
 import { addCalendar } from '../mycalendars.js';
@@ -148,6 +149,8 @@ q(`CREATE TABLE IF NOT EXISTS google_shortcuts (
 q('CREATE TABLE IF NOT EXISTS google_folders_brought (whose TEXT NOT NULL, gid TEXT NOT NULL, file_id TEXT NOT NULL, PRIMARY KEY (whose, gid))').run();
 /** Remember which folders here the folders among these items became (ids: each one's path → its id here). */
 export const rememberFolders = (whose, items, ids) => tx(() => { for (const x of items) if (x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_folders_brought (whose, gid, file_id) VALUES (?, ?, ?)').run(whose, x.gid, ids.get(x.path)); });
+// Whose Google Calendar settings were looked at (and taken, when they had set none here): once each.
+q('CREATE TABLE IF NOT EXISTS google_calprefs_seen (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE)').run();
 export const eventSig = (e) => JSON.stringify([e.title, e.description || '', e.location || '', e.start, e.end, e.all_day ? 1 : 0, e.rrule || '', e.exdates || '[]']);
 // The files of someone's Google Drive already brought here, by their id at Google (so a later run brings only new ones).
 q(`CREATE TABLE IF NOT EXISTS google_files_brought (
@@ -410,6 +413,20 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       else if (changed) res.guests_changed = (res.guests_changed || 0) + 1;
     }
     if (told.size) sendTo([...told], { type: 'events-changed' });
+    // How they had Calendar set at Google (the week's first day, weekends, a new event's length and reminders,
+    // declined events) is how it is set here, once, when they haven't set anything here themselves.
+    if (!q('SELECT 1 FROM google_calprefs_seen WHERE user_id = ?').get(user.id)) {
+      const set = await googleCalendarSettings(token).catch(() => null);
+      if (set) {
+        q('INSERT OR IGNORE INTO google_calprefs_seen (user_id) VALUES (?)').run(user.id);
+        const defaults = cals.find((c) => c.primary)?.defaults;
+        if (defaults) set.reminders = defaults;
+        if (Object.keys(set).length && q('SELECT cal_prefs FROM users WHERE id = ?').get(user.id)?.cal_prefs == null) {
+          q('UPDATE users SET cal_prefs = ? WHERE id = ?').run(JSON.stringify(cleanCalPrefs(set)), user.id);
+          res.settings = true;
+        }
+      }
+    }
     out.calendar = res;
     sendTo([user.id], { type: 'events-changed' });
   }

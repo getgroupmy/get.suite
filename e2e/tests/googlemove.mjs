@@ -71,6 +71,7 @@ const g = http.createServer((req, res) => {
   }
   // Each person's own things, read as them.
   const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
+  if (u.pathname === '/calendar/v3/users/me/settings') return json(200, { items: me === 'olivia@acme.com' ? [{ id: 'weekStart', value: '1' }, { id: 'hideWeekends', value: 'true' }, { id: 'defaultEventLength', value: '30' }] : [] });
   if (u.pathname === '/calendar/v3/users/me/calendarList') return setTimeout(() => json(200, { items: [{ id: 'main', summary: me, primary: true }, ...(me === 'olivia@acme.com' ? [{ id: 'team', summary: 'Team rota' }] : [])] }), slow);
   // Olivia's Team rota: Kim may change it, Bo sees it.
   if (u.pathname === '/calendar/v3/calendars/team/events') return json(200, { items: more ? [] : [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' }, recurrence: ['RRULE:FREQ=WEEKLY;COUNT=3'] },
@@ -177,7 +178,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact, 1 contact group, vacation auto-reply, 1 colleague given access to their mail (as at Google), mail forwarding').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
-  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 2 tasks, 1 note (1 shared as at Google), 1 form (1 response), 1 form shared with its editors').waitFor();
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 2 tasks, 1 note (1 shared as at Google), 1 form (1 response), 1 form shared with its editors').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact, 1 email signature, 1 mail filter, 1 mail filter left out (can’t be said here), 1 mail filter waiting for mail to be set up here (it files under a label)').waitFor();
   // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
@@ -210,6 +211,9 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   const myReview = (await api(page, 'GET', '/events')).body;
   const rv = myReview.find((e) => e.title === 'Review for olivia@acme.com');
   if (!rv || rv.attachments.length !== 1 || !/^Plan of olivia@acme.com/.test(rv.attachments[0].name)) throw new Error(`the review's attachment: ${JSON.stringify(rv && rv.attachments)}`);
+  // How Olivia had Google Calendar set (weeks from Monday, weekends hidden, half-hour events) is how hers is set here.
+  const cp = (await api(page, 'GET', '/auth/me')).body.user.cal_prefs;
+  if (cp.weekStart !== 1 || cp.weekends !== false || cp.length !== 30) throw new Error(`calendar settings: ${JSON.stringify(cp)}`);
   // Olivia's shortcut in her Google Drive is a shortcut in her My Drive here, to her plan.
   await prog.getByLabel('Drive shortcuts').getByText('✓ 2 made here, to the files they pointed at').waitFor();
   const myDrive = (await api(page, 'GET', '/files')).body, cut = (myDrive.files || myDrive).find((f) => f.shortcut_id);
@@ -224,7 +228,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact group)?(, 2 tasks, 1 note \(1 shared as at Google\), 1 form \(1 response\), 1 form shared with its editors)?/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact group)?(, 2 tasks, 1 note \(1 shared as at Google\), 1 form \(1 response\), 1 form shared with its editors)?/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);

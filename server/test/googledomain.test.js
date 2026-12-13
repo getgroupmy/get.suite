@@ -49,7 +49,8 @@ const google = http.createServer((req, res) => {
     const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
     // (emptied: everyone's calendars and Drives, and the shared drive, have nothing in them any more)
     if (emptied && (/\/calendars\/[^/]+\/events$/.test(url.pathname) || (url.pathname === '/drive/v3/files' && !/google-apps\.form/.test(url.searchParams.get('q') || '')))) return send(200, { items: [], files: [] });
-    if (url.pathname === '/calendar/v3/users/me/calendarList') return send(200, { items: [{ id: 'main', summary: me, primary: true }, ...(me === 'kim@acme.com' ? [{ id: 'team', summary: 'Team rota', backgroundColor: '#AB8B00' }] : [])] });
+    if (url.pathname === '/calendar/v3/users/me/settings') return send(200, { items: me === 'kim@acme.com' ? [{ id: 'weekStart', value: '1' }, { id: 'hideWeekends', value: 'true' }, { id: 'defaultEventLength', value: '30' }, { id: 'showDeclinedEvents', value: 'false' }, { id: 'locale', value: 'en_GB' }] : me === 'bo@acme.com' ? [{ id: 'weekStart', value: '6' }, { id: 'defaultEventLength', value: '25' }] : [] });
+    if (url.pathname === '/calendar/v3/users/me/calendarList') return send(200, { items: [{ id: 'main', summary: me, primary: true, ...(me === 'kim@acme.com' && { defaultReminders: [{ method: 'popup', minutes: 15 }, { method: 'email', minutes: 60 }] }) }, ...(me === 'kim@acme.com' ? [{ id: 'team', summary: 'Team rota', backgroundColor: '#AB8B00' }] : [])] });
     // Kim's Team rota: shared with Bo (to change it), Ana (to see it), the Everyone group, a client, and Lou for free/busy only.
     if (url.pathname === '/calendar/v3/calendars/team/events') return send(200, { items: editedAtGoogle ? [] : [{ id: 'rota1', summary: 'On call: Bo', start: { date: '2026-12-07' }, end: { date: '2026-12-08' }, recurrence: ['RRULE:FREQ=WEEKLY;COUNT=3'] },
       // (it repeats for three weeks: the second week was moved a day and is Kim's, the third was deleted)
@@ -292,7 +293,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, 1 room booked, 1 meeting with its guests, 1 contact, 1 colleague given access to their mail (as at Google), 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, 1 room booked, 1 meeting with its guests, 1 contact, 1 colleague given access to their mail (as at Google), 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, calendar settings, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -400,7 +401,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/tasks.readonly'));
   // Kim's Google form came with her things: its questions (the file upload left out), and both responses, Bo's as
   // his, at the times they were sent. It has a new link here.
-  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors');
+  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors');
   const form = q("SELECT * FROM forms WHERE title = 'Team lunch'").get();
   assert.deepEqual([form.owner_id, form.description, form.audience], [q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id, 'Pick a day', 'org']);
   assert.deepEqual(JSON.parse(form.questions).map((x) => [x.type, x.title, x.options || x.rows || null, !!x.required, !!x.other]), [
@@ -433,6 +434,17 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(q('SELECT files FROM messages WHERE id = ?').get(ms[2].id).files, null);
   // Bo's message was edited at Google: it says so here, with when; the others weren't.
   assert.deepEqual(q('SELECT edited_at FROM messages WHERE channel_id = ? ORDER BY created_at').all(ch.id).map((r) => r.edited_at), [null, Date.parse('2025-05-02T09:30:00Z'), null]);
+  // How Kim had Google Calendar set is how hers is set here: weeks from Monday, no weekends, half-hour events with a
+  // reminder 15 minutes before (the pop-up one, not the email), declined events hidden. Bo: what Google said that
+  // fits here (a week from Saturday; a 25-minute event isn't a length here). Ana, who had nothing set: left alone.
+  const prefsOf = (u) => JSON.parse(q('SELECT cal_prefs FROM users WHERE username = ?').get(u).cal_prefs || 'null');
+  const kp = prefsOf('kim@acme.com');
+  assert.deepEqual([kp.weekStart, kp.weekends, kp.length, kp.reminders, kp.declined], [1, false, 30, [15], false]);
+  const bp = prefsOf('bo@acme.com');
+  assert.deepEqual([bp.weekStart, bp.weekends, bp.length, bp.reminders], [6, null, 60, [10]]);
+  assert.equal(prefsOf('ana@acme.com'), null);
+  // Looked at once: what Kim sets here afterwards stays, whatever Google says on a later run.
+  assert.equal(q('SELECT COUNT(*) AS n FROM google_calprefs_seen').get().n >= 2, true);
   // Kim's and Bo's reaction to it at Google is on it here; the client's (no account here) isn't.
   assert.deepEqual(q('SELECT u.username, r.emoji FROM message_reactions r JOIN users u ON u.id = r.user_id WHERE r.message_id = ? ORDER BY 1').all(ms[0].id).map((r) => [r.username, r.emoji]), [['bo@acme.com', '🎉'], ['kim@acme.com', '🎉']]);
   assert.equal(run.links, 1); // (the Drive file attached to Bo’s message: its link leads to the shared drive’s copy here)
@@ -452,7 +464,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());
   // Admin → Moving here shows it, as done by an admin.
   const row = (await ana('GET', '/api/orgs/current/migration')).body.people.find((p) => p.email === 'kim@acme.com');
-  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors', true]);
+  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, calendar settings, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors', true]);
   // Shared by name at Google with Bo, as an editor: he has it here the same way. The outside address, the link and the domain are not shares here.
   const boId = q('SELECT id FROM users WHERE username = ?').get('bo@acme.com').id;
   const kimFile = q("SELECT id FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId).id;

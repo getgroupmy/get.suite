@@ -137,6 +137,22 @@ export const googleProbe = (kind, token) => getJson({
 }[kind], token);
 
 /** The person's own calendars (not ones only shared to read), each with its events: [{ name, primary, events }]. */
+/**
+ * How the person had Google Calendar set: { weekStart (0 Sunday, 1 Monday, 6 Saturday), weekends (shown or not),
+ * length (minutes of a new event), declined (declined events shown or not) }: only what Google says and this
+ * calendar has a setting for.
+ */
+export async function googleCalendarSettings(token) {
+  const r = await getJson(`${API()}/calendar/v3/users/me/settings?maxResults=250`, token);
+  const v = new Map((r.items || []).filter((x) => typeof x?.id === 'string').map((x) => [x.id, String(x.value)]));
+  const out = {};
+  if (['0', '1', '6'].includes(v.get('weekStart'))) out.weekStart = Number(v.get('weekStart'));
+  if (['true', 'false'].includes(v.get('hideWeekends'))) out.weekends = v.get('hideWeekends') === 'false';
+  if ([15, 20, 30, 45, 60, 90, 120].includes(Number(v.get('defaultEventLength')))) out.length = Number(v.get('defaultEventLength'));
+  if (['true', 'false'].includes(v.get('showDeclinedEvents'))) out.declined = v.get('showDeclinedEvents') === 'true';
+  return out;
+}
+
 export async function googleCalendars(token, { maxEvents = 20000, aclToken = null } = {}) {
   const list = await getJson(`${API()}/calendar/v3/users/me/calendarList?minAccessRole=owner&maxResults=250`, token);
   const out = [];
@@ -165,7 +181,7 @@ export async function googleCalendars(token, { maxEvents = 20000, aclToken = nul
       }
     }
     // (partial: not every event, or not every calendar, was read)
-    out.push({ name: c.summaryOverride || c.summary || c.id, primary: !!c.primary, color: /^#[0-9a-f]{6}$/i.test(c.backgroundColor || '') ? c.backgroundColor.toLowerCase() : null, events, shared, partial: !!page || !!list.nextPageToken });
+    out.push({ name: c.summaryOverride || c.summary || c.id, primary: !!c.primary, color: /^#[0-9a-f]{6}$/i.test(c.backgroundColor || '') ? c.backgroundColor.toLowerCase() : null, defaults: Array.isArray(c.defaultReminders) ? c.defaultReminders.filter((x) => x?.method === 'popup').map((x) => Number(x.minutes)).filter((m) => Number.isInteger(m) && m >= 0 && m <= 40320) : null, events, shared, partial: !!page || !!list.nextPageToken });
   }
   return out;
 }

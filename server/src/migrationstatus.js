@@ -17,6 +17,7 @@ export function broughtIn(d = {}) {
     d.mail?.folders ? `${n(d.mail.folders, 'mail folder', 'mail folders')}${d.mail.started ? '' : ' (not started)'}` : null,
     d.calendar?.added ? n(d.calendar.added, 'event', 'events') : null,
     d.calendar?.updated ? n(d.calendar.updated, 'event updated', 'events updated') : null,
+    d.calendar?.settings ? 'calendar settings' : null,
     d.calendar?.changed_here ? `${n(d.calendar.changed_here, 'event', 'events')} changed here too (left as here)` : null,
     d.calendar?.removed ? `${n(d.calendar.removed, 'event', 'events')} removed (gone at Google)` : null,
     d.calendar?.made_private ? `${n(d.calendar.made_private, 'event', 'events')} made private (as at Google)` : null,
