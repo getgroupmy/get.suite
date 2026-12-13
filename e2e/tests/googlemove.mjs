@@ -79,7 +79,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [more ? { id: `e-${me}`, summary: `Review for ${me}`, ...(me === 'kim@acme.com' && { visibility: 'private' }), updated: '2025-06-01T00:00:00Z', start: { dateTime: '2026-12-10T09:00:00Z' }, end: { dateTime: '2026-12-10T10:00:00Z' },
       // (Olivia's meeting isn't in the Harbour room at Google any more, and its guests changed too: Kim now says no, the agent was taken off, Bo and a new partner were invited)
       ...(me === 'olivia@acme.com' && { reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 10 }] }, organizer: { email: me, self: true }, attendees: [{ email: 'kim@acme.com', responseStatus: 'declined' }, { email: 'bo@acme.com' }, { email: 'new@partner.example', responseStatus: 'accepted' }] }) }
-    : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' }, ...(me === 'olivia@acme.com' && { visibility: 'private', transparency: 'transparent', reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 45 }] }, organizer: { email: me, self: true }, attendees: [{ email: 'harbour@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'kim@acme.com', responseStatus: 'accepted' }, { email: 'agent@partner.example', responseStatus: 'tentative' }] }) }] });
+    : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' }, ...(me === 'olivia@acme.com' && { colorId: '11', visibility: 'private', transparency: 'transparent', reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 45 }] }, organizer: { email: me, self: true }, attendees: [{ email: 'harbour@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'kim@acme.com', responseStatus: 'accepted' }, { email: 'agent@partner.example', responseStatus: 'tentative' }] }) }] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(more && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
     // (Bo keeps his under a label, Clients, and starred)
     ...(me === 'bo@acme.com' && { memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/c1' } }, { contactGroupMembership: { contactGroupResourceName: 'contactGroups/starred' } }] }) }] });
@@ -301,6 +301,8 @@ await step('Calendar has the Team rota from Google, shared as it was there: Kim 
   const review = (await api(page, 'GET', '/events')).body.find((e) => e.title === 'Review for olivia@acme.com');
   const guests = JSON.stringify((review?.guests || []).map((x) => [x.email || x.username, x.status]).sort());
   if (guests !== '[["agent@partner.example","maybe"],["kim@acme.com","yes"]]') throw new Error(`the guests: ${JSON.stringify(review?.guests)}`);
+  // It was red (Tomato) at Google: red here.
+  if (review.color !== '#d50000') throw new Error(`its colour: ${review.color}`);
   // It was private there, marked free, with a reminder 45 minutes before: the same here.
   if (!review.private || review.show_as !== 'free' || JSON.stringify(review.reminders) !== '[45]') throw new Error(`private/free/reminders: ${JSON.stringify([review.private, review.show_as, review.reminders])}`);
   if (JSON.stringify((review.rooms || []).map((x) => [x.name, x.status])) !== '[["Harbour room","yes"]]') throw new Error(`the rooms: ${JSON.stringify(review.rooms)}`);
@@ -384,7 +386,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await card.getByRole('button', { name: 'Bring what’s new since' }).click();
   await page.getByText('Bringing over what’s new: it carries on in the background').waitFor();
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
-  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 event removed \(gone at Google\), 1 event’s reminders and free\/busy brought up to date, 1 meeting’s rooms brought up to date, 1 meeting’s guests brought up to date, 1 contact updated, 1 task, 1 task ticked off, 1 note updated, 1 new form response/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, her Review moved a week, her On call was deleted there, her supplier got a phone number, Book the venue was ticked off there, Bo answered her form there, and her Keep checklist got an item)
+  await prog.locator('li', { hasText: 'Olivia' }).getByText(/1 new file, 1 file updated, 1 event updated, 1 event removed \(gone at Google\), 1 event’s reminders, colour and free\/busy brought up to date, 1 meeting’s rooms brought up to date, 1 meeting’s guests brought up to date, 1 contact updated, 1 task, 1 task ticked off, 1 note updated, 1 new form response/).waitFor({ timeout: 30000 }); // (her Plan was changed at Google too, her Review moved a week, her On call was deleted there, her supplier got a phone number, Book the venue was ticked off there, Bo answered her form there, and her Keep checklist got an item)
   await prog.getByText(/3 of 3 done/).waitFor({ timeout: 30000 });
   await prog.locator('li', { hasText: 'Kim' }).getByText(/no new files, 1 file updated, 1 event updated, 1 event made private \(as at Google\)/).waitFor(); // (Kim made hers private at Google since)
   // What was written in Google Chat since comes into the conversation already here.
@@ -418,6 +420,8 @@ await step('run again later for what is new at Google: the new file comes, in a 
   const evs = (await api(page, 'GET', `/events?from=${Date.parse('2026-12-01T00:00:00Z')}&to=${Date.parse('2026-12-31T00:00:00Z')}`)).body;
   const reviews = (evs.events || evs).filter((x) => /^Review for olivia/.test(x.title));
   if (reviews.length !== 1 || reviews[0].start !== Date.parse('2026-12-10T09:00:00Z')) throw new Error(`her Review: ${JSON.stringify(reviews.map((x) => [x.title, x.start]))}`);
+  // It has no colour of its own at Google any more: none here.
+  if (reviews[0].color) throw new Error(`its colour now: ${reviews[0].color}`);
   // At Google it now blocks the time and reminds 10 minutes before: the same here.
   if (reviews[0].show_as === 'free' || JSON.stringify(reviews[0].reminders) !== '[10]') throw new Error(`free/reminders now: ${JSON.stringify([reviews[0].show_as, reviews[0].reminders])}`);
   // It left the Harbour room at Google: the room is free of it here too.

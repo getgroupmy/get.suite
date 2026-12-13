@@ -18,7 +18,7 @@ export function broughtIn(d = {}) {
     d.calendar?.changed_here ? `${n(d.calendar.changed_here, 'event', 'events')} changed here too (left as here)` : null,
     d.calendar?.removed ? `${n(d.calendar.removed, 'event', 'events')} removed (gone at Google)` : null,
     d.calendar?.made_private ? `${n(d.calendar.made_private, 'event', 'events')} made private (as at Google)` : null,
-    d.calendar?.settings_changed ? `${d.calendar.settings_changed === 1 ? '1 event’s' : `${d.calendar.settings_changed} events’`} reminders and free/busy brought up to date` : null,
+    d.calendar?.settings_changed ? `${d.calendar.settings_changed === 1 ? '1 event’s' : `${d.calendar.settings_changed} events’`} reminders, colour and free/busy brought up to date` : null,
     d.calendar?.rooms ? `${n(d.calendar.rooms, 'room', 'rooms')} booked` : null,
     d.calendar?.rooms_changed ? `${d.calendar.rooms_changed === 1 ? '1 meeting’s' : `${d.calendar.rooms_changed} meetings’`} rooms brought up to date` : null,
     d.calendar?.guests ? `${d.calendar.guests === 1 ? '1 meeting with its guests' : `${d.calendar.guests} meetings with their guests`}` : null,

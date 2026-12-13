@@ -20,7 +20,7 @@ import { bad } from '../util.js';
 import { startImport } from './importer.js';
 import { setRooms } from '../routes/rooms.js';
 import { setReminders, remindersOf, readReminders } from '../reminders.js';
-import { googleCalendars, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
+import { googleCalendars, googleEventColor, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { importCalendar } from '../calimport.js';
 import { addCalendar } from '../mycalendars.js';
@@ -242,7 +242,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       if (!c.primary) {
         const name = String(c.name).slice(0, 60) || 'Google calendar';
         calId = q('SELECT id FROM user_calendars WHERE owner_id = ? AND name = ? COLLATE NOCASE').get(user.id, name)?.id;
-        if (!calId) { try { calId = addCalendar(user.id, { name, color: CAL_COLORS[i % CAL_COLORS.length] }).id; } catch { calId = null; } }
+        if (!calId) { try { calId = addCalendar(user.id, { name, color: c.color || CAL_COLORS[i % CAL_COLORS.length] }).id; } catch { calId = null; } }
         if (calId) res.calendars.push(name);
         if (calId && shareCalendarAsAtGoogle(user, calId, c.shared)) res.shared = (res.shared || 0) + 1;
         if (calId && c.shared === null && sayUnshared) res.sharing_unread = (res.sharing_unread || 0) + 1; // Google wouldn't say who it is shared with
@@ -272,10 +272,10 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       if (ev.status === 'cancelled' || (ev.visibility !== 'private' && ev.visibility !== 'confidential')) continue;
       if (q('UPDATE events SET private = 1 WHERE owner_id = ? AND ical_uid = ? AND COALESCE(private, 0) = 0').run(user.id, uidOf(ev)).changes) res.made_private = (res.made_private || 0) + 1;
     }
-    // Free or busy, and reminders: an event changed at Google since it was brought has them as they are there now,
+    // Free or busy, reminders and colour: an event changed at Google since it was brought has them as they are there now,
     // each unless it was changed here meanwhile (reminders left on Google's default aren't carried).
     const extrasOf = (ev) => [ev.transparency === 'transparent' ? 'free' : null,
-      ev.reminders && ev.reminders.useDefault === false ? readReminders([...new Set((ev.reminders.overrides || []).map((o) => Number(o?.minutes)).filter((m) => Number.isInteger(m) && m >= 0 && m <= 40320))].slice(0, 5)) : null];
+      ev.reminders && ev.reminders.useDefault === false ? readReminders([...new Set((ev.reminders.overrides || []).map((o) => Number(o?.minutes)).filter((m) => Number.isInteger(m) && m >= 0 && m <= 40320))].slice(0, 5)) : null, googleEventColor(ev)];
     for (const ev of cals.flatMap((c) => c.events)) {
       const uid = uidOf(ev);
       if (!fresh.has(uid) || ev.status === 'cancelled') continue;
@@ -288,6 +288,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
         let n = 0;
         if (g[0] !== b[0] && (row.show_as || null) === b[0]) n += q('UPDATE events SET show_as = ? WHERE id = ?').run(g[0], row.id).changes;
         if (g[1] && JSON.stringify(g[1]) !== JSON.stringify(b[1] || []) && JSON.stringify(remindersOf(row.id, user.id)) === JSON.stringify(b[1] || [])) { setReminders(row.id, user.id, g[1]); n++; }
+        if (b.length > 2 && g[2] !== b[2] && (row.color || null) === b[2]) n += q('UPDATE events SET color = ? WHERE id = ?').run(g[2], row.id).changes; // (its colour, the same way)
         if (n) res.settings_changed = (res.settings_changed || 0) + 1;
       }
       q('UPDATE google_events_brought SET extra = ? WHERE user_id = ? AND uid = ?').run(JSON.stringify(g), user.id, uid);

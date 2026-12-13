@@ -15,6 +15,10 @@ const esc = (s) => String(s ?? '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').
 const icsTime = (t) => (t.date ? t.date.replace(/-/g, '') : new Date(t.dateTime).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''));
 
 /** One Google Calendar event (API JSON) as a VEVENT, or null for cancelled ones. */
+// The colours an event can be given at Google (its colorId), as they look there.
+const EVENT_COLORS = { 1: '#7986cb', 2: '#33b679', 3: '#8e24aa', 4: '#e67c73', 5: '#f6bf26', 6: '#f4511e', 7: '#039be5', 8: '#616161', 9: '#3f51b5', 10: '#0b8043', 11: '#d50000' };
+/** The colour an event was given at Google ('#rrggbb'), or null when it just has its calendar's. */
+export const googleEventColor = (e) => EVENT_COLORS[e?.colorId] || null;
 export function eventToIcs(e) {
   if (!e || e.status === 'cancelled' || !e.start || !e.end) return null;
   const allDay = !!e.start.date;
@@ -27,6 +31,7 @@ export function eventToIcs(e) {
   // Private there is private here; "free" there doesn't block the time here; the reminders they set on it are kept.
   if (e.visibility === 'private' || e.visibility === 'confidential') lines.push('CLASS:PRIVATE');
   if (e.transparency === 'transparent') lines.push('TRANSP:TRANSPARENT');
+  if (googleEventColor(e)) lines.push(`X-WORKSPACE-COLOR:${googleEventColor(e)}`);
   if (e.reminders && e.reminders.useDefault === false) {
     for (const m of [...new Set((e.reminders.overrides || []).map((o) => Number(o?.minutes)).filter((n) => Number.isInteger(n) && n >= 0 && n <= 40320))].slice(0, 5)) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Reminder', `TRIGGER:-PT${m}M`, 'END:VALARM');
   }
@@ -135,7 +140,7 @@ export async function googleCalendars(token, { maxEvents = 20000, aclToken = nul
       }
     }
     // (partial: not every event, or not every calendar, was read)
-    out.push({ name: c.summaryOverride || c.summary || c.id, primary: !!c.primary, events, shared, partial: !!page || !!list.nextPageToken });
+    out.push({ name: c.summaryOverride || c.summary || c.id, primary: !!c.primary, color: /^#[0-9a-f]{6}$/i.test(c.backgroundColor || '') ? c.backgroundColor.toLowerCase() : null, events, shared, partial: !!page || !!list.nextPageToken });
   }
   return out;
 }
