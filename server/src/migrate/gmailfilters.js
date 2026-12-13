@@ -9,17 +9,19 @@ const anyOf = (v) => {
 };
 
 /**
- * `filters` (Gmail's: [{ criteria, action }]) → { rules, left_out }. `labels` maps Gmail's label ids to their
+ * `filters` (Gmail's: [{ criteria, action }]) → { rules, left_out, need_label: [the ids of filters left out only
+ * because their label's name isn't known] }. `labels` maps Gmail's label ids to their
  * names (user labels; none known: filters that file under a label are left out). `canForward(address)` says
  * whether a copy may go there.
  */
 export function gmailFilterRules(filters, { labels = new Map(), canForward = () => true } = {}) {
   const rules = [];
   let left = 0;
+  const needLabel = [];
   for (const f of Array.isArray(filters) ? filters.slice(0, 100) : []) {
     const c = f?.criteria || {}, a = f?.action || {};
     const conditions = [];
-    let match = 'all', ok = true;
+    let match = 'all', ok = true, unnamed = false;
     const text = [['from', c.from], ['to', c.to], ['subject', c.subject], ['body', c.query]].filter(([, v]) => String(v ?? '').trim());
     for (const [field, v] of text) {
       const one = plain(v), many = one ? null : anyOf(v);
@@ -43,13 +45,15 @@ export function gmailFilterRules(filters, { labels = new Map(), canForward = () 
     if (!actions.delete) {
       if (add.includes('SPAM')) actions.moveTo = 'Junk';
       else if (own.length === 1 && skipsInbox && labels.get(own[0])) actions.moveTo = labels.get(own[0]);
+      else if (own.length === 1 && skipsInbox) unnamed = true;
       else if (own.length) ok = false; // a label kept in the Inbox, several labels, or a label whose name isn't known
       else if (skipsInbox) actions.moveTo = 'Archive';
     }
     if (a.forward) { if (canForward(String(a.forward).toLowerCase())) actions.forwardTo = String(a.forward).toLowerCase(); else ok = false; }
-    if (!ok || !conditions.length || !(actions.moveTo || actions.markRead || actions.star || actions.forwardTo || actions.delete)) { left += 1; continue; }
+    if (ok && unnamed && conditions.length) { left += 1; if (f.id) needLabel.push(String(f.id)); continue; }
+    if (!ok || unnamed || !conditions.length || !(actions.moveTo || actions.markRead || actions.star || actions.forwardTo || actions.delete)) { left += 1; continue; }
     const said = conditions.map((x) => (x.field === 'attachment' ? 'has an attachment' : x.field === 'size' ? `${x.op} ${x.value}` : `${x.field === 'body' ? (x.op === 'not_contains' ? 'without' : 'has') : x.field} ${x.value}`)).join(match === 'any' ? ' or ' : ', ');
     rules.push({ name: `From Gmail: ${said}`.slice(0, 100), enabled: true, match, conditions, actions });
   }
-  return { rules, left_out: left };
+  return { rules, left_out: left, need_label: needLabel };
 }

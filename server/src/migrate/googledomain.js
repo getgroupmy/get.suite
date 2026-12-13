@@ -288,18 +288,23 @@ export async function bringVacation(user, token, now = Date.now()) {
  * what was left out is said once.
  * → { added, left_out }
  */
+q('CREATE TABLE IF NOT EXISTS google_filters_waiting (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, waiting INTEGER NOT NULL)').run(); // (how many waited last time: said once)
 q('CREATE TABLE IF NOT EXISTS google_filters_brought (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, PRIMARY KEY (user_id, gid))').run();
 export async function bringFilters(user, token, labelsToken = null) {
   const seen = new Set(q('SELECT gid FROM google_filters_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
   const list = (await googleMailFilters(token)).filter((f) => f && f.id && !seen.has(String(f.id)));
   if (!list.length) return { added: 0, left_out: 0 };
-  let labels = new Map();
-  try { labels = await googleMailLabels(token); } catch { try { if (labelsToken) labels = await googleMailLabels(await labelsToken()); } catch { /* without the names */ } }
-  const { rules, left_out } = gmailFilterRules(list, { labels, canForward: (a) => forwardingAllowed(user.org_id, a) });
+  let labels = new Map(), named = true;
+  try { labels = await googleMailLabels(token); } catch { try { if (!labelsToken) throw new Error('no way to read them'); labels = await googleMailLabels(await labelsToken()); } catch { named = false; /* without the names */ } }
+  const { rules, left_out: left, need_label } = gmailFilterRules(list, { labels, canForward: (a) => forwardingAllowed(user.org_id, a) });
+  // Filters that only lack their label's name, when the names couldn't be read: looked at again next time.
+  const waiting = named ? [] : need_label, left_out = left - waiting.length;
   const room = Math.max(0, 100 - JSON.parse(q('SELECT rules FROM mail_rules WHERE user_id = ?').get(user.id)?.rules || '[]').length);
   const fit = rules.slice(0, room);
-  tx(() => { for (const f of list) q('INSERT OR IGNORE INTO google_filters_brought (user_id, gid) VALUES (?, ?)').run(user.id, String(f.id)); });
-  return { added: fit.length ? importMailRules(user, { rules: fit }).added : 0, left_out: left_out + rules.length - fit.length };
+  tx(() => { for (const f of list) if (!waiting.includes(String(f.id))) q('INSERT OR IGNORE INTO google_filters_brought (user_id, gid) VALUES (?, ?)').run(user.id, String(f.id)); });
+  const before = q('SELECT waiting FROM google_filters_waiting WHERE user_id = ?').get(user.id)?.waiting || 0;
+  q('INSERT OR REPLACE INTO google_filters_waiting (user_id, waiting) VALUES (?, ?)').run(user.id, waiting.length);
+  return { ...(waiting.length && waiting.length !== before && { waiting: waiting.length }), added: fit.length ? importMailRules(user, { rules: fit }).added : 0, left_out: left_out + rules.length - fit.length };
 }
 
 /**
@@ -808,7 +813,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
               // And their vacation responder, when it is on there.
               if (vacation && await vacation(p.user, t)) result.auto_reply = true;
               // And their filters (those that can be said here).
-              if (filters) { const got = await filters(p.user, t, mailOn ? () => tokenFor(sa, p.email, MAIL_SCOPE) : null); if (got.added || got.left_out) result.filters = got; }
+              if (filters) { const got = await filters(p.user, t, mailOn ? () => tokenFor(sa, p.email, MAIL_SCOPE) : null); if (got.added || got.left_out || got.waiting) result.filters = got; }
             }
             catch (e) {
               if (/Domain-wide delegation/.test(e.message)) { sigOn = false; run.notes.push(`Email signatures, vacation replies and mail filters weren’t brought. ${scopesHint(e, [MAIL_SETTINGS_SCOPE])}`); }

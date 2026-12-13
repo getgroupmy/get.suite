@@ -34,6 +34,7 @@ export function broughtIn(d = {}) {
     d.auto_reply ? 'vacation auto-reply' : null,
     d.filters?.added ? n(d.filters.added, 'mail filter', 'mail filters') : null,
     d.filters?.left_out ? `${n(d.filters.left_out, 'mail filter', 'mail filters')} left out (can’t be said here)` : null,
+    d.filters?.waiting ? `${n(d.filters.waiting, 'mail filter', 'mail filters')} waiting for mail to be set up here (${d.filters.waiting === 1 ? 'it files' : 'they file'} under a label)` : null,
     d.forms?.forms ? `${n(d.forms.forms, 'form', 'forms')}${d.forms.responses ? ` (${n(d.forms.responses, 'response', 'responses')})` : ''}` : null,
     d.forms?.new_responses ? n(d.forms.new_responses, 'new form response', 'new form responses') : null,
   ].filter(Boolean).join(', ') || 'nothing new';

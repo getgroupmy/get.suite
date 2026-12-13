@@ -17,10 +17,11 @@ test('Gmail filters become rules here; what can’t be said here is left out', (
     { criteria: { query: 'has:drive OR list:x' }, action: { removeLabelIds: ['INBOX'] } },
     { criteria: { from: 'x@x.example' }, action: { forward: 'me@elsewhere.example' } },
     { criteria: { from: 'promo@x.example' }, action: { addLabelIds: ['CATEGORY_PROMOTIONS'] } },
-    { criteria: { from: 'y@x.example' }, action: { addLabelIds: ['Label_9'], removeLabelIds: ['INBOX'] } },
+    { id: 'f11', criteria: { from: 'y@x.example' }, action: { addLabelIds: ['Label_9'], removeLabelIds: ['INBOX'] } },
     { criteria: {}, action: { removeLabelIds: ['INBOX'] } },
   ], { labels, canForward: (a) => a.endsWith('@acme.com') });
   assert.equal(out.left_out, 6);
+  assert.deepEqual(out.need_label, ['f11']); // (only its label's name is missing)
   assert.deepEqual(out.rules.map((r) => [r.name, r.match, r.conditions.map((c) => `${c.field} ${c.op} ${c.value}`.trim()).join('; '), Object.entries(r.actions).filter(([, v]) => v).map(([k, v]) => (v === true ? k : `${k}=${v}`)).join(' ')]), [
     ['From Gmail: from news@shop.example', 'all', 'from contains news@shop.example', 'moveTo=Archive markRead'],
     ['From Gmail: from acme.example, subject Invoice, has an attachment', 'all', 'from contains acme.example; subject contains Invoice; attachment has', 'moveTo=Clients/Acme'],
@@ -31,5 +32,5 @@ test('Gmail filters become rules here; what can’t be said here is left out', (
   ]);
   // Every one is a rule the filters here accept as it is.
   assert.equal(normalizeRules(out.rules).length, 6);
-  assert.deepEqual(gmailFilterRules(null), { rules: [], left_out: 0 });
+  assert.deepEqual(gmailFilterRules(null), { rules: [], left_out: 0, need_label: [] });
 });

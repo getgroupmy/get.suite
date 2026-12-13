@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let refusedScopes = null, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
+let refusedScopes = null, labelsReadable = true, kimFilters = {}, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }], aliases: ['Kim.Park@acme.com', 'bo@acme.com', 'kp@other.example', 'buying@acme.com'], nonEditableAliases: ['kim@acme.co.uk'] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -83,7 +83,8 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/gmail/v1/users/me/settings/vacation') return send(200, me === 'bo@acme.com' ? { enableAutoReply: true, responseSubject: 'Away until spring', responseBodyHtml: '<div>I am away.<br>Ask <b>Kim</b> &amp; co.</div>', startTime: '1767225600000', endTime: '4102444800000' }
       : me === 'ana@acme.com' ? { enableAutoReply: true, responseSubject: 'Old', responseBodyPlainText: 'Back in 2020', endTime: '1577836800000' } : { enableAutoReply: false, responseBodyPlainText: 'Not on' });
     // Gmail filters: Ana has two that can be said here and one that can't; her labels can be read.
-    if (url.pathname === '/gmail/v1/users/me/settings/filters') return send(200, me === 'ana@acme.com' ? { filter: [{ id: 'f1', criteria: { from: 'news@shop.example' }, action: { removeLabelIds: ['INBOX', 'UNREAD'] } }, { id: 'f2', criteria: { subject: 'Invoice' }, action: { addLabelIds: ['Label_7'], removeLabelIds: ['INBOX'] } }, { id: 'f3', criteria: { query: 'has:drive' }, action: { addLabelIds: ['STARRED'] } }] } : {});
+    if (url.pathname === '/gmail/v1/users/me/settings/filters') return send(200, me === 'ana@acme.com' ? { filter: [{ id: 'f1', criteria: { from: 'news@shop.example' }, action: { removeLabelIds: ['INBOX', 'UNREAD'] } }, { id: 'f2', criteria: { subject: 'Invoice' }, action: { addLabelIds: ['Label_7'], removeLabelIds: ['INBOX'] } }, { id: 'f3', criteria: { query: 'has:drive' }, action: { addLabelIds: ['STARRED'] } }] } : me === 'kim@acme.com' ? kimFilters : {});
+    if (url.pathname === '/gmail/v1/users/me/labels' && !labelsReadable) return send(403, { error: { message: 'Request had insufficient authentication scopes.' } });
     if (url.pathname === '/gmail/v1/users/me/labels') return send(200, { labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }, { id: 'Label_7', name: 'Suppliers', type: 'user' }] });
     // The company's rooms at Google: one with seats, a place and equipment; one that is here already; one with no name.
     if (url.pathname === '/admin/directory/v1/customer/my_customer/resources/calendars') return send(200, { items: [
@@ -790,6 +791,27 @@ test('every night: once turned on by an admin, what is new at Google is brought 
   assert.equal((await ana('PUT', '/api/orgs/current/migration/google/nightly', { on: false })).body.nightly, false);
   assert.deepEqual(runNightly({ now: at(13, 3), bring }), []);
   assert.equal(seen.length, 2);
+});
+
+test('a Gmail filter that files under a label waits until the label names can be read, and is said once', async () => {
+  const { bringFilters } = await import('../src/migrate/googledomain.js');
+  const kimUser = q('SELECT * FROM users WHERE username = ?').get('kim@acme.com');
+  const rules = () => JSON.parse(q('SELECT rules FROM mail_rules WHERE user_id = ?').get(kimUser.id)?.rules || '[]').map((r) => [r.name, r.actions.moveTo]);
+  kimFilters = { filter: [{ id: 'k1', criteria: { subject: 'Invoice' }, action: { addLabelIds: ['Label_7'], removeLabelIds: ['INBOX'] } }, { id: 'k2', criteria: { from: 'news@shop.example' }, action: { removeLabelIds: ['INBOX'] } }] };
+  labelsReadable = false;
+  // The names can't be read (mail isn't set up, so Gmail's scope isn't used): the plain one comes, the other waits.
+  assert.deepEqual(await bringFilters(kimUser, 'tok:kim@acme.com'), { waiting: 1, added: 1, left_out: 0 });
+  assert.deepEqual(rules(), [['From Gmail: from news@shop.example', 'Archive']]);
+  // Still waiting on the next run: not said again, and nothing comes twice.
+  assert.deepEqual(await bringFilters(kimUser, 'tok:kim@acme.com'), { added: 0, left_out: 0 });
+  // Once they can be read (here with Gmail's own scope), it comes, filed under the label's name.
+  labelsReadable = true;
+  let asked = 0;
+  assert.deepEqual(await bringFilters(kimUser, 'tok:kim@acme.com', async () => { asked++; return 'tok:kim@acme.com'; }), { added: 1, left_out: 0 });
+  assert.equal(asked, 0); // (the first way worked)
+  assert.deepEqual(rules(), [['From Gmail: from news@shop.example', 'Archive'], ['From Gmail: subject Invoice', 'Suppliers']]);
+  assert.deepEqual(await bringFilters(kimUser, 'tok:kim@acme.com'), { added: 0, left_out: 0 });
+  kimFilters = {};
 });
 
 test('Ready to switch?: what is left before the company stops using Google, in the order to do it', async () => {
