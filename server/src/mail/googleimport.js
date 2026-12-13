@@ -607,23 +607,28 @@ q('CREATE TABLE IF NOT EXISTS google_shares_brought (file_id TEXT NOT NULL REFER
 // link). Never shared that way here by a move: kept so the run's report can list what to share again by hand.
 q('CREATE TABLE IF NOT EXISTS google_shared_outside (file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, who TEXT NOT NULL, role TEXT, PRIMARY KEY (file_id, who))').run();
 
+// (told: its owner has been told about it)
+if (!q('PRAGMA table_info(google_shared_outside)').all().some((c) => c.name === 'told')) q('ALTER TABLE google_shared_outside ADD COLUMN told INTEGER NOT NULL DEFAULT 0').run();
+/** The company's own email domains: those of its people's addresses here (a company can have more than one). */
+export const companyDomains = (orgId) => new Set(q('SELECT username FROM users WHERE org_id = ?').all(orgId).map((u) => String(u.username).split('@')[1]?.toLowerCase()).filter(Boolean));
+
 /**
  * Notes what, in a shared drive brought from Google, was shared outside the company there: by link, or with an
  * address at another domain that isn't one of `skip` (the drive's own members, who are noted on the drive itself).
  */
-export function noteSharedOutside(domain, items, ids, skip = new Set()) {
-  if (!domain) return;
+export function noteSharedOutside(domains, items, ids, skip = new Set()) {
+  if (!domains.size) return;
   for (const x of items) {
     const id = ids.get(x.path);
     for (const s of (id && x.shared) || []) {
-      const who = s.link ? 'link' : s.email && s.email.split('@')[1] !== domain && !skip.has(s.email) ? s.email : null;
+      const who = s.link ? 'link' : s.email && !domains.has(s.email.split('@')[1]) && !skip.has(s.email) ? s.email : null;
       if (who) q('INSERT OR IGNORE INTO google_shared_outside (file_id, who, role) VALUES (?, ?, ?)').run(id, who, s.role);
     }
   }
 }
 
 export function shareAsAtGoogle(user, items, ids, { later = false } = {}) {
-  const domain = String(user.username || '').split('@')[1]?.toLowerCase();
+  const domains = companyDomains(user.org_id);
   const outside = (id, who, role) => q('INSERT OR IGNORE INTO google_shared_outside (file_id, who, role) VALUES (?, ?, ?)').run(id, who, role);
   const seen = (id, who) => !!q('SELECT 1 FROM google_shares_brought WHERE file_id = ? AND who = ?').get(id, who);
   const note = (id, who) => q('INSERT OR IGNORE INTO google_shares_brought (file_id, who) VALUES (?, ?)').run(id, who);
@@ -652,7 +657,7 @@ export function shareAsAtGoogle(user, items, ids, { later = false } = {}) {
       }
       const to = colleagues.get(s.email);
       if (to === user.id) continue;
-      if (!to) { missing.add(s.email); if (domain && s.email.split('@')[1] !== domain) outside(id, s.email, s.role); continue; }
+      if (!to) { missing.add(s.email); if (domains.size && !domains.has(s.email.split('@')[1])) outside(id, s.email, s.role); continue; }
       // (on a later run, someone who has it here already keeps what they have)
       const had = later && q('SELECT 1 FROM shares WHERE file_id = ? AND user_id = ? AND direct_role IS NOT NULL').get(id, to);
       if (!had) {

@@ -10,7 +10,7 @@ import { notify } from '../notifications.js';
 import { setPhotoOf } from '../routes/users.js';
 import { cleanFeatures } from '../routes/rooms.js';
 import { sendTo } from '../hub.js';
-import { rememberFolders, noteSharedOutside, bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
+import { rememberFolders, noteSharedOutside, companyDomains, bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
 import { gmailFilterRules } from './gmailfilters.js';
 import { forwardingAllowed, cleanAddress, rowOf as forwardingOf } from '../mail/forwarding.js';
@@ -107,9 +107,9 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
     const known = had ? new Map(q('SELECT gid, file_id, modified, at FROM google_drive_files_brought WHERE org_id = ? AND drive_id = ?').all(orgId, d.id).map((r) => [r.gid, r])) : null;
     if (had && !known.size) { d.status = 'skipped'; onDrive(drives); continue; }
     if (!had) { d.status = 'running'; onDrive(drives); }
-    const domain = String(req.user.username || '').split('@')[1]?.toLowerCase();
+    const domains = companyDomains(orgId);
     let theirs = new Set(); // (its members' addresses: not said again on each file)
-    const remember = (items, ids) => { rememberFolders(`drive:${orgId}`, items, ids); rememberFiles(items, ids); noteSharedOutside(domain, items, ids, theirs); };
+    const remember = (items, ids) => { rememberFolders(`drive:${orgId}`, items, ids); rememberFiles(items, ids); noteSharedOutside(domains, items, ids, theirs); };
     const rememberFiles = (items, ids) => tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_drive_files_brought (org_id, drive_id, gid, at, file_id, modified) VALUES (?, ?, ?, ?, ?, ?)').run(orgId, d.id, x.gid, Date.now(), ids.get(x.path), x.modified || null); });
     // Its members at Google who have an account here get the drive (a role changed at Google is changed here); Google
     // groups that are members, the same groups here. Nobody is taken off. → how many people it wasn't shared with before
@@ -118,7 +118,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       for (const m of members) {
         const to = here.get(m.email);
         // (a member from outside the company isn't given the drive here: noted, for the run's report)
-        if (!to && domain && m.email.split('@')[1] !== domain) q('INSERT OR IGNORE INTO google_shared_outside (file_id, who, role) VALUES (?, ?, ?)').run(root, m.email, m.role);
+        if (!to && domains.size && !domains.has(m.email.split('@')[1])) q('INSERT OR IGNORE INTO google_shared_outside (file_id, who, role) VALUES (?, ?, ?)').run(root, m.email, m.role);
         if (!to || to === ownerId) continue;
         if (!q('SELECT 1 FROM shares WHERE file_id = ? AND user_id = ? AND direct_role IS NOT NULL').get(root, to)) added++;
         q(`INSERT INTO shares (file_id, user_id, role, direct_role, shared_at, shared_by) VALUES (?, ?, ?, ?, ?, ?)
@@ -595,6 +595,26 @@ export function sharedOutside(orgId) {
   }
   return [...out.values()];
 }
+/**
+ * Each owner is told, once, which of their files and folders were shared outside the company at Google (they aren't
+ * here), so they can share them again where still needed. → how many people were told
+ */
+export function tellSharedOutside(orgId) {
+  const mine = new Map();
+  for (const r of q(`SELECT DISTINCT f.id, f.name, f.owner_id FROM google_shared_outside o JOIN files f ON f.id = o.file_id JOIN users u ON u.id = f.owner_id
+                     WHERE u.org_id = ? AND u.disabled = 0 AND o.told = 0 AND f.trashed = 0 ORDER BY f.name COLLATE NOCASE`).all(orgId)) {
+    if (!mine.has(r.owner_id)) mine.set(r.owner_id, []);
+    mine.get(r.owner_id).push(r);
+  }
+  for (const [owner, files] of mine) {
+    const names = files.slice(0, 5).map((f) => f.name).join(', ');
+    notify([owner], { kind: 'system', title: files.length === 1 ? `“${files[0].name}” was shared outside the company at Google` : `${files.length} of your files and folders were shared outside the company at Google`,
+      body: `${files.length === 1 ? 'It isn’t' : `${names}${files.length > 5 ? ` and ${files.length - 5} more` : ''}: they aren’t`} shared outside here (with people at other companies, or by link). Share again where it’s still needed.`,
+      link: files.length === 1 ? `/drive?preview=${files[0].id}` : '/drive', actor: null });
+  }
+  q('UPDATE google_shared_outside SET told = 1 WHERE told = 0 AND file_id IN (SELECT f.id FROM files f JOIN users u ON u.id = f.owner_id WHERE u.org_id = ?)').run(orgId);
+  return mine.size;
+}
 export function runReport(orgId) {
   const live = latestRun(orgId);
   if (!live) return null;
@@ -939,7 +959,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     // Last: links to Google files in what was brought (chat, events, notes, tasks) now lead to the copies here.
     try { const n = attachGoogleFiles(orgId, run.people.map((x) => x.id).filter(Boolean)); if (n) run.attached = n; } catch (e) { console.error('[google move] attachments', e.message); }
     try { const n = makeGoogleShortcuts(orgId, run.people.map((x) => x.id).filter(Boolean)); if (n) run.shortcuts = n; } catch (e) { console.error('[google move] shortcuts', e.message); }
-    try { const n = sharedOutside(orgId).length; if (n) run.outside = n; } catch (e) { console.error('[google move] shared outside', e.message); }
+    try { const n = sharedOutside(orgId).length; if (n) run.outside = n; tellSharedOutside(orgId); } catch (e) { console.error('[google move] shared outside', e.message); }
     try { const n = relinkGoogle(orgId, run.people.map((x) => x.id).filter(Boolean), baseOf(req)); if (n) run.links = n; } catch (e) { console.error('[google move] links', e.message); }
     run.status = run.stop ? 'stopped' : 'done'; run.finished_at = Date.now(); tell();
     try { await onDone?.(JSON.parse(JSON.stringify(view))); } catch (e) { console.error('[google move]', e.message); }

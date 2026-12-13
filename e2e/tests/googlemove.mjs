@@ -216,6 +216,9 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // How Olivia had Google Calendar set (weeks from Monday, weekends hidden, half-hour events) is how hers is set here.
   const cp = (await api(page, 'GET', '/auth/me')).body.user.cal_prefs;
   if (cp.weekStart !== 1 || cp.weekends !== false || cp.length !== 30) throw new Error(`calendar settings: ${JSON.stringify(cp)}`);
+  // She has been told that her plan was shared outside the company at Google (it isn't here), with a link to it.
+  const bell = (await api(page, 'GET', '/notifications')).body, told = (bell.items || bell.notifications || bell).filter((n) => /shared outside the company at Google$/.test(n.title));
+  if (told.length !== 1 || told[0].title !== '“Plan of olivia@acme.com.docx” was shared outside the company at Google' || !/^\/drive\?preview=/.test(told[0].link)) throw new Error(`told about sharing outside: ${JSON.stringify(told)}`);
   // The photo she gave her supplier in Google Contacts is on the contact here.
   const mine = (await api(page, 'GET', '/contacts')).body, sup = (mine.contacts || mine).find((c) => /^Supplier of olivia/.test(c.name));
   if (!sup || !sup.photo_at) throw new Error(`the supplier's photo: ${JSON.stringify(sup)}`);

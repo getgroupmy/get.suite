@@ -831,6 +831,15 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   // What was shared outside the company at Google isn’t shared outside here: the report lists it, with whom.
   assert.equal(lines.find((l) => l.startsWith('Shared outside,') && l.includes('kim@acme.com') && l.includes('link (view)')), `Shared outside,${q("SELECT f.name FROM files f JOIN users u ON u.id = f.owner_id WHERE u.username = 'kim@acme.com' AND f.id IN (SELECT file_id FROM google_shared_outside)").get().name},kim@acme.com,Not shared outside here,,At Google: anyone with the link (view); client@elsewhere.example (view)`);
   assert.equal(q("SELECT COUNT(*) AS n FROM share_links").get().n, 0);
+  // Each owner was told once (over all the runs so far): Kim about her three, Bo about his one with a link to it.
+  const told = (who) => q("SELECT n.title, n.body, n.link FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.username = ? AND n.title LIKE '%shared outside the company at Google'").all(who);
+  assert.deepEqual(told('kim@acme.com').map((n) => [n.title, n.link]), [['3 of your files and folders were shared outside the company at Google', '/drive']]);
+  assert.match(told('kim@acme.com')[0].body, /^brief\.txt, Marketing, .+: they aren’t shared outside here/);
+  const bos = told('bo@acme.com');
+  assert.equal(bos.length, 1);
+  assert.match(bos[0].title, /^“.+” was shared outside the company at Google$/);
+  assert.match(bos[0].link, /^\/drive\?preview=[\w-]+$/);
+  assert.equal(q('SELECT COUNT(*) AS n FROM google_shared_outside WHERE told = 0').get().n, 0);
   // In a shared drive too: its member from outside is said on the drive (once, not on each file), and a file of its own by link or with someone else outside.
   assert.equal(lines.find((l) => l.startsWith('Shared outside,Marketing,')), 'Shared outside,Marketing,kim@acme.com,Not shared outside here,,At Google: client@elsewhere.example (view)');
   assert.equal(lines.find((l) => l.startsWith('Shared outside,brief.txt,')), 'Shared outside,brief.txt,kim@acme.com,Not shared outside here,,At Google: anyone with the link (comment); partner@other.example (edit)');
