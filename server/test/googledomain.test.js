@@ -1040,6 +1040,11 @@ test('every night: once turned on by an admin, what is new at Google is brought 
   const short = q("SELECT title, body FROM notifications WHERE user_id = ? AND title LIKE '%didn’t come' ORDER BY created_at DESC, rowid DESC").get(admin.id);
   assert.match(short.title, /^Last night’s move from Google: (\d+ (person|people) new at Google with no account here, )?3 files that didn’t come$/);
   assert.match(short.body, /Still at Google: Video\.bin \(Bo Lind\), Broken\.txt \(Bo Lind\), lost\.txt \(Marketing\)\. If there was no room here, give more storage \(Admin → Storage\): tonight’s run tries again\.$/);
+  // So is anyone the run's own count against Google found short.
+  await nightlyNote(admin.org_id, { people: [], drives: [], verified: { ok: false, short: ['Kim Park (3 of 4 files)'] } });
+  const counted = q("SELECT title, body FROM notifications WHERE user_id = ? AND title LIKE '%at Google' ORDER BY created_at DESC, rowid DESC").get(admin.id);
+  assert.match(counted.title, /1 short of what it has at Google$/);
+  assert.match(counted.body, /Counted against Google after the run, short: Kim Park \(3 of 4 files\)\.$/);
   assert.deepEqual(runNightly({ now: at(11, 4), bring }), []); // done tonight
   assert.deepEqual(runNightly({ now: at(12, 2), bring }), [admin.org_id]); // the next night
   await settle();
@@ -1257,10 +1262,17 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const { status, body } = await ana('GET', '/api/orgs/current/migration/google/switch');
   assert.equal(status, 200);
   // One person at Google has no account here; the last run had a problem (Lou isn't at Google); mail isn't set up here.
-  assert.deepEqual(body.steps.map((s) => [s.key, s.ok, !!s.skipped]), [['accounts', false, false], ['suspended', false, true], ['run', false, false], ['fresh', true, false], ['verified', false, true], ['mail', false, true], ['signedin', false, false]]);
-  // (the move was verified in an earlier run: said, with that it should be made again)
-  assert.match(body.steps[4].detail, /^Verified \d{4}-\d\d-\d\d \d\d:\d\d UTC, before the last run: Verify the move again$/);
-  // Verified now: it names who is short (someone at Google has no account here yet), and the report has the same.
+  assert.deepEqual(body.steps.map((s) => [s.key, s.ok, !!s.skipped]), [['accounts', false, false], ['suspended', false, true], ['run', false, false], ['fresh', true, false], ['verified', false, false], ['mail', false, true], ['signedin', false, false]]);
+  // (the run verified itself when it finished: no second click was needed, and the run carries the result)
+  assert.match(body.steps[4].detail, /^Verified \d{4}-\d\d-\d\d \d\d:\d\d UTC: \d (is|are) short \(/);
+  const own = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)).verified;
+  assert.deepEqual([own.ok, own.short.some((x) => /No account here yet/.test(x))], [false, true]);
+  // A verification from before a later run is said to be old.
+  const { lastVerified } = await import('../src/migrate/googledomain.js');
+  const kept = lastVerified(admin.org_id);
+  q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ ...kept, at: 1000 }), admin.org_id);
+  assert.match((await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps[4].detail, /^Verified 1970-01-01 00:00 UTC, before the last run: Verify the move again$/);
+  // Verified again by hand: it names who is short (someone at Google has no account here yet), and the report has the same.
   await ana('GET', '/api/orgs/current/migration/google/verify');
   const proven = (await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps.find((s) => s.key === 'verified');
   assert.deepEqual([proven.ok, !!proven.skipped], [false, false]);

@@ -205,6 +205,8 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await prog.getByText('3 of 3 done · finished').waitFor({ timeout: 30000 });
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 file couldn’t be downloaded from Google (Broken.txt): tried again on the next run, 1 file didn’t fit in the storage here (Video.bin): with more storage, the next run brings it, 1 event, 1 contact, 1 contact group, vacation auto-reply, 1 colleague given access to their mail (as at Google), mail forwarding').waitFor();
+  // When it finished the run counted what is at Google against what is here, by itself: Bo is short two files.
+  await prog.getByLabel('Verified against Google').getByText('1 short of what it has at Google: Bo Lind (1 of 3 files). Counted when the run finished').waitFor({ timeout: 30000 });
   // Olivia's document had a comment thread at Google: it came with the file.
   await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 4 files (1 shared as at Google), 3 of them copies of files shared by people with no account here, 2 comments, 3 events, calendar settings, working locations, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 1 contact photo, 1 other contact, 2 tasks, 1 note (1 shared as at Google), 1 picture on notes, 1 form (1 response), 1 form shared with its editors').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact, 1 email signature, 1 mail filter, 1 mail filter left out (can’t be said here), 1 mail filter waiting for mail to be set up here (it files under a label)').waitFor();
@@ -581,6 +583,8 @@ await step('run again later for what is new at Google: the new file comes, in a 
   const kick = (msgs.messages || msgs).find((m) => m.body.startsWith('Kickoff is on Monday'));
   if (kick?.reply_count !== 2) throw new Error(`the thread: ${JSON.stringify(kick).slice(0, 300)}`);
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 file couldn’t be downloaded from Google (Lost.txt): tried again on the next run, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, the new one Google wouldn't give (named; the rest came all the same), and Olivia who joined it there
+  // The run verified itself when it finished: the shared drive is short the file Google wouldn't give.
+  await prog.getByLabel('Verified against Google').getByText('1 short of what it has at Google: Marketing (2 of 3 files). Counted when the run finished').waitFor();
   // What Google wouldn't give, gathered in one line for the whole run.
   await prog.getByLabel('Still at Google').getByText('2 files didn’t come from Google in this run (Google wouldn’t give them, or there was no room here); everything else came. Bring what’s new since tries them again, and Download report (.csv) names them.').waitFor();
   // Verify the move, now: Bo's files are all here; the shared drive is short the one Google wouldn't give, by name.

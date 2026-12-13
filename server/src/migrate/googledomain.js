@@ -888,7 +888,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -915,7 +915,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, notes: [], stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -1067,7 +1067,13 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     try { const n = makeGoogleShortcuts(orgId, run.people.map((x) => x.id).filter(Boolean)); if (n) run.shortcuts = n; } catch (e) { console.error('[google move] shortcuts', e.message); }
     try { const n = sharedOutside(orgId).length; if (n) run.outside = n; tellSharedOutside(orgId); } catch (e) { console.error('[google move] shared outside', e.message); }
     try { const n = relinkGoogle(orgId, run.people.map((x) => x.id).filter(Boolean), baseOf(req)); if (n) run.links = n; } catch (e) { console.error('[google move] links', e.message); }
-    run.status = run.stop ? 'stopped' : 'done'; run.finished_at = Date.now(); tell();
+    // A run that got to the end verifies itself: what is at Google is counted against what is here, and remembered.
+    run.finished_at = Date.now();
+    if (!run.stop && verify) {
+      try { await verify(orgId); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, drive_files: v.drive_files, short: v.short.slice(0, 20) }; }
+      catch (e) { console.error('[google move] verifying', e.message); }
+    }
+    run.status = run.stop ? 'stopped' : 'done'; tell();
     try { await onDone?.(JSON.parse(JSON.stringify(view))); } catch (e) { console.error('[google move]', e.message); }
   })();
   return view;
@@ -1114,11 +1120,12 @@ export async function nightlyNote(orgId, run) {
   let fresh = 0;
   try { fresh = directoryPlan(orgId, await directoryPeople(orgId)).counts.to_add; } catch { /* Google couldn't be asked: the problems alone */ }
   const miss = missingIn(run);
-  if (!problems && !fresh && !miss.n) return;
+  const short = run.verified && !run.verified.ok ? run.verified.short : []; // (the run's own count of Google against here)
+  if (!problems && !fresh && !miss.n && !short.length) return;
   const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
-  const said = [problems && n(problems, 'problem', 'problems'), fresh && `${n(fresh, 'person', 'people')} new at Google with no account here`, miss.n && `${n(miss.n, 'file', 'files')} that didn’t come`].filter(Boolean).join(', ');
+  const said = [problems && n(problems, 'problem', 'problems'), fresh && `${n(fresh, 'person', 'people')} new at Google with no account here`, miss.n && `${n(miss.n, 'file', 'files')} that didn’t come`, short.length && `${short.length} short of what ${short.length === 1 ? 'it has' : 'they have'} at Google`].filter(Boolean).join(', ');
   notify(q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id), { kind: 'system', title: `Last night’s move from Google: ${said}`,
-    body: `${problems ? 'Admin → Moving here shows what couldn’t be brought, and Download report (.csv) lists it. ' : ''}${fresh ? 'Move the whole company here makes their accounts and shows their passwords. ' : ''}${miss.n ? `Still at Google: ${miss.names.slice(0, 5).join(', ')}${miss.n > Math.min(5, miss.names.length) ? '…' : ''}. If there was no room here, give more storage (Admin → Storage): tonight’s run tries again.` : ''}`.trim(), link: '/admin?tab=moving', actor: null });
+    body: `${problems ? 'Admin → Moving here shows what couldn’t be brought, and Download report (.csv) lists it. ' : ''}${fresh ? 'Move the whole company here makes their accounts and shows their passwords. ' : ''}${miss.n ? `Still at Google: ${miss.names.slice(0, 5).join(', ')}${miss.n > Math.min(5, miss.names.length) ? '…' : ''}. If there was no room here, give more storage (Admin → Storage): tonight’s run tries again. ` : ''}${short.length ? `Counted against Google after the run, short: ${short.slice(0, 5).join('; ')}${short.length > 5 ? '…' : ''}.` : ''}`.trim(), link: '/admin?tab=moving', actor: null });
 }
 /**
  * Proof that it arrived: for each person at Google with an account here, the files they own in Google Drive and
