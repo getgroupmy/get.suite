@@ -19,6 +19,7 @@ export function broughtIn(d = {}) {
     d.calendar?.removed ? `${n(d.calendar.removed, 'event', 'events')} removed (gone at Google)` : null,
     d.calendar?.made_private ? `${n(d.calendar.made_private, 'event', 'events')} made private (as at Google)` : null,
     d.calendar?.rooms ? `${n(d.calendar.rooms, 'room', 'rooms')} booked` : null,
+    d.calendar?.rooms_changed ? `${d.calendar.rooms_changed === 1 ? '1 meeting’s' : `${d.calendar.rooms_changed} meetings’`} rooms brought up to date` : null,
     d.calendar?.guests ? `${d.calendar.guests === 1 ? '1 meeting with its guests' : `${d.calendar.guests} meetings with their guests`}` : null,
     d.calendar?.guests_changed ? `${d.calendar.guests_changed === 1 ? '1 meeting’s' : `${d.calendar.guests_changed} meetings’`} guests brought up to date` : null,
     d.calendar?.shared ? `${n(d.calendar.shared, 'calendar', 'calendars')} shared as at Google` : null,

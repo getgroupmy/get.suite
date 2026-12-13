@@ -120,6 +120,8 @@ q(`CREATE TABLE IF NOT EXISTS google_events_brought (
 // changed at Google from one given here, and a guest taken off there from one added here).
 q(`CREATE TABLE IF NOT EXISTS google_guests_brought (
   event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, email TEXT NOT NULL, status TEXT, PRIMARY KEY (event_id, email))`).run();
+// The rooms a meeting was given from Google (so a later run can tell a room it left there from one added here).
+q('CREATE TABLE IF NOT EXISTS google_event_rooms_brought (event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, room_id TEXT NOT NULL, PRIMARY KEY (event_id, room_id))').run();
 // The Google contacts already brought: the contact here made from each, the card as Google had it (card), and the
 // contact here as the move left it (sig), so one changed at Google since can be updated unless it was changed here too.
 q(`CREATE TABLE IF NOT EXISTS google_contacts_brought (
@@ -271,13 +273,27 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     try { roomOf = new Map(q('SELECT email, room_id FROM google_rooms_brought WHERE org_id = ?').all(user.org_id).map((r) => [r.email, r.room_id])); } catch { /* no rooms were ever brought */ }
     if (roomOf.size) {
       for (const ev of cals.flatMap((c) => c.events)) {
-        const uid = ev.iCalUID || `${ev.id}@google.com`;
-        if (!fresh.has(uid) || ev.status === 'cancelled' || (ev.organizer && !ev.organizer.self && String(ev.organizer.email || '').toLowerCase() !== String(user.username).toLowerCase())) continue;
-        const ids = [...new Set((ev.attendees || []).filter((a) => a?.resource && a.responseStatus !== 'declined').map((a) => roomOf.get(String(a.email || '').toLowerCase())).filter(Boolean))];
-        if (!ids.length) continue;
+        const uid = uidOf(ev);
+        if (!fresh.has(uid) || ev.status === 'cancelled' || !mine(ev)) continue;
+        const want = [...new Set((ev.attendees || []).filter((a) => a?.resource && a.responseStatus !== 'declined').map((a) => roomOf.get(String(a.email || '').toLowerCase())).filter(Boolean))];
         const row = q('SELECT * FROM events WHERE owner_id = ? AND ical_uid = ? AND recur_parent IS NULL').get(user.id, uid);
-        if (!row || q('SELECT 1 FROM event_rooms WHERE event_id = ?').get(row.id)) continue;
-        try { if (setRooms(user, row, ids).some((r) => r.status === 'yes')) res.rooms = (res.rooms || 0) + 1; } catch { /* the room has gone since */ }
+        if (!row) continue;
+        const here = q('SELECT room_id, status FROM event_rooms WHERE event_id = ?').all(row.id);
+        const had = new Set(q('SELECT room_id FROM google_event_rooms_brought WHERE event_id = ?').all(row.id).map((r) => r.room_id));
+        // (a room it was given here, or booked before the rooms from Google were remembered: left as it is)
+        if (!had.size && (here.length || !want.length)) continue;
+        // The meeting changed at Google since: a room it left there is given up here, one it took there is booked,
+        // and the rooms it keeps are asked for again (it may be at another time now). Rooms added here by hand stay.
+        const ids = [...new Set([...here.map((r) => r.room_id).filter((id) => !had.has(id) || want.includes(id)), ...want.filter((id) => !had.has(id))])];
+        try {
+          const now = setRooms(user, row, ids);
+          tx(() => {
+            q('DELETE FROM google_event_rooms_brought WHERE event_id = ?').run(row.id);
+            for (const id of want) if (ids.includes(id)) q('INSERT OR IGNORE INTO google_event_rooms_brought (event_id, room_id) VALUES (?, ?)').run(row.id, id);
+          });
+          if (!had.size) { if (now.some((r) => r.status === 'yes')) res.rooms = (res.rooms || 0) + 1; }
+          else if (JSON.stringify(here.map((r) => `${r.room_id} ${r.status}`).sort()) !== JSON.stringify(q('SELECT room_id, status FROM event_rooms WHERE event_id = ?').all(row.id).map((r) => `${r.room_id} ${r.status}`).sort())) res.rooms_changed = (res.rooms_changed || 0) + 1;
+        } catch { /* the room has gone since */ }
       }
     }
     // Guests: a meeting this person organised at Google keeps its guests here, with what each answered there:
