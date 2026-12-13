@@ -47,6 +47,20 @@ test('Google Calendar events become calendar entries: timed, all-day, repeating,
   assert.equal((cal.match(/BEGIN:VEVENT/g) || []).length, 1);
 });
 
+test('an event’s video call (Google Meet or another) is kept as a link at the end of its description', () => {
+  const ev = { id: 'v1', summary: 'Sync', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } };
+  const about = (e) => parseIcsEvent(eventToIcs({ ...ev, ...e }), { tz: 'UTC' }).description || null;
+  assert.equal(about({ hangoutLink: 'https://meet.google.com/abc-defg-hij' }), 'Video call: https://meet.google.com/abc-defg-hij');
+  assert.equal(about({ description: 'Agenda<br>1. Budget', hangoutLink: 'https://meet.google.com/abc-defg-hij' }), 'Agenda\n1. Budget\n\nVideo call: https://meet.google.com/abc-defg-hij');
+  // Another service's call added to the event; the phone entry isn't a link to join by.
+  assert.equal(about({ conferenceData: { entryPoints: [{ entryPointType: 'phone', uri: 'tel:+15550100' }, { entryPointType: 'video', uri: 'https://calls.example/j/123' }] } }), 'Video call: https://calls.example/j/123');
+  // Already written in the description or the place: not said twice. Not a web link: left out.
+  assert.equal(about({ description: 'Join https://meet.google.com/abc-defg-hij', hangoutLink: 'https://meet.google.com/abc-defg-hij' }), 'Join https://meet.google.com/abc-defg-hij');
+  assert.equal(about({ location: 'https://meet.google.com/abc-defg-hij', hangoutLink: 'https://meet.google.com/abc-defg-hij' }), null);
+  assert.equal(about({ hangoutLink: 'javascript:alert(1)' }), null);
+  assert.equal(about({ conferenceData: { entryPoints: 'x' } }), null);
+});
+
 test('Google contacts become contacts', () => {
   const card = personToVcard({ resourceName: 'people/c123', names: [{ displayName: 'Grace Hopper', givenName: 'Grace', familyName: 'Hopper' }], emailAddresses: [{ value: 'grace@navy.mil', type: 'work' }, { value: 'grace@home.example' }],
     phoneNumbers: [{ value: '+1 555 0100', type: 'mobile' }], organizations: [{ name: 'US Navy', title: 'Rear Admiral' }], birthdays: [{ date: { year: 1906, month: 12, day: 9 } }], biographies: [{ value: 'COBOL' }] });

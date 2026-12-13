@@ -21,6 +21,12 @@ const EVENT_COLORS = { 1: '#7986cb', 2: '#33b679', 3: '#8e24aa', 4: '#e67c73', 5
 export const googleEventKind = (e) => ({ outOfOffice: 'ooo', focusTime: 'focus' })[e?.eventType] || null;
 /** The colour an event was given at Google ('#rrggbb'), or null when it just has its calendar's. */
 export const googleEventColor = (e) => EVENT_COLORS[e?.colorId] || null;
+/** The link of the video call on a Google Calendar event (Meet's, or the conference's video entry), or null. */
+export function googleVideoCall(e) {
+  const link = e?.hangoutLink || (Array.isArray(e?.conferenceData?.entryPoints) ? e.conferenceData.entryPoints.find((p) => p?.entryPointType === 'video')?.uri : null);
+  return typeof link === 'string' && /^https:\/\/[^\s<>"]{4,300}$/.test(link) ? link : null;
+}
+
 export function eventToIcs(e) {
   // One occurrence of a repeating event changed on its own at Google (moved, renamed) or deleted there: Google lists
   // it apart, pointing at the series (recurringEventId) and at when it would have been (originalStartTime). It goes
@@ -40,7 +46,12 @@ export function eventToIcs(e) {
     allDay ? `DTSTART;VALUE=DATE:${icsTime(e.start)}` : e.start.timeZone ? `DTSTART;TZID=${e.start.timeZone}:${localIcs(e.start)}` : `DTSTART:${icsTime(e.start)}`,
     allDay ? `DTEND;VALUE=DATE:${icsTime(e.end)}` : e.end.timeZone ? `DTEND;TZID=${e.end.timeZone}:${localIcs(e.end)}` : `DTEND:${icsTime(e.end)}`];
   if (e.location) lines.push(`LOCATION:${esc(e.location)}`);
-  if (e.description) lines.push(`DESCRIPTION:${esc(String(e.description).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))}`);
+  // The video call it had (Google Meet, or another service added to the event) isn't a field here: its link is
+  // kept at the end of the description, so people can still join the call until meetings are set up here.
+  const call = googleVideoCall(e);
+  let about = e.description ? String(e.description).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '') : '';
+  if (call && !about.includes(call) && !String(e.location || '').includes(call)) about = `${about}${about ? '\n\n' : ''}Video call: ${call}`;
+  if (about) lines.push(`DESCRIPTION:${esc(about)}`);
   for (const r of e.recurrence || []) if (/^(RRULE|EXDATE|RDATE)[:;]/.test(r)) lines.push(r);
   // Private there is private here; "free" there doesn't block the time here; the reminders they set on it are kept.
   if (e.visibility === 'private' || e.visibility === 'confidential') lines.push('CLASS:PRIVATE');
