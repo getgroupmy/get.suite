@@ -390,6 +390,15 @@ export async function bringFilters(user, token, labelsToken = null) {
  * Google's directory gives (`people`, from directoryPeople) fill in what is empty here. What is set here is never
  * changed. → how many people got something
  */
+/**
+ * Recovery addresses: someone with none here gets the one they had at Google, so "Forgot your password?" can email
+ * them a reset link as there. One set here is never changed. → how many people got one
+ */
+export function fillRecovery(orgId, people) {
+  let n = 0;
+  for (const p of people) if (p.recovery) n += q("UPDATE users SET recovery_email = ? WHERE org_id = ? AND LOWER(username) = ? AND (recovery_email IS NULL OR recovery_email = '')").run(p.recovery, orgId, p.email).changes;
+  return n;
+}
 export function fillProfiles(orgId, people) {
   const here = new Map(q('SELECT id, username, job_title, department, work_phone, manager_id FROM users WHERE org_id = ?').all(orgId).map((u) => [u.username.toLowerCase(), u]));
   let n = 0;
@@ -653,6 +662,7 @@ export function runReport(orgId) {
     g && !run.groups_error ? `${g.groups} ${g.groups === 1 ? 'group' : 'groups'} (${g.created} new), ${g.members} ${g.members === 1 ? 'member' : 'members'} added${g.addresses ? `, ${g.addresses} given ${g.addresses === 1 ? 'its' : 'their'} email address` : ''}` : '',
     join(run.groups_error, g?.left_out && `${g.left_out} ${g.left_out === 1 ? 'address' : 'addresses'} with no account here left out`)]);
   if (run.profiles) rows.push(['Directory', 'Job titles, departments, phones and managers', '', 'Brought over', `filled in for ${run.profiles} ${run.profiles === 1 ? 'person' : 'people'}`, '']);
+  if (run.recovery) rows.push(['Directory', 'Recovery addresses (for a forgotten password)', '', 'Brought over', `set for ${run.recovery} ${run.recovery === 1 ? 'person' : 'people'}`, '']);
   if (run.rooms) rows.push(['Rooms', 'Meeting rooms', '', 'Brought over', `${run.rooms.rooms} ${run.rooms.rooms === 1 ? 'room' : 'rooms'} (${run.rooms.created} new)`, '']);
   if (run.aliases) rows.push(['Email addresses', 'People’s other addresses, as mail aliases', '', 'Brought over', `${run.aliases} ${run.aliases === 1 ? 'address' : 'addresses'}`, '']);
   if (run.photos) rows.push(['Photos', 'Profile photos', '', 'Brought over', `${run.photos} ${run.photos === 1 ? 'photo' : 'photos'}`, '']);
@@ -776,6 +786,8 @@ export async function directoryPeople(orgId) {
       const org = (u.organizations || []).find((o) => o.primary) || (u.organizations || [])[0] || {};
       people.push({ gid: u.id ? String(u.id) : null, name: String(u.name?.fullName || [u.name?.givenName, u.name?.familyName].filter(Boolean).join(' ') || email.split('@')[0]).slice(0, 100), email,
         admin: !!u.isAdmin, suspended: !!u.suspended || !!u.archived, job_title: org.title ? String(org.title).slice(0, 100) : null, department: org.department ? String(org.department).slice(0, 100) : null,
+        // The address Google would send them a password reset to (not their own here).
+        recovery: [String(u.recoveryEmail || '').trim().toLowerCase()].find((v) => EMAIL.test(v) && v.length <= 200 && v !== email) || null,
         // Their work phone (else the first one given), when it is written as a phone number; and who they report to.
         phone: [((u.phones || []).find((x) => x.type === 'work') || (u.phones || [])[0])?.value].map((v) => String(v || '').trim()).find((v) => v && v.length <= 40 && /^[+()\d\s.\-/x]+$/i.test(v)) || null,
         manager: [String((u.relations || []).find((x) => x.type === 'manager')?.value || '').toLowerCase()].find((v) => EMAIL.test(v) && v !== email) || null,
@@ -840,7 +852,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, notes: [], stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
+    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -864,6 +876,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       try {
         const dir = await directoryPeople(orgId);
         const n = fillProfiles(orgId, dir); if (n) { run.profiles = n; tell(); }
+        const rec = fillRecovery(orgId, dir); if (rec) { run.recovery = rec; audit(req, 'user.update', { details: { from: 'Google', recovery_addresses: rec } }); tell(); }
         const a = bringAliases(req, dir); if (a) { run.aliases = a; tell(); }
       } catch { /* the rest still comes */ }
     }

@@ -13,8 +13,8 @@ const asked = [], driveReads = [], commentReads = [];
 const photoAsks = [];
 let forwardingOn = false, planName = null, labelGrew = false, refusedScopes = null, labelsReadable = true, kimFilters = {}, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
 const USERS = [
-  { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }], aliases: ['Kim.Park@acme.com', 'bo@acme.com', 'kp@other.example', 'buying@acme.com'], nonEditableAliases: ['kim@acme.co.uk'] },
-  { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
+  { id: '101', primaryEmail: 'Kim@acme.com', recoveryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }], aliases: ['Kim.Park@acme.com', 'bo@acme.com', 'kp@other.example', 'buying@acme.com'], nonEditableAliases: ['kim@acme.co.uk'] },
+  { id: '102', primaryEmail: 'bo@acme.com', recoveryEmail: 'Bo.Lind@home.example', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
   { id: '103', primaryEmail: 'ana@acme.com', name: { fullName: 'Ana at Google' }, isAdmin: true, organizations: [{ title: 'Director', department: 'Management' }], phones: [{ value: 'ext. 12', type: 'work' }] },
   { primaryEmail: 'gone@acme.com', name: { fullName: 'Gone Away' }, suspended: true },
   { primaryEmail: 'cy@other.example', name: { fullName: 'Cy Elsewhere' } },
@@ -290,6 +290,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   await ana('PUT', '/api/orgs/current/migration/google', { key: keyFile, admin: 'ana@acme.com' });
   await ana('POST', '/api/users', { local: 'lou', domain: 'acme.com', name: 'Lou Local', password: 'password123' }); // here, but not at Google
   assert.equal((await kim('POST', '/api/orgs/current/migration/google/bring', {})).status, 403);
+  q("UPDATE users SET recovery_email = 'ana@home.example' WHERE username = 'ana@acme.com'").run(); // (set here already)
   q("UPDATE users SET job_title = 'Head buyer' WHERE username = 'kim@acme.com'").run(); // (changed here since her account was made)
   q("INSERT INTO rooms (id, org_id, name, capacity, created_at) SELECT 'room-board', org_id, 'Boardroom', 12, 1 FROM users WHERE username = 'ana@acme.com'").run(); // (a room here already)
   q("INSERT INTO aliases (id, org_id, address, targets, created_at) SELECT 'al-buying', org_id, 'buying@acme.com', 'ana@acme.com', 1 FROM users WHERE username = 'ana@acme.com'").run(); // (an alias here already)
@@ -348,6 +349,10 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(Object.values(q("SELECT job_title, department, work_phone FROM users WHERE username = 'ana@acme.com'").get()), ['Director', 'Management', null]);
   assert.equal(q("SELECT job_title FROM users WHERE username = 'kim@acme.com'").get().job_title, 'Head buyer');
   assert.equal(run.profiles, 1);
+  // The address Google would send a password reset to is each person's recovery address here: Bo's; not one that
+  // is the account's own address (Kim's), and Ana's, set here already, is kept.
+  assert.deepEqual(q("SELECT username, recovery_email FROM users WHERE username IN ('ana@acme.com', 'bo@acme.com', 'kim@acme.com') ORDER BY username").all().map((u) => [u.username, u.recovery_email]), [['ana@acme.com', 'ana@home.example'], ['bo@acme.com', 'bo.lind@home.example'], ['kim@acme.com', null]]);
+  assert.equal(run.recovery, 1);
   // Kim's other addresses at Google are mail aliases to her here: not the one that is Bo's address, the one that
   // was an alias here already (left as it was), or the ones at domains that aren't the company's here.
   assert.deepEqual(q('SELECT address, targets FROM aliases ORDER BY address').all().map((a) => [a.address, a.targets]), [['all@acme.com', 'ana@acme.com,bo@acme.com,kim@acme.com'], ['buying@acme.com', 'ana@acme.com'], ['kim.park@acme.com', 'kim@acme.com']]);
