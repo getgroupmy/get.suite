@@ -165,6 +165,8 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/drive/v3/files/f2/comments') return json(200, { comments: [] });
   // (Kim's plan is over Google's 10 MB export limit: the export refuses it, and its own download address is used)
   if (u.pathname === '/drive/v3/files/f1/export' && me === 'kim@acme.com') { bigAsked += 1; return json(403, { error: { message: 'This file is too large to be exported.', errors: [{ reason: 'exportSizeLimitExceeded' }] } }); }
+  // (Bo's plan, changed at Google later, is bigger than the company's storage here by then)
+  if (u.pathname === '/drive/v3/files/f1/export' && more && me === 'bo@acme.com') { res.writeHead(200); return res.end(Buffer.alloc(6000000, 2)); }
   if (u.pathname === '/drive/v3/files/f1/export' || u.pathname === '/big/f1') { res.writeHead(200); return res.end(more ? 'docx bytes, second draft' : 'docx bytes'); }
   // Kim has a profile photo at Google.
   if (decodeURIComponent(u.pathname) === '/admin/directory/v1/users/kim@acme.com/photos/thumbnail') return json(200, { mimeType: 'image/png', photoData: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==' });
@@ -523,6 +525,8 @@ await step('run again later for what is new at Google: the new file comes, in a 
   const boPlan = (await api(page, 'GET', '/files?view=shared')).body;
   // (he also renamed it there: it has its new name here)
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText(/1 file renamed \(as at Google\)/).waitFor();
+  // The newer copy of his plan doesn't fit in the storage here: the copy here stays, his line says so, and the rest still comes.
+  await prog.locator('li', { hasText: 'Bo Lind' }).getByText(/1 changed file didn’t fit in the storage here \(Plan B of bo@acme\.com\.docx\): the copy here stays; with more storage, the next run brings the newer one/).waitFor();
   // The file of Bo's that Google wouldn't give the first time (the rest of his Drive came all the same) has come now.
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText(/✓ 1 new file/).waitFor();
   const boRole = (boPlan.files || boPlan).find((x) => /^Plan B of bo@acme\.com/.test(x.name))?.role;
@@ -537,7 +541,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   if (kick?.reply_count !== 2) throw new Error(`the thread: ${JSON.stringify(kick).slice(0, 300)}`);
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 file couldn’t be downloaded from Google (Lost.txt): tried again on the next run, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, the new one Google wouldn't give (named; the rest came all the same), and Olivia who joined it there
   // What Google wouldn't give, gathered in one line for the whole run.
-  await prog.getByLabel('Still at Google').getByText('1 file didn’t come from Google in this run (Google wouldn’t give it, or there was no room here); everything else came. Bring what’s new since tries it again, and Download report (.csv) names it.').waitFor();
+  await prog.getByLabel('Still at Google').getByText('2 files didn’t come from Google in this run (Google wouldn’t give them, or there was no room here); everything else came. Bring what’s new since tries them again, and Download report (.csv) names them.').waitFor();
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-new-only.png`, fullPage: true });
   const top = (await api(page, 'GET', '/files')).body;
@@ -601,7 +605,7 @@ await step('Download report gives the run as a CSV: each person with what came, 
   if (!/^move-from-google-\d{4}-\d\d-\d\d\.csv$/.test(dl.suggestedFilename())) throw new Error(`the file name: ${dl.suggestedFilename()}`);
   const fs = await import('node:fs');
   const text = fs.readFileSync(await dl.path(), 'utf8');
-  for (const want of ['Kind,Name,Email,Result,What came,Problems', 'Person,Olivia Owner,olivia@acme.com,Brought over,"1 new file, 1 file updated', 'Person,Kim Park,kim@acme.com,Brought over,"no new files, 1 file updated, 1 event updated, 1 event made private (as at Google), 1 contact updated",', 'Shared drive,Marketing,,Brought over,"1 new file, 1 file updated, 1 file couldn’t be downloaded from Google (Lost.txt): tried again on the next run, 1 new member",', 'Chat,Google Chat history,,Brought over,', 'Still at Google,1 file that didn’t come,,Not brought,,Lost.txt (Marketing). Bring what’s new since tries it again', 'Shared outside,Marketing,kim@acme.com,Not shared outside here,,At Google: client@elsewhere.example (view)', 'Shared outside,Launch plan.txt,kim@acme.com,Not shared outside here,,At Google: anyone with the link (view)', 'Shared outside,Plan of olivia@acme.com.docx,olivia@acme.com,Not shared outside here,,At Google: anyone with the link (view); agency@elsewhere.example (edit)', 'Run,The whole run,,Finished,']) {
+  for (const want of ['Kind,Name,Email,Result,What came,Problems', 'Person,Olivia Owner,olivia@acme.com,Brought over,"1 new file, 1 file updated', 'Person,Kim Park,kim@acme.com,Brought over,"no new files, 1 file updated, 1 event updated, 1 event made private (as at Google), 1 contact updated",', 'Shared drive,Marketing,,Brought over,"1 new file, 1 file updated, 1 file couldn’t be downloaded from Google (Lost.txt): tried again on the next run, 1 new member",', 'Chat,Google Chat history,,Brought over,', 'Still at Google,2 files that didn’t come,,Not brought,,Plan B of bo@acme.com.docx (Bo Lind); Lost.txt (Marketing). Bring what’s new since tries them again', 'Shared outside,Marketing,kim@acme.com,Not shared outside here,,At Google: client@elsewhere.example (view)', 'Shared outside,Launch plan.txt,kim@acme.com,Not shared outside here,,At Google: anyone with the link (view)', 'Shared outside,Plan of olivia@acme.com.docx,olivia@acme.com,Not shared outside here,,At Google: anyone with the link (view); agency@elsewhere.example (edit)', 'Run,The whole run,,Finished,']) {
     if (!text.includes(want)) throw new Error(`not in the report: ${want}\n${text.slice(0, 900)}`);
   }
   if (text.charCodeAt(0) !== 0xfeff) throw new Error('no byte-order mark (Excel would misread names with accents)');

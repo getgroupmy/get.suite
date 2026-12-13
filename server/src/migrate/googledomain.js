@@ -27,7 +27,7 @@ import { sync as syncShares, syncGroups, syncGroupAlias, MAX_GROUPS } from '../g
 import { startImport } from '../mail/importer.js';
 import { mailEnabled, scheduleMailConfig } from '../mail/config.js';
 import { isSharedAddress, delegatesOf, MAX_DELEGATES } from '../mail/shared.js';
-import { broughtIn, noRoom } from '../migrationstatus.js';
+import { broughtIn, noRoom, noRoomNewer } from '../migrationstatus.js';
 import { bringChat, CHAT_SCOPES } from './googlechat.js';
 import { bringForms, FORMS_SCOPES } from './googleforms.js';
 import { relinkGoogle, attachGoogleFiles, makeGoogleShortcuts, baseOf } from './googlelinks.js';
@@ -181,9 +181,10 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
         const names = (l) => `${l.slice(0, 3).map((f) => (f.path || f).split('/').pop()).join(', ')}${l.length > 3 ? '…' : ''}`;
         const what = [fresh.length - failed.length > 0 && n(fresh.length - failed.length, 'new file', 'new files'), changed.updated && n(changed.updated, 'file updated', 'files updated'),
           refused.length + changed.failed.length > 0 && `${n(refused.length + changed.failed.length, 'file', 'files')} couldn’t be downloaded from Google (${names([...refused, ...changed.failed])}): tried again on the next run`,
+          changed.tight.length > 0 && noRoomNewer(changed.tight.length, changed.tight.slice(0, 3)),
           tight.length > 0 && noRoom(tight.length, tight.slice(0, 3).map((f) => f.path.split('/').pop())),
           changed.left && `${n(changed.left, 'file', 'files')} changed here too (left as here)`, binned && `${n(binned, 'file', 'files')} moved to the bin (gone at Google)`, joined && n(joined, 'new member', 'new members'), noted && n(noted, 'comment', 'comments')].filter(Boolean);
-        const lost = [...failed, ...changed.failed].map((f) => (f.path || f).split('/').pop());
+        const lost = [...failed, ...changed.failed, ...changed.tight].map((f) => (f.path || f).split('/').pop());
         if (lost.length) Object.assign(d, { missing: lost.length, missing_names: lost.slice(0, 3) });
         if (what.length) sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
         Object.assign(d, what.length ? { status: 'done', summary: what.join(', ') } : { status: 'skipped' });
@@ -972,8 +973,8 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
           }
           audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });
           p.summary = broughtIn(result);
-          const lost = (result.drive?.failed || 0) + (result.drive?.update_failed || 0) + (result.drive?.no_room || 0);
-          if (lost) Object.assign(p, { missing: lost, missing_names: [...(result.drive.failed_names || []), ...(result.drive.update_failed_names || []), ...(result.drive.no_room_names || [])] });
+          const lost = (result.drive?.failed || 0) + (result.drive?.update_failed || 0) + (result.drive?.no_room || 0) + (result.drive?.update_no_room || 0);
+          if (lost) Object.assign(p, { missing: lost, missing_names: [...(result.drive.failed_names || []), ...(result.drive.update_failed_names || []), ...(result.drive.no_room_names || []), ...(result.drive.update_no_room_names || [])] });
         }
         if (p.needs.mail && mailOn) {
           p.step = 'mail'; tell();

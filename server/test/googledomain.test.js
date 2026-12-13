@@ -11,6 +11,7 @@ const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLen
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
 const photoAsks = [];
+let editedAgain = false; // (Ana's plan changed at Google once more, to something bigger than her storage here)
 let editBroken = false; // (Google won't give the newer copy of Ana's plan, for one run)
 let brokenAtGoogle = true; // (one of Bo's files can't be downloaded at first)
 const SOON = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10), SOON_END = new Date(Date.now() + 8 * 864e5).toISOString().slice(0, 10);
@@ -194,12 +195,13 @@ const google = http.createServer((req, res) => {
       { id: 'x7', name: 'Handover.txt', mimeType: 'text/plain', size: '9', owners: [{ emailAddress: 'former@acme.com' }] }, // a former colleague's (suspended at Google, so not moved): copied
       { id: 'x2', name: 'From Bo.txt', mimeType: 'text/plain', size: '3', owners: [{ emailAddress: 'bo@acme.com' }] }, // a colleague's: shared here as at Google, not copied
       { id: 'x3', name: 'Their folder', mimeType: 'application/vnd.google-apps.folder', owners: [{ emailAddress: 'dana@dealer.example' }] }] : [] });
-    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [...(me === 'bo@acme.com' ? [{ id: 'bad1', name: 'Broken.txt', mimeType: 'text/plain', size: '7' }, { id: 'vid1', name: 'Video.bin', mimeType: 'application/octet-stream', size: '1500000' }, { id: 'sc1', name: 'My plan', mimeType: 'application/vnd.google-apps.shortcut', shortcutDetails: { targetId: 'f1' } }, { id: 'sc2', name: 'Lost', mimeType: 'application/vnd.google-apps.shortcut', shortcutDetails: { targetId: 'never' } }] : []), { id: 'f1', name: planName && me === 'kim@acme.com' ? planName : `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', modifiedTime: editedAtGoogle ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'kim@acme.com', description: me === 'kim@acme.com' ? 'The plan for Q1' : undefined, permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' },
+    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [...(me === 'bo@acme.com' ? [{ id: 'bad1', name: 'Broken.txt', mimeType: 'text/plain', size: '7' }, { id: 'vid1', name: 'Video.bin', mimeType: 'application/octet-stream', size: '1500000' }, { id: 'sc1', name: 'My plan', mimeType: 'application/vnd.google-apps.shortcut', shortcutDetails: { targetId: 'f1' } }, { id: 'sc2', name: 'Lost', mimeType: 'application/vnd.google-apps.shortcut', shortcutDetails: { targetId: 'never' } }] : []), { id: 'f1', name: planName && me === 'kim@acme.com' ? planName : `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', modifiedTime: editedAgain && me === 'ana@acme.com' ? '2025-09-01T00:00:00Z' : editedAtGoogle ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'kim@acme.com', description: me === 'kim@acme.com' ? 'The plan for Q1' : undefined, permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' },
       // (later, each plan is shared with Ana by name too)
       ...(editedAtGoogle ? [{ type: 'user', role: 'commenter', emailAddress: 'ana@acme.com' }] : [])] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
     if (url.pathname === '/drive/v3/files/vid1') { res.writeHead(200); return res.end(Buffer.alloc(1500000, 1)); } // (bigger than the storage Bo has here at first)
     if (url.pathname === '/drive/v3/files/bad1') { if (brokenAtGoogle) return send(404, { error: { message: 'File not found' } }); res.writeHead(200); return res.end('mended\n'); }
+    if (url.pathname === '/drive/v3/files/f1' && editedAgain && me === 'ana@acme.com') { res.writeHead(200); return res.end(Buffer.alloc(1500000, 2)); }
     if (url.pathname === '/drive/v3/files/f1' && editBroken && me === 'ana@acme.com') return send(404, { error: { message: 'File not found' } });
     if (url.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end(editedAtGoogle ? 'plan, second draft\n' : 'plan\n'); }
     send(404, {});
@@ -658,6 +660,19 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Ana's newer copy, which Google gives now, comes on this run.
   assert.equal(fifth.people[0].summary, 'no new files, 1 file updated');
   assert.deepEqual([text(planOf('ana@acme.com')), planOf('ana@acme.com').version], ['plan, second draft\n', 2]);
+  // Ana's plan changes at Google once more, to something bigger than the storage she has here: the copy here stays,
+  // her line says so, and the rest of the run goes on; with more storage, the next run brings the newer one.
+  editedAgain = true;
+  q("UPDATE users SET drive_quota_mb = 1 WHERE username = 'ana@acme.com'").run();
+  await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
+  const sixth = await finished();
+  assert.equal(sixth.people[0].summary, 'no new files, 1 changed file didn’t fit in the storage here (plan of ana@acme.com.txt): the copy here stays; with more storage, the next run brings the newer one');
+  assert.deepEqual([sixth.people[0].missing, sixth.people[0].missing_names, sixth.people[2].status], [1, ['plan of ana@acme.com.txt'], 'done']);
+  assert.deepEqual([text(planOf('ana@acme.com')), planOf('ana@acme.com').version], ['plan, second draft\n', 2]);
+  q("UPDATE users SET drive_quota_mb = NULL WHERE username = 'ana@acme.com'").run();
+  await ana('POST', '/api/orgs/current/migration/google/bring', { again: true });
+  assert.equal((await finished()).people[0].summary, 'no new files, 1 file updated');
+  assert.deepEqual([planOf('ana@acme.com').size, planOf('ana@acme.com').version], [1500000, 3]);
   assert.deepEqual(fifth.drives.map((d) => d.status), ['skipped', 'skipped']);
   assert.equal(planOf('kim@acme.com').version, 2);
   // The data scopes not delegated: it stops at the first person and says which to add.

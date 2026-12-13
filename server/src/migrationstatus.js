@@ -5,6 +5,8 @@ import { q } from './db.js';
 
 /** “2 files didn’t fit in the storage here (a, b…): …” for files left at Google for want of room. */
 export const noRoom = (k, names = []) => `${k} ${k === 1 ? 'file' : 'files'} didn’t fit in the storage here (${names.join(', ')}${k > names.length ? '…' : ''}): with more storage, the next run brings ${k === 1 ? 'it' : 'them'}`;
+/** The same for files brought before, whose newer copy at Google doesn't fit: the copy here stays. */
+export const noRoomNewer = (k, names = []) => `${k} changed ${k === 1 ? 'file' : 'files'} didn’t fit in the storage here (${names.join(', ')}${k > names.length ? '…' : ''}): the ${k === 1 ? 'copy' : 'copies'} here ${k === 1 ? 'stays' : 'stay'}; with more storage, the next run brings the newer ${k === 1 ? 'one' : 'ones'}`;
 /** A short line for what an export brought in ("120 files, 35 events, 80 contacts…"). */
 export function broughtIn(d = {}) {
   const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
@@ -15,6 +17,7 @@ export function broughtIn(d = {}) {
     d.drive?.updated ? n(d.drive.updated, 'file updated', 'files updated') : null,
     d.drive?.no_room ? noRoom(d.drive.no_room, d.drive.no_room_names) : null,
     d.drive?.update_failed ? `${n(d.drive.update_failed, 'changed file', 'changed files')} couldn’t be downloaded from Google (${(d.drive.update_failed_names || []).join(', ')}${d.drive.update_failed > (d.drive.update_failed_names || []).length ? '…' : ''}): tried again on the next run` : null,
+    d.drive?.update_no_room ? noRoomNewer(d.drive.update_no_room, d.drive.update_no_room_names) : null,
     d.drive?.changed_here ? `${n(d.drive.changed_here, 'file', 'files')} changed here too (left as here)` : null,
     d.drive?.binned ? `${n(d.drive.binned, 'file', 'files')} moved to the bin (gone at Google)` : null,
     d.drive?.renamed ? `${n(d.drive.renamed, 'file', 'files')} renamed (as at Google)` : null,
