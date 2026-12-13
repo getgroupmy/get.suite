@@ -545,6 +545,11 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Bo, a member of the drive, can open the new file.
   assert.equal((await bo('GET', `/api/files/${inNew[0].id}`)).status, 200);
   assert.deepEqual(q("SELECT gid FROM google_drive_files_brought WHERE gid IN ('sf2', 'sf3')").all().map((r) => r.gid), ['sf2']);
+  // What Google wouldn't give is gathered in one place: a line under Ready to switch?, and a row in the report.
+  const { switchChecklist: checklist } = await import('../src/migrate/googledomain.js');
+  const stillThere = (await checklist(q('SELECT org_id FROM users WHERE id = ?').get(kimId).org_id)).find((s) => s.key === 'missing');
+  assert.deepEqual([stillThere.ok, stillThere.detail], [false, '1 file couldn’t be downloaded from Google in the last run (lost.txt (Marketing)): Bring what’s new since tries it again']);
+  assert.ok((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv.includes('\r\nStill at Google,1 file Google wouldn’t give,,Not brought,,lost.txt (Marketing). Bring what’s new since tries it again\r\n'));
   assert.deepEqual(third.people.map((p) => p.status), ['done', 'done', 'done', 'error']);
   assert.match(third.people.find((p) => p.email === 'kim@acme.com').summary, /^1 new file\b/);
   const kimFiles = (name) => q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ? AND name = ?').get(kimId, name).n;
