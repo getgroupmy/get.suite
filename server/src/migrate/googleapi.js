@@ -336,6 +336,21 @@ export async function googleChatMembers(token, space) {
   } while (page && out.length < 5000);
   return out;
 }
+/** Who reacted to a Chat message (its name, spaces/…/messages/…) with what: [{ user: "users/…", emoji }] (plain emoji only). */
+export async function googleChatReactions(token, message, { max = 200 } = {}) {
+  if (!/^spaces\/[\w-]+\/messages\/[\w.-]+$/.test(String(message))) return [];
+  const out = [];
+  let page = null;
+  do {
+    const r = await getJson(`${CHAT()}/v1/${message}/reactions?${new URLSearchParams({ pageSize: '200', ...(page && { pageToken: page }) })}`, token);
+    for (const x of r.reactions || []) {
+      const emoji = x?.emoji?.unicode, user = x?.user?.name;
+      if (typeof emoji === 'string' && emoji && emoji.length <= 16 && !/[\s<>]/.test(emoji) && typeof user === 'string') out.push({ user, emoji });
+    }
+    page = r.nextPageToken;
+  } while (page && out.length < max);
+  return out.slice(0, max);
+}
 /**
  * What a Chat message says, with what was attached to it said under it: a Drive file as its link at Google (which
  * the end of a company's run points at the copy here), a file uploaded into Chat by its name (those aren't brought).
@@ -357,7 +372,7 @@ export async function googleChatMessages(token, space, { max = 100000, since = n
   do {
     const r = await getJson(`${CHAT()}/v1/${space}/messages?${new URLSearchParams({ pageSize: '1000', orderBy: 'createTime asc', ...(since && { filter: `createTime > "${new Date(since).toISOString()}"` }), ...(page && { pageToken: page }) })}`, token);
     // (A message deleted at Google, or one with nothing to read (an app's card, say), would be a blank line here: left out.)
-    out.push(...(r.messages || []).filter((m) => !m.deleteTime && !m.deletionMetadata && chatMessageText(m).trim()).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), text: chatMessageText(m), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
+    out.push(...(r.messages || []).filter((m) => !m.deleteTime && !m.deletionMetadata && chatMessageText(m).trim()).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), name: String(m.name || ''), reacted: Array.isArray(m.emojiReactionSummaries) && m.emojiReactionSummaries.length > 0, text: chatMessageText(m), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
     page = r.nextPageToken;
   } while (page && out.length < max);
   return out.filter((m) => !since || m.at > since).sort((a, b) => a.at - b.at);

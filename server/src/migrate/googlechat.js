@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { q, tx } from '../db.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
-import { googleChatSpaces, googleChatMembers, googleChatMessages } from './googleapi.js';
+import { googleChatSpaces, googleChatMembers, googleChatMessages, googleChatReactions } from './googleapi.js';
 
 /** The read-only scopes for Chat, delegated to the service account beside the others. */
 export const CHAT_SCOPES = ['https://www.googleapis.com/auth/chat.spaces.readonly', 'https://www.googleapis.com/auth/chat.memberships.readonly', 'https://www.googleapis.com/auth/chat.messages.readonly'];
@@ -42,6 +42,25 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
   const idOf = (gname) => here.get(gids.get(gname)) || null;
   const seen = new Set();
   const touched = new Set();
+  // The reactions on the messages that have some, asked for before they are written (up to 2,000 messages a
+  // conversation; a refusal leaves that message without them), and put on a message here: colleagues' only.
+  const withReactions = async (token, msgs) => {
+    let asked = 0;
+    for (const m of msgs) {
+      if (!m.reacted || !m.name || asked >= 2000 || stopped()) continue;
+      asked++;
+      try { m.reactions = await googleChatReactions(token, m.name); } catch { /* without them */ }
+    }
+  };
+  const react = (id, m) => {
+    const kinds = new Set();
+    for (const r of m.reactions || []) {
+      const u = idOf(r.user);
+      if (!u || (!kinds.has(r.emoji) && kinds.size >= 20)) continue;
+      kinds.add(r.emoji);
+      st.reactions = (st.reactions || 0) + q('INSERT OR IGNORE INTO message_reactions (message_id, user_id, emoji, created_at) VALUES (?, ?, ?, ?)').run(id, u, r.emoji, m.at).changes;
+    }
+  };
   let listed = 0, refused = null;
   for (const p of people) {
     if (stopped()) break;
@@ -73,6 +92,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
         let fresh;
         try { fresh = (await googleChatMessages(token, s.name, { since })).filter((m) => m.text.trim()); } catch { continue; }
         if (!fresh.length) continue;
+        await withReactions(token, fresh);
         tx(() => {
           const old = (t) => { const id = q('SELECT message_id FROM google_chat_threads WHERE org_id = ? AND thread = ?').get(orgId, t)?.message_id; return id && q('SELECT 1 FROM messages WHERE id = ? AND channel_id = ?').get(id, had.id) ? id : null; };
           const threads = new Map();
@@ -83,6 +103,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
             if (m.thread && !threads.has(m.thread)) { threads.set(m.thread, id); q('INSERT OR REPLACE INTO google_chat_threads (org_id, thread, message_id) VALUES (?, ?, ?)').run(orgId, m.thread, id); }
             q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
               .run(id, had.id, user, user ? null : (m.sender_name || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent);
+            react(id, m);
             st.messages++;
           }
           q('UPDATE google_chat_brought SET upto = ? WHERE org_id = ? AND space = ?').run(fresh[fresh.length - 1].at, orgId, s.name);
@@ -96,6 +117,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
       try { members = await googleChatMembers(token, s.name); messages = await googleChatMessages(token, s.name); } catch { seen.delete(s.name); continue; }
       messages = messages.filter((m) => m.text.trim());
       if (!messages.length) continue;
+      await withReactions(token, messages);
       const memberIds = [...new Set([p.id, ...members.map((m) => idOf(m.id)).filter(Boolean)])];
       const names = new Map(members.map((m) => [m.id, m.name]));
       let channelId;
@@ -128,6 +150,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
           if (m.thread && !threads.has(m.thread)) { threads.set(m.thread, id); q('INSERT OR REPLACE INTO google_chat_threads (org_id, thread, message_id) VALUES (?, ?, ?)').run(orgId, m.thread, id); }
           q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
             .run(id, channelId, user, user ? null : (m.sender_name || names.get(m.sender) || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent);
+          react(id, m);
           st.messages++;
         }
         for (const u of memberIds) q('INSERT INTO channel_reads (channel_id, user_id, read_at) VALUES (?, ?, ?) ON CONFLICT(channel_id, user_id) DO UPDATE SET read_at = excluded.read_at').run(channelId, u, Date.now());
