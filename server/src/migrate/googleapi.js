@@ -17,12 +17,17 @@ const icsTime = (t) => (t.date ? t.date.replace(/-/g, '') : new Date(t.dateTime)
 /** One Google Calendar event (API JSON) as a VEVENT, or null for cancelled ones. */
 // The colours an event can be given at Google (its colorId), as they look there.
 const EVENT_COLORS = { 1: '#7986cb', 2: '#33b679', 3: '#8e24aa', 4: '#e67c73', 5: '#f6bf26', 6: '#f4511e', 7: '#039be5', 8: '#616161', 9: '#3f51b5', 10: '#0b8043', 11: '#d50000' };
+/** What kind of event it is here: 'ooo' (out of office at Google), 'focus' (focus time), or null for an ordinary one. */
+export const googleEventKind = (e) => ({ outOfOffice: 'ooo', focusTime: 'focus' })[e?.eventType] || null;
 /** The colour an event was given at Google ('#rrggbb'), or null when it just has its calendar's. */
 export const googleEventColor = (e) => EVENT_COLORS[e?.colorId] || null;
 export function eventToIcs(e) {
   // One occurrence of a repeating event changed on its own at Google (moved, renamed) or deleted there: Google lists
   // it apart, pointing at the series (recurringEventId) and at when it would have been (originalStartTime). It goes
   // with the series, under its id, as that occurrence (RECURRENCE-ID): changed the same way here, or left out.
+  // Where someone works that day (home, the office) and birthdays Google makes from contacts are entries Google
+  // draws on the calendar, not events of theirs: left out.
+  if (e?.eventType === 'workingLocation' || e?.eventType === 'birthday') return null;
   const once = e?.recurringEventId && (e.originalStartTime?.date || e.originalStartTime?.dateTime) ? e.originalStartTime : null;
   const uid = e && (e.iCalUID || `${once ? e.recurringEventId : e.id}@google.com`);
   const rid = once && (once.date ? `RECURRENCE-ID;VALUE=DATE:${icsTime(once)}` : `RECURRENCE-ID:${icsTime(once)}`);

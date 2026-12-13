@@ -20,7 +20,7 @@ import { bad } from '../util.js';
 import { startImport } from './importer.js';
 import { setRooms } from '../routes/rooms.js';
 import { setReminders, remindersOf, readReminders } from '../reminders.js';
-import { googleCalendars, googleEventColor, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
+import { googleCalendars, googleEventColor, googleEventKind, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { importCalendar } from '../calimport.js';
 import { addCalendar } from '../mycalendars.js';
@@ -275,6 +275,12 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     for (const ev of mains) {
       if (ev.status === 'cancelled' || (ev.visibility !== 'private' && ev.visibility !== 'confidential')) continue;
       if (q('UPDATE events SET private = 1 WHERE owner_id = ? AND ical_uid = ? AND COALESCE(private, 0) = 0').run(user.id, uidOf(ev)).changes) res.made_private = (res.made_private || 0) + 1;
+    }
+    // Out of office and focus time at Google are the same kind of event here (so invitations during time off are
+    // declined, and focus time counts as such), when they came this time.
+    for (const ev of mains) {
+      const kind = googleEventKind(ev);
+      if (kind && fresh.has(uidOf(ev)) && ev.status !== 'cancelled') q('UPDATE events SET kind = ? WHERE owner_id = ? AND ical_uid = ? AND kind IS NULL').run(kind, user.id, uidOf(ev));
     }
     // Free or busy, reminders and colour: an event changed at Google since it was brought has them as they are there now,
     // each unless it was changed here meanwhile (reminders left on Google's default aren't carried).

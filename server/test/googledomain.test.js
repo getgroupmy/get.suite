@@ -68,7 +68,10 @@ const google = http.createServer((req, res) => {
         ...(me === 'kim@acme.com' && { organizer: { email: 'bo@acme.com' }, attendees: [{ email: 'board@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }] }) },
       // The weekly sync is Bo's, with Ana as a guest who said yes: at Google each has a copy of it.
       ...(me === 'bo@acme.com' || me === 'ana@acme.com' ? [{ id: `sync-${me}`, iCalUID: 'sync@google.com', summary: 'Weekly sync', start: { dateTime: '2026-12-05T09:00:00Z' }, end: { dateTime: '2026-12-05T09:30:00Z' },
-        organizer: { email: 'bo@acme.com', ...(me === 'bo@acme.com' && { self: true }) }, attendees: [{ email: 'bo@acme.com', responseStatus: 'accepted', ...(me === 'bo@acme.com' && { self: true }) }, { email: 'ana@acme.com', responseStatus: 'accepted', ...(me === 'ana@acme.com' && { self: true }) }] }] : [])] });
+        organizer: { email: 'bo@acme.com', ...(me === 'bo@acme.com' && { self: true }) }, attendees: [{ email: 'bo@acme.com', responseStatus: 'accepted', ...(me === 'bo@acme.com' && { self: true }) }, { email: 'ana@acme.com', responseStatus: 'accepted', ...(me === 'ana@acme.com' && { self: true }) }] }] : []),
+      // Ana is out of office for two days; her calendar also shows where she works and a contact's birthday.
+      ...(me === 'ana@acme.com' ? [{ id: 'ooo-ana', eventType: 'outOfOffice', summary: 'Out of office', start: { dateTime: '2026-12-21T00:00:00Z' }, end: { dateTime: '2026-12-23T00:00:00Z' } },
+        { id: 'wl-ana', eventType: 'workingLocation', summary: 'Home', start: { date: '2026-12-08' }, end: { date: '2026-12-09' } }, { id: 'bd-ana', eventType: 'birthday', summary: 'Sam’s birthday', start: { date: '2026-12-09' }, end: { date: '2026-12-10' }, recurrence: ['RRULE:FREQ=YEARLY'] }] : [])] });
     // (Kim keeps her supplier under a label, Suppliers, and starred; a second supplier joins the label later)
     if (url.pathname === '/v1/people/me/connections') return send(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(editedAtGoogle && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
       ...(me === 'kim@acme.com' && { memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/sup' } }, { contactGroupMembership: { contactGroupResourceName: 'contactGroups/starred' } }] }) },
@@ -277,7 +280,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 2 events, 1 room booked, 1 meeting with its guests, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, 1 room booked, 1 meeting with its guests, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -358,6 +361,8 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   const rotaEv = q("SELECT * FROM events WHERE ical_uid = 'rota1@google.com'").get();
   assert.deepEqual([JSON.parse(rotaEv.rrule).freq, JSON.parse(rotaEv.exdates)], ['weekly', [Date.UTC(2026, 11, 14), Date.UTC(2026, 11, 21)]]);
   assert.deepEqual(q('SELECT title, start, recur_id FROM events WHERE recur_parent = ?').all(rotaEv.id).map((o) => Object.values(o)), [['On call: Kim', Date.UTC(2026, 11, 15), Date.UTC(2026, 11, 14)]]);
+  // Ana's out of office at Google is time off here; where she works and the birthday aren't events here.
+  assert.deepEqual(q("SELECT title, kind FROM events WHERE title IN ('Out of office', 'Home', 'Sam’s birthday')").all().map((e) => Object.values(e)), [['Out of office', 'ooo']]);
   // Ana's meeting was red (Tomato) at Google: the same here; and Kim's Team rota keeps the colour it had there.
   assert.deepEqual(q("SELECT ical_uid, color FROM events WHERE ical_uid LIKE 'e-%' ORDER BY 1").all().map((e) => e.color), ['#d50000', null, null]);
   assert.equal(q("SELECT color FROM user_calendars WHERE name = 'Team rota'").get().color, '#ab8b00');

@@ -18,6 +18,8 @@ test('a repeating event’s occurrences changed or deleted on their own at Googl
     { id: 'r1_20261214', recurringEventId: 'r1', originalStartTime: { date: '2026-12-14' }, summary: 'On call: Kim', start: { date: '2026-12-15' }, end: { date: '2026-12-16' } },
     { id: 'r1_20261221', recurringEventId: 'r1', originalStartTime: { date: '2026-12-21' }, status: 'cancelled' }]), { tz: 'UTC' });
   assert.deepEqual(days.overrides.map((o) => [o.recurrenceId, !!o.cancelled, o.cancelled ? null : o.start]), [[Date.UTC(2026, 11, 14), false, Date.UTC(2026, 11, 15)], [Date.UTC(2026, 11, 21), true, null]]);
+  // Working locations and birthdays Google makes from contacts aren't events: left out.
+  for (const eventType of ['workingLocation', 'birthday']) assert.equal(eventToIcs({ id: 'w', eventType, summary: 'Home', start: { date: '2026-12-07' }, end: { date: '2026-12-08' } }), null);
   // A cancelled event that isn't an occurrence is still left out.
   assert.equal(eventToIcs({ id: 'x', status: 'cancelled' }), null);
 });
