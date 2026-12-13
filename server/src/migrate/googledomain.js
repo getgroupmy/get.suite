@@ -11,7 +11,8 @@ import { setPhotoOf } from '../routes/users.js';
 import { cleanFeatures } from '../routes/rooms.js';
 import { sendTo } from '../hub.js';
 import { rememberFolders, noteSharedOutside, companyDomains, bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
-import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
+import '../othercontacts.js';
+import { googleOtherContacts, googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
 import { gmailFilterRules } from './gmailfilters.js';
 import { forwardingAllowed, cleanAddress, rowOf as forwardingOf } from '../mail/forwarding.js';
 import { setVacation } from '../mail/vacation.js';
@@ -65,7 +66,7 @@ export function cleanServiceAccount(text) {
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin, g_nightly, g_nightly_at FROM orgs WHERE id = ?').get(orgId) || {};
-  return { nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
+  return { nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, other_contacts_scope: OTHER_CONTACTS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -258,6 +259,27 @@ export async function bringTasks(user, token) {
 
 /** The scope that reads a person's Gmail settings (their signatures). */
 export const MAIL_SETTINGS_SCOPE = 'https://www.googleapis.com/auth/gmail.settings.basic';
+// To read each person's "Other contacts" (people they have written to), for address suggestions here.
+export const OTHER_CONTACTS_SCOPE = 'https://www.googleapis.com/auth/contacts.other.readonly';
+/**
+ * The person's "Other contacts" at Google (people they have written to who aren't in their contacts) are suggested
+ * here as an address is typed, as there. Not colleagues, their own contacts or themselves; ones already here are
+ * left as they are. → how many came
+ */
+export async function bringOtherContacts(user, token) {
+  const people = await googleOtherContacts(token);
+  const OK = /^[^\s@"\\<>,;]+@[^\s@"\\<>,;]+\.[^\s@"\\<>,;]+$/;
+  let n = 0;
+  tx(() => {
+    for (const p of people) {
+      if (!OK.test(p.email) || p.email.length > 254 || p.email === String(user.username).toLowerCase()) continue;
+      if (q('SELECT 1 FROM users WHERE LOWER(username) = ? AND org_id = ?').get(p.email, user.org_id)) continue; // a colleague
+      if (q('SELECT 1 FROM contacts WHERE owner_id = ? AND LOWER(email) = ?').get(user.id, p.email)) continue; // a contact of theirs
+      n += q('INSERT OR IGNORE INTO other_contacts (owner_id, email, name, times, last_at) VALUES (?, ?, ?, 1, ?)').run(user.id, p.email, p.name.slice(0, 200) || null, Date.now()).changes;
+    }
+  });
+  return n;
+}
 /**
  * The person's Gmail signatures, as their signatures in Mail here: the one for their own address, and one for each
  * other address they send as there that is theirs here too (an alias); what isn't theirs here goes to their own
@@ -728,6 +750,7 @@ export async function checkGoogle(orgId) {
   else out.push({ key: 'mail', label: 'Gmail', ok: false, skipped: true, problem: 'Mail isn’t set up on this server, so mail would be left out' });
   await step('chat', 'Google Chat history', async () => googleProbe('chat', await token(CHAT_SCOPES)).catch(api('Google Chat API, with a Chat app configured,')));
   await step('rooms', 'Meeting rooms', () => admin('/admin/directory/v1/customer/my_customer/resources/calendars?maxResults=1', ROOMS_SCOPE, 'rooms'));
+  await step('others', 'Other contacts (people written to)', async () => googleProbe('others', await token([OTHER_CONTACTS_SCOPE])).catch(api('People API')));
   return out;
 }
 
@@ -790,7 +813,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -827,7 +850,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const importing = () => q("SELECT COUNT(*) AS n FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status = 'running'").get(orgId).n;
   const scopesHint = (e, scopes) => `${e.message} For this, the scopes to add are: ${scopes.join(', ')}`;
   (async () => {
-    let mailOn = mail, formsOn = !!forms, tasksOn = !!tasks, keepOn = !!keep, sigOn = !!signatures;
+    let mailOn = mail, formsOn = !!forms, tasksOn = !!tasks, keepOn = !!keep, sigOn = !!signatures, othersOn = !!others;
     // First the company's groups, so what is shared with a group at Google can be shared with it here.
     if (groups) {
       try { run.groups = await groups(req, sa); tell(); }
@@ -915,6 +938,11 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
               if (/Domain-wide delegation/.test(e.message)) { sigOn = false; run.notes.push(`Email signatures, vacation replies and mail filters weren’t brought. ${scopesHint(e, [MAIL_SETTINGS_SCOPE])}`); }
               else if (e.status === 403) { sigOn = false; run.notes.push(`Email signatures, vacation replies and mail filters weren’t brought: ${String(e.message || e).slice(0, 300)} (the Gmail API needs to be turned on in the service account’s project)`); }
             }
+          }
+          // The people they have written to ("Other contacts"), for address suggestions (its own scope: without it the rest still comes).
+          if (othersOn && p.needs.data) {
+            try { const n = await others(p.user, await tokenFor(sa, p.email, OTHER_CONTACTS_SCOPE)); if (n) result.other_contacts = n; }
+            catch (e) { if (/Domain-wide delegation/.test(e.message)) { othersOn = false; run.notes.push(`Other contacts (people written to, for address suggestions) weren’t brought. ${scopesHint(e, [OTHER_CONTACTS_SCOPE])}`); } }
           }
           audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });
           p.summary = broughtIn(result);

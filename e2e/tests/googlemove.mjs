@@ -89,6 +89,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], photos: [me === 'olivia@acme.com' ? { url: 'http://127.0.0.1:8192/photo/p1' } : { url: 'http://127.0.0.1:8192/photo/letter', default: true }], ...(more && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
     // (Bo keeps his under a label, Clients, and starred)
     ...(me === 'bo@acme.com' && { memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/c1' } }, { contactGroupMembership: { contactGroupResourceName: 'contactGroups/starred' } }] }) }] });
+  if (u.pathname === '/v1/otherContacts') return json(200, me === 'olivia@acme.com' ? { otherContacts: [{ names: [{ displayName: 'Dana Dealer' }], emailAddresses: [{ value: 'dana@dealer.example' }] }, { emailAddresses: [{ value: 'kim@acme.com' }] }] } : {});
   if (u.pathname === '/v1/contactGroups') return json(200, { contactGroups: me === 'bo@acme.com' ? [{ resourceName: 'contactGroups/c1', name: 'Clients', groupType: 'USER_CONTACT_GROUP' }, { resourceName: 'contactGroups/starred', name: 'starred', groupType: 'SYSTEM_CONTACT_GROUP' }] : [] });
   // One shared drive, listed for the administrator; Kim manages it, Bo edits, and a client outside the company views.
   // Comments: a thread on Olivia's own document (Kim asked, Olivia answered), and one from Bo on the shared drive's file.
@@ -180,7 +181,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact, 1 contact group, vacation auto-reply, 1 colleague given access to their mail (as at Google), mail forwarding').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
-  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 1 contact photo, 2 tasks, 1 note (1 shared as at Google), 1 picture on notes, 1 form (1 response), 1 form shared with its editors').waitFor();
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 1 contact photo, 1 other contact, 2 tasks, 1 note (1 shared as at Google), 1 picture on notes, 1 form (1 response), 1 form shared with its editors').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact, 1 email signature, 1 mail filter, 1 mail filter left out (can’t be said here), 1 mail filter waiting for mail to be set up here (it files under a label)').waitFor();
   // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
@@ -219,6 +220,9 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // She has been told that her plan was shared outside the company at Google (it isn't here), with a link to it.
   const bell = (await api(page, 'GET', '/notifications')).body, told = (bell.items || bell.notifications || bell).filter((n) => /shared outside the company at Google$/.test(n.title));
   if (told.length !== 1 || told[0].title !== '“Plan of olivia@acme.com.docx” was shared outside the company at Google' || !/^\/drive\?preview=/.test(told[0].link)) throw new Error(`told about sharing outside: ${JSON.stringify(told)}`);
+  // Someone she had written to at Google (one of her Other contacts) is suggested here; a colleague isn't kept as one.
+  const others = (await api(page, 'GET', '/contacts/other')).body;
+  if (JSON.stringify((others.contacts || others).map((o) => [o.email, o.name])) !== JSON.stringify([['dana@dealer.example', 'Dana Dealer']])) throw new Error(`other contacts: ${JSON.stringify(others)}`);
   // The photo she gave her supplier in Google Contacts is on the contact here.
   const mine = (await api(page, 'GET', '/contacts')).body, sup = (mine.contacts || mine).find((c) => /^Supplier of olivia/.test(c.name));
   if (!sup || !sup.photo_at) throw new Error(`the supplier's photo: ${JSON.stringify(sup)}`);
@@ -241,7 +245,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact photo)?(, 1 contact group)?(, 2 tasks, 1 note \(1 shared as at Google\), 1 picture on notes, 1 form \(1 response\), 1 form shared with its editors)?/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact photo)?(, 1 contact group)?(, 1 other contact)?(, 2 tasks, 1 note \(1 shared as at Google\), 1 picture on notes, 1 form \(1 response\), 1 form shared with its editors)?/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);
@@ -250,11 +254,11 @@ await step('Check what Google allows: everything at first; with the Chat API off
   await card.getByRole('button', { name: 'Check what Google allows' }).click();
   const list = card.getByRole('group', { name: 'What Google allows' });
   await list.getByText('Google allows everything the move uses.').waitFor({ timeout: 20000 });
-  for (const t of ['✓ The list of people', '✓ Groups', '✓ Calendars', '✓ Shared drives', '✓ Who calendars are shared with', '✓ Google Tasks', '✓ Email signatures', '✓ Google Keep notes', '✓ Google Chat history', '✓ Meeting rooms']) await list.getByText(t, { exact: false }).first().waitFor();
+  for (const t of ['✓ The list of people', '✓ Groups', '✓ Calendars', '✓ Shared drives', '✓ Who calendars are shared with', '✓ Google Tasks', '✓ Email signatures', '✓ Google Keep notes', '✓ Google Chat history', '✓ Meeting rooms', '✓ Other contacts (people written to)']) await list.getByText(t, { exact: false }).first().waitFor();
   await list.locator('li', { hasText: 'Gmail' }).getByText('Mail isn’t set up on this server, so mail would be left out').waitFor();
   chatOff = true;
   await card.getByRole('button', { name: 'Check what Google allows' }).click();
-  await list.getByText('of 15 need setting at Google. The rest would still be brought.').waitFor({ timeout: 20000 });
+  await list.getByText('of 16 need setting at Google. The rest would still be brought.').waitFor({ timeout: 20000 });
   await list.locator('li', { hasText: 'Google Chat history' }).getByText(/Google Chat API has not been used.*turn on the Google Chat API, with a Chat app configured/).waitFor();
   chatOff = false;
   // Ready to switch?: what is left before the company stops using Google.

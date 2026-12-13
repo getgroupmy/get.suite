@@ -132,6 +132,7 @@ export const googleProbe = (kind, token) => getJson({
   drives: `${API()}/drive/v3/drives?useDomainAdminAccess=true&pageSize=1`,
   chat: `${CHAT()}/v1/spaces?pageSize=1`,
   tasks: `${TASKS()}/tasks/v1/users/@me/lists?maxResults=1`,
+  others: `${PEOPLE()}/v1/otherContacts?readMask=emailAddresses&pageSize=1`,
   keep: `${KEEP()}/v1/notes?pageSize=1`,
   acl: `${API()}/calendar/v3/calendars/primary/acl?maxResults=1`,
 }[kind], token);
@@ -187,6 +188,25 @@ export async function googleCalendars(token, { maxEvents = 20000, aclToken = nul
 }
 
 /** The person's Google contacts (People API connections). */
+/**
+ * Google's "Other contacts": people they have written to who aren't in their contacts (what Gmail suggests as an
+ * address is typed). → [{ name, email }], up to `max`.
+ */
+export async function googleOtherContacts(token, { max = 2000 } = {}) {
+  const out = [];
+  let page = null;
+  do {
+    const qs = new URLSearchParams({ readMask: 'names,emailAddresses', pageSize: '1000', ...(page && { pageToken: page }) });
+    const r = await getJson(`${PEOPLE()}/v1/otherContacts?${qs}`, token);
+    for (const p of r.otherContacts || []) {
+      const email = String(p.emailAddresses?.[0]?.value || '').trim().toLowerCase();
+      if (email && out.length < max) out.push({ name: String(p.names?.[0]?.displayName || '').trim(), email });
+    }
+    page = r.nextPageToken;
+  } while (page && out.length < max);
+  return out;
+}
+
 /**
  * The photo a contact was given in Google Contacts (not the letter Google draws when there is none), small: its
  * bytes, or null. Only from Google's picture servers; nothing over `max` bytes.

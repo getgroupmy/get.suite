@@ -34,7 +34,7 @@ function GoogleWorkspace() {
     return () => clearInterval(t);
   }, [running]);
   if (!g) return null;
-  const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : []), ...(g.chat_scopes || []), ...(g.forms_scopes || []), ...(g.groups_scope ? [g.groups_scope] : []), ...(g.tasks_scope ? [g.tasks_scope] : []), ...(g.keep_scope ? [g.keep_scope] : []), ...(g.rooms_scope ? [g.rooms_scope] : []), ...(g.mail_settings_scope ? [g.mail_settings_scope] : []), ...(g.cal_sharing_scope ? [g.cal_sharing_scope] : [])].join(', ');
+  const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : []), ...(g.chat_scopes || []), ...(g.forms_scopes || []), ...(g.groups_scope ? [g.groups_scope] : []), ...(g.tasks_scope ? [g.tasks_scope] : []), ...(g.keep_scope ? [g.keep_scope] : []), ...(g.rooms_scope ? [g.rooms_scope] : []), ...(g.mail_settings_scope ? [g.mail_settings_scope] : []), ...(g.cal_sharing_scope ? [g.cal_sharing_scope] : []), ...(g.other_contacts_scope ? [g.other_contacts_scope] : [])].join(', ');
   const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive', forms: 'forms', tasks: 'tasks', keep: 'notes', mail: 'mail' };
   // The whole company in one go: find the people at Google, make the accounts that are missing, then bring everyone's things.
   // (everyone: also those brought over before, for what is new and changed at Google since)
