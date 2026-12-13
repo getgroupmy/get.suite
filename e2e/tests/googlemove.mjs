@@ -138,7 +138,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/drive/v3/files/s2') { res.writeHead(200); return res.end('900\n'); }
   if (u.pathname === '/drive/v3/files/s2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/s1') { res.writeHead(200); return res.end(more ? 'plan, second draft\n' : 'plan\n'); }
-  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: more && me === 'bo@acme.com' ? 'Plan B of bo@acme.com' : `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', modifiedTime: more ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'olivia@acme.com', description: 'The launch plan', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }, ...(me === 'bo@acme.com' ? [{ type: 'domain', role: 'commenter', domain: 'acme.com' }, ...(more ? [{ type: 'user', role: 'writer', emailAddress: 'olivia@acme.com' }] : [])] : [])] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
+  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [...(me === 'olivia@acme.com' ? [{ id: 'sc1', name: 'My plan', mimeType: 'application/vnd.google-apps.shortcut', shortcutDetails: { targetId: 'f1' } }] : []), { id: 'f1', name: more && me === 'bo@acme.com' ? 'Plan B of bo@acme.com' : `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', modifiedTime: more ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'olivia@acme.com', description: 'The launch plan', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }, ...(me === 'bo@acme.com' ? [{ type: 'domain', role: 'commenter', domain: 'acme.com' }, ...(more ? [{ type: 'user', role: 'writer', emailAddress: 'olivia@acme.com' }] : [])] : [])] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
   if (u.pathname === '/drive/v3/files/f2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end(more ? 'docx bytes, second draft' : 'docx bytes'); }
@@ -207,6 +207,10 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   const myReview = (await api(page, 'GET', '/events')).body;
   const rv = myReview.find((e) => e.title === 'Review for olivia@acme.com');
   if (!rv || rv.attachments.length !== 1 || !/^Plan of olivia@acme.com/.test(rv.attachments[0].name)) throw new Error(`the review's attachment: ${JSON.stringify(rv && rv.attachments)}`);
+  // Olivia's shortcut in her Google Drive is a shortcut in her My Drive here, to her plan.
+  await prog.getByLabel('Drive shortcuts').getByText('✓ 1 made here, to the file it pointed at').waitFor();
+  const myDrive = (await api(page, 'GET', '/files')).body, cut = (myDrive.files || myDrive).find((f) => f.shortcut_id);
+  if (!cut || !/^Plan of olivia@acme.com/.test(cut.name)) throw new Error(`the shortcut: ${JSON.stringify(cut)}`);
   await prog.getByLabel('Links to Google files').getByText('✓ 1 in chat, events, notes and tasks now open the copy here').waitFor();
   const withPhoto = (await api(page, 'GET', '/users/photos')).body;
   if (withPhoto.map((x) => x.email).join() !== 'kim@acme.com') throw new Error(`who has a photo: ${JSON.stringify(withPhoto)}`);

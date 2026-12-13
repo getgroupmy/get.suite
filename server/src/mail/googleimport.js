@@ -139,6 +139,10 @@ const cardHash = (card) => createHash('sha1').update(card).digest('hex');
 // (once the files themselves had been brought): one taken off the event here afterwards isn't put back.
 q(`CREATE TABLE IF NOT EXISTS google_event_files (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, uid TEXT NOT NULL, gids TEXT NOT NULL, done TEXT, PRIMARY KEY (user_id, uid))`).run();
+// The shortcuts a person had in their Google Drive: what each points at (its id at Google), the folder here it was
+// in (when that folder came in the same run; else their My Drive), and whether it has been made here (done).
+q(`CREATE TABLE IF NOT EXISTS google_shortcuts (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, gid TEXT NOT NULL, target TEXT NOT NULL, parent_id TEXT, done INTEGER, PRIMARY KEY (user_id, gid))`).run();
 export const eventSig = (e) => JSON.stringify([e.title, e.description || '', e.location || '', e.start, e.end, e.all_day ? 1 : 0, e.rrule || '', e.exdates || '[]']);
 // The files of someone's Google Drive already brought here, by their id at Google (so a later run brings only new ones).
 q(`CREATE TABLE IF NOT EXISTS google_files_brought (
@@ -521,8 +525,8 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       if (renamed) { more.renamed = renamed; sendTo([user.id], { type: 'files-changed' }); }
     }
     if (already && !fresh.length) out.drive = { files: 0, ...more };
+    const ids = new Map(); // each one's path → its id here
     if (fresh.length) {
-      const ids = new Map(); // each one's path → its id here
       Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids }));
       if (out.drive) {
         const t = Date.now();
@@ -531,6 +535,8 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
         Object.assign(out.drive, already && more, shareAsAtGoogle(user, items, ids), await commentsAsAtGoogle(user, token, items, ids));
       }
     }
+    // Their shortcuts are noted, to be made at the end of the company's run (what they point at may be a colleague's).
+    for (const s of all.shortcuts || []) q('INSERT OR IGNORE INTO google_shortcuts (user_id, gid, target, parent_id) VALUES (?, ?, ?, ?)').run(user.id, s.gid, s.target, (s.folder && ids.get(s.folder)) || null);
   }
   return out;
 }

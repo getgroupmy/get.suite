@@ -171,7 +171,7 @@ const google = http.createServer((req, res) => {
     }
     if (url.pathname === '/drive/v3/files/sf2') { res.writeHead(200); return res.end('900\n'); }
     if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end(editedAtGoogle ? 'brief, second draft\n' : 'brief\n'); }
-    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: planName && me === 'kim@acme.com' ? planName : `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', modifiedTime: editedAtGoogle ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'kim@acme.com', description: me === 'kim@acme.com' ? 'The plan for Q1' : undefined, permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' },
+    if (url.pathname === '/drive/v3/files') return send(200, url.searchParams.get('q').startsWith("'root'") ? { files: [...(me === 'bo@acme.com' ? [{ id: 'sc1', name: 'My plan', mimeType: 'application/vnd.google-apps.shortcut', shortcutDetails: { targetId: 'f1' } }, { id: 'sc2', name: 'Lost', mimeType: 'application/vnd.google-apps.shortcut', shortcutDetails: { targetId: 'never' } }] : []), { id: 'f1', name: planName && me === 'kim@acme.com' ? planName : `plan of ${me}.txt`, mimeType: 'text/plain', size: '5', modifiedTime: editedAtGoogle ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'kim@acme.com', description: me === 'kim@acme.com' ? 'The plan for Q1' : undefined, permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'Bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'anyone', role: 'reader' }, { type: 'domain', role: 'reader' }, { type: 'group', role: 'commenter', emailAddress: 'All@acme.com' }, { type: 'group', role: 'reader', emailAddress: 'unknown-group@acme.com' },
       // (later, each plan is shared with Ana by name too)
       ...(editedAtGoogle ? [{ type: 'user', role: 'commenter', emailAddress: 'ana@acme.com' }] : [])] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
@@ -1002,6 +1002,18 @@ test('links to Google files in what was brought (chat, events, notes, tasks) are
   assert.deepEqual(attached(), [mine(kimUser)]);
   assert.equal(attachGoogleFiles(kimUser.org_id, [kimUser.id]), 0);
   assert.equal(attachGoogleFiles(kimUser.org_id, []), 0);
+  // Bo's shortcut in his Google Drive is a shortcut here, to his copy of the file; the one to a file that never
+  // came waits. Removed here, it isn't made again.
+  const { makeGoogleShortcuts } = await import('../src/migrate/googlelinks.js');
+  const cuts = () => q('SELECT parent_id, target_id FROM file_shortcuts WHERE owner_id = ?').all(boUser.id).map((r) => ({ ...r }));
+  assert.deepEqual(cuts(), [{ parent_id: null, target_id: mine(boUser) }]);
+  assert.deepEqual(q('SELECT gid, done FROM google_shortcuts WHERE user_id = ? ORDER BY gid').all(boUser.id).map((r) => [r.gid, r.done]), [['sc1', 1], ['sc2', null]]);
+  q('DELETE FROM file_shortcuts WHERE owner_id = ?').run(boUser.id);
+  assert.equal(makeGoogleShortcuts(kimUser.org_id, ids), 0);
+  q("UPDATE google_shortcuts SET done = NULL WHERE gid = 'sc1'").run();
+  assert.equal(makeGoogleShortcuts(kimUser.org_id, ids), 1);
+  assert.deepEqual(cuts(), [{ parent_id: null, target_id: mine(boUser) }]);
+  assert.equal(makeGoogleShortcuts(kimUser.org_id, ids), 0);
   // The site's address: the configured one, else the one the admin is on; a nightly run without either changes nothing.
   assert.equal(baseOf({ protocol: 'https', get: () => 'ws.example' }), process.env.PUBLIC_URL ? process.env.PUBLIC_URL.replace(/\/+$/, '') : 'https://ws.example');
   if (!process.env.PUBLIC_URL) assert.equal(baseOf({ user: kimUser, ip: null }), '');

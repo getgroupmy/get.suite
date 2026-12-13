@@ -3,6 +3,8 @@
 // nobody is sent back to Google for a file that now lives in this Drive. Only links to files that were brought are
 // changed; anything else (a file that wasn't brought, somebody else's Drive) is left exactly as written.
 import { q, tx } from '../db.js';
+import { uid } from '../util.js';
+import { roleFor } from '../access.js';
 import { eventSig } from '../mail/googleimport.js';
 import { shareAttachments } from '../routes/calendar.js';
 
@@ -37,6 +39,32 @@ function broughtFiles(orgId, ids) {
   if (!any.size && !shared.size) return null;
   // Their own copy first, then the company's shared drives, then a copy only one person has.
   return (gid, userId) => own.get(gid)?.get(userId) || shared.get(gid) || (any.get(gid)?.size === 1 ? [...any.get(gid).values()][0] : null);
+}
+
+/**
+ * The shortcuts these people had in their Google Drive are made here, each to what it pointed at, now that this
+ * has been brought and they may open it: in the folder the shortcut was in, or their My Drive. Each is made once
+ * (one removed here isn't made again); one whose target hasn't come, or isn't theirs to open yet, waits for the
+ * next run. → how many were made
+ */
+export function makeGoogleShortcuts(orgId, ids) {
+  if (!ids?.length) return 0;
+  const fileFor = broughtFiles(orgId, ids);
+  if (!fileFor) return 0;
+  let n = 0;
+  for (const s of q(`SELECT * FROM google_shortcuts WHERE done IS NULL AND user_id IN (${ids.map(() => '?').join(',')})`).all(...ids)) {
+    const f = fileFor(s.target, s.user_id);
+    if (!f || !roleFor(f.id, s.user_id)) continue;
+    const parent = s.parent_id && q("SELECT id FROM files WHERE id = ? AND kind = 'folder' AND trashed = 0 AND owner_id = ?").get(s.parent_id, s.user_id) ? s.parent_id : null;
+    const dup = parent ? q('SELECT 1 FROM file_shortcuts WHERE parent_id = ? AND target_id = ?').get(parent, f.id)
+      : q('SELECT 1 FROM file_shortcuts WHERE parent_id IS NULL AND owner_id = ? AND target_id = ?').get(s.user_id, f.id);
+    if (!dup && parent !== f.id && q('SELECT COUNT(*) AS n FROM file_shortcuts WHERE owner_id = ?').get(s.user_id).n < 500) {
+      q('INSERT INTO file_shortcuts (id, owner_id, parent_id, target_id, created_at) VALUES (?, ?, ?, ?, ?)').run(uid(), s.user_id, parent, f.id, Date.now());
+      n++;
+    }
+    q('UPDATE google_shortcuts SET done = 1 WHERE user_id = ? AND gid = ?').run(s.user_id, s.gid);
+  }
+  return n;
 }
 
 const MAX_ATTACHED = 20;

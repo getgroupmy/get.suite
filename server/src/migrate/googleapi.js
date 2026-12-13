@@ -391,7 +391,7 @@ export async function googleDriveItems(token, { max = 20000, drive = null } = {}
     let page = null;
     do {
       const qs = new URLSearchParams({ q: drive ? `'${parent}' in parents and trashed = false` : `'${parent}' in parents and trashed = false and 'me' in owners`,
-        ...(drive && { corpora: 'drive', driveId: drive, includeItemsFromAllDrives: 'true', supportsAllDrives: 'true' }), fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, createdTime, starred, description, permissions(type, role, emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
+        ...(drive && { corpora: 'drive', driveId: drive, includeItemsFromAllDrives: 'true', supportsAllDrives: 'true' }), fields: 'nextPageToken, files(id, name, mimeType, size, modifiedTime, createdTime, starred, description, shortcutDetails(targetId), permissions(type, role, emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
       const r = await getJson(`${API()}/drive/v3/files?${qs}`, token);
       items.push(...(r.files || []));
       page = r.nextPageToken;
@@ -409,6 +409,9 @@ export async function googleDriveItems(token, { max = 20000, drive = null } = {}
       if (out.length >= max) return;
       const base = String(f.name || 'untitled').replace(/[\\/]/g, '_');
       if (f.mimeType === FOLDER) { const path = prefix ? `${prefix}/${base}` : base; out.push({ path, dir: true, shared: sharedWith(f), starred: !!f.starred, description: String(f.description || '') }); await walk(f.id, path); continue; }
+      // A shortcut has no file of its own: where it is and what it points at are kept (out.shortcuts), to be made
+      // a shortcut here once what it points at has been brought.
+      if (f.mimeType === 'application/vnd.google-apps.shortcut') { if (f.shortcutDetails?.targetId && out.shortcuts.length < 500) out.shortcuts.push({ gid: String(f.id), target: String(f.shortcutDetails.targetId), folder: prefix }); continue; }
       let url, name = base;
       if (EXPORTS[f.mimeType]) {
         const [mime, ext] = EXPORTS[f.mimeType];
@@ -429,6 +432,7 @@ export async function googleDriveItems(token, { max = 20000, drive = null } = {}
       });
     }
   };
+  out.shortcuts = [];
   await walk(drive || 'root', '');
   return out;
 }
