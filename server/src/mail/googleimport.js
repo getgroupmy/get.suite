@@ -22,6 +22,7 @@ import { setRooms } from '../routes/rooms.js';
 import { setReminders, remindersOf, readReminders } from '../reminders.js';
 import { cleanCalPrefs } from '../calprefs.js';
 import { setPhoto } from '../contactphotos.js';
+import '../routes/location.js';
 import { googleCalendars, googleCalendarSettings, googleContactPhoto, googleEventColor, googleEventKind, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { importCalendar } from '../calimport.js';
@@ -429,6 +430,15 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
           res.settings = true;
         }
       }
+    }
+    // Where they said they work (the working locations on their Google calendar): their usual week here when they
+    // have set none, and the particular days ahead that aren't set here.
+    const where = cals.find((c) => c.primary)?.locations;
+    if (where) {
+      let n = 0;
+      if (Object.keys(where.week).length) n += q('UPDATE users SET workloc_week = ? WHERE id = ? AND workloc_week IS NULL').run(JSON.stringify(where.week), user.id).changes;
+      for (const d of where.days) n += q('INSERT OR IGNORE INTO work_locations (user_id, date, place, label) VALUES (?, ?, ?, ?)').run(user.id, d.date, d.place, d.label).changes;
+      if (n) { res.locations = true; sendTo([user.id], { type: 'location-changed' }); }
     }
     out.calendar = res;
     sendTo([user.id], { type: 'events-changed' });

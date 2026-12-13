@@ -27,6 +27,38 @@ export function googleVideoCall(e) {
   return typeof link === 'string' && /^https:\/\/[^\s<>"]{4,300}$/.test(link) ? link : null;
 }
 
+/**
+ * Where they said they work, from the working-location entries on their Google calendar: the usual week (an entry
+ * repeating every week with no end: { weekday 0..6: place }) and particular whole days from `today` (YYYY-MM-DD) on,
+ * up to a year ahead: [{ date, place, label }]. A place is home, office or other. Part-day entries are left out.
+ */
+export function googleWorkLocations(events, today = new Date().toISOString().slice(0, 10)) {
+  const PLACE = { homeOffice: 'home', officeLocation: 'office', customLocation: 'other' }, DOW = { SU: 0, MO: 1, TU: 2, WE: 3, TH: 4, FR: 5, SA: 6 };
+  const DAY = /^\d{4}-\d{2}-\d{2}$/, week = {}, days = new Map();
+  const last = new Date(`${today}T12:00:00Z`); last.setUTCDate(last.getUTCDate() + 366);
+  const until = last.toISOString().slice(0, 10);
+  for (const e of events || []) {
+    if (e?.eventType !== 'workingLocation' || e.status === 'cancelled') continue;
+    const p = e.workingLocationProperties || {}, place = PLACE[p.type];
+    if (!place || !DAY.test(e.start?.date || '') || !DAY.test(e.end?.date || '')) continue;
+    const label = place === 'home' ? null : String(p.officeLocation?.label || p.customLocation?.label || '').trim().slice(0, 60) || null;
+    const rule = (Array.isArray(e.recurrence) ? e.recurrence : []).map(String).find((r) => /^RRULE:/i.test(r));
+    if (rule) {
+      const part = Object.fromEntries(rule.replace(/^RRULE:/i, '').split(';').map((x) => x.toUpperCase().split('=')));
+      if (part.FREQ !== 'WEEKLY' || part.COUNT || (part.INTERVAL && part.INTERVAL !== '1') || (part.UNTIL && part.UNTIL.slice(0, 8) < today.replace(/-/g, ''))) continue;
+      const on = part.BYDAY ? part.BYDAY.split(',').map((d) => DOW[d]).filter((d) => d !== undefined) : [new Date(`${e.start.date}T12:00:00Z`).getUTCDay()];
+      for (const d of on) week[d] = place;
+      continue;
+    }
+    const d = new Date(`${e.start.date}T12:00:00Z`);
+    for (let i = 0; i < 62 && d.toISOString().slice(0, 10) < e.end.date; i++, d.setUTCDate(d.getUTCDate() + 1)) {
+      const date = d.toISOString().slice(0, 10);
+      if (date >= today && date <= until) days.set(date, { date, place, label });
+    }
+  }
+  return { week, days: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)) };
+}
+
 export function eventToIcs(e) {
   // One occurrence of a repeating event changed on its own at Google (moved, renamed) or deleted there: Google lists
   // it apart, pointing at the series (recurringEventId) and at when it would have been (originalStartTime). It goes
@@ -182,12 +214,11 @@ export async function googleCalendars(token, { maxEvents = 20000, aclToken = nul
       }
     }
     // (partial: not every event, or not every calendar, was read)
-    out.push({ name: c.summaryOverride || c.summary || c.id, primary: !!c.primary, color: /^#[0-9a-f]{6}$/i.test(c.backgroundColor || '') ? c.backgroundColor.toLowerCase() : null, defaults: Array.isArray(c.defaultReminders) ? c.defaultReminders.filter((x) => x?.method === 'popup').map((x) => Number(x.minutes)).filter((m) => Number.isInteger(m) && m >= 0 && m <= 40320) : null, events, shared, partial: !!page || !!list.nextPageToken });
+    out.push({ ...(c.primary && { locations: googleWorkLocations(events) }), name: c.summaryOverride || c.summary || c.id, primary: !!c.primary, color: /^#[0-9a-f]{6}$/i.test(c.backgroundColor || '') ? c.backgroundColor.toLowerCase() : null, defaults: Array.isArray(c.defaultReminders) ? c.defaultReminders.filter((x) => x?.method === 'popup').map((x) => Number(x.minutes)).filter((m) => Number.isInteger(m) && m >= 0 && m <= 40320) : null, events, shared, partial: !!page || !!list.nextPageToken });
   }
   return out;
 }
 
-/** The person's Google contacts (People API connections). */
 /**
  * Google's "Other contacts": people they have written to who aren't in their contacts (what Gmail suggests as an
  * address is typed). → [{ name, email }], up to `max`.
@@ -223,6 +254,7 @@ export async function googleContactPhoto(person, { max = 300 * 1024 } = {}) {
     return data.length && data.length <= max ? data : null;
   } catch { return null; }
 }
+/** The person's Google contacts (People API connections). */
 export async function googleContacts(token, { max = 10000 } = {}) {
   const fields = 'names,emailAddresses,phoneNumbers,organizations,addresses,birthdays,biographies,relations,memberships,photos';
   const out = [];

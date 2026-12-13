@@ -2,6 +2,7 @@
 import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
 const SP = process.argv[2];
+const SOON = new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10), SOON_END = new Date(Date.now() + 8 * 864e5).toISOString().slice(0, 10);
 const B = process.env.BASE || 'http://localhost:8080';
 const browser = await chromium.launch();
 let errors = [];
@@ -85,7 +86,7 @@ const g = http.createServer((req, res) => {
       ...(me === 'olivia@acme.com' && { reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 10 }] }, organizer: { email: me, self: true }, attendees: [{ email: 'kim@acme.com', responseStatus: 'declined' }, { email: 'bo@acme.com' }, { email: 'new@partner.example', responseStatus: 'accepted' }] }) }
     : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', hangoutLink: 'https://meet.google.com/abc-defg-hij', attachments: [{ fileId: 'f1', title: 'Plan', fileUrl: 'https://docs.google.com/document/d/f1/edit' }, { fileId: 'gone', title: 'Not brought' }], start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' }, ...(me === 'olivia@acme.com' && { colorId: '11', visibility: 'private', transparency: 'transparent', reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 45 }] }, organizer: { email: me, self: true }, attendees: [{ email: 'harbour@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'kim@acme.com', responseStatus: 'accepted' }, { email: 'agent@partner.example', responseStatus: 'tentative' }] }) },
     // (Olivia also has focus time, and her calendar shows where she works that day)
-    ...(me === 'olivia@acme.com' ? [{ id: 'focus-o', eventType: 'focusTime', summary: 'Deep work', start: { dateTime: '2026-12-16T13:00:00Z' }, end: { dateTime: '2026-12-16T15:00:00Z' } }, { id: 'wl-o', eventType: 'workingLocation', summary: 'Home', start: { date: '2026-12-16' }, end: { date: '2026-12-17' } }] : [])] });
+    ...(me === 'olivia@acme.com' ? [{ id: 'focus-o', eventType: 'focusTime', summary: 'Deep work', start: { dateTime: '2026-12-16T13:00:00Z' }, end: { dateTime: '2026-12-16T15:00:00Z' } }, { id: 'wl-o', eventType: 'workingLocation', workingLocationProperties: { type: 'homeOffice' }, summary: 'Home', start: { date: '2026-12-16' }, end: { date: '2026-12-17' }, recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=WE'] }, { id: 'wl-o2', eventType: 'workingLocation', workingLocationProperties: { type: 'customLocation', customLocation: { label: 'Client site' } }, summary: 'Client site', start: { date: SOON }, end: { date: SOON_END } }] : [])] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], photos: [me === 'olivia@acme.com' ? { url: 'http://127.0.0.1:8192/photo/p1' } : { url: 'http://127.0.0.1:8192/photo/letter', default: true }], ...(more && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }),
     // (Bo keeps his under a label, Clients, and starred)
     ...(me === 'bo@acme.com' && { memberships: [{ contactGroupMembership: { contactGroupResourceName: 'contactGroups/c1' } }, { contactGroupMembership: { contactGroupResourceName: 'contactGroups/starred' } }] }) }] });
@@ -181,7 +182,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact, 1 contact group, vacation auto-reply, 1 colleague given access to their mail (as at Google), mail forwarding').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
-  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 1 contact photo, 1 other contact, 2 tasks, 1 note (1 shared as at Google), 1 picture on notes, 1 form (1 response), 1 form shared with its editors').waitFor();
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, calendar settings, working locations, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 1 contact photo, 1 other contact, 2 tasks, 1 note (1 shared as at Google), 1 picture on notes, 1 form (1 response), 1 form shared with its editors').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact, 1 email signature, 1 mail filter, 1 mail filter left out (can’t be said here), 1 mail filter waiting for mail to be set up here (it files under a label)').waitFor();
   // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
@@ -222,6 +223,9 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // She has been told that her plan was shared outside the company at Google (it isn't here), with a link to it.
   const bell = (await api(page, 'GET', '/notifications')).body, told = (bell.items || bell.notifications || bell).filter((n) => /shared outside the company at Google$/.test(n.title));
   if (told.length !== 1 || told[0].title !== '“Plan of olivia@acme.com.docx” was shared outside the company at Google' || !/^\/drive\?preview=/.test(told[0].link)) throw new Error(`told about sharing outside: ${JSON.stringify(told)}`);
+  // Where she said she works on her Google calendar is her working location here: home on Wednesdays, a client's on a day next week.
+  const loc = (await api(page, 'GET', `/location?from=${SOON}&to=${SOON}`)).body;
+  if (JSON.stringify(loc.week) !== JSON.stringify({ 3: 'home' }) || loc.days[SOON]?.place !== 'other' || loc.days[SOON]?.label !== 'Client site' || loc.days[SOON]?.from !== 'day') throw new Error(`working locations: ${JSON.stringify(loc)}`);
   // Someone she had written to at Google (one of her Other contacts) is suggested here; a colleague isn't kept as one.
   const others = (await api(page, 'GET', '/contacts/other')).body;
   if (JSON.stringify((others.contacts || others).map((o) => [o.email, o.name])) !== JSON.stringify([['dana@dealer.example', 'Dana Dealer']])) throw new Error(`other contacts: ${JSON.stringify(others)}`);
@@ -247,7 +251,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, calendar settings, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact photo)?(, 1 contact group)?(, 1 other contact)?(, 2 tasks, 1 note \(1 shared as at Google\), 1 picture on notes, 1 form \(1 response\), 1 form shared with its editors)?/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, calendar settings, working locations, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact photo)?(, 1 contact group)?(, 1 other contact)?(, 2 tasks, 1 note \(1 shared as at Google\), 1 picture on notes, 1 form \(1 response\), 1 form shared with its editors)?/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);

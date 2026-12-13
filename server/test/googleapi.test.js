@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { eventToIcs, calendarIcs, personToVcard, chatMessageText, chatMentions, googleContactPhoto } from '../src/migrate/googleapi.js';
+import { eventToIcs, calendarIcs, personToVcard, chatMessageText, chatMentions, googleContactPhoto, googleWorkLocations } from '../src/migrate/googleapi.js';
 import { parseIcsEvent } from '../src/ics.js';
 import { contactsFromFile } from '../src/contactfiles.js';
 
@@ -151,4 +151,22 @@ test('a contact’s photo is only fetched from Google’s picture servers, and n
     assert.deepEqual(asked, ['https://lh3.googleusercontent.com/contacts/abc=s256']);
     assert.equal(await googleContactPhoto({ photos: [{ url: 'https://lh3.googleusercontent.com/contacts/abc' }] }, { max: 2 }), null); // (too big)
   } finally { globalThis.fetch = real; }
+});
+
+test('working locations on a Google calendar: the usual week from weekly entries, and the whole days ahead', () => {
+  const wl = (type, start, end, more = {}) => ({ eventType: 'workingLocation', workingLocationProperties: { type, ...more.props }, start: { date: start }, end: { date: end }, ...more });
+  const got = googleWorkLocations([
+    wl('homeOffice', '2026-01-05', '2026-01-06', { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=MO,FR'] }),
+    wl('officeLocation', '2026-01-06', '2026-01-07', { recurrence: ['RRULE:FREQ=WEEKLY'], props: { officeLocation: { label: 'HQ' } } }), // (a Tuesday)
+    wl('homeOffice', '2026-01-07', '2026-01-08', { recurrence: ['RRULE:FREQ=WEEKLY;UNTIL=20260201'] }), // ended
+    wl('homeOffice', '2026-01-08', '2026-01-09', { recurrence: ['RRULE:FREQ=WEEKLY;INTERVAL=2'] }), // every other week: can't be said
+    wl('customLocation', '2026-12-14', '2026-12-16', { props: { customLocation: { label: ' Client site ' } } }),
+    wl('homeOffice', '2026-12-01', '2026-12-02'), // past
+    wl('officeLocation', '2028-12-01', '2028-12-02'), // too far ahead
+    wl('homeOffice', '2026-12-17', '2026-12-18', { status: 'cancelled' }),
+    { eventType: 'workingLocation', workingLocationProperties: { type: 'homeOffice' }, start: { dateTime: '2026-12-18T09:00:00Z' }, end: { dateTime: '2026-12-18T12:00:00Z' } }, // part of a day
+    { eventType: 'default', start: { date: '2026-12-19' }, end: { date: '2026-12-20' } },
+  ], '2026-12-13');
+  assert.deepEqual(got, { week: { 1: 'home', 5: 'home', 2: 'office' }, days: [{ date: '2026-12-14', place: 'other', label: 'Client site' }, { date: '2026-12-15', place: 'other', label: 'Client site' }] });
+  assert.deepEqual(googleWorkLocations(null), { week: {}, days: [] });
 });
