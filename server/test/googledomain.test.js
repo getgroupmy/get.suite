@@ -174,7 +174,7 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/drive/v3/files' && url.searchParams.get('driveId')) {
       driveReads.push([me, url.searchParams.get('driveId'), url.searchParams.get('corpora'), url.searchParams.get('supportsAllDrives')]);
       const q0 = url.searchParams.get('q');
-      return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', mimeType: 'text/plain', size: '6', modifiedTime: editedAtGoogle ? '2024-08-08T00:00:00Z' : '2024-05-05T00:00:00Z' }, ...(moreAtGoogle ? [{ id: 'sf2', name: 'spend.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
+      return send(200, { files: q0.startsWith("'d1'") ? [{ id: 'sd', name: 'Campaigns', mimeType: 'application/vnd.google-apps.folder' }] : q0.startsWith("'sd'") ? [{ id: 'sf', name: 'brief.txt', permissions: [{ type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, { type: 'user', role: 'writer', emailAddress: 'partner@other.example' }, { type: 'anyone', role: 'commenter' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }], mimeType: 'text/plain', size: '6', modifiedTime: editedAtGoogle ? '2024-08-08T00:00:00Z' : '2024-05-05T00:00:00Z' }, ...(moreAtGoogle ? [{ id: 'sf2', name: 'spend.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
     }
     if (url.pathname === '/drive/v3/files/sf2') { res.writeHead(200); return res.end('900\n'); }
     if (url.pathname === '/drive/v3/files/sf') { res.writeHead(200); return res.end(editedAtGoogle ? 'brief, second draft\n' : 'brief\n'); }
@@ -829,8 +829,11 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   assert.match(lines.find((l) => l.startsWith('Person,Lou')), /^Person,Lou [^,]*,lou@acme\.com,Couldn’t be read,,.+/); // not at Google: why is said
   assert.equal(lines.find((l) => l.startsWith('Groups,')), 'Groups,Google groups,,Brought over,"1 group (0 new), 0 members added",1 address with no account here left out');
   // What was shared outside the company at Google isn’t shared outside here: the report lists it, with whom.
-  assert.equal(lines.find((l) => l.startsWith('Shared outside,') && l.includes('kim@acme.com')), `Shared outside,${q("SELECT f.name FROM files f JOIN users u ON u.id = f.owner_id WHERE u.username = 'kim@acme.com' AND f.id IN (SELECT file_id FROM google_shared_outside)").get().name},kim@acme.com,Not shared outside here,,At Google: anyone with the link (view); client@elsewhere.example (view)`);
+  assert.equal(lines.find((l) => l.startsWith('Shared outside,') && l.includes('kim@acme.com') && l.includes('link (view)')), `Shared outside,${q("SELECT f.name FROM files f JOIN users u ON u.id = f.owner_id WHERE u.username = 'kim@acme.com' AND f.id IN (SELECT file_id FROM google_shared_outside)").get().name},kim@acme.com,Not shared outside here,,At Google: anyone with the link (view); client@elsewhere.example (view)`);
   assert.equal(q("SELECT COUNT(*) AS n FROM share_links").get().n, 0);
+  // In a shared drive too: its member from outside is said on the drive (once, not on each file), and a file of its own by link or with someone else outside.
+  assert.equal(lines.find((l) => l.startsWith('Shared outside,Marketing,')), 'Shared outside,Marketing,kim@acme.com,Not shared outside here,,At Google: client@elsewhere.example (view)');
+  assert.equal(lines.find((l) => l.startsWith('Shared outside,brief.txt,')), 'Shared outside,brief.txt,kim@acme.com,Not shared outside here,,At Google: anyone with the link (comment); partner@other.example (edit)');
   assert.equal(lines.some((l) => l.startsWith('Shared outside,') && /unknown-group|acme\.com/i.test(l.split('At Google:')[1])), false);
   assert.equal(lines.find((l) => l.startsWith('Shared drive,Marketing')), 'Shared drive,Marketing,,Already brought over,,');
   assert.match(lines.find((l) => l.startsWith('Chat,')), /^Chat,Google Chat history,,Not brought,,.*chat\.spaces\.readonly/);

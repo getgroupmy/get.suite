@@ -10,7 +10,7 @@ import { notify } from '../notifications.js';
 import { setPhotoOf } from '../routes/users.js';
 import { cleanFeatures } from '../routes/rooms.js';
 import { sendTo } from '../hub.js';
-import { rememberFolders, bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
+import { rememberFolders, noteSharedOutside, bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
 import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
 import { gmailFilterRules } from './gmailfilters.js';
 import { forwardingAllowed, cleanAddress, rowOf as forwardingOf } from '../mail/forwarding.js';
@@ -107,7 +107,9 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
     const known = had ? new Map(q('SELECT gid, file_id, modified, at FROM google_drive_files_brought WHERE org_id = ? AND drive_id = ?').all(orgId, d.id).map((r) => [r.gid, r])) : null;
     if (had && !known.size) { d.status = 'skipped'; onDrive(drives); continue; }
     if (!had) { d.status = 'running'; onDrive(drives); }
-    const remember = (items, ids) => { rememberFolders(`drive:${orgId}`, items, ids); rememberFiles(items, ids); };
+    const domain = String(req.user.username || '').split('@')[1]?.toLowerCase();
+    let theirs = new Set(); // (its members' addresses: not said again on each file)
+    const remember = (items, ids) => { rememberFolders(`drive:${orgId}`, items, ids); rememberFiles(items, ids); noteSharedOutside(domain, items, ids, theirs); };
     const rememberFiles = (items, ids) => tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_drive_files_brought (org_id, drive_id, gid, at, file_id, modified) VALUES (?, ?, ?, ?, ?, ?)').run(orgId, d.id, x.gid, Date.now(), ids.get(x.path), x.modified || null); });
     // Its members at Google who have an account here get the drive (a role changed at Google is changed here); Google
     // groups that are members, the same groups here. Nobody is taken off. → how many people it wasn't shared with before
@@ -115,6 +117,8 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       let added = 0;
       for (const m of members) {
         const to = here.get(m.email);
+        // (a member from outside the company isn't given the drive here: noted, for the run's report)
+        if (!to && domain && m.email.split('@')[1] !== domain) q('INSERT OR IGNORE INTO google_shared_outside (file_id, who, role) VALUES (?, ?, ?)').run(root, m.email, m.role);
         if (!to || to === ownerId) continue;
         if (!q('SELECT 1 FROM shares WHERE file_id = ? AND user_id = ? AND direct_role IS NOT NULL').get(root, to)) added++;
         q(`INSERT INTO shares (file_id, user_id, role, direct_role, shared_at, shared_by) VALUES (?, ?, ?, ?, ?, ?)
@@ -129,6 +133,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
     };
     try {
       const members = await googleDriveMembers(adminToken, d.id);
+      theirs = new Set(members.map((m) => m.email));
       if (!members.length) throw fail('It has no members to read it as');
       // Read as a member: a manager first.
       let items = null, last = null, memberToken = null, reader = null;

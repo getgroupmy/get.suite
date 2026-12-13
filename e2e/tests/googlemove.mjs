@@ -140,7 +140,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/v1/spaces/D1/messages') return json(200, { messages: [{ sender: { name: 'users/2' }, createTime: '2025-05-03T08:00:00Z', text: 'Lunch on Friday?' }, { sender: { name: 'users/1' }, createTime: '2025-05-03T08:05:00Z', text: 'Yes please' }, ...(more ? [{ sender: { name: 'users/2' }, createTime: '2025-07-01T08:00:00Z', text: 'Same place as last time' }] : [])] });
   if (u.pathname === '/drive/v3/drives') return me === 'olivia@acme.com' ? json(200, { drives: [{ id: 'd1', name: 'Marketing' }] }) : json(403, { error: { message: 'not an admin' } });
   if (u.pathname === '/drive/v3/files/d1/permissions') return json(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }, ...(more ? [{ type: 'user', role: 'writer', emailAddress: 'olivia@acme.com' }] : [])] });
-  if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q').startsWith("'d1'") ? [{ id: 's1', name: 'Launch plan.txt', mimeType: 'text/plain', size: '5', modifiedTime: more ? '2025-07-01T00:00:00Z' : '2025-02-01T00:00:00Z' }, ...(more ? [{ id: 's2', name: 'Launch budget.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
+  if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q').startsWith("'d1'") ? [{ id: 's1', name: 'Launch plan.txt', permissions: [{ type: 'anyone', role: 'reader' }, { type: 'user', role: 'reader', emailAddress: 'client@elsewhere.example' }], mimeType: 'text/plain', size: '5', modifiedTime: more ? '2025-07-01T00:00:00Z' : '2025-02-01T00:00:00Z' }, ...(more ? [{ id: 's2', name: 'Launch budget.txt', mimeType: 'text/plain', size: '4' }] : [])] : [] });
   if (u.pathname === '/drive/v3/files/s2') { res.writeHead(200); return res.end('900\n'); }
   if (u.pathname === '/drive/v3/files/s2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/s1') { res.writeHead(200); return res.end(more ? 'plan, second draft\n' : 'plan\n'); }
@@ -223,8 +223,9 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   if (pic[0] !== 200 || pic[1] !== 'image/png') throw new Error(`the supplier's photo, read: ${pic}`);
   // Olivia's shortcut in her Google Drive is a shortcut in her My Drive here, to her plan.
   await prog.getByLabel('Drive shortcuts').getByText('✓ 2 made here, to the files they pointed at').waitFor();
-  // Olivia's plan was open to anyone with the link and to an agency at Google: not here, and the card says so.
-  await prog.getByLabel('Shared outside the company').getByText('1 file or folder was shared with people outside the company or by link at Google').waitFor();
+  // Olivia's plan was open to anyone with the link and to an agency at Google, the Marketing drive had a client
+  // as a member and a file in it was open by link: none of that here, and the card says so.
+  await prog.getByLabel('Shared outside the company').getByText('3 files and folders were shared with people outside the company or by link at Google').waitFor();
   const myDrive = (await api(page, 'GET', '/files')).body, cut = (myDrive.files || myDrive).find((f) => f.shortcut_id);
   if (!cut || !/^Plan of olivia@acme.com/.test(cut.name)) throw new Error(`the shortcut: ${JSON.stringify(cut)}`);
   // And her shortcut to a folder of hers is a shortcut to that folder here.
@@ -542,7 +543,7 @@ await step('Download report gives the run as a CSV: each person with what came, 
   if (!/^move-from-google-\d{4}-\d\d-\d\d\.csv$/.test(dl.suggestedFilename())) throw new Error(`the file name: ${dl.suggestedFilename()}`);
   const fs = await import('node:fs');
   const text = fs.readFileSync(await dl.path(), 'utf8');
-  for (const want of ['Kind,Name,Email,Result,What came,Problems', 'Person,Olivia Owner,olivia@acme.com,Brought over,"1 new file, 1 file updated', 'Person,Kim Park,kim@acme.com,Brought over,"no new files, 1 file updated, 1 event updated, 1 event made private (as at Google), 1 contact updated",', 'Shared drive,Marketing,,Brought over,"1 new file, 1 file updated, 1 new member",', 'Chat,Google Chat history,,Brought over,', 'Shared outside,Plan of olivia@acme.com.docx,olivia@acme.com,Not shared outside here,,At Google: anyone with the link (view); agency@elsewhere.example (edit)', 'Run,The whole run,,Finished,']) {
+  for (const want of ['Kind,Name,Email,Result,What came,Problems', 'Person,Olivia Owner,olivia@acme.com,Brought over,"1 new file, 1 file updated', 'Person,Kim Park,kim@acme.com,Brought over,"no new files, 1 file updated, 1 event updated, 1 event made private (as at Google), 1 contact updated",', 'Shared drive,Marketing,,Brought over,"1 new file, 1 file updated, 1 new member",', 'Chat,Google Chat history,,Brought over,', 'Shared outside,Marketing,kim@acme.com,Not shared outside here,,At Google: client@elsewhere.example (view)', 'Shared outside,Launch plan.txt,kim@acme.com,Not shared outside here,,At Google: anyone with the link (view)', 'Shared outside,Plan of olivia@acme.com.docx,olivia@acme.com,Not shared outside here,,At Google: anyone with the link (view); agency@elsewhere.example (edit)', 'Run,The whole run,,Finished,']) {
     if (!text.includes(want)) throw new Error(`not in the report: ${want}\n${text.slice(0, 900)}`);
   }
   if (text.charCodeAt(0) !== 0xfeff) throw new Error('no byte-order mark (Excel would misread names with accents)');

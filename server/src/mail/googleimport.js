@@ -607,6 +607,21 @@ q('CREATE TABLE IF NOT EXISTS google_shares_brought (file_id TEXT NOT NULL REFER
 // link). Never shared that way here by a move: kept so the run's report can list what to share again by hand.
 q('CREATE TABLE IF NOT EXISTS google_shared_outside (file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, who TEXT NOT NULL, role TEXT, PRIMARY KEY (file_id, who))').run();
 
+/**
+ * Notes what, in a shared drive brought from Google, was shared outside the company there: by link, or with an
+ * address at another domain that isn't one of `skip` (the drive's own members, who are noted on the drive itself).
+ */
+export function noteSharedOutside(domain, items, ids, skip = new Set()) {
+  if (!domain) return;
+  for (const x of items) {
+    const id = ids.get(x.path);
+    for (const s of (id && x.shared) || []) {
+      const who = s.link ? 'link' : s.email && s.email.split('@')[1] !== domain && !skip.has(s.email) ? s.email : null;
+      if (who) q('INSERT OR IGNORE INTO google_shared_outside (file_id, who, role) VALUES (?, ?, ?)').run(id, who, s.role);
+    }
+  }
+}
+
 export function shareAsAtGoogle(user, items, ids, { later = false } = {}) {
   const domain = String(user.username || '').split('@')[1]?.toLowerCase();
   const outside = (id, who, role) => q('INSERT OR IGNORE INTO google_shared_outside (file_id, who, role) VALUES (?, ?, ?)').run(id, who, role);
