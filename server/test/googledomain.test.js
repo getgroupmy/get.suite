@@ -104,9 +104,12 @@ const google = http.createServer((req, res) => {
       { resourceId: 'r2', resourceName: 'boardroom', resourceEmail: 'board@resource.calendar.google.com', capacity: 20 }, { resourceId: 'r3', resourceName: ' ' }] });
     if (url.pathname === '/v1/notes') {
       if (url.searchParams.get('filter') !== 'trashed = false' && !url.searchParams.get('pageSize')) return send(400, { error: { message: 'bad filter' } });
+      // (Kim shares her Supplier call note with Bo and a client; Keep lists it for Bo too, as one shared with him)
+      const perms = [{ role: 'OWNER', email: 'kim@acme.com' }, { role: 'WRITER', email: 'Bo@acme.com' }, { role: 'WRITER', email: 'client@elsewhere.example' }];
+      if (me === 'bo@acme.com') return send(200, { notes: [{ name: 'notes/n1', title: 'Supplier call', updateTime: '2025-03-01T11:00:00Z', body: { text: { text: 'Ask about lead times' } }, permissions: perms }] });
       if (me !== 'kim@acme.com') return send(200, {});
       return send(200, url.searchParams.get('pageToken') ? { notes: [{ name: 'notes/n2', title: 'Offsite packing', createTime: '2025-03-02T10:00:00Z', updateTime: moreAtGoogle ? '2025-07-02T10:00:00Z' : '2025-03-03T10:00:00Z', body: { list: { listItems: [{ text: { text: 'Projector' }, checked: true, childListItems: [{ text: { text: 'HDMI cable' }, checked: false }] }, { text: { text: 'Name tags' } }] } } }] }
-        : { notes: [{ name: 'notes/n1', title: 'Supplier call', createTime: '2025-03-01T10:00:00Z', updateTime: moreAtGoogle ? '2025-07-01T11:00:00Z' : '2025-03-01T11:00:00Z', body: { text: { text: moreAtGoogle ? 'Ask about lead times\nand the discount\nCall back Friday' : 'Ask about lead times\nand the discount' } } }, { name: 'notes/n0', title: 'Old', trashed: true, body: { text: { text: 'gone' } } }], nextPageToken: 'k2' });
+        : { notes: [{ name: 'notes/n1', permissions: perms, title: 'Supplier call', createTime: '2025-03-01T10:00:00Z', updateTime: moreAtGoogle ? '2025-07-01T11:00:00Z' : '2025-03-01T11:00:00Z', body: { text: { text: moreAtGoogle ? 'Ask about lead times\nand the discount\nCall back Friday' : 'Ask about lead times\nand the discount' } } }, { name: 'notes/n0', title: 'Old', trashed: true, body: { text: { text: 'gone' } } }], nextPageToken: 'k2' });
     }
     // Google Tasks: Kim has two lists, one empty; a task with a step under it, and a done one.
     if (url.pathname === '/tasks/v1/users/@me/lists') return send(200, { items: me === 'kim@acme.com' ? [{ id: 'L1', title: 'Purchasing' }, { id: 'L2', title: 'Empty' }] : [] });
@@ -282,7 +285,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, 1 room booked, 1 meeting with its guests, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, 1 room booked, 1 meeting with its guests, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, 1 form (2 responses)'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -390,7 +393,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/tasks.readonly'));
   // Kim's Google form came with her things: its questions (the file upload left out), and both responses, Bo's as
   // his, at the times they were sent. It has a new link here.
-  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)');
+  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, 1 form (2 responses)');
   const form = q("SELECT * FROM forms WHERE title = 'Team lunch'").get();
   assert.deepEqual([form.owner_id, form.description, form.audience], [q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id, 'Pick a day', 'org']);
   assert.deepEqual(JSON.parse(form.questions).map((x) => [x.type, x.title, x.options || x.rows || null, !!x.required, !!x.other]), [
@@ -429,7 +432,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());
   // Admin → Moving here shows it, as done by an admin.
   const row = (await ana('GET', '/api/orgs/current/migration')).body.people.find((p) => p.email === 'kim@acme.com');
-  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes, 2 email signatures, 1 form (2 responses)', true]);
+  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, 1 form (2 responses)', true]);
   // Shared by name at Google with Bo, as an editor: he has it here the same way. The outside address, the link and the domain are not shares here.
   const boId = q('SELECT id FROM users WHERE username = ?').get('bo@acme.com').id;
   const kimFile = q("SELECT id FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId).id;
@@ -717,7 +720,10 @@ test('Google Keep notes come into each person’s Notes, once; without its scope
   // With it: just her notes come (she is otherwise done), and her line says so.
   bringEveryone({ user: admin, ip: '127.0.0.1' }, opts);
   const got = await settle();
-  assert.match(got.people.find((p) => p.name === 'Kim Park').summary, /\b2 notes\b/);
+  assert.match(got.people.find((p) => p.name === 'Kim Park').summary, /\b2 notes \(1 shared as at Google\)/);
+  // Kim shared her Supplier call note with Bo at Google: shared with him here (the client has no account); Bo, for
+  // whom Keep lists it too, has no copy of his own.
+  assert.deepEqual(q("SELECT o.username AS owner, (SELECT group_concat(u.username) FROM note_shares s JOIN users u ON u.id = s.user_id WHERE s.note_id = n.id) AS shared FROM notes n JOIN users o ON o.id = n.owner_id WHERE n.title = 'Supplier call'").all().map((r) => Object.values(r)), [['kim@acme.com', 'bo@acme.com']]);
   assert.deepEqual([got.keep_error, notes().length], [null, 2]);
   assert.equal(got.notes, undefined);
   // The scope for meeting rooms not delegated: the run still finishes, and says which to add (in the report too).

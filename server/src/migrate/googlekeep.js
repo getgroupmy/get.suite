@@ -31,11 +31,28 @@ export function keepFromApi(n) {
  * with their dates. One brought before isn't brought again: when it was changed at Google since, the note here gets
  * its new title and text, unless it was changed here too (then it is left as it is here). Keep's API gives no
  * colours, labels, pins or reminders, and pictures and drawings on a note aren't brought.
+ * A note they share at Google with colleagues who have an account here is shared with them here; a note a colleague
+ * with an account here owns isn't brought as a copy of theirs (they get it shared, from its owner).
  * → { added, updated, changed_here }
  */
 export async function bringKeep(user, token) {
   const had = new Map(q('SELECT gid, note_id, updated, here_at FROM google_notes_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r]));
-  const all = (await googleKeepNotes(token)).filter((n) => n?.name && !n.trashed);
+  const me = String(user.username).toLowerCase();
+  const colleagues = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id).map((u) => [u.username.toLowerCase(), u.id]));
+  const emailOf = (p) => String(p?.email || p?.user?.email || '').toLowerCase();
+  const ownerOf = (n) => emailOf((n.permissions || []).find((p) => p?.role === 'OWNER' && !p.deleted));
+  const all = (await googleKeepNotes(token)).filter((n) => n?.name && !n.trashed).filter((n) => { const o = ownerOf(n); return !(o && o !== me && colleagues.has(o)); });
+  const told = new Set();
+  let shared = 0;
+  const share = (n, noteId) => {
+    if (!noteId || (ownerOf(n) && ownerOf(n) !== me)) return;
+    let got = 0;
+    for (const p of n.permissions || []) {
+      const id = p?.role === 'WRITER' && !p.deleted ? colleagues.get(emailOf(p)) : null;
+      if (id && id !== user.id && q('INSERT OR IGNORE INTO note_shares (note_id, user_id) VALUES (?, ?)').run(noteId, id).changes) { got++; told.add(id); }
+    }
+    if (got) shared++;
+  };
   const fresh = all.filter((n) => !had.has(String(n.name)));
   let added = 0, updated = 0, changedHere = 0;
   for (const n of all) {
@@ -48,6 +65,7 @@ export async function bringKeep(user, token) {
       const at = k.updated_at || Date.now();
       q('UPDATE notes SET title = ?, body = ?, items = ?, updated_at = ?, updated_by = ? WHERE id = ?').run(k.title, k.body, k.items ? JSON.stringify(cleanItems(k.items)) : null, at, user.id, here.id);
       q('UPDATE google_notes_brought SET updated = ?, here_at = ? WHERE user_id = ? AND gid = ?').run(String(n.updateTime), at, user.id, String(n.name));
+      share(n, here.id); // (someone it was shared with at Google since)
       updated += 1;
     } else {
       // (said once: the change at Google is counted as seen)
@@ -64,7 +82,9 @@ export async function bringKeep(user, token) {
       const id = done.ids?.length === part.length ? done.ids[k] : null;
       const at = id ? q('SELECT updated_at FROM notes WHERE id = ?').get(id)?.updated_at ?? null : null;
       q('INSERT OR REPLACE INTO google_notes_brought (user_id, gid, at, note_id, updated, here_at) VALUES (?, ?, ?, ?, ?, ?)').run(user.id, String(n.name), Date.now(), id, n.updateTime ? String(n.updateTime) : null, at);
+      share(n, id);
     });
   }
-  return { added, updated, changed_here: changedHere };
+  if (told.size) sendTo([...told], { type: 'notes-changed' });
+  return { added, updated, changed_here: changedHere, ...(shared && { shared }) };
 }

@@ -105,7 +105,8 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/gmail/v1/users/me/settings/filters') return json(200, me === 'kim@acme.com' ? { filter: [{ id: 'f1', criteria: { from: 'news@shop.example' }, action: { removeLabelIds: ['INBOX', 'UNREAD'] } }, { id: 'f2', criteria: { query: 'has:drive' }, action: { addLabelIds: ['STARRED'] } }, { id: 'f3', criteria: { subject: 'Invoice' }, action: { addLabelIds: ['Label_7'], removeLabelIds: ['INBOX'] } }] } : {});
   if (u.pathname === '/gmail/v1/users/me/labels') return json(403, { error: { message: 'Request had insufficient authentication scopes.' } }); // (label names need Gmail's own scope)
   // Google Keep: Olivia has a checklist.
-  if (u.pathname === '/v1/notes') return json(200, me === 'olivia@acme.com' ? { notes: [{ name: 'notes/k1', title: 'Launch day kit', createTime: '2025-04-01T08:00:00Z', updateTime: more ? '2025-07-02T08:00:00Z' : '2025-04-02T08:00:00Z', body: { list: { listItems: [{ text: { text: 'Banner' }, checked: true }, { text: { text: 'Badges' }, checked: more }, ...(more ? [{ text: { text: 'Lanyards' } }] : [])] } } }] } : {});
+  // (she shares it with Kim, so Keep lists it for Kim too)
+  if (u.pathname === '/v1/notes') return json(200, me === 'olivia@acme.com' || me === 'kim@acme.com' ? { notes: [{ name: 'notes/k1', permissions: [{ role: 'OWNER', email: 'olivia@acme.com' }, { role: 'WRITER', email: 'kim@acme.com' }], title: 'Launch day kit', createTime: '2025-04-01T08:00:00Z', updateTime: more ? '2025-07-02T08:00:00Z' : '2025-04-02T08:00:00Z', body: { list: { listItems: [{ text: { text: 'Banner' }, checked: true }, { text: { text: 'Badges' }, checked: more }, ...(more ? [{ text: { text: 'Lanyards' } }] : [])] } } }] } : {});
   // Google Tasks: Olivia has one list with an open task and a done one.
   if (u.pathname === '/tasks/v1/users/@me/lists') return json(200, { items: me === 'olivia@acme.com' ? [{ id: 'L1', title: 'Launch checklist' }] : [] });
   if (u.pathname === '/tasks/v1/lists/L1/tasks') return json(200, { items: [{ id: 't1', title: 'Book the venue', notes: 'Ask for the big room', due: '2027-01-15T00:00:00.000Z', status: more ? 'completed' : 'needsAction', position: '1' }, { id: 't2', title: 'Send invitations', status: 'completed', completed: '2025-06-01T09:00:00.000Z', position: '2' }, ...(more ? [{ id: 't3', title: 'Order the banner', status: 'needsAction', position: '3' }] : [])] });
@@ -169,7 +170,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact, 1 contact group, vacation auto-reply').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
-  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 2 tasks, 1 note, 1 form (1 response)').waitFor();
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 2 tasks, 1 note (1 shared as at Google), 1 form (1 response)').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact, 1 email signature, 1 mail filter, 1 mail filter left out (can’t be said here), 1 mail filter waiting for mail to be set up here (it files under a label)').waitFor();
   // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
@@ -204,7 +205,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact group)?(, 2 tasks, 1 note, 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact group)?(, 2 tasks, 1 note \(1 shared as at Google\), 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);
@@ -288,6 +289,10 @@ await step('Tasks has the list from Google Tasks, with the open task and its day
   await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
 });
 await step('Notes has the checklist from Google Keep, with what was ticked there ticked here', async () => {
+  // She shared it with Kim at Google: shared with Kim here (who has no copy of her own: her line names no note).
+  const kit = (await api(page, 'GET', '/notes')).body;
+  const kitNote = (kit.notes || kit).find((x) => x.title === 'Launch day kit');
+  if (!/kim@acme\.com/.test(JSON.stringify(kitNote?.shared_with || kitNote?.shares || kitNote || {}))) throw new Error(`the note’s sharing: ${JSON.stringify(kitNote).slice(0, 300)}`);
   await page.goto(`${B}/notes`);
   const note = page.locator('article.note-card', { hasText: 'Launch day kit' }).first();
   await note.waitFor({ timeout: 15000 });
