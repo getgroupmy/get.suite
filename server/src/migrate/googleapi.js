@@ -270,14 +270,14 @@ export async function googleTaskLists(token) {
   return { items };
 }
 
-/** The ids of the Google forms the person owns (they are files in their Drive). */
+/** The Google forms the person owns (they are files in their Drive): [{ id, editors: the addresses that may edit it }]. */
 export async function googleFormIds(token) {
   const out = [];
   let page = null;
   do {
-    const qs = new URLSearchParams({ q: "mimeType = 'application/vnd.google-apps.form' and trashed = false and 'me' in owners", fields: 'nextPageToken, files(id)', pageSize: '1000', ...(page && { pageToken: page }) });
+    const qs = new URLSearchParams({ q: "mimeType = 'application/vnd.google-apps.form' and trashed = false and 'me' in owners", fields: 'nextPageToken, files(id, permissions(type, role, emailAddress))', pageSize: '1000', ...(page && { pageToken: page }) });
     const r = await getJson(`${API()}/drive/v3/files?${qs}`, token);
-    out.push(...(r.files || []).map((f) => String(f.id)));
+    out.push(...(r.files || []).map((f) => ({ id: String(f.id), editors: (f.permissions || []).filter((p) => p?.type === 'user' && p.role === 'writer' && p.emailAddress).map((p) => String(p.emailAddress).toLowerCase()) })));
     page = r.nextPageToken;
   } while (page && out.length < 500);
   return out.slice(0, 500);

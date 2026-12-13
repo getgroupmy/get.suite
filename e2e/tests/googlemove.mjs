@@ -111,7 +111,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/tasks/v1/users/@me/lists') return json(200, { items: me === 'olivia@acme.com' ? [{ id: 'L1', title: 'Launch checklist' }] : [] });
   if (u.pathname === '/tasks/v1/lists/L1/tasks') return json(200, { items: [{ id: 't1', title: 'Book the venue', notes: 'Ask for the big room', due: '2027-01-15T00:00:00.000Z', status: more ? 'completed' : 'needsAction', position: '1' }, { id: 't2', title: 'Send invitations', status: 'completed', completed: '2025-06-01T09:00:00.000Z', position: '2' }, ...(more ? [{ id: 't3', title: 'Order the banner', status: 'needsAction', position: '3' }] : [])] });
   // Google Forms: Olivia owns one, with a response from Kim.
-  if (u.pathname === '/drive/v3/files' && /google-apps\.form/.test(u.searchParams.get('q'))) return json(200, { files: me === 'olivia@acme.com' ? [{ id: 'form1' }] : [] });
+  if (u.pathname === '/drive/v3/files' && /google-apps\.form/.test(u.searchParams.get('q'))) return json(200, { files: me === 'olivia@acme.com' ? [{ id: 'form1', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }] : [] });
   if (u.pathname === '/v1/forms/form1') return json(200, { info: { title: 'Team lunch', description: 'Pick a day' }, items: [
     { itemId: 'a1', title: 'Which day suits you?', questionItem: { question: { questionId: 'q1', required: true, choiceQuestion: { type: 'RADIO', options: [{ value: 'Tuesday' }, { value: 'Thursday' }] } } } },
     { itemId: 'a2', title: 'Anything we should know?', questionItem: { question: { questionId: 'q2', textQuestion: { paragraph: true } } } }] });
@@ -170,7 +170,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   // The accounts were made first, so what Bo and Olivia shared with Kim at Google is shared with her here (Kim's own isn't shared with herself).
   await prog.locator('li', { hasText: 'Bo Lind' }).getByText('✓ 1 file (1 shared as at Google), 1 event, 1 contact, 1 contact group, vacation auto-reply').waitFor();
   // Olivia's document had a comment thread at Google: it came with the file.
-  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 2 tasks, 1 note (1 shared as at Google), 1 form (1 response)').waitFor();
+  await prog.locator('li', { hasText: 'Olivia Owner' }).getByText('✓ 1 file (1 shared as at Google), 2 comments, 3 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google, 1 contact, 2 tasks, 1 note (1 shared as at Google), 1 form (1 response), 1 form shared with its editors').waitFor();
   await prog.locator('li', { hasText: 'Kim Park' }).getByText('✓ 1 file, 1 event, 1 contact, 1 email signature, 1 mail filter, 1 mail filter left out (can’t be said here), 1 mail filter waiting for mail to be set up here (it files under a label)').waitFor();
   // The company's shared drive came last, with its file; Kim's here, with Bo in it (the outside client is left out).
   const sd = prog.getByRole('group', { name: 'Shared drives from Google' });
@@ -205,7 +205,7 @@ await step('one click moves the whole company: accounts made, then everyone’s 
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-done.png`, fullPage: true });
   const table = page.getByRole('table', { name: 'People' });
-  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact group)?(, 2 tasks, 1 note \(1 shared as at Google\), 1 form \(1 response\))?/).waitFor({ timeout: 25000 });
+  for (const who of ['kim@acme.com', 'bo@acme.com', 'olivia@acme.com']) await table.locator('tr', { hasText: who }).getByText(/From Google: 1 file( \(1 shared as at Google\))?(, 2 comments)?, (1 event|3 events, 1 room booked, 1 meeting with its guests, 1 calendar shared as at Google), 1 contact(, 1 contact group)?(, 2 tasks, 1 note \(1 shared as at Google\), 1 form \(1 response\), 1 form shared with its editors)?/).waitFor({ timeout: 25000 });
   // The activity log has it, and never the key.
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!log.includes('migration.google_bring') || /PRIVATE KEY/.test(log)) throw new Error(`the activity log: ${log.slice(0, 300)}`);
@@ -262,6 +262,11 @@ await step('the comments from Google are on the file here: Kim’s question with
   await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
 });
 await step('Forms has the form from Google with its questions, and Kim’s response as hers', async () => {
+  // Kim could edit the form at Google: she is one of its editors here.
+  const formsNow = (await api(page, 'GET', '/forms')).body;
+  const theForm = (formsNow.forms || formsNow)[0];
+  const formEditors = JSON.stringify((await api(page, 'GET', `/forms/${theForm.id}`)).body.editors || []);
+  if (!/kim@acme\.com/.test(formEditors)) throw new Error(`the form’s editors: ${formEditors}`);
   await page.goto(`${B}/forms`);
   await page.getByText('Team lunch').first().click();
   await page.getByText('Responses (1)').first().waitFor({ timeout: 15000 });

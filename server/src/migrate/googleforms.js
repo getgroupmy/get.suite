@@ -93,7 +93,9 @@ export async function bringForms(user, token) {
   const had = new Map(q('SELECT gid, form_id FROM google_forms_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r.form_id]));
   const kept = new Map(); // the responses read for each new form
   let fresh = 0;
-  for (const id of await googleFormIds(token)) {
+  const editors = new Map(); // each new form's editors at Google
+  for (const { id, editors: eds } of await googleFormIds(token)) {
+    editors.set(String(id), eds);
     if (had.has(String(id))) {
       // Already here: the responses that came in at Google since (when the form here is still theirs).
       const here = had.get(String(id)) && q('SELECT id, questions FROM forms WHERE id = ? AND owner_id = ?').get(had.get(String(id)), user.id);
@@ -132,5 +134,18 @@ export async function bringForms(user, token) {
     q('INSERT OR REPLACE INTO google_forms_brought (user_id, gid, at, form_id) VALUES (?, ?, ?, ?)').run(user.id, g, Date.now(), done.ids?.[i] || null);
     remember(user.id, g, kept.get(g) || []);
   });
-  return { forms: done.added, responses: done.responses, ...(fresh && { new_responses: fresh }), ...(left && { left_out: left }) };
+  // Colleagues who could edit a form at Google (and have an account here) can edit it here: they see its responses too.
+  const colleagues = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id).map((u) => [u.username.toLowerCase(), u.id]));
+  let shared = 0;
+  gids.forEach((g, i) => {
+    const formId = done.ids?.[i];
+    if (!formId || !q('SELECT 1 FROM forms WHERE id = ? AND owner_id = ?').get(formId, user.id)) return;
+    let got = 0;
+    for (const e of editors.get(g) || []) {
+      const id = colleagues.get(e);
+      if (id && id !== user.id) got += q('INSERT OR IGNORE INTO form_editors (form_id, user_id, added_at) VALUES (?, ?, ?)').run(formId, id, Date.now()).changes;
+    }
+    if (got) shared++;
+  });
+  return { forms: done.added, responses: done.responses, ...(shared && { shared }), ...(fresh && { new_responses: fresh }), ...(left && { left_out: left }) };
 }
