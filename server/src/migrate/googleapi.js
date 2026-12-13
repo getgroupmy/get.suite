@@ -351,14 +351,28 @@ export async function googleChatReactions(token, message, { max = 200 } = {}) {
   } while (page && out.length < max);
   return out.slice(0, max);
 }
+const chatUploadRef = (a) => (!a?.driveDataRef?.driveFileId && typeof a?.attachmentDataRef?.resourceName === 'string' && /^[\w./=+-]{1,2000}$/.test(a.attachmentDataRef.resourceName) ? a.attachmentDataRef.resourceName : null);
+/** The files uploaded into a Chat message (not the Drive files attached to it): [{ name, mime, ref }]. */
+export const chatUploads = (m) => (Array.isArray(m?.attachment) ? m.attachment.slice(0, 20) : []).filter(chatUploadRef)
+  .map((a) => ({ name: String(a.contentName || 'file').replace(/[\s\\/]+/g, ' ').trim().slice(0, 200) || 'file', mime: /^[\w.+-]+\/[\w.+-]+$/.test(String(a.contentType)) ? String(a.contentType) : 'application/octet-stream', ref: chatUploadRef(a) }));
+/** One file uploaded into Chat (by its ref), as bytes; refused over `max` bytes. */
+export async function googleChatMedia(token, ref, { max = 50 * 1024 * 1024 } = {}) {
+  const r = await googleFetch(`${CHAT()}/v1/media/${ref}?alt=media`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10 * 60 * 1000) });
+  if (!r.ok) throw new Error(`Couldn’t download it (${r.status})`);
+  if (Number(r.headers.get('content-length')) > max) throw new Error('Too large');
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.length > max) throw new Error('Too large');
+  return buf;
+}
 /**
  * What a Chat message says, with what was attached to it said under it: a Drive file as its link at Google (which
  * the end of a company's run points at the copy here), a file uploaded into Chat by its name (those aren't brought).
  */
-export function chatMessageText(m) {
+export function chatMessageText(m, { uploads = true } = {}) {
   const lines = [];
   for (const a of Array.isArray(m?.attachment) ? m.attachment.slice(0, 20) : []) {
     const name = String(a?.contentName || 'file').replace(/\s+/g, ' ').slice(0, 200), gid = a?.driveDataRef?.driveFileId;
+    if (!uploads && chatUploadRef(a)) continue; // (brought as a file of the message instead)
     lines.push(typeof gid === 'string' && /^[\w-]+$/.test(gid) ? `${name}: https://drive.google.com/file/d/${gid}/view` : `[Attachment: ${name}]`);
   }
   const text = String(m?.text || '');
@@ -372,7 +386,7 @@ export async function googleChatMessages(token, space, { max = 100000, since = n
   do {
     const r = await getJson(`${CHAT()}/v1/${space}/messages?${new URLSearchParams({ pageSize: '1000', orderBy: 'createTime asc', ...(since && { filter: `createTime > "${new Date(since).toISOString()}"` }), ...(page && { pageToken: page }) })}`, token);
     // (A message deleted at Google, or one with nothing to read (an app's card, say), would be a blank line here: left out.)
-    out.push(...(r.messages || []).filter((m) => !m.deleteTime && !m.deletionMetadata && chatMessageText(m).trim()).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), name: String(m.name || ''), reacted: Array.isArray(m.emojiReactionSummaries) && m.emojiReactionSummaries.length > 0, text: chatMessageText(m), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
+    out.push(...(r.messages || []).filter((m) => !m.deleteTime && !m.deletionMetadata && chatMessageText(m).trim()).map((m) => ({ sender: String(m.sender?.name || ''), sender_name: String(m.sender?.displayName || ''), name: String(m.name || ''), reacted: Array.isArray(m.emojiReactionSummaries) && m.emojiReactionSummaries.length > 0, text: chatMessageText(m, { uploads: false }), uploads: chatUploads(m), at: Date.parse(m.createTime) || Date.now(), thread: m.thread?.name || null, reply: !!m.threadReply })));
     page = r.nextPageToken;
   } while (page && out.length < max);
   return out.filter((m) => !since || m.at > since).sort((a, b) => a.at - b.at);

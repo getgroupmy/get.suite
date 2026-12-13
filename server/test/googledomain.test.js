@@ -142,6 +142,7 @@ const google = http.createServer((req, res) => {
         { responseId: 'r2', createTime: '2025-06-02T10:00:00Z', lastSubmittedTime: '2025-06-02T11:00:00Z', answers: { q1: t('Tuesday') } }] });
     }
     // Google Chat: a space Kim and Bo are in with a client, their direct messages, and Kim's with the client.
+    if (url.pathname === '/v1/media/x') { res.writeHead(200, { 'content-type': 'image/png' }); return res.end(Buffer.from('PNG bytes')); }
     if (url.pathname.startsWith('/v1/spaces')) {
       if (!chatOn) return send(403, { error: { message: 'Google Chat API has not been used in project 1 before or it is disabled' } });
       const K = 'users/101', B = 'users/102', C = 'users/999';
@@ -156,8 +157,8 @@ const google = http.createServer((req, res) => {
       if (url.pathname === '/v1/spaces/S1/messages') return send(200, { messages: [
         { name: 'spaces/S1/messages/m1', emojiReactionSummaries: [{ emoji: { unicode: '🎉' }, reactionCount: 3 }], sender: { name: K }, createTime: at(1), text: 'Kickoff is Monday', thread: { name: 'spaces/S1/threads/T1' } },
         { sender: { name: K }, createTime: at(1), text: 'Wrong channel', deleteTime: '2025-05-01T08:31:00Z' }, { sender: { name: K }, createTime: at(1), text: ' ', cardsV2: [{ cardId: 'c' }] },
-        { sender: { name: B }, createTime: at(2), text: 'I’ll book the room', attachment: [{ contentName: 'brief.txt', driveDataRef: { driveFileId: 'sf' } }, { contentName: 'photo.png', attachmentDataRef: { resourceName: 'x' } }], thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
-        { sender: { name: C }, createTime: at(3), text: 'Thanks all', thread: { name: 'spaces/S1/threads/T2' } },
+        { sender: { name: B }, createTime: at(2), text: 'I’ll book the room', attachment: [{ contentName: 'brief.txt', driveDataRef: { driveFileId: 'sf' } }, { contentName: 'photo.png', contentType: 'image/png', attachmentDataRef: { resourceName: 'x' } }, { contentName: 'lost.bin', attachmentDataRef: { resourceName: 'nope' } }], thread: { name: 'spaces/S1/threads/T1' }, threadReply: true },
+        { sender: { name: C }, createTime: at(3), text: 'Thanks all', attachment: [{ contentName: 'card.pdf', attachmentDataRef: { resourceName: 'x' } }], thread: { name: 'spaces/S1/threads/T2' } },
         { sender: { name: K }, createTime: at(4), text: '', thread: { name: 'spaces/S1/threads/T3' } },
         ...(moreAtGoogle ? [{ sender: { name: B }, createTime: '2025-07-02T08:00:00Z', text: 'Room is booked', thread: { name: 'spaces/S1/threads/T1' }, threadReply: true }] : [])] });
       if (url.pathname === '/v1/spaces/D1/messages') return send(200, { messages: [{ sender: { name: K }, createTime: at(5), text: 'Lunch?' }, { sender: { name: B }, createTime: at(6), text: 'Sure' }, ...(moreAtGoogle ? [{ sender: { name: K }, createTime: '2025-07-01T08:00:00Z', text: 'Same place as last time' }] : [])] });
@@ -414,14 +415,22 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Google Chat came last: the space as a private channel with Kim and Bo in it, the client's message under their
   // name, Bo's reply in Kim's thread, at the times they were written, all read; Kim and Bo's direct messages in
   // theirs here; Kim's with the client (no account here) left out. Read as each person with Chat's read-only scopes.
-  assert.deepEqual(run.chat, { status: 'done', spaces: 2, messages: 5, skipped: 0, left_out: 1, reactions: 2 });
+  assert.deepEqual(run.chat, { status: 'done', spaces: 2, messages: 5, skipped: 0, left_out: 1, files: 1, reactions: 2 });
   assert.equal(run.chat_error, null);
   const ch = q("SELECT * FROM channels WHERE name = 'launch-team'").get();
   assert.deepEqual([ch.private, ch.topic], [1, 'From Google Chat: Launch Team!']);
   assert.deepEqual(q('SELECT u.username FROM channel_members m JOIN users u ON u.id = m.user_id WHERE m.channel_id = ? ORDER BY 1').all(ch.id).map((r) => r.username), ['bo@acme.com', 'kim@acme.com']);
   const ms = q('SELECT m.id, m.body, m.bot, m.parent_id, m.created_at, u.username FROM messages m LEFT JOIN users u ON u.id = m.user_id WHERE m.channel_id = ? ORDER BY m.created_at').all(ch.id);
-  assert.deepEqual(ms.map((m) => [m.username, m.bot, m.body, m.parent_id === ms[0].id]), [['kim@acme.com', null, 'Kickoff is Monday', false], ['bo@acme.com', null, `I’ll book the room\nbrief.txt: ${ms[1].body.match(/https?:\/\/[^/]+/)?.[0]}/drive?preview=${q("SELECT file_id FROM google_drive_files_brought WHERE gid = 'sf'").get().file_id}\n[Attachment: photo.png]`, true], [null, 'Chris Client', 'Thanks all', false]]);
+  assert.deepEqual(ms.map((m) => [m.username, m.bot, m.body, m.parent_id === ms[0].id]), [['kim@acme.com', null, 'Kickoff is Monday', false], ['bo@acme.com', null, `I’ll book the room\nbrief.txt: ${ms[1].body.match(/https?:\/\/[^/]+/)?.[0]}/drive?preview=${q("SELECT file_id FROM google_drive_files_brought WHERE gid = 'sf'").get().file_id}\n[Attachment: lost.bin]`, true], [null, 'Chris Client', 'Thanks all\n[Attachment: card.pdf]', false]]);
   assert.equal(ms[0].created_at, Date.parse('2025-05-01T08:00:00Z'));
+  // The picture Bo uploaded into his message is a file of his here, in his "Chat files" folder, and on the message;
+  // the one that couldn't be downloaded, and the client's (who has no Drive here), are named instead.
+  const sent = JSON.parse(q('SELECT files FROM messages WHERE id = ?').get(ms[1].id).files);
+  assert.deepEqual(sent.map((f) => [f.name, f.mime, f.size]), [['photo.png', 'image/png', 9]]);
+  const pic = q('SELECT f.name, f.kind, f.storage, p.name AS folder, u.username FROM files f JOIN files p ON p.id = f.parent_id JOIN users u ON u.id = f.owner_id WHERE f.id = ?').get(sent[0].id);
+  assert.deepEqual([pic.name, pic.kind, pic.folder, pic.username], ['photo.png', 'file', 'Chat files', 'bo@acme.com']);
+  assert.equal(fs.readFileSync(path.join((await import('../src/db.js')).FILES_DIR, pic.storage), 'utf8'), 'PNG bytes');
+  assert.equal(q('SELECT files FROM messages WHERE id = ?').get(ms[2].id).files, null);
   // Kim's and Bo's reaction to it at Google is on it here; the client's (no account here) isn't.
   assert.deepEqual(q('SELECT u.username, r.emoji FROM message_reactions r JOIN users u ON u.id = r.user_id WHERE r.message_id = ? ORDER BY 1').all(ms[0].id).map((r) => [r.username, r.emoji]), [['bo@acme.com', '🎉'], ['kim@acme.com', '🎉']]);
   assert.equal(run.links, 1); // (the Drive file attached to Bo’s message: its link leads to the shared drive’s copy here)

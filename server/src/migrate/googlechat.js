@@ -1,10 +1,13 @@
 // Google Chat history for a whole company: every space, group conversation and direct message its people are in,
 // read as each of them with the company's service account, and put into Chat here once each.
 import crypto from 'node:crypto';
-import { q, tx } from '../db.js';
+import fs from 'node:fs';
+import path from 'node:path';
+import { q, tx, FILES_DIR } from '../db.js';
+import { insertFile } from '../routes/files.js';
 import { audit } from '../audit.js';
 import { sendTo } from '../hub.js';
-import { googleChatSpaces, googleChatMembers, googleChatMessages, googleChatReactions } from './googleapi.js';
+import { googleChatSpaces, googleChatMembers, googleChatMessages, googleChatReactions, googleChatMedia } from './googleapi.js';
 
 /** The read-only scopes for Chat, delegated to the service account beside the others. */
 export const CHAT_SCOPES = ['https://www.googleapis.com/auth/chat.spaces.readonly', 'https://www.googleapis.com/auth/chat.memberships.readonly', 'https://www.googleapis.com/auth/chat.messages.readonly'];
@@ -52,6 +55,32 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
       try { m.reactions = await googleChatReactions(token, m.name); } catch { /* without them */ }
     }
   };
+  // The files uploaded into a message are downloaded before it is written (a colleague's message only; up to 10 a
+  // message, 50 MB each, 5,000 a conversation). One that can't be had is named under the message instead.
+  const withUploads = async (token, msgs) => {
+    let got = 0;
+    for (const m of msgs) {
+      for (const [i, u] of (m.uploads || []).entries()) {
+        let buf = null;
+        if (idOf(m.sender) && i < 10 && got < 5000 && !stopped()) { try { buf = await googleChatMedia(token, u.ref); } catch { /* named instead */ } }
+        if (!buf) { m.text = `${m.text}${m.text ? '\n' : ''}[Attachment: ${u.name}]`; continue; }
+        const storage = crypto.randomUUID();
+        fs.writeFileSync(path.join(FILES_DIR, storage), buf);
+        (m.got ||= []).push({ storage, name: u.name, mime: u.mime, size: buf.length });
+        got++;
+      }
+    }
+  };
+  // They go in the sender's "Chat files" folder in Drive, as files sent in Chat here do, and on the message.
+  const filesOf = (user, m) => {
+    if (!user || !m.got?.length) return null;
+    const folder = q("SELECT id FROM files WHERE owner_id = ? AND parent_id IS NULL AND kind = 'folder' AND name = 'Chat files' AND trashed = 0").get(user)?.id
+      || insertFile({ owner: user, parentId: null, name: 'Chat files', kind: 'folder' });
+    const files = m.got.map((g) => ({ id: insertFile({ owner: user, parentId: folder, name: g.name, kind: 'file', mime: g.mime, size: g.size, storage: g.storage }), name: g.name, mime: g.mime, size: g.size }));
+    st.files = (st.files || 0) + files.length;
+    return JSON.stringify(files);
+  };
+  const has = (m) => m.text.trim() || m.uploads?.length;
   const react = (id, m) => {
     const kinds = new Set();
     for (const r of m.reactions || []) {
@@ -90,8 +119,9 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
           if (st.joined) onChange({ ...st });
         }
         let fresh;
-        try { fresh = (await googleChatMessages(token, s.name, { since })).filter((m) => m.text.trim()); } catch { continue; }
+        try { fresh = (await googleChatMessages(token, s.name, { since })).filter(has); } catch { continue; }
         if (!fresh.length) continue;
+        await withUploads(token, fresh);
         await withReactions(token, fresh);
         tx(() => {
           const old = (t) => { const id = q('SELECT message_id FROM google_chat_threads WHERE org_id = ? AND thread = ?').get(orgId, t)?.message_id; return id && q('SELECT 1 FROM messages WHERE id = ? AND channel_id = ?').get(id, had.id) ? id : null; };
@@ -101,8 +131,8 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
             if (m.thread && !threads.has(m.thread)) { const first = old(m.thread); if (first) threads.set(m.thread, first); }
             const parent = m.thread && m.reply ? threads.get(m.thread) || null : null;
             if (m.thread && !threads.has(m.thread)) { threads.set(m.thread, id); q('INSERT OR REPLACE INTO google_chat_threads (org_id, thread, message_id) VALUES (?, ?, ?)').run(orgId, m.thread, id); }
-            q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-              .run(id, had.id, user, user ? null : (m.sender_name || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent);
+            q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+              .run(id, had.id, user, user ? null : (m.sender_name || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent, filesOf(user, m));
             react(id, m);
             st.messages++;
           }
@@ -115,8 +145,9 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
       }
       let members, messages;
       try { members = await googleChatMembers(token, s.name); messages = await googleChatMessages(token, s.name); } catch { seen.delete(s.name); continue; }
-      messages = messages.filter((m) => m.text.trim());
+      messages = messages.filter(has);
       if (!messages.length) continue;
+      await withUploads(token, messages);
       await withReactions(token, messages);
       const memberIds = [...new Set([p.id, ...members.map((m) => idOf(m.id)).filter(Boolean)])];
       const names = new Map(members.map((m) => [m.id, m.name]));
@@ -148,8 +179,8 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
           const id = crypto.randomUUID(), user = idOf(m.sender);
           const parent = m.thread && m.reply ? threads.get(m.thread) || null : null;
           if (m.thread && !threads.has(m.thread)) { threads.set(m.thread, id); q('INSERT OR REPLACE INTO google_chat_threads (org_id, thread, message_id) VALUES (?, ?, ?)').run(orgId, m.thread, id); }
-          q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-            .run(id, channelId, user, user ? null : (m.sender_name || names.get(m.sender) || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent);
+          q('INSERT INTO messages (id, channel_id, user_id, bot, body, created_at, parent_id, files) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+            .run(id, channelId, user, user ? null : (m.sender_name || names.get(m.sender) || 'Someone at Google').slice(0, 100), m.text.slice(0, 40000), m.at, parent, filesOf(user, m));
           react(id, m);
           st.messages++;
         }
