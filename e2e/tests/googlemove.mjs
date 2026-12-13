@@ -133,7 +133,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/drive/v3/files/s2') { res.writeHead(200); return res.end('900\n'); }
   if (u.pathname === '/drive/v3/files/s2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/s1') { res.writeHead(200); return res.end(more ? 'plan, second draft\n' : 'plan\n'); }
-  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', modifiedTime: more ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'olivia@acme.com', description: 'The launch plan', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
+  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q').startsWith("'root'") ? { files: [{ id: 'f1', name: `Plan of ${me}`, mimeType: 'application/vnd.google-apps.document', modifiedTime: more ? '2025-06-01T00:00:00Z' : '2025-01-01T00:00:00Z', createdTime: '2024-12-01T00:00:00Z', starred: me === 'olivia@acme.com', description: 'The launch plan', permissions: [{ type: 'user', role: 'owner', emailAddress: me }, { type: 'user', role: 'writer', emailAddress: 'kim@acme.com' }, ...(me === 'bo@acme.com' ? [{ type: 'domain', role: 'commenter', domain: 'acme.com' }] : [])] }, ...(more && me === 'olivia@acme.com' ? [{ id: 'f2', name: 'Budget notes.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
   if (u.pathname === '/drive/v3/files/f2/comments') return json(200, { comments: [] });
   if (u.pathname === '/drive/v3/files/f1/export') { res.writeHead(200); return res.end(more ? 'docx bytes, second draft' : 'docx bytes'); }
@@ -233,6 +233,10 @@ await step('Check what Google allows: everything at first; with the Chat API off
   await page.screenshot({ path: `${SP}/shots/move-checks.png` });
 });
 await step('the comments from Google are on the file here: Kim’s question with the words it was about, and Olivia’s answer', async () => {
+  // Bo's plan was shared with the whole company at Google, to comment: Olivia, not named on it, has it under Shared with me.
+  const sharedWithMe = (await api(page, 'GET', '/files?view=shared')).body;
+  const bos = (sharedWithMe.files || sharedWithMe).find((x) => /^Plan of bo@acme\.com/.test(x.name));
+  if (!bos || bos.role !== 'commenter') throw new Error(`Bo’s plan for everyone: ${JSON.stringify(bos && [bos.name, bos.role])}`);
   const top = (await api(page, 'GET', '/files')).body;
   const folder = (top.files || top).find((x) => /^From Google/.test(x.name));
   const mine = (await api(page, 'GET', `/files?parent=${folder.id}`)).body;

@@ -320,6 +320,8 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   const grp = q("SELECT * FROM groups WHERE name = 'Everyone'").get();
   assert.equal(grp.description, 'All staff');
   assert.deepEqual(q('SELECT u.username FROM group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = ? ORDER BY 1').all(grp.id).map((r) => r.username), ['ana@acme.com', 'bo@acme.com', 'kim@acme.com']);
+  // Each plan was shared with the whole company at Google (its domain), to read: everyone in the company can here.
+  assert.deepEqual(q("SELECT org_role FROM files WHERE name LIKE 'plan of %' ORDER BY name").all().map((f) => f.org_role), ['viewer', 'viewer', 'viewer']);
   const boFile = q("SELECT id FROM files WHERE name = 'plan of bo@acme.com.txt'").get().id;
   assert.deepEqual(q('SELECT group_id, role FROM group_shares WHERE file_id = ?').all(boFile).map((r) => [r.group_id, r.role]), [[grp.id, 'commenter']]);
   assert.equal(q('SELECT s.role FROM shares s JOIN users u ON u.id = s.user_id WHERE s.file_id = ? AND u.username = ?').get(boFile, 'kim@acme.com').role, 'commenter');

@@ -520,12 +520,17 @@ export function shareAsAtGoogle(user, items, ids) {
   const colleagues = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id).map((u) => [u.username.toLowerCase(), u.id]));
   const missing = new Set();
   const touched = new Set();
-  let shared = 0;
+  let shared = 0, everyone = false;
   for (const x of items) {
     const id = ids.get(x.path);
     if (!id || !x.shared?.length) continue;
     let any = false;
     for (const s of x.shared) {
+      if (s.everyone) {
+        // Shared with the whole company at Google (its domain): shared with everyone in the company here.
+        if (q('UPDATE files SET org_role = ? WHERE id = ? AND org_role IS NULL').run(s.role, id).changes) { any = true; everyone = true; }
+        continue;
+      }
       if (s.group) {
         // Shared with a Google group that a company move made here: shared with that group.
         const g = groupFromGoogle(user.org_id, s.group);
@@ -542,6 +547,8 @@ export function shareAsAtGoogle(user, items, ids) {
     }
     if (any) { syncShares(id); shared++; }
   }
+  if (everyone) for (const id of colleagues.values()) touched.add(id);
+  touched.delete(user.id);
   if (touched.size) sendTo([...touched], { type: 'files-changed' });
   return { ...(shared && { shared }), ...(missing.size && { not_here: missing.size }) };
 }
