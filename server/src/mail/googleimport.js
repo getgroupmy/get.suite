@@ -529,8 +529,10 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
   }
   if (drive) {
     onStep('drive');
-    const inside = companyDomains(user.org_id);
-    const all = await googleDriveItems(token, { outsider: (email) => inside.size > 0 && !inside.has(email.split('@')[1]) }).catch((e) => { throw bad(`Couldn’t read your Google Drive: ${e.message}`); });
+    // (whose files shared with them are copied: anyone with no account here — another company's people, and a
+    // former colleague whose Google account is suspended, so isn't moved)
+    const inside = new Set(q('SELECT username FROM users WHERE org_id = ?').all(user.org_id).map((u) => String(u.username).toLowerCase()));
+    const all = await googleDriveItems(token, { outsider: (email) => !inside.has(email) }).catch((e) => { throw bad(`Couldn’t read your Google Drive: ${e.message}`); });
     // Files brought before (by their id at Google) don't come a second time: only the new ones, in the folders they are in.
     const had = new Set(q('SELECT gid FROM google_files_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
     const fresh = all.filter((x) => !x.dir && !(x.gid && had.has(x.gid)));
