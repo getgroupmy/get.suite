@@ -487,6 +487,14 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       if (binned) sendTo([user.id], { type: 'files-changed' });
     }
     const more = { already, ...(changed.updated && { updated: changed.updated }), ...(changed.left && { changed_here: changed.left }), ...(binned && { binned }) };
+    // A file brought before and shared with more people at Google since (or with a colleague who has an account only
+    // now) is shared with them here too. Nobody is taken off, and someone taken off here isn't put back.
+    if (already) {
+      const mine = new Map(q("SELECT b.gid, b.file_id FROM google_files_brought b JOIN files f ON f.id = b.file_id WHERE b.user_id = ? AND f.owner_id = ? AND f.trashed = 0").all(user.id, user.id).map((r) => [r.gid, r.file_id]));
+      const old = all.filter((x) => !x.dir && x.gid && mine.has(x.gid));
+      const got = shareAsAtGoogle(user, old, new Map(old.map((x) => [x.path, mine.get(x.gid)])), { later: true });
+      if (got.shared) more.shared_more = got.shared;
+    }
     if (already && !fresh.length) out.drive = { files: 0, ...more };
     if (fresh.length) {
       const ids = new Map(); // each one's path → its id here
@@ -516,7 +524,13 @@ q(`CREATE TABLE IF NOT EXISTS google_groups_brought (
 /** The group here that a Google group (by its address) was brought as, if it was. */
 export const groupFromGoogle = (orgId, email) => q('SELECT b.group_id FROM google_groups_brought b JOIN groups g ON g.id = b.group_id WHERE b.org_id = ? AND b.email = ?').get(orgId, String(email).toLowerCase())?.group_id || null;
 
-export function shareAsAtGoogle(user, items, ids) {
+// What each file was shared with from Google (an address, group:address, or * for the whole company), so a later run
+// shares it only with who is new there: someone taken off here since isn't put back.
+q('CREATE TABLE IF NOT EXISTS google_shares_brought (file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, who TEXT NOT NULL, PRIMARY KEY (file_id, who))').run();
+
+export function shareAsAtGoogle(user, items, ids, { later = false } = {}) {
+  const seen = (id, who) => !!q('SELECT 1 FROM google_shares_brought WHERE file_id = ? AND who = ?').get(id, who);
+  const note = (id, who) => q('INSERT OR IGNORE INTO google_shares_brought (file_id, who) VALUES (?, ?)').run(id, who);
   const colleagues = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id).map((u) => [u.username.toLowerCase(), u.id]));
   const missing = new Set();
   const touched = new Set();
@@ -526,24 +540,31 @@ export function shareAsAtGoogle(user, items, ids) {
     if (!id || !x.shared?.length) continue;
     let any = false;
     for (const s of x.shared) {
+      if (seen(id, s.everyone ? '*' : s.group ? `group:${s.group}` : s.email)) continue; // (done on an earlier run)
       if (s.everyone) {
         // Shared with the whole company at Google (its domain): shared with everyone in the company here.
         if (q('UPDATE files SET org_role = ? WHERE id = ? AND org_role IS NULL').run(s.role, id).changes) { any = true; everyone = true; }
+        note(id, '*');
         continue;
       }
       if (s.group) {
         // Shared with a Google group that a company move made here: shared with that group.
         const g = groupFromGoogle(user.org_id, s.group);
-        if (g) { q('INSERT OR REPLACE INTO group_shares (file_id, group_id, role) VALUES (?, ?, ?)').run(id, g, s.role); any = true; } else missing.add(s.group);
+        if (g) { if (q(`INSERT OR ${later ? 'IGNORE' : 'REPLACE'} INTO group_shares (file_id, group_id, role) VALUES (?, ?, ?)`).run(id, g, s.role).changes) any = true; note(id, `group:${s.group}`); } else missing.add(s.group);
         continue;
       }
       const to = colleagues.get(s.email);
       if (to === user.id) continue;
       if (!to) { missing.add(s.email); continue; }
-      q(`INSERT INTO shares (file_id, user_id, role, direct_role, shared_at, shared_by) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT(file_id, user_id) DO UPDATE SET direct_role = excluded.direct_role`).run(id, to, s.role, s.role, Date.now(), user.id);
-      touched.add(to);
-      any = true;
+      // (on a later run, someone who has it here already keeps what they have)
+      const had = later && q('SELECT 1 FROM shares WHERE file_id = ? AND user_id = ? AND direct_role IS NOT NULL').get(id, to);
+      if (!had) {
+        q(`INSERT INTO shares (file_id, user_id, role, direct_role, shared_at, shared_by) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT(file_id, user_id) DO UPDATE SET direct_role = excluded.direct_role`).run(id, to, s.role, s.role, Date.now(), user.id);
+        touched.add(to);
+        any = true;
+      }
+      note(id, s.email);
     }
     if (any) { syncShares(id); shared++; }
   }

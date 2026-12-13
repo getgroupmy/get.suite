@@ -11,6 +11,7 @@ export function broughtIn(d = {}) {
     d.drive?.updated ? n(d.drive.updated, 'file updated', 'files updated') : null,
     d.drive?.changed_here ? `${n(d.drive.changed_here, 'file', 'files')} changed here too (left as here)` : null,
     d.drive?.binned ? `${n(d.drive.binned, 'file', 'files')} moved to the bin (gone at Google)` : null,
+    d.drive?.shared_more ? `${n(d.drive.shared_more, 'file', 'files')} shared with more people (as at Google)` : null,
     d.drive?.comments ? n(d.drive.comments, 'comment', 'comments') : null,
     d.mail?.folders ? `${n(d.mail.folders, 'mail folder', 'mail folders')}${d.mail.started ? '' : ' (not started)'}` : null,
     d.calendar?.added ? n(d.calendar.added, 'event', 'events') : null,
