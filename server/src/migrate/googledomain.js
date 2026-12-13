@@ -2,7 +2,9 @@
 // delegation, set up once in Google's admin console) lets an admin here read Google's list of people, so
 // everyone's account can be made in one go (Admin → Moving here). The key stays on the server.
 import crypto from 'node:crypto';
-import { q, tx } from '../db.js';
+import fs from 'node:fs';
+import { q, tx, FILES_DIR } from '../db.js';
+import { orgSettings, orgStorageUsed, userStorageUsed } from '../tenancy.js';
 import { csvText } from '../csvcell.js';
 import { csvCell } from '../csvcell.js';
 import { audit } from '../audit.js';
@@ -12,7 +14,7 @@ import { cleanFeatures } from '../routes/rooms.js';
 import { sendTo } from '../hub.js';
 import { rememberFolders, noteSharedOutside, companyDomains, bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
 import '../othercontacts.js';
-import { googleOtherContacts, googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
+import { googleDriveUsage, googleOtherContacts, googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
 import { gmailFilterRules } from './gmailfilters.js';
 import { forwardingAllowed, cleanAddress, rowOf as forwardingOf } from '../mail/forwarding.js';
 import { setVacation } from '../mail/vacation.js';
@@ -738,7 +740,7 @@ export async function checkGoogle(orgId) {
     catch (e) { throw fail(/Domain-wide delegation/.test(e.message) ? `Not delegated yet. Scopes to add: ${scopes.join(', ')}` : e.message); }
   };
   const step = async (key, label, fn) => {
-    try { await fn(); out.push({ key, label, ok: true }); }
+    try { const note = await fn(); out.push({ key, label, ok: true, ...(typeof note === 'string' && { note }) }); }
     catch (e) { out.push({ key, label, ok: false, problem: String(e.message || e).slice(0, 400) }); }
   };
   const api = (name) => (e) => { throw fail(`${e.message}${e.status === 403 || e.status === 404 ? ` (turn on the ${name} in the service account’s Google Cloud project)` : ''}`); };
@@ -759,6 +761,30 @@ export async function checkGoogle(orgId) {
     await step('drive', 'Drive, sharing and comments', () => googleProbe('drive', data).catch(api('Google Drive API')));
     await step('drives', 'Shared drives', () => googleProbe('drives', data).catch((e) => { throw fail(`${e.message} (${sa.admin} needs to be a super administrator to list the shared drives)`); }));
   }
+  // Will everyone's Drive fit here? What each person's Drive holds at Google (read as them), against the storage
+  // limits here (theirs and the company's) and the room on this server's disk.
+  if (data) await step('room', 'Room here for everyone’s Drive', async () => {
+    const MB = 1024 * 1024, size = (b) => (b >= 1024 * MB ? `${(b / 1024 / MB).toFixed(1)} GB` : b >= MB ? `${(b / MB).toFixed(1)} MB` : `${Math.ceil(b / 1024)} KB`);
+    const people = (await directoryPeople(orgId)).filter((p) => !p.suspended).slice(0, 500);
+    let total = 0, read = 0;
+    const tight = [];
+    for (let i = 0; i < people.length; i += 8) {
+      await Promise.all(people.slice(i, i + 8).map(async (p) => {
+        let used;
+        try { used = await googleDriveUsage(await tokenFor(sa, p.email, DATA_SCOPES.join(' '))); } catch { return; } // (no Drive, or not readable: not counted)
+        total += used; read += 1;
+        const u = q('SELECT id, name, drive_quota_mb FROM users WHERE org_id = ? AND username = ? COLLATE NOCASE').get(orgId, p.email);
+        if (u && u.drive_quota_mb != null) { const free = Math.max(0, u.drive_quota_mb * MB - userStorageUsed(u.id)); if (used > free) tight.push(`${u.name}’s Drive holds about ${size(used)} at Google, with ${size(free)} free of their ${u.drive_quota_mb} MB here`); }
+      }));
+    }
+    const problems = [];
+    const org = orgSettings(orgId);
+    if (org?.quota_mb) { const free = Math.max(0, org.quota_mb * MB - orgStorageUsed(orgId)); if (total > free) problems.push(`everyone’s Drives hold about ${size(total)} at Google, with ${size(free)} free of the company’s ${org.quota_mb} MB here`); }
+    try { const d = fs.statfsSync(FILES_DIR); const free = Number(d.bavail) * Number(d.bsize); if (total > free) problems.push(`everyone’s Drives hold about ${size(total)} at Google, and this server’s disk has ${size(free)} free`); } catch { /* not knowable here */ }
+    problems.push(...tight.slice(0, 5), ...(tight.length > 5 ? [`and ${tight.length - 5} more people`] : []));
+    if (problems.length) throw fail(`${problems.join('; ').replace(/^./, (c) => c.toUpperCase())}. Give more storage here first (Admin → Storage): what doesn’t fit is left at Google, and named`);
+    return `${read} ${read === 1 ? 'person’s Drive holds' : 'people’s Drives hold'} about ${size(total)} at Google: it fits here`;
+  });
   await step('calsharing', 'Who calendars are shared with', async () => {
     // Its own scope, or else the calendars' scope, must be let read it.
     let own = null, why = null;

@@ -126,9 +126,9 @@ function GoogleWorkspace() {
           )}
           {checks && (
             <div className="stack" role="group" aria-label="What Google allows" style={{ gap: 4 }}>
-              <p style={{ margin: 0 }}>{checks.every((c) => c.ok || c.skipped) ? <strong>Google allows everything the move uses.</strong> : <><strong>{checks.filter((c) => !c.ok && !c.skipped).length}</strong> of {checks.length} need setting at Google. The rest would still be brought.</>}</p>
+              <p style={{ margin: 0 }}>{checks.every((c) => c.ok || c.skipped) ? <strong>Google allows everything the move uses.</strong> : <><strong>{checks.filter((c) => !c.ok && !c.skipped).length}</strong> of {checks.length} need setting first. The rest would still be brought.</>}</p>
               <ul className="gws-people small" style={{ maxHeight: "none" }}>
-                {checks.map((c) => <li key={c.key}>{c.ok ? '✓' : c.skipped ? '–' : '✗'} {c.label}{!c.ok && <span className={c.skipped ? 'muted' : 'error'}> · {c.problem}</span>}</li>)}
+                {checks.map((c) => <li key={c.key}>{c.ok ? '✓' : c.skipped ? '–' : '✗'} {c.label}{!c.ok && <span className={c.skipped ? 'muted' : 'error'}> · {c.problem}</span>}{c.ok && c.note && <span className="muted"> · {c.note}</span>}</li>)}
               </ul>
             </div>
           )}

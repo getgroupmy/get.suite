@@ -157,6 +157,8 @@ const getJson = async (url, token) => {
 };
 
 /** One small read of each kind, to see whether Google's API for it is turned on and answers (throws Google's words if not). */
+/** How many bytes the person's own files in Google Drive take up (Docs, Sheets and Slides count for little there). */
+export const googleDriveUsage = async (token) => Number((await getJson(`${API()}/drive/v3/about?fields=storageQuota(usageInDrive)`, token)).storageQuota?.usageInDrive) || 0;
 export const googleProbe = (kind, token) => getJson({
   calendar: `${API()}/calendar/v3/users/me/calendarList?maxResults=1`,
   contacts: `${PEOPLE()}/v1/people/me/connections?personFields=names&pageSize=1`,

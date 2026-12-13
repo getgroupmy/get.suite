@@ -11,6 +11,7 @@ const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLen
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
 const photoAsks = [];
+let bigDrives = false; // (Bo's Drive at Google holds more than his storage here)
 let editedAgain = false; // (Ana's plan changed at Google once more, to something bigger than her storage here)
 let editBroken = false; // (Google won't give the newer copy of Ana's plan, for one run)
 let brokenAtGoogle = true; // (one of Bo's files can't be downloaded at first)
@@ -199,6 +200,7 @@ const google = http.createServer((req, res) => {
       // (later, each plan is shared with Ana by name too)
       ...(editedAtGoogle ? [{ type: 'user', role: 'commenter', emailAddress: 'ana@acme.com' }] : [])] }, ...(moreAtGoogle && me === 'kim@acme.com' ? [{ id: 'f2', name: 'budget.txt', mimeType: 'text/plain', size: '4' }] : [])] } : { files: [] });
     if (url.pathname === '/drive/v3/files/f2') { res.writeHead(200); return res.end('500\n'); }
+    if (url.pathname === '/drive/v3/about') return send(200, { storageQuota: { usageInDrive: bigDrives && me === 'bo@acme.com' ? String(3 * 1024 * 1024) : '2048' } });
     if (url.pathname === '/drive/v3/files/vid1') { res.writeHead(200); return res.end(Buffer.alloc(1500000, 1)); } // (bigger than the storage Bo has here at first)
     if (url.pathname === '/drive/v3/files/bad1') { if (brokenAtGoogle) return send(404, { error: { message: 'File not found' } }); res.writeHead(200); return res.end('mended\n'); }
     if (url.pathname === '/drive/v3/files/f1' && editedAgain && me === 'ana@acme.com') { res.writeHead(200); return res.end(Buffer.alloc(1500000, 2)); }
@@ -763,8 +765,23 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
 
 test('Check what Google allows: each kind of access is asked for and read once, and what is missing says what to set', async () => {
   const all = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
-  assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['calsharing', true], ['tasks', true], ['signatures', true], ['keep', true], ['forms', true], ['mail', false], ['chat', true], ['rooms', true], ['others', true]]);
-  assert.deepEqual([all[12].skipped, all[12].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
+  assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['room', true], ['calsharing', true], ['tasks', true], ['signatures', true], ['keep', true], ['forms', true], ['mail', false], ['chat', true], ['rooms', true], ['others', true]]);
+  assert.deepEqual([all[13].skipped, all[13].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
+  // Will everyone's Drive fit here? What each person's Drive holds at Google was read as them (not the suspended one).
+  assert.equal(all[7].note, '5 people’s Drives hold about 10 KB at Google: it fits here');
+  // Bo's holds more than the storage he has here, and all of them more than the company has: both said before the move.
+  bigDrives = true;
+  q("UPDATE users SET drive_quota_mb = 2 WHERE username = 'bo@acme.com'").run();
+  const orgOf = q("SELECT org_id FROM users WHERE username = 'ana@acme.com'").get().org_id;
+  const tightRoom = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks.find((c) => c.key === 'room');
+  assert.equal(tightRoom.ok, false);
+  assert.match(tightRoom.problem, /^Bo Lind’s Drive holds about 3\.0 MB at Google, with \d[\d.]* (KB|MB) free of their 2 MB here\. Give more storage here first/);
+  q("UPDATE users SET drive_quota_mb = NULL WHERE username = 'bo@acme.com'").run();
+  const quotaWas = q('SELECT quota_mb FROM orgs WHERE id = ?').get(orgOf).quota_mb;
+  q('UPDATE orgs SET quota_mb = 1 WHERE id = ?').run(orgOf);
+  assert.match((await ana('GET', '/api/orgs/current/migration/google/check')).body.checks.find((c) => c.key === 'room').problem, /^Everyone’s Drives hold about 3\.0 MB at Google, with \d[\d.]* (KB|MB) free of the company’s 1 MB here\. Give more storage/);
+  q('UPDATE orgs SET quota_mb = ? WHERE id = ?').run(quotaWas, orgOf);
+  bigDrives = false;
   // Chat's scopes not delegated, the Chat API off, and Google not listing groups: each said, the rest still checked.
   chatAllowed = false; groupsOn = false;
   const some = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
