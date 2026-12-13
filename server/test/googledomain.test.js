@@ -333,6 +333,8 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([of('bo@acme.com').files, of('bo@acme.com').contacts, of('bo@acme.com').ok], [{ google: 3, here: 1, missing: ['Broken.txt', 'Video.bin'] }, { google: 1, here: 1 }, false]);
   assert.equal(of('kim@acme.com').ok, true);
   assert.ok(proof.people.some((p) => p.error === 'No account here yet'));
+  // The shared drives too: Marketing's one file is here; the empty one has nothing to bring.
+  assert.deepEqual(proof.drives, [{ name: 'Marketing', files: { google: 1, here: 1, missing: [] }, ok: true }, { name: 'Old/Empty', files: { google: 0, here: 0, missing: [] }, ok: true }]);
   // The file too big for Bo's storage here didn't stop the rest of his Drive, and nothing of it is left behind.
   assert.equal(q("SELECT COUNT(*) AS n FROM files WHERE name = 'Video.bin'").get().n, 0);
   assert.equal(videoAsked, 0); // (Google lists its size, so it wasn't downloaded just to be turned away)
@@ -567,6 +569,10 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   // Bo, a member of the drive, can open the new file.
   assert.equal((await bo('GET', `/api/files/${inNew[0].id}`)).status, 200);
   assert.deepEqual(q("SELECT gid FROM google_drive_files_brought WHERE gid IN ('sf2', 'sf3')").all().map((r) => r.gid), ['sf2']);
+  // Verify the move names it, under its shared drive.
+  moreAtGoogle = true;
+  assert.deepEqual((await ana('GET', '/api/orgs/current/migration/google/verify')).body.drives[0], { name: 'Marketing', files: { google: 3, here: 2, missing: ['lost.txt'] }, ok: false });
+  moreAtGoogle = false;
   // What Google wouldn't give is gathered in one place: a line under Ready to switch?, and a row in the report.
   const { switchChecklist: checklist } = await import('../src/migrate/googledomain.js');
   const stillThere = (await checklist(q('SELECT org_id FROM users WHERE id = ?').get(kimId).org_id)).find((s) => s.key === 'missing');

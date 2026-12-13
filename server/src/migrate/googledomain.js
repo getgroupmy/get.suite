@@ -1117,7 +1117,8 @@ export async function nightlyNote(orgId, run) {
 /**
  * Proof that it arrived: for each person at Google with an account here, the files they own in Google Drive and
  * their contacts are listed again (as them; nothing is downloaded) and held against what was brought here.
- * → { ok, checked_at, people: [{ name, email, files: { google, here, missing: [names] }, contacts: { google, here }, ok } | { name, email, error }] }
+ * The shared drives' files likewise (drives: [{ name, files: { google, here, missing }, ok } | { name, error }]).
+ * → { ok, checked_at, drives, people: [{ name, email, files: { google, here, missing: [names] }, contacts: { google, here }, ok } | { name, email, error }] }
  */
 export async function verifyMove(orgId) {
   const sa = saved(orgId);
@@ -1140,7 +1141,26 @@ export async function verifyMove(orgId) {
       } catch (e) { return { name: u.name, email: p.email, error: String(e.message || e).slice(0, 200) }; }
     }))).filter(Boolean));
   }
-  return { ok: people.every((p) => p.ok), checked_at: Date.now(), people };
+  // The shared drives the same way: each one's files, listed as one of its members, against what was brought of it.
+  const drives = [];
+  try {
+    const adminToken = await tokenFor(sa, sa.admin, DATA_SCOPES[2]);
+    for (const d of (await googleSharedDrives(adminToken)).slice(0, 100)) {
+      let items = null, why = null;
+      try {
+        const members = await googleDriveMembers(adminToken, d.id);
+        for (const m of [...members].sort((a, b) => Number(b.manager) - Number(a.manager)).slice(0, 5)) {
+          try { items = await googleDriveItems(await tokenFor(sa, m.email, DATA_SCOPES[2]), { drive: d.id }); break; } catch (e) { why = e; }
+        }
+      } catch (e) { why = e; }
+      if (!items) { drives.push({ name: d.name, error: String(why?.message || 'None of its members could read it').slice(0, 200) }); continue; }
+      const files = items.filter((x) => !x.dir && x.gid);
+      const got = new Set(q('SELECT gid FROM google_drive_files_brought WHERE org_id = ? AND drive_id = ?').all(orgId, d.id).map((r) => r.gid));
+      const lost = files.filter((x) => !got.has(x.gid));
+      drives.push({ name: d.name, files: { google: files.length, here: files.length - lost.length, missing: lost.slice(0, 5).map((x) => x.path.split('/').pop()) }, ok: !lost.length });
+    }
+  } catch { /* the shared drives can't be listed: the people alone */ }
+  return { ok: people.every((p) => p.ok) && drives.every((d) => d.ok), checked_at: Date.now(), people, drives };
 }
 /**
  * The files Google wouldn't give in a run, across people and shared drives (the next run tries them again).

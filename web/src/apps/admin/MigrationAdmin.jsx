@@ -142,17 +142,20 @@ function GoogleWorkspace() {
           </div>
           {proof && (() => {
             const seen = proof.people.filter((p) => !p.error), short = proof.people.filter((p) => !p.ok);
+            const drives = proof.drives || [], readDrives = drives.filter((d) => !d.error), shortDrives = drives.filter((d) => !d.ok);
+            const inDrives = (k) => readDrives.reduce((a, d) => a + d.files[k], 0);
             const sum = (k, part) => seen.reduce((a, p) => a + p[part][k], 0);
             const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
             return (
               <div className="stack" role="group" aria-label="What arrived" style={{ gap: 4 }}>
                 <p style={{ margin: 0 }}>{proof.ok
-                  ? <strong>Everything at Google is here: {n(sum('here', 'files'), 'file', 'files')} and {n(sum('here', 'contacts'), 'contact', 'contacts')}, for {n(seen.length, 'person', 'people')}.</strong>
-                  : <><strong>{short.length}</strong> of {n(proof.people.length, 'person', 'people')} {short.length === 1 ? 'has' : 'have'} things at Google that aren’t here. For everyone together: {sum('here', 'files')} of {n(sum('google', 'files'), 'file', 'files')} and {sum('here', 'contacts')} of {n(sum('google', 'contacts'), 'contact', 'contacts')} arrived.</>}
-                  <span className="muted small"> Counted just now from Google (files each person owns, and their contacts); nothing was downloaded.</span></p>
-                {short.length > 0 && (
+                  ? <strong>Everything at Google is here: {n(sum('here', 'files'), 'file', 'files')} and {n(sum('here', 'contacts'), 'contact', 'contacts')}, for {n(seen.length, 'person', 'people')}{readDrives.length > 0 && `, and ${n(inDrives('here'), 'file', 'files')} in ${n(readDrives.length, 'shared drive', 'shared drives')}`}.</strong>
+                  : <><strong>{short.length}</strong> of {n(proof.people.length, 'person', 'people')}{drives.length > 0 && <> and <strong>{shortDrives.length}</strong> of {n(drives.length, 'shared drive', 'shared drives')}</>} {short.length + shortDrives.length === 1 ? 'has' : 'have'} things at Google that aren’t here. For everyone together: {sum('here', 'files')} of {n(sum('google', 'files'), 'file', 'files')} and {sum('here', 'contacts')} of {n(sum('google', 'contacts'), 'contact', 'contacts')} arrived{readDrives.length > 0 && `; in the shared drives, ${inDrives('here')} of ${n(inDrives('google'), 'file', 'files')}`}.</>}
+                  <span className="muted small"> Counted just now from Google (files each person owns, their contacts, and the shared drives’ files); nothing was downloaded.</span></p>
+                {short.length + shortDrives.length > 0 && (
                   <ul className="gws-people small" style={{ maxHeight: 'none' }}>
                     {short.map((p) => <li key={p.email}>✗ {p.name} <span className="error">· {p.error || `${p.files.here} of ${n(p.files.google, 'file', 'files')}${p.files.missing.length ? ` (not here: ${p.files.missing.join(', ')}${p.files.google - p.files.here > p.files.missing.length ? '…' : ''})` : ''}, ${p.contacts.here} of ${n(p.contacts.google, 'contact', 'contacts')}`}</span></li>)}
+                    {shortDrives.map((d) => <li key={`drive:${d.name}`}>✗ {d.name} (shared drive) <span className="error">· {d.error || `${d.files.here} of ${n(d.files.google, 'file', 'files')}${d.files.missing.length ? ` (not here: ${d.files.missing.join(', ')}${d.files.google - d.files.here > d.files.missing.length ? '…' : ''})` : ''}`}</span></li>)}
                   </ul>
                 )}
               </div>

@@ -327,7 +327,7 @@ await step('Check what Google allows: everything at first; with the Chat API off
   const arrived = card.getByRole('group', { name: 'What arrived' });
   await arrived.waitFor({ timeout: 20000 });
   const said = await arrived.textContent();
-  if (!/^1 of 3 people has things at Google that aren’t here\. For everyone together: \d+ of \d+ files and \d+ of \d+ contacts arrived\./.test(said)) throw new Error(`what arrived: ${said}`);
+  if (!/^1 of 3 people and 0 of 1 shared drive has things at Google that aren’t here\. For everyone together: \d+ of \d+ files and \d+ of \d+ contacts arrived; in the shared drives, 1 of 1 file\./.test(said)) throw new Error(`what arrived: ${said}`);
   await arrived.locator('li', { hasText: 'Bo Lind' }).getByText(/1 of 3 files \(not here: Broken\.txt, Video\.bin\), \d of \d contacts?/).waitFor();
   if (await arrived.locator('li').count() !== 1) throw new Error(`who is short: ${await arrived.textContent()}`);
   await axe(page, 'checks');
@@ -583,6 +583,12 @@ await step('run again later for what is new at Google: the new file comes, in a 
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText('✓ 1 new file, 1 file updated, 1 file couldn’t be downloaded from Google (Lost.txt): tried again on the next run, 1 new member').waitFor({ timeout: 20000 }); // the shared drive: its new file, the one changed at Google, the new one Google wouldn't give (named; the rest came all the same), and Olivia who joined it there
   // What Google wouldn't give, gathered in one line for the whole run.
   await prog.getByLabel('Still at Google').getByText('2 files didn’t come from Google in this run (Google wouldn’t give them, or there was no room here); everything else came. Bring what’s new since tries them again, and Download report (.csv) names them.').waitFor();
+  // Verify the move, now: Bo's files are all here; the shared drive is short the one Google wouldn't give, by name.
+  await card.getByRole('button', { name: 'Verify the move' }).click();
+  const arrivedNow = card.getByRole('group', { name: 'What arrived' });
+  await arrivedNow.locator('li', { hasText: 'Marketing (shared drive)' }).getByText('2 of 3 files (not here: Lost.txt)').waitFor({ timeout: 20000 });
+  await arrivedNow.getByText(/^0 of 3 people and 1 of 1 shared drive has things at Google that aren’t here\./).waitFor();
+  if (await arrivedNow.locator('li').count() !== 1) throw new Error(`who is short now: ${await arrivedNow.textContent()}`);
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-new-only.png`, fullPage: true });
   const top = (await api(page, 'GET', '/files')).body;
