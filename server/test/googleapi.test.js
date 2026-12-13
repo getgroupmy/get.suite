@@ -18,6 +18,11 @@ test('Google Calendar events become calendar entries: timed, all-day, repeating,
   assert.equal(rep.rrule.freq, 'weekly');
   assert.equal(rep.start, Date.UTC(2026, 11, 7, 8));
   assert.equal(eventToIcs({ id: 'd', status: 'cancelled', start: { date: '2026-01-01' }, end: { date: '2026-01-02' } }), null);
+  // Private, "free" and the reminders set on the event are kept; the calendar's default reminders aren't made up.
+  const priv = parseIcsEvent(eventToIcs({ id: 'p', summary: 'Doctor', visibility: 'private', transparency: 'transparent', reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 30 }, { method: 'email', minutes: 1440 }, { method: 'popup', minutes: 30 }] }, start: { dateTime: '2026-12-07T09:00:00Z' }, end: { dateTime: '2026-12-07T10:00:00Z' } }));
+  assert.deepEqual([priv.private, priv.show_as, priv.reminders], [1, 'free', [30, 1440]]);
+  const plainEv = parseIcsEvent(eventToIcs({ id: 'q', summary: 'Open', visibility: 'default', reminders: { useDefault: true }, start: { dateTime: '2026-12-07T09:00:00Z' }, end: { dateTime: '2026-12-07T10:00:00Z' } }));
+  assert.deepEqual([plainEv.private, plainEv.show_as, plainEv.reminders?.length || 0], [0, null, 0]);
   const cal = calendarIcs([{ id: 'x', summary: 'X', start: { date: '2026-01-01' }, end: { date: '2026-01-02' } }, { status: 'cancelled' }]);
   assert.equal((cal.match(/BEGIN:VEVENT/g) || []).length, 1);
 });

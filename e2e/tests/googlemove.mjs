@@ -76,7 +76,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/calendar/v3/calendars/primary/acl') return json(200, { items: [] });
   if (u.pathname === '/calendar/v3/calendars/team/acl') return json(200, { items: [{ scope: { type: 'user', value: 'olivia@acme.com' }, role: 'owner' }, { scope: { type: 'user', value: 'kim@acme.com' }, role: 'writer' }, { scope: { type: 'user', value: 'bo@acme.com' }, role: 'reader' }, { scope: { type: 'default' }, role: 'freeBusyReader' }] });
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [more ? { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-06-01T00:00:00Z', start: { dateTime: '2026-12-10T09:00:00Z' }, end: { dateTime: '2026-12-10T10:00:00Z' } }
-    : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' }, ...(me === 'olivia@acme.com' && { organizer: { email: me, self: true }, attendees: [{ email: 'harbour@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'kim@acme.com', responseStatus: 'accepted' }, { email: 'agent@partner.example', responseStatus: 'tentative' }] }) }] });
+    : { id: `e-${me}`, summary: `Review for ${me}`, updated: '2025-01-01T00:00:00Z', start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' }, ...(me === 'olivia@acme.com' && { visibility: 'private', transparency: 'transparent', reminders: { useDefault: false, overrides: [{ method: 'popup', minutes: 45 }] }, organizer: { email: me, self: true }, attendees: [{ email: 'harbour@resource.calendar.google.com', resource: true, responseStatus: 'accepted' }, { email: 'kim@acme.com', responseStatus: 'accepted' }, { email: 'agent@partner.example', responseStatus: 'tentative' }] }) }] });
   if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }], ...(more && { phoneNumbers: [{ value: '+1 555 0100', type: 'work' }] }) }] });
   // One shared drive, listed for the administrator; Kim manages it, Bo edits, and a client outside the company views.
   // Comments: a thread on Olivia's own document (Kim asked, Olivia answered), and one from Bo on the shared drive's file.
@@ -287,6 +287,8 @@ await step('Calendar has the Team rota from Google, shared as it was there: Kim 
   const review = (await api(page, 'GET', '/events')).body.find((e) => e.title === 'Review for olivia@acme.com');
   const guests = JSON.stringify((review?.guests || []).map((x) => [x.email || x.username, x.status]).sort());
   if (guests !== '[["agent@partner.example","maybe"],["kim@acme.com","yes"]]') throw new Error(`the guests: ${JSON.stringify(review?.guests)}`);
+  // It was private there, marked free, with a reminder 45 minutes before: the same here.
+  if (!review.private || review.show_as !== 'free' || JSON.stringify(review.reminders) !== '[45]') throw new Error(`private/free/reminders: ${JSON.stringify([review.private, review.show_as, review.reminders])}`);
   if (JSON.stringify((review.rooms || []).map((x) => [x.name, x.status])) !== '[["Harbour room","yes"]]') throw new Error(`the rooms: ${JSON.stringify(review.rooms)}`);
   await page.goto(`${B}/calendar`);
   await page.getByText('Team rota').first().waitFor({ timeout: 15000 });

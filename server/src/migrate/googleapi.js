@@ -24,6 +24,12 @@ export function eventToIcs(e) {
   if (e.location) lines.push(`LOCATION:${esc(e.location)}`);
   if (e.description) lines.push(`DESCRIPTION:${esc(String(e.description).replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, ''))}`);
   for (const r of e.recurrence || []) if (/^(RRULE|EXDATE|RDATE)[:;]/.test(r)) lines.push(r);
+  // Private there is private here; "free" there doesn't block the time here; the reminders they set on it are kept.
+  if (e.visibility === 'private' || e.visibility === 'confidential') lines.push('CLASS:PRIVATE');
+  if (e.transparency === 'transparent') lines.push('TRANSP:TRANSPARENT');
+  if (e.reminders && e.reminders.useDefault === false) {
+    for (const m of [...new Set((e.reminders.overrides || []).map((o) => Number(o?.minutes)).filter((n) => Number.isInteger(n) && n >= 0 && n <= 40320))].slice(0, 5)) lines.push('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Reminder', `TRIGGER:-PT${m}M`, 'END:VALARM');
+  }
   lines.push('END:VEVENT');
   return lines.join('\r\n');
 }
