@@ -236,6 +236,8 @@ export async function googleSignatures(token) {
   const r = await getJson(`${GMAIL()}/gmail/v1/users/me/settings/sendAs`, token);
   return (r.sendAs || []).filter((s) => s && s.sendAsEmail && String(s.signature || '').trim()).slice(0, 50).map((s) => ({ address: String(s.sendAsEmail).toLowerCase(), html: String(s.signature) }));
 }
+/** The person's Gmail automatic forwarding, as Google gives it ({ enabled, emailAddress, disposition }). */
+export const googleAutoForwarding = (token) => getJson(`${GMAIL()}/gmail/v1/users/me/settings/autoForwarding`, token);
 /** The person's Gmail vacation responder, as Google gives it ({ enableAutoReply, responseSubject, responseBodyPlainText, responseBodyHtml, startTime, endTime }). */
 export const googleVacation = (token) => getJson(`${GMAIL()}/gmail/v1/users/me/settings/vacation`, token);
 /** The person's Gmail filters, as Google gives them ([{ id, criteria, action }]). */

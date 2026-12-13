@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const KEY = privateKey.export({ type: 'pkcs8', format: 'pem' });
 const asked = [], driveReads = [], commentReads = [];
-let planName = null, labelGrew = false, refusedScopes = null, labelsReadable = true, kimFilters = {}, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
+let forwardingOn = false, planName = null, labelGrew = false, refusedScopes = null, labelsReadable = true, kimFilters = {}, delegated = true, dataAllowed = true, mailAllowed = true, chatAllowed = true, chatOn = true, formsAllowed = true, groupsOn = true, moreAtGoogle = false, keepAllowed = true, editedAtGoogle = false, aclReadable = true, emptied = false;
 const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }], aliases: ['Kim.Park@acme.com', 'bo@acme.com', 'kp@other.example', 'buying@acme.com'], nonEditableAliases: ['kim@acme.co.uk'] },
   { id: '102', primaryEmail: 'bo@acme.com', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
@@ -92,6 +92,8 @@ const google = http.createServer((req, res) => {
     // Gmail signatures: Kim has one for her own address (with a script in it) and one for an alias of hers.
     if (url.pathname === '/gmail/v1/users/me/settings/sendAs') return send(200, me === 'kim@acme.com' ? { sendAs: [{ sendAsEmail: 'Kim@acme.com', isPrimary: true, signature: '<div>Kim Park<br><b>Buyer</b><script>alert(1)</script></div>' }, { sendAsEmail: 'kim.park@acme.com', signature: '<i>Kim, purchasing</i>' }, { sendAsEmail: 'kp@other.example', signature: '' }] } : { sendAs: [{ sendAsEmail: me, isPrimary: true, signature: '' }] });
     // Gmail's vacation responder: Bo's is on until the end of 2099 (written as HTML only); Ana's ended long ago; Kim's is off.
+    // (Kim's mail is forwarded to an archive address, her own copy archived; Bo's to an address outside the company)
+    if (url.pathname === '/gmail/v1/users/me/settings/autoForwarding') return send(200, me === 'kim@acme.com' ? { enabled: true, emailAddress: 'Records@acme.com', disposition: 'archive' } : me === 'bo@acme.com' ? { enabled: forwardingOn, emailAddress: 'bo@home.example', disposition: 'markRead' } : { enabled: false });
     if (url.pathname === '/gmail/v1/users/me/settings/vacation') return send(200, me === 'bo@acme.com' ? { enableAutoReply: true, responseSubject: 'Away until spring', responseBodyHtml: '<div>I am away.<br>Ask <b>Kim</b> &amp; co.</div>', startTime: '1767225600000', endTime: '4102444800000' }
       : me === 'ana@acme.com' ? { enableAutoReply: true, responseSubject: 'Old', responseBodyPlainText: 'Back in 2020', endTime: '1577836800000' } : { enableAutoReply: false, responseBodyPlainText: 'Not on' });
     // Gmail filters: Ana has two that can be said here and one that can't; her labels can be read.
@@ -285,7 +287,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([started.status, started.body.status, started.body.people.length], [202, 'running', 4]);
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', {})).status, 409); // one at a time
   const run = await finished();
-  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, 1 room booked, 1 meeting with its guests, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, 1 form (2 responses), 1 form shared with its editors'], ['Lou Local', 'error', undefined]]);
+  assert.deepEqual(run.people.map((p) => [p.name, p.status, p.summary]), [['Ana Admin', 'done', '1 file (1 shared as at Google), 3 events, 1 room booked, 1 meeting with its guests, 1 contact, 2 mail filters, 1 mail filter left out (can’t be said here)'], ['Bo Lind', 'done', '1 file (1 shared as at Google), 2 events, 1 meeting with its guests, 1 contact, vacation auto-reply'], ['Kim Park', 'done', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors'], ['Lou Local', 'error', undefined]]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -393,7 +395,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.ok(asked.some((a) => a.claims.sub === 'kim@acme.com' && a.claims.scope === 'https://www.googleapis.com/auth/tasks.readonly'));
   // Kim's Google form came with her things: its questions (the file upload left out), and both responses, Bo's as
   // his, at the times they were sent. It has a new link here.
-  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, 1 form (2 responses), 1 form shared with its editors');
+  assert.equal(run.people[2].summary, '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors');
   const form = q("SELECT * FROM forms WHERE title = 'Team lunch'").get();
   assert.deepEqual([form.owner_id, form.description, form.audience], [q('SELECT id FROM users WHERE username = ?').get('kim@acme.com').id, 'Pick a day', 'org']);
   assert.deepEqual(JSON.parse(form.questions).map((x) => [x.type, x.title, x.options || x.rows || null, !!x.required, !!x.other]), [
@@ -432,7 +434,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(files.some((n) => /^From Google \d{4}-\d{2}-\d{2}$/.test(n)) && files.includes('plan of kim@acme.com.txt'), true, files.join());
   // Admin → Moving here shows it, as done by an admin.
   const row = (await ana('GET', '/api/orgs/current/migration')).body.people.find((p) => p.email === 'kim@acme.com');
-  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, 1 form (2 responses), 1 form shared with its editors', true]);
+  assert.deepEqual([row.data.from, row.data.summary, row.data.by_admin], ['Google', '1 file (1 shared as at Google), 2 events, 1 calendar shared as at Google, 1 contact, 1 contact group, 2 tasks, 2 notes (1 shared as at Google), 2 email signatures, mail forwarding, 1 form (2 responses), 1 form shared with its editors', true]);
   // Shared by name at Google with Bo, as an editor: he has it here the same way. The outside address, the link and the domain are not shares here.
   const boId = q('SELECT id FROM users WHERE username = ?').get('bo@acme.com').id;
   const kimFile = q("SELECT id FROM files WHERE owner_id = ? AND name = 'plan of kim@acme.com.txt'").get(kimId).id;
@@ -848,6 +850,32 @@ test('every night: once turned on by an admin, what is new at Google is brought 
   assert.equal((await ana('PUT', '/api/orgs/current/migration/google/nightly', { on: false })).body.nightly, false);
   assert.deepEqual(runNightly({ now: at(13, 3), bring }), []);
   assert.equal(seen.length, 2);
+});
+
+test('Gmail’s automatic forwarding comes over, once; not to an address the company doesn’t allow', async () => {
+  const { bringForwarding } = await import('../src/migrate/googledomain.js');
+  const fwd = (who) => q('SELECT f.address, f.confirmed, f.enabled, f.keep FROM mail_forwarding f JOIN users u ON u.id = f.user_id WHERE u.username = ?').get(who);
+  // The first run brought Kim's: on, to the same address, her copy archived, with no code to type again.
+  assert.deepEqual({ ...fwd('kim@acme.com') }, { address: 'records@acme.com', confirmed: 1, enabled: 1, keep: 'archive' });
+  assert.equal(fwd('bo@acme.com'), undefined);
+  // Bo turns his on at Google later, to an address outside the company, which the company doesn't allow: left out,
+  // said once.
+  const bo = q('SELECT * FROM users WHERE username = ?').get('bo@acme.com');
+  forwardingOn = true;
+  q('UPDATE orgs SET allow_forwarding = 0 WHERE id = ?').run(bo.org_id);
+  assert.equal(await bringForwarding(bo, 'tok:bo@acme.com'), 'not_allowed');
+  assert.equal(await bringForwarding(bo, 'tok:bo@acme.com'), null);
+  assert.equal(fwd('bo@acme.com'), undefined);
+  // Allowed: it comes, his copy marked read; and Kim, who turns hers off here, doesn't get it back.
+  q('UPDATE orgs SET allow_forwarding = 1 WHERE id = ?').run(bo.org_id);
+  q('DELETE FROM google_forwarding_seen WHERE user_id = ?').run(bo.id);
+  assert.equal(await bringForwarding(bo, 'tok:bo@acme.com'), 'on');
+  assert.deepEqual({ ...fwd('bo@acme.com') }, { address: 'bo@home.example', confirmed: 1, enabled: 1, keep: 'read' });
+  const kim = q('SELECT * FROM users WHERE username = ?').get('kim@acme.com');
+  q('DELETE FROM mail_forwarding WHERE user_id = ?').run(kim.id);
+  assert.equal(await bringForwarding(kim, 'tok:kim@acme.com'), null);
+  q('DELETE FROM mail_forwarding WHERE user_id = ?').run(bo.id);
+  forwardingOn = false;
 });
 
 test('a file renamed at Google after it was brought is renamed here, unless it was renamed here too', async () => {

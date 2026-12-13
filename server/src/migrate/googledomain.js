@@ -11,9 +11,9 @@ import { setPhotoOf } from '../routes/users.js';
 import { cleanFeatures } from '../routes/rooms.js';
 import { sendTo } from '../hub.js';
 import { bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
-import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleMailFilters, googleMailLabels } from './googleapi.js';
+import { googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailFilters, googleMailLabels } from './googleapi.js';
 import { gmailFilterRules } from './gmailfilters.js';
-import { forwardingAllowed } from '../mail/forwarding.js';
+import { forwardingAllowed, cleanAddress, rowOf as forwardingOf } from '../mail/forwarding.js';
 import { setVacation } from '../mail/vacation.js';
 import { htmlText } from '../mail/emlview.js';
 import { importSignatures, importMailRules } from '../routes/webmail.js';
@@ -278,6 +278,29 @@ export async function bringVacation(user, token, now = Date.now()) {
   const day = (ms) => new Date(ms).toISOString().slice(0, 10);
   setVacation(user.id, { enabled: true, subject: String(v.responseSubject || '').trim().slice(0, 200) || 'Out of office', body, start_date: start ? day(start) : null, end_date: end ? day(end - 1) : null });
   return true;
+}
+
+// Whose Gmail forwarding was looked at and dealt with (brought, or left out and said so): once each.
+q('CREATE TABLE IF NOT EXISTS google_forwarding_seen (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE)').run();
+/**
+ * The person's automatic forwarding in Gmail, when it is on there: all their mail goes on to the same address here,
+ * with their own copy kept, marked read, archived or binned as it was there. The address was confirmed at Google, so
+ * no code is asked for again. Not when they have forwarding here already, and not to an address the company doesn't
+ * allow forwarding to (said once). → 'on', 'not_allowed', or null
+ */
+export async function bringForwarding(user, token) {
+  if (forwardingOf(user.id) || q('SELECT 1 FROM google_forwarding_seen WHERE user_id = ?').get(user.id)) return null;
+  let f;
+  try { f = await googleAutoForwarding(token); } catch { return null; } // (not readable: the rest still comes)
+  const address = f?.enabled ? cleanAddress(f.emailAddress) : null;
+  if (!address || address === String(user.username).toLowerCase()) return null;
+  q('INSERT OR IGNORE INTO google_forwarding_seen (user_id) VALUES (?)').run(user.id);
+  if (!forwardingAllowed(user.org_id, address)) return 'not_allowed';
+  const keep = { leaveInInbox: 'inbox', markRead: 'read', archive: 'archive', trash: 'trash' }[f.disposition] || 'inbox';
+  q("INSERT INTO mail_forwarding (user_id, address, code_hash, code_sent_at, tries, confirmed, enabled, keep, sends) VALUES (?, ?, NULL, NULL, 0, 1, 1, ?, '[]')").run(user.id, address, keep);
+  scheduleMailConfig();
+  audit({ user, ip: null }, 'mail.forwarding_on', { target: address, details: { from: 'Google' } });
+  return 'on';
 }
 
 /**
@@ -700,7 +723,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, filters = bringFilters, rooms = bringRooms, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, filters = bringFilters, rooms = bringRooms, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null } = {}) {
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -812,6 +835,9 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
               const n = await signatures(p.user, t); if (n) result.signatures = n;
               // And their vacation responder, when it is on there.
               if (vacation && await vacation(p.user, t)) result.auto_reply = true;
+              // And their automatic forwarding, when it is on there.
+              const fwd = forwarding ? await forwarding(p.user, t) : null;
+              if (fwd) result.forwarding = fwd;
               // And their filters (those that can be said here).
               if (filters) { const got = await filters(p.user, t, mailOn ? () => tokenFor(sa, p.email, MAIL_SCOPE) : null); if (got.added || got.left_out || got.waiting) result.filters = got; }
             }
