@@ -542,8 +542,10 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
     let binned = 0;
     const gidsNow = new Set(all.filter((x) => !x.dir && x.gid).map((x) => x.gid));
     if (already && gidsNow.size && all.length < 20000) {
-      for (const r of q('SELECT gid, file_id, at FROM google_files_brought WHERE user_id = ?').all(user.id)) {
+      for (const r of q('SELECT gid, file_id, at, theirs FROM google_files_brought WHERE user_id = ?').all(user.id)) {
         if (gidsNow.has(r.gid)) continue;
+        // (a copy of an outsider's file stays when they stop sharing it, or Google stops listing it: it was never theirs to delete)
+        if (r.theirs) continue;
         const f = q("SELECT id, updated_at FROM files WHERE id = ? AND owner_id = ? AND kind = 'file' AND trashed = 0").get(r.file_id, user.id);
         if (f && f.updated_at <= r.at) { q('UPDATE files SET trashed = 1, trashed_at = ?, updated_at = ? WHERE id = ?').run(Date.now(), Date.now(), f.id); binned += 1; }
         q('DELETE FROM google_files_brought WHERE user_id = ? AND gid = ?').run(user.id, r.gid);
@@ -582,7 +584,7 @@ export async function bringGoogleData(user, token, { calendar = true, contacts =
       Object.assign(out, await intoDrive(user, { drive: items.map((x) => ({ e: { stream: x.stream }, path: x.path, dir: x.dir })), mail: [], rootName: `From Google ${new Date().toISOString().slice(0, 10)}`, ids }));
       if (out.drive) {
         const t = Date.now();
-        tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_files_brought (user_id, gid, file_id, at, modified, name) VALUES (?, ?, ?, ?, ?, ?)').run(user.id, x.gid, ids.get(x.path), t, x.modified || null, x.path.split('/').pop()); });
+        tx(() => { for (const x of items) if (!x.dir && x.gid && ids.get(x.path)) q('INSERT OR REPLACE INTO google_files_brought (user_id, gid, file_id, at, modified, name, theirs) VALUES (?, ?, ?, ?, ?, ?, ?)').run(user.id, x.gid, ids.get(x.path), t, x.modified || null, x.path.split('/').pop(), x.theirs ? 1 : 0); });
         rememberFolders(user.id, items, ids);
         detailsAsAtGoogle(items, ids, user.id);
         Object.assign(out.drive, already && more, shareAsAtGoogle(user, items, ids), await commentsAsAtGoogle(user, token, items, ids));
@@ -612,6 +614,8 @@ export const groupFromGoogle = (orgId, email) => q('SELECT b.group_id FROM googl
 
 // (name: what the file was called at Google when brought, or when last looked at)
 if (!q('PRAGMA table_info(google_files_brought)').all().some((c) => c.name === 'name')) q('ALTER TABLE google_files_brought ADD COLUMN name TEXT').run();
+// (theirs: a copy of something a person outside the company shared with them, not a file of their own)
+if (!q('PRAGMA table_info(google_files_brought)').all().some((c) => c.name === 'theirs')) q('ALTER TABLE google_files_brought ADD COLUMN theirs INTEGER NOT NULL DEFAULT 0').run();
 // What each file was shared with from Google (an address, group:address, or * for the whole company), so a later run
 // shares it only with who is new there: someone taken off here since isn't put back.
 q('CREATE TABLE IF NOT EXISTS google_shares_brought (file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE, who TEXT NOT NULL, PRIMARY KEY (file_id, who))').run();

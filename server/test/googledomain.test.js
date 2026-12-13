@@ -183,7 +183,7 @@ const google = http.createServer((req, res) => {
     if (url.pathname === '/drive/v3/files/x4') { res.writeHead(200); return res.end('terms\n'); }
     if (url.pathname === '/drive/v3/files' && url.searchParams.get('q') === "'x3' in parents and trashed = false") return send(200, { files: [{ id: 'x4', name: 'Terms.txt', mimeType: 'text/plain', size: '6', owners: [{ emailAddress: 'dana@dealer.example' }] }] });
     if (url.pathname === '/drive/v3/files/x1') { res.writeHead(200); return res.end('prices\n'); }
-    if (url.pathname === '/drive/v3/files' && url.searchParams.get('q').startsWith('sharedWithMe')) return send(200, { files: me === 'kim@acme.com' ? [
+    if (url.pathname === '/drive/v3/files' && url.searchParams.get('q').startsWith('sharedWithMe')) return send(200, { files: me === 'kim@acme.com' && !editedAtGoogle ? [ // (later the outsider stops sharing)
       { id: 'x1', name: 'Price list.txt', mimeType: 'text/plain', size: '7', modifiedTime: '2025-02-02T00:00:00Z', owners: [{ emailAddress: 'Dana@dealer.example' }] },
       { id: 'x2', name: 'From Bo.txt', mimeType: 'text/plain', size: '3', owners: [{ emailAddress: 'bo@acme.com' }] }, // a colleague's: shared here as at Google, not copied
       { id: 'x3', name: 'Their folder', mimeType: 'application/vnd.google-apps.folder', owners: [{ emailAddress: 'dana@dealer.example' }] }] : [] });
@@ -648,7 +648,8 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(q('SELECT COUNT(*) AS n FROM users WHERE workloc_week IS NOT NULL').get().n, 1);
   // A file someone outside the company had shared with Kim is hers here, as a copy in a folder of its own (once over
   // all these runs), and so is a folder of theirs with what is in it; not a colleague's (that one is shared here as at Google).
-  assert.deepEqual(q("SELECT f.name, p.name AS folder, f.size, u.username FROM files f JOIN files p ON p.id = f.parent_id JOIN users u ON u.id = f.owner_id WHERE f.name IN ('Price list.txt', 'From Bo.txt', 'Their folder', 'Terms.txt') ORDER BY f.name").all().map((r) => ({ ...r })),
+  // The outsider stopped sharing them at Google since: the copies stay (not binned as a file of her own deleted there would be).
+  assert.deepEqual(q("SELECT f.name, p.name AS folder, f.size, u.username FROM files f JOIN files p ON p.id = f.parent_id JOIN users u ON u.id = f.owner_id WHERE f.trashed = 0 AND f.name IN ('Price list.txt', 'From Bo.txt', 'Their folder', 'Terms.txt') ORDER BY f.name").all().map((r) => ({ ...r })),
     [{ name: 'Price list.txt', folder: 'Shared with me at Google', size: 7, username: 'kim@acme.com' }, { name: 'Terms.txt', folder: 'Their folder', size: 6, username: 'kim@acme.com' }, { name: 'Their folder', folder: 'Shared with me at Google', size: 0, username: 'kim@acme.com' }]);
   assert.equal(q("SELECT COUNT(*) AS n FROM shares s JOIN files f ON f.id = s.file_id WHERE f.name IN ('Price list.txt', 'Their folder', 'Terms.txt')").get().n, 0);
   // The photo Kim gave her supplier at Google is on the contact here; it was fetched once over all these runs, and
