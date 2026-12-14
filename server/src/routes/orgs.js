@@ -2,7 +2,7 @@ import { signatureHtml } from '../mail/forwardhtml.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
-import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan, bringEveryone, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
+import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
 import { cleanGoogleApp } from '../mail/googleimport.js';
 import { sweepInboxes } from '../mail/sweep.js';
@@ -353,7 +353,8 @@ export default function orgRoutes() {
   // The csv (those not here yet, less the suspended) goes to POST /users/import, which makes the accounts.
   r.get('/current/migration/google/people', requireAdmin, async (req, res) => {
     let people;
-    try { people = await directoryPeople(req.user.org_id); } catch (e) { throw new HttpError(e.status === 502 ? 502 : 400, e.message); }
+    // (?move=1: part of one click of the move — the list the check just read is used, and kept for the run)
+    try { people = req.query.move === '1' ? await directoryForMove(req.user.org_id) : await directoryPeople(req.user.org_id); } catch (e) { throw new HttpError(e.status === 502 ? 502 : 400, e.message); }
     res.json(directoryPlan(req.user.org_id, people));
   });
   // Everyone's calendars, contacts and Drive from Google, in the background ({ again: true } to include people already done).

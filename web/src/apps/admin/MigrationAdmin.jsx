@@ -62,12 +62,12 @@ function GoogleWorkspace() {
       if (needSetting(list).length) { setChecks(list); setHold(true); return; }
     }
     setDone(null);
-    let found = await get('/orgs/current/migration/google/people');
+    let found = await get('/orgs/current/migration/google/people?move=1'); // (the list the check just read, kept for the run)
     setPlan(found);
     if (found.counts.to_add > 0) {
       const r = await post('/users/import', { csv: found.csv });
       setDone(r);
-      found = await get('/orgs/current/migration/google/people');
+      found = await get('/orgs/current/migration/google/people?move=1');
       setPlan(found);
     }
     await post('/orgs/current/migration/google/bring', { again: everyone, anyway: !check }); // (the server looks again unless it was told Move anyway)

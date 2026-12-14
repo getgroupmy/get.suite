@@ -88,9 +88,11 @@ export function saveGoogleDomain(orgId, { key, admin }) {
   if (!EMAIL.test(a)) throw fail('Give the address of an administrator of your Google Workspace');
   const sa = cleanServiceAccount(key);
   q('UPDATE orgs SET g_sa_email = ?, g_sa_key = ?, g_sa_client_id = ?, g_sa_admin = ?, g_checked = NULL WHERE id = ?').run(sa.email, sa.key, sa.clientId, a, orgId);
+  keptDirectory.delete(orgId); // (another connection: its own list)
   return googleDomainOf(orgId);
 }
 export function clearGoogleDomain(orgId) {
+  keptDirectory.delete(orgId);
   q('UPDATE orgs SET g_sa_email = NULL, g_sa_key = NULL, g_sa_client_id = NULL, g_sa_admin = NULL, g_nightly = NULL, g_nightly_by = NULL, g_nightly_at = NULL, g_verified = NULL, g_checked = NULL WHERE id = ?').run(orgId);
   q('DELETE FROM google_runs WHERE org_id = ?').run(orgId);
 }
@@ -799,7 +801,7 @@ export async function checkGoogle(orgId) {
   // anything is moved, as something to set (Move anyway moves the people read).
   let everyone = null;
   if (out.at(-1).ok) {
-    try { everyone = await directoryPeople(orgId); } catch { /* (the list itself was readable above: left to the move) */ }
+    try { everyone = await directoryForMove(orgId); } catch { /* (the list itself was readable above: left to the move) */ }
     if (everyone?.cut) out.push({ key: 'everyone', label: 'Everyone at Google can be read', ok: false, problem: `Google lists more than ${everyone.cut} people, and only the first ${everyone.cut} (by address) would be moved. Set GOOGLE_MAX_PEOPLE higher on the server and start it again; Move anyway moves those ${everyone.cut}` });
   }
   await step('groups', 'Groups', () => admin('/admin/directory/v1/groups?customer=my_customer&maxResults=1', GROUPS_SCOPE, 'groups'));
@@ -875,6 +877,22 @@ export async function checkGoogle(orgId) {
  * Everyone in the company's Google Workspace, by name:
  * [{ name, email, admin, suspended, job_title, department }] (up to 5,000).
  */
+// Google's list of people, kept a short while for one click of the move: the check of what Google allows reads it,
+// the accounts are made from the same list, and the run that follows takes it (so one click doesn't list a big
+// company three or four times over). Kept for GOOGLE_DIRECTORY_KEEP_MS (two minutes; 0: never kept); forgotten when
+// the connection changes, and taken (not kept on) by the run.
+const keptDirectory = new Map();
+const keepFor = () => Number(process.env.GOOGLE_DIRECTORY_KEEP_MS ?? 120000);
+const keptFresh = (orgId) => { const k = keptDirectory.get(orgId); return k && Date.now() - k.at < keepFor() && k.most === maxPeople() ? k.list : null; };
+/** The list of people as kept for this click when there is one, else read from Google (and kept). */
+export async function directoryForMove(orgId) {
+  const had = keptFresh(orgId);
+  if (had) return had;
+  const list = await directoryPeople(orgId);
+  if (keepFor() > 0) keptDirectory.set(orgId, { list, at: Date.now(), most: maxPeople() });
+  return list;
+}
+const takeDirectory = (orgId) => { const l = keptFresh(orgId); keptDirectory.delete(orgId); return l; };
 export async function directoryPeople(orgId) {
   const sa = saved(orgId);
   const token = await tokenFor(sa, sa.admin, DIRECTORY_SCOPE);
@@ -948,7 +966,9 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const done = new Set(), formsDone = new Set(), tasksDone = new Set(), keepDone = new Set(), last = new Map(); // last: what each person's latest bring from Google brought
   // Google's list of people, read once for the run (directory details, Chat, the count at the end all use the same
   // list: a big company isn't listed again for each, and the people counted are the people the run saw).
-  let dirOnce = null;
+  // (one kept by the click that started this run is taken: the same list the accounts were made from)
+  const handed = takeDirectory(orgId);
+  let dirOnce = handed ? Promise.resolve(handed) : null;
   const directory = () => (dirOnce ||= directoryPeople(orgId).catch((e) => { dirOnce = null; throw e; }));
   const byName = new Map(q('SELECT id, username FROM users WHERE org_id = ?').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
   for (const a of q("SELECT actor_id, target, details FROM audit_log WHERE org_id = ? AND action = 'takeout.restore' ORDER BY at").all(orgId)) {

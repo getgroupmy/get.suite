@@ -96,8 +96,8 @@ await step('a move of what was read doesn’t say everything is here: its senten
   const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });
   if (started.status !== 202) throw new Error(`starting: ${JSON.stringify(started).slice(0, 300)}`);
   const run = await until(async () => { const r = (await api(page, 'GET', '/orgs/current/migration/google')).body?.run; return r && r.status !== 'running' && r; }, 60000);
-  // The list of people was read once by the whole move (one page, at a limit of 2), not again for Chat and the count.
-  if (dirPages - pagesBefore !== 1) throw new Error(`the list of people was asked for ${dirPages - pagesBefore} times in one move`);
+  // The list of people was read once by the whole move (one page at a limit of 2, or none when the check just before had read it), not again for Chat and the count.
+  if (dirPages - pagesBefore > 1) throw new Error(`the list of people was asked for ${dirPages - pagesBefore} times in one move`);
   if (run.status !== 'done' || !run.verified || run.verified.ok || run.verified.cut !== 2) throw new Error(`the run: ${JSON.stringify([run.status, run.verified]).slice(0, 500)}`);
   await page.reload();
   await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
@@ -110,6 +110,18 @@ await step('a move of what was read doesn’t say everything is here: its senten
   await card.getByRole('alert').getByText(/only the first 2 \(by address\) were read: the rest are not counted here, and were not moved\./).waitFor({ timeout: 15000 }).catch(async (e) => { throw new Error(`after Verify: ${(await card.innerText()).replace(/\s+/g, ' ').slice(900, 2200)} ${e.message}`); });
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/big-move.png`, fullPage: true });
+  errors = errors.filter((e) => !/40\d|50\d/.test(e));
+});
+await step('one click lists Google’s people once: the check reads the list, and the accounts and the run use the same one', async () => {
+  const was = (await api(page, 'GET', '/orgs/current/migration/google')).body?.run?.started_at;
+  if (!was) throw new Error('no earlier run');
+  const before = dirPages;
+  await card.getByRole('button', { name: 'Move the whole company here' }).click();
+  await card.getByRole('group', { name: 'Before the move' }).getByText(/Nothing has been moved yet\./).waitFor({ timeout: 30000 });
+  await card.getByRole('button', { name: 'Move anyway' }).click();
+  await until(async () => { const r = (await api(page, 'GET', '/orgs/current/migration/google')).body?.run; return r && r.started_at !== was && r.status === 'done'; }, 60000);
+  // (the check: its one-person probe and the list, one page at a limit of 2; nothing more for the accounts or the run)
+  if (dirPages - before !== 2) throw new Error(`the list of people was asked for ${dirPages - before} times in one click`);
   errors = errors.filter((e) => !/40\d|50\d/.test(e));
 });
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }

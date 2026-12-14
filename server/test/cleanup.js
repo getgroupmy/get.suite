@@ -20,3 +20,4 @@ const prom = fs.promises.mkdtemp;
 fs.promises.mkdtemp = async (...a) => keep(await prom(...a));
 process.on('exit', () => { for (const d of made) { try { fs.rmSync(d, { recursive: true, force: true }); } catch { /* still in use: left */ } } });
 process.env.GOOGLE_RETRY_AFTER_MS ??= '0'; // (a move's second try for someone it couldn't read doesn't wait in tests)
+process.env.GOOGLE_DIRECTORY_KEEP_MS ??= '0'; // (each test reads Google's list afresh unless it asks otherwise)

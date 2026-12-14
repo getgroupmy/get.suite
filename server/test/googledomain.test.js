@@ -1000,6 +1000,24 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   await settle();
   // Google's list of people is read once in the run (two pages here), though directory details, Chat and the count all use it.
   assert.equal(dirPages - pagesBefore, 2);
+  // One click: the check of what Google allows reads the list (and its one-person probe), the accounts are made from the
+  // same list, and the run takes it: two pages and the probe in all, not the list four times over.
+  process.env.GOOGLE_DIRECTORY_KEEP_MS = '60000';
+  try {
+    const { checkGoogle } = await import('../src/migrate/googledomain.js');
+    const clickBefore = dirPages;
+    await checkGoogle(admin.org_id);
+    assert.equal((await ana('GET', '/api/orgs/current/migration/google/people?move=1')).status, 200);
+    assert.equal((await ana('GET', '/api/orgs/current/migration/google/people?move=1')).status, 200);
+    bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true });
+    await settle();
+    assert.equal(dirPages - clickBefore, 3);
+    // The run took it: the next click reads Google afresh (and Find people on its own always does).
+    const after = dirPages;
+    assert.equal((await ana('GET', '/api/orgs/current/migration/google/people')).status, 200);
+    assert.equal((await ana('GET', '/api/orgs/current/migration/google/people?move=1')).status, 200);
+    assert.equal(dirPages - after, 4);
+  } finally { process.env.GOOGLE_DIRECTORY_KEEP_MS = '0'; }
   chatAllowed = true;
   const r = await ana('GET', '/api/orgs/current/migration/google/report');
   assert.equal(r.status, 200);
