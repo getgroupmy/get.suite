@@ -82,6 +82,9 @@ await step('someone suspended: Give their files to… hands their Drive to a col
   await signIn(bo, 'bo@acme.com');
   const doc = (await api(bo, 'POST', '/files/new', { kind: 'doc', name: 'Bo’s plan', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Q3' }] }] } })).body;
   if (!doc?.id) throw new Error(`Bo's doc: ${JSON.stringify(doc)}`);
+  const at = Date.now() + 2 * 864e5;
+  const ev = (await api(bo, 'POST', '/events', { title: 'Field team sync', start: at, end: at + 36e5, guests: ['cy@acme.com'] })).body;
+  if (!ev?.id) throw new Error(`Bo's meeting: ${JSON.stringify(ev)}`);
   await bo.context().close();
   await api(page, 'PATCH', `/users/${ids.bo}`, { manager_id: ids.ann });
   await page.reload();
@@ -93,13 +96,14 @@ await step('someone suspended: Give their files to… hands their Drive to a col
   await page.reload();
   await page.getByRole('button', { name: 'Actions for Bo Chen' }).click();
   await page.getByRole('menuitem', { name: 'Give their files to…' }).click();
-  const dlg = page.getByRole('dialog', { name: 'Give Bo Chen’s files to a colleague?' });
+  const dlg = page.getByRole('dialog', { name: 'Give Bo Chen’s files and meetings to a colleague?' });
   const to = dlg.getByLabel('Give them to');
   if (await to.inputValue() !== ids.ann) throw new Error(`chosen first: ${await to.inputValue()}`);
+  if (await dlg.getByLabel('Upcoming meetings they organise').inputValue() !== ids.ann) throw new Error('the meetings don’t go to Ann first');
   await dlg.getByRole('option', { name: 'Ann Lee (their manager)' }).waitFor({ state: 'attached' });
   await page.screenshot({ path: `${SP}/shots/give-files.png` });
   await dlg.getByRole('button', { name: 'Give them' }).click();
-  await page.getByText('1 item given to Ann Lee').waitFor();
+  await page.getByText('1 item given to Ann Lee; 1 meeting now organised by Ann Lee').waitFor();
   const ann = await mk('ann');
   await signIn(ann, 'ann@acme.com');
   const top = (await api(ann, 'GET', '/files')).body;
@@ -107,6 +111,10 @@ await step('someone suspended: Give their files to… hands their Drive to a col
   if (!folder) throw new Error(`Ann's Drive: ${JSON.stringify(top).slice(0, 300)}`);
   const inside = (await api(ann, 'GET', `/files?parent=${folder.id}`)).body;
   if (!(Array.isArray(inside) ? inside : inside.files || []).some((f) => f.name === 'Bo’s plan')) throw new Error(`in the folder: ${JSON.stringify(inside).slice(0, 300)}`);
+  // Bo's meeting is Ann's to change now, with Cy still invited.
+  const evs = (await api(ann, 'GET', `/events?from=${at - 36e5}&to=${at + 2 * 36e5}`)).body;
+  const sync = (Array.isArray(evs) ? evs : evs.events || []).find((e) => e.title === 'Field team sync');
+  if (!sync || sync.owner_id !== ids.ann) throw new Error(`the meeting: ${JSON.stringify(sync || evs).slice(0, 400)}`);
   await ann.context().close();
 });
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }

@@ -1459,8 +1459,14 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.equal((await ana('POST', '/api/users/bulk', { ids: leftStep.ids, action: 'suspend' })).status, 200);
   assert.equal((await switchChecklist(orgId, { mail: false })).find((s) => s.key === 'left'), undefined);
   assert.equal((await ana('POST', '/api/users/gone-here/give-files', { to: 'gone-here' })).status, 400); // (not to themselves)
-  const gave = await ana('POST', '/api/users/gone-here/give-files', { to: anaId });
-  assert.deepEqual([gave.status, gave.body.moved], [200, 2]);
+  // Their upcoming meeting can go with them to a colleague too (a past one stays theirs).
+  const hour = 36e5, soon = Date.now() + 24 * hour;
+  q("INSERT INTO events (id, owner_id, title, start, end) VALUES ('gone-ev', 'gone-here', 'Team sync', ?, ?), ('gone-old', 'gone-here', 'Old sync', ?, ?)").run(soon, soon + hour, soon - 72 * hour, soon - 71 * hour);
+  const gave = await ana('POST', '/api/users/gone-here/give-files', { to: anaId, events_to: anaId });
+  assert.deepEqual([gave.status, gave.body.moved, gave.body.meetings_moved], [200, 2, 1]);
+  assert.deepEqual(q("SELECT id, owner_id FROM events WHERE id IN ('gone-ev', 'gone-old') ORDER BY id").all().map((e) => [e.id, e.owner_id]), [['gone-ev', anaId], ['gone-old', 'gone-here']]);
+  q("DELETE FROM events WHERE id IN ('gone-ev', 'gone-old')").run();
+  assert.equal((await ana('POST', '/api/users/gone-here/give-files', {})).status, 400); // (neither: nothing to do)
   const top = q("SELECT f.id, f.name, f.owner_id FROM files f WHERE f.id = (SELECT parent_id FROM files WHERE id = ?)").get(goneFolder);
   assert.deepEqual([top.name, top.owner_id, q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ?').get('gone-here').n], ['Files from Gone Away', anaId, 0]);
   assert.equal(q("SELECT owner_id FROM files WHERE name = 'q3.txt' AND parent_id = ?").get(goneFolder).owner_id, anaId);

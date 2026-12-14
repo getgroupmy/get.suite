@@ -100,6 +100,18 @@ function giveFiles(fromId, toId) {
   return moved;
 }
 
+// The upcoming meetings someone organises (and repeating ones still going) get a colleague as organiser, keeping
+// the guests; past ones stay as they were. → how many. (Inside a transaction of the caller's.)
+function giveMeetings(fromId, toId) {
+  const t = Date.now();
+  const ids = q(`SELECT id FROM events WHERE owner_id = ? AND (end > ? OR (rrule IS NOT NULL AND (repeat_until IS NULL OR repeat_until > ?)))`).all(fromId, t, t).map((e) => e.id);
+  for (const id of ids) {
+    q('UPDATE events SET owner_id = ? WHERE id = ?').run(toId, id);
+    q('DELETE FROM event_guests WHERE event_id = ? AND user_id = ?').run(id, toId); // the organiser isn't their own guest
+  }
+  return ids.length;
+}
+
 function loadManagedUser(req) {
   const u = q('SELECT id, org_id, is_super, username, mail_home FROM users WHERE id = ?').get(req.params.id);
   if (!u || (u.org_id !== req.user.org_id && !req.user.is_super)) throw notFound();
@@ -972,16 +984,26 @@ export default function userRoutes() {
     const u = loadManagedUser(req);
     const row = q('SELECT disabled, name FROM users WHERE id = ?').get(u.id);
     if (!row.disabled) throw bad('Suspend them first: their files go to a colleague when they have left');
-    const heir = q('SELECT id, name, org_id, disabled FROM users WHERE id = ?').get(String(req.body?.to || ''));
-    if (!heir || heir.disabled || heir.org_id !== u.org_id || heir.id === u.id) throw bad('Choose someone else in the same company to give their files to');
-    const kept = keepDriveFiles(u.id, heir.id, req.user.id);
-    const moved = tx(() => {
-      const n = giveFiles(u.id, heir.id);
-      q(`UPDATE share_links SET created_by = ? WHERE created_by = ? AND (SELECT owner_id FROM files WHERE files.id = share_links.file_id) = ?`).run(heir.id, u.id, heir.id);
-      return n;
+    // (either may be left out: { to } for their Drive, { events_to } for the meetings they organise)
+    const colleague = (id, what) => {
+      if (!id) return null;
+      const c = q('SELECT id, name, org_id, disabled FROM users WHERE id = ?').get(String(id));
+      if (!c || c.disabled || c.org_id !== u.org_id || c.id === u.id) throw bad(`Choose someone else in the same company to give their ${what} to`);
+      return c;
+    };
+    const heir = colleague(req.body?.to, 'files'), eventsHeir = colleague(req.body?.events_to, 'meetings');
+    if (!heir && !eventsHeir) throw bad('Choose someone else in the same company to give their files to');
+    const kept = heir ? keepDriveFiles(u.id, heir.id, req.user.id) : 0;
+    const [moved, meetings] = tx(() => {
+      let n = 0;
+      if (heir) {
+        n = giveFiles(u.id, heir.id);
+        q(`UPDATE share_links SET created_by = ? WHERE created_by = ? AND (SELECT owner_id FROM files WHERE files.id = share_links.file_id) = ?`).run(heir.id, u.id, heir.id);
+      }
+      return [n, eventsHeir ? giveMeetings(u.id, eventsHeir.id) : 0];
     });
-    audit(req, 'user.give_files', { org: u.org_id, target: u.username, details: { to: heir.name, items: moved } });
-    res.json({ moved, drive_items_kept: kept });
+    audit(req, 'user.give_files', { org: u.org_id, target: u.username, details: { ...(heir && { to: heir.name, items: moved }), ...(eventsHeir && { meetings_to: eventsHeir.name, meetings }) } });
+    res.json({ moved, drive_items_kept: kept, meetings_moved: meetings });
   });
 
   // Permanently delete a user and everything they own.
@@ -1019,15 +1041,7 @@ export default function userRoutes() {
         WHERE created_by = ? AND (SELECT owner_id FROM files WHERE files.id = share_links.file_id) != ?`).run(u.id, u.id).changes;
       // Upcoming meetings they organise (and repeating ones still going): the colleague becomes the organiser,
       // keeping the guests; past ones go with the account.
-      if (eventsHeir) {
-        const t = Date.now();
-        const ids = q(`SELECT id FROM events WHERE owner_id = ? AND (end > ? OR (rrule IS NOT NULL AND (repeat_until IS NULL OR repeat_until > ?)))`).all(u.id, t, t).map((e) => e.id);
-        for (const id of ids) {
-          q('UPDATE events SET owner_id = ? WHERE id = ?').run(eventsHeir.id, id);
-          q('DELETE FROM event_guests WHERE event_id = ? AND user_id = ?').run(id, eventsHeir.id); // the organiser isn't their own guest
-        }
-        req.eventsMoved = ids.length;
-      }
+      if (eventsHeir) req.eventsMoved = giveMeetings(u.id, eventsHeir.id);
       const list = blobsOwnedBy('?', u.id);
       q('UPDATE domains SET catchall = NULL WHERE catchall = (SELECT username FROM users WHERE id = ?)').run(u.id);
       // Their mail stays on the mail server; whoever gets this address next starts with an empty mailbox.
