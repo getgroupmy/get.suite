@@ -193,6 +193,10 @@ await step('“Tell everyone”: an announcement drafted from the move, edited a
   const welcome = bo.getByRole('region', { name: 'Your things from Google' }).or(bo.locator('section[aria-label="Your things from Google"]'));
   await welcome.getByText('Your things from Google are here').waitFor({ timeout: 30000 }).catch(async (e) => { throw new Error(`no welcome: ${JSON.stringify(await bo.evaluate(async () => (await fetch('/api/users/me/from-google')).json()))} ${(await bo.locator('main, .page').first().innerText().catch(() => '')).slice(0, 300)} ${e.message}`); });
   await welcome.getByRole('link', { name: '1 file in your Drive' }).waitFor();
+  // After several runs, Bo has his one file from Google once (a later run doesn't bring it a second time).
+  const plans = await bo.evaluate(async () => (await (await fetch('/api/files?view=search&q=Plan')).json()));
+  const mine = (Array.isArray(plans) ? plans : plans.files || []).filter((f) => f.name === 'Plan.txt' && !f.trashed);
+  if (mine.length !== 1) throw new Error(`Bo has ${mine.length} copies of Plan.txt`);
   await bo.screenshot({ path: `${SP}/shots/big-bo-welcome.png` });
   await welcome.getByRole('button', { name: 'Got it' }).click();
   await welcome.waitFor({ state: 'detached', timeout: 10000 });
