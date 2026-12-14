@@ -341,7 +341,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.equal(of('kim@acme.com').ok, true);
   assert.ok(proof.people.some((p) => p.error === 'No account here yet'));
   // The shared drives too: Marketing's one file is here; the empty one has nothing to bring.
-  assert.deepEqual(proof.drives, [{ name: 'Marketing', files: { google: 1, here: 1, missing: [] }, ok: true }, { name: 'Old/Empty', files: { google: 0, here: 0, missing: [] }, ok: true }]);
+  assert.deepEqual(proof.drives, [{ name: 'Marketing', files: { google: 1, here: 1, missing: [] }, members: { google: 3, here: 3, missing: [] }, ok: true }, { name: 'Old/Empty', files: { google: 0, here: 0, missing: [] }, members: { google: 0, here: 0, missing: [] }, ok: true }]);
   // The file too big for Bo's storage here didn't stop the rest of his Drive, and nothing of it is left behind.
   assert.equal(q("SELECT COUNT(*) AS n FROM files WHERE name = 'Video.bin'").get().n, 0);
   assert.equal(videoAsked, 0); // (Google lists its size, so it wasn't downloaded just to be turned away)
@@ -604,7 +604,7 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(q("SELECT gid FROM google_drive_files_brought WHERE gid IN ('sf2', 'sf3')").all().map((r) => r.gid), ['sf2']);
   // Verify the move names it, under its shared drive.
   moreAtGoogle = true;
-  assert.deepEqual((await ana('GET', '/api/orgs/current/migration/google/verify')).body.drives[0], { name: 'Marketing', files: { google: 3, here: 2, missing: ['lost.txt'] }, ok: false });
+  assert.deepEqual((await ana('GET', '/api/orgs/current/migration/google/verify')).body.drives.map(({ members, ...d }) => [d, members.google === members.here])[0], [{ name: 'Marketing', files: { google: 3, here: 2, missing: ['lost.txt'] }, ok: false }, true]);
   moreAtGoogle = false;
   // What Google wouldn't give is gathered in one place: a line under Ready to switch?, and a row in the report.
   const { switchChecklist: checklist } = await import('../src/migrate/googledomain.js');
@@ -1350,6 +1350,17 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const all = await switchChecklist(orgId);
   USERS.push(spare[0]);
   assert.deepEqual([all[0].ok, all[0].detail], [true, 'All 3 at Google']);
+  // Who can open each shared drive too: a member at Google with an account here who doesn't have the drive here is named.
+  const droot = q("SELECT b.file_id FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE b.org_id = ? AND f.name = 'Marketing'").get(admin.org_id).file_id;
+  const dshare = q('SELECT * FROM shares WHERE file_id = ? AND direct_role IS NOT NULL LIMIT 1').get(droot);
+  const dwho = q('SELECT username FROM users WHERE id = ?').get(dshare.user_id).username;
+  assert.deepEqual(tk2.drives[0].members.google, tk2.drives[0].members.here);
+  q('DELETE FROM shares WHERE file_id = ? AND user_id = ?').run(droot, dshare.user_id);
+  const dv = await verifyMove(admin.org_id);
+  assert.deepEqual([dv.ok, dv.drives[0].ok, dv.drives[0].members], [false, false, { google: tk2.drives[0].members.google, here: tk2.drives[0].members.google - 1, missing: [dwho] }]);
+  assert.match(lastVerified(admin.org_id).short.join('; '), new RegExp(`Marketing \\(\\d of \\d members: ${dwho} without it here\\)`));
+  q('INSERT INTO shares (file_id, user_id, role, direct_role, shared_at, shared_by) VALUES (?, ?, ?, ?, ?, ?)').run(droot, dshare.user_id, dshare.role, dshare.direct_role, dshare.shared_at, dshare.shared_by);
+  assert.equal((await verifyMove(admin.org_id)).drives[0].ok, true);
   // The company's groups too: one at Google with no group here is named, and Retry what's missing makes it (the groups alone, nobody's own things).
   assert.deepEqual(tk2.groups, { google: 1, here: 1, missing: [], members: { google: 3, here: 3, missing: [] } });
   // Who is in them as well: Bo, in the group at Google and with an account here, isn't in it here.

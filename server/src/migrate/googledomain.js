@@ -1207,9 +1207,9 @@ export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
   else try {
     const adminToken = await tokenFor(sa, sa.admin, DATA_SCOPES[2]);
     for (const d of (await googleSharedDrives(adminToken)).slice(0, 100)) {
-      let items = listed?.drives.get(d.id) || null, why = null;
-      if (!items) try {
-        const members = await googleDriveMembers(adminToken, d.id);
+      let items = listed?.drives.get(d.id) || null, why = null, members = null;
+      try { members = await googleDriveMembers(adminToken, d.id); } catch (e) { why = e; }
+      if (!items && members) try {
         for (const m of [...members].sort((a, b) => Number(b.manager) - Number(a.manager)).slice(0, 5)) {
           try { items = (await googleDriveItems(await tokenFor(sa, m.email, DATA_SCOPES[2]), { drive: d.id })).filter((x) => !x.dir && x.gid).map((x) => ({ gid: x.gid, name: x.path.split('/').pop() })); break; } catch (e) { why = e; }
         }
@@ -1218,7 +1218,17 @@ export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
       const files = items;
       const got = new Set(q('SELECT gid FROM google_drive_files_brought WHERE org_id = ? AND drive_id = ?').all(orgId, d.id).map((r) => r.gid));
       const lost = files.filter((x) => !got.has(x.gid));
-      drives.push({ name: d.name, files: { google: files.length, here: files.length - lost.length, missing: lost.slice(0, 5).map((x) => x.name) }, ok: !lost.length });
+      // Who can open it: its members at Google who have an account here, against who has the drive here (its owner
+      // here, and the people it is shared with by name). Left out when the drive isn't here or its members can't be read.
+      const root = q('SELECT f.id, f.owner_id FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE b.org_id = ? AND b.drive_id = ? AND f.trashed = 0').get(orgId, d.id);
+      let who = null;
+      if (root && members) {
+        const accounts = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
+        const at = [...new Set(members.map((m) => m.email))].filter((e) => accounts.has(e));
+        const out = at.filter((e) => accounts.get(e) !== root.owner_id && !q('SELECT 1 FROM shares WHERE file_id = ? AND user_id = ? AND direct_role IS NOT NULL').get(root.id, accounts.get(e)));
+        who = { google: at.length, here: at.length - out.length, missing: out.slice(0, 5) };
+      }
+      drives.push({ name: d.name, files: { google: files.length, here: files.length - lost.length, missing: lost.slice(0, 5).map((x) => x.name) }, ...(who && { members: who }), ok: !lost.length && (!who || who.here === who.google) });
     }
   } catch { /* the shared drives can't be listed: the people alone */ }
   // The company's groups: each one at Google against the group made (or found) for it here. Left out when Google
@@ -1250,7 +1260,7 @@ export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
     groups.members && groups.members.here < groups.members.google && `${groups.members.here} of ${groups.members.google} members: ${groups.members.missing.join(', ')}${groups.members.google - groups.members.here > groups.members.missing.length ? '…' : ''} not in it here`].filter(Boolean).join('; ');
   const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok) && groupsOk, checked_at: Date.now(), people, drives, ...(groups && { groups }) };
   // Remembered (for Ready to switch? and the report): the totals, and who is short of what.
-  const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`, x.events && x.events.here < x.events.google && `${x.events.here} of ${x.events.google} events`, x.tasks && x.tasks.here < x.tasks.google && `${x.tasks.here} of ${x.tasks.google} tasks`].filter(Boolean).join(', ');
+  const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`, x.events && x.events.here < x.events.google && `${x.events.here} of ${x.events.google} events`, x.tasks && x.tasks.here < x.tasks.google && `${x.tasks.here} of ${x.tasks.google} tasks`, x.members && x.members.here < x.members.google && `${x.members.here} of ${x.members.google} members: ${x.members.missing.join(', ')}${x.members.google - x.members.here > x.members.missing.length ? '…' : ''} without it here`].filter(Boolean).join(', ');
   const sum = (l, part, k) => l.filter((x) => !x.error).reduce((a, x) => a + (x[part]?.[k] || 0), 0);
   q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')], events: [sum(people, 'events', 'here'), sum(people, 'events', 'google')], ...(people.some((x) => x.tasks) && { tasks: [sum(people, 'tasks', 'here'), sum(people, 'tasks', 'google')] }),
     drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...[...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`), ...(groupsOk ? [] : [`Groups (${groupsSay})`])],

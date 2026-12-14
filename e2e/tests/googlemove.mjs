@@ -602,7 +602,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   // Verify the move, now: Bo's files are all here; the shared drive is short the one Google wouldn't give, by name.
   await card.getByRole('button', { name: 'Verify the move' }).click();
   const arrivedNow = card.getByRole('group', { name: 'What arrived' });
-  await arrivedNow.locator('li', { hasText: 'Marketing (shared drive)' }).getByText('2 of 3 files (not here: Lost.txt)').waitFor({ timeout: 20000 });
+  await arrivedNow.locator('li', { hasText: 'Marketing (shared drive)' }).getByText(/2 of 3 files \(not here: Lost\.txt\), (\d) of \1 members$/).waitFor({ timeout: 20000 }); // (everyone in it at Google with an account here has it here)
   await arrivedNow.getByText(/^0 of 3 people and 1 of 1 shared drive has things at Google that aren’t here\./).waitFor();
   if (await arrivedNow.locator('li').count() !== 1) throw new Error(`who is short now: ${await arrivedNow.textContent()}`);
   // The verification is remembered: Ready to switch? has it as a line, with when and who is short.
