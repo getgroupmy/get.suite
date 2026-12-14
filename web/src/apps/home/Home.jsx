@@ -61,6 +61,8 @@ export default function Home() {
   const toast = useToast();
   const mail = useMailStatus();
   const [data, setData] = useState(null);
+  const [fromGoogle, setFromGoogle] = useState(null); // what came over from Google for them, until they dismiss it
+  useEffect(() => { get('/users/me/from-google').then((r) => setFromGoogle(r?.welcome || null)).catch(() => {}); }, []);
   const [slow, setSlow] = useState(false); // some part didn't answer in time and was left out
   const [failed, setFailed] = useState(false); // the first load went wrong: say so and offer to try again, rather than “Loading…” for good
   // Files someone else changed since you last opened them (everything you can open, not only the recent ones), asked for again whenever Home is.
@@ -186,6 +188,24 @@ export default function Home() {
       {data && slow && <div className="banner home-slow" role="status" style={{ margin: 0 }}><span className="grow">Some of Home took too long to load and is left out for now.</span><button type="button" className="btn small" onClick={load}>Try again</button></div>}
       {!data ? (failed ? <div className="banner" role="alert" style={{ margin: 0 }}><span className="grow">Home couldn’t load just now.</span><button type="button" className="btn small" onClick={load}>Try again</button></div> : <p className="muted">Loading…</p>) : (
         <div className="home-grid">
+          {fromGoogle && (() => {
+            const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+            const items = [
+              fromGoogle.events > 0 && { to: '/calendar', icon: 'calendar', text: `${n(fromGoogle.events, 'event', 'events')} in your Calendar` },
+              fromGoogle.contacts > 0 && { to: '/contacts', icon: 'person', text: `${n(fromGoogle.contacts, 'contact', 'contacts')} in Contacts` },
+              fromGoogle.files > 0 && { to: '/drive', icon: 'folder', text: `${n(fromGoogle.files, 'file', 'files')} in your Drive` },
+              fromGoogle.forms > 0 && { to: '/forms', icon: 'doc', text: `${n(fromGoogle.forms, 'form', 'forms')} in Forms` },
+            ].filter(Boolean);
+            if (!items.length) return null;
+            return (
+              <section className="card home-card" aria-label="Your things from Google">
+                <h2>👋 Your things from Google are here</h2>
+                <p className="muted small" style={{ margin: 0 }}>Your company moved to Workspace, and brought your things with you:</p>
+                <ul className="home-list">{items.map((x) => <li key={x.to}><Icon name={x.icon} size={16} /><Link className="grow home-item" to={x.to}>{x.text}</Link></li>)}</ul>
+                <button type="button" className="btn small" style={{ alignSelf: 'flex-start' }} onClick={() => { setFromGoogle(null); post('/users/me/from-google/seen').catch(() => {}); }}>Got it</button>
+              </section>
+            );
+          })()}
           <section className="card home-card" aria-label="Today's events" {...cardProps('events')}>
             <h2><Link to="/calendar"><Icon name="calendar" size={18} /> Today</Link></h2>
             {!data.events.length ? <p className="muted small">Nothing on your calendar today.</p> : (

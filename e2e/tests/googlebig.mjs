@@ -55,6 +55,9 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/admin/directory/v1/users') return json(200, u.searchParams.get('pageToken') === 'p2'
     ? { users: [{ id: '3', primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' } }] }
     : { users: [{ id: '2', primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' } }, { id: '4', primaryEmail: 'cy@acme.com', name: { fullName: 'Cy Moss' } }], nextPageToken: 'p2' });
+  // Each person has one file in their Drive at Google.
+  if (u.pathname === '/drive/v3/files' && !u.searchParams.get('driveId')) return json(200, u.searchParams.get('q')?.startsWith("'root'") ? { files: [{ id: 'f1', name: 'Plan.txt', mimeType: 'text/plain', size: '4' }] } : { files: [] });
+  if (u.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end('plan'); }
   return json(200, {});
 });
 await new Promise((r) => g.listen(8194, '127.0.0.1', r));
@@ -185,6 +188,18 @@ await step('“Tell everyone”: an announcement drafted from the move, edited a
   await bo.goto(B);
   await bo.getByRole('region', { name: 'Announcements' }).getByText(/We’ve moved from Google: .* Questions\? Ask Olivia\./).waitFor({ timeout: 30000 });
   await bo.screenshot({ path: `${SP}/shots/big-bo-told.png` });
+  // And, the first time, Home says what came over from Google for him; Got it puts it away for good.
+  await bo.goto(`${B}/home`);
+  const welcome = bo.getByRole('region', { name: 'Your things from Google' }).or(bo.locator('section[aria-label="Your things from Google"]'));
+  await welcome.getByText('Your things from Google are here').waitFor({ timeout: 30000 }).catch(async (e) => { throw new Error(`no welcome: ${JSON.stringify(await bo.evaluate(async () => (await fetch('/api/users/me/from-google')).json()))} ${(await bo.locator('main, .page').first().innerText().catch(() => '')).slice(0, 300)} ${e.message}`); });
+  await welcome.getByRole('link', { name: '1 file in your Drive' }).waitFor();
+  await bo.screenshot({ path: `${SP}/shots/big-bo-welcome.png` });
+  await welcome.getByRole('button', { name: 'Got it' }).click();
+  await welcome.waitFor({ state: 'detached', timeout: 10000 });
+  await bo.reload();
+  await bo.getByRole('heading', { level: 1 }).waitFor({ timeout: 30000 });
+  await bo.waitForTimeout(1500);
+  if (await welcome.count()) throw new Error('the welcome came back after Got it');
   await bo.context().close();
   errors = errors.filter((e) => !/40\d|50\d/.test(e));
 });

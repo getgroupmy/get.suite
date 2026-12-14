@@ -1020,6 +1020,13 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   } finally { process.env.GOOGLE_DIRECTORY_KEEP_MS = '0'; }
   chatAllowed = true;
   const r = await ana('GET', '/api/orgs/current/migration/google/report');
+  // Home's welcome, for someone whose things came over: what came, added up over every run, until they dismiss it.
+  const welcome = (await ana('GET', '/api/users/me/from-google')).body.welcome;
+  assert.ok(welcome && welcome.files > 0 && welcome.at > 0 && Number.isInteger(welcome.events) && Number.isInteger(welcome.contacts), JSON.stringify(welcome));
+  assert.equal(welcome.files, q("SELECT COUNT(*) AS n FROM google_files_brought b JOIN files f ON f.id = b.file_id JOIN users u ON u.id = b.user_id WHERE u.username = 'ana@acme.com' AND f.trashed = 0").get().n); // (each file once, however many runs brought it)
+  assert.equal((await ana('POST', '/api/users/me/from-google/seen')).status, 200);
+  assert.equal((await ana('GET', '/api/users/me/from-google')).body.welcome, null);
+  q('UPDATE users SET google_welcome_seen = NULL WHERE username = ?').run('ana@acme.com');
   assert.equal(r.status, 200);
   assert.match(r.body.name, /^move-from-google-\d{4}-\d\d-\d\d\.csv$/);
   const lines = r.body.csv.trim().split('\r\n');

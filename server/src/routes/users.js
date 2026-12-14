@@ -31,6 +31,7 @@ import { focusUntil, calendarStatus, baseUrl } from './calendar.js';
 import { placeOn } from './location.js';
 import { awayOfIds, afterHoursOfIds } from '../mail/afterhours.js';
 import { csvCell } from '../csvcell.js';
+import { fromGoogleFor, sawFromGoogle } from '../migrationstatus.js';
 
 // Who's who: a job title, department and work phone for each person, and who they report to (set by
 // an admin). The Directory shows them, with an org chart.
@@ -327,6 +328,10 @@ export default function userRoutes() {
     res.json(next);
   });
 
+  // Home's one-time welcome for someone whose things came over from Google: what came ({ welcome: null } when nothing
+  // did, or once they've dismissed it); POST …/seen dismisses it for good.
+  r.get('/me/from-google', (req, res) => { res.json({ welcome: fromGoogleFor(req.user.id) }); });
+  r.post('/me/from-google/seen', (req, res) => { sawFromGoogle(req.user.id); res.json({ ok: true }); });
   // Home's cards: their order and which are hidden ({ order: [cards], hidden: [cards] }); { reset: true } goes back to the usual.
   r.put('/me/home-layout', (req, res) => {
     const b = req.body || {};

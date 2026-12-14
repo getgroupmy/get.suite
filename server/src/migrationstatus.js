@@ -3,6 +3,36 @@
 // (or an admin, for them) brought in an export .zip, with what came in.
 import { q } from './db.js';
 
+// google_welcome_seen: when someone dismissed Home's "Your things from Google are here" (shown once, until then).
+if (!q('PRAGMA table_info(users)').all().some((c) => c.name === 'google_welcome_seen')) q('ALTER TABLE users ADD COLUMN google_welcome_seen INTEGER').run();
+
+/**
+ * What came over from Google for someone and is here now (calendar events, contacts and Drive files, each once), for Home's welcome:
+ * { at, files, events, contacts, forms } — null when nothing came from Google for them, or they dismissed it.
+ */
+export function fromGoogleFor(userId) {
+  const u = q('SELECT username, org_id, google_welcome_seen FROM users WHERE id = ?').get(userId);
+  if (!u || u.google_welcome_seen) return null;
+  const rows = q(`SELECT details, at FROM audit_log WHERE org_id = ? AND action = 'takeout.restore'
+                  AND (lower(target) = lower(?) OR (target IS NULL AND actor_id = ?)) ORDER BY at`).all(u.org_id, u.username, userId);
+  const out = { at: null, files: 0, events: 0, contacts: 0, forms: 0 };
+  for (const r of rows) {
+    let d = {}; try { d = JSON.parse(r.details || '{}') || {}; } catch { /* keep {} */ }
+    if (d.from !== 'Google') continue;
+    out.at = r.at; out.forms += d.forms?.forms || 0;
+  }
+  if (!out.at) return null;
+  // What is here from Google now, each once (a later run that brings a file again doesn't count it twice; one
+  // deleted here since isn't counted).
+  const count = (sql) => { try { return q(sql).get(userId).n; } catch { return 0; } };
+  out.files = count('SELECT COUNT(*) AS n FROM google_files_brought b JOIN files f ON f.id = b.file_id WHERE b.user_id = ? AND f.trashed = 0');
+  out.events = count('SELECT COUNT(*) AS n FROM google_events_brought WHERE user_id = ?');
+  out.contacts = count('SELECT COUNT(*) AS n FROM google_contacts_brought b JOIN contacts c ON c.id = b.contact_id WHERE b.user_id = ?');
+  return out;
+}
+/** They have seen it: not shown again. */
+export const sawFromGoogle = (userId) => q('UPDATE users SET google_welcome_seen = ? WHERE id = ?').run(Date.now(), userId);
+
 /** “2 files didn’t fit in the storage here (a, b…): …” for files left at Google for want of room. */
 export const noRoom = (k, names = []) => `${k} ${k === 1 ? 'file' : 'files'} didn’t fit in the storage here (${names.join(', ')}${k > names.length ? '…' : ''}): with more storage, the next run brings ${k === 1 ? 'it' : 'them'}`;
 /** The same for files brought before, whose newer copy at Google doesn't fit: the copy here stays. */
