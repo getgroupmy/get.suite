@@ -74,6 +74,18 @@ await step('more people at Google than are read: the people found say so, and so
   await page.screenshot({ path: `${SP}/shots/big-directory.png`, fullPage: true });
   errors = errors.filter((e) => !/40\d|50\d/.test(e));
 });
+await step('the one click says so before anything is moved: “Everyone at Google can be read” needs setting', async () => {
+  await card.getByRole('button', { name: 'Move the whole company here' }).click();
+  await card.getByRole('group', { name: 'Before the move' }).getByText(/Nothing has been moved yet\./).waitFor({ timeout: 30000 });
+  const allows = card.getByRole('group', { name: 'What Google allows' });
+  await allows.locator('li', { hasText: 'Everyone at Google can be read' }).getByText(/Google lists more than 2 people, and only the first 2 \(by address\) would be moved\. Set GOOGLE_MAX_PEOPLE higher on the server and start it again; Move anyway moves those 2/).waitFor();
+  if (!(await allows.locator('li', { hasText: 'Everyone at Google can be read' }).innerText()).startsWith('✗')) throw new Error('not marked as needing setting');
+  if ((await api(page, 'GET', '/orgs/current/migration/google')).body?.run) throw new Error('a move started');
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/big-before.png`, fullPage: true });
+  await card.getByRole('button', { name: 'Fix first' }).click();
+  errors = errors.filter((e) => !/40\d|50\d/.test(e));
+});
 await step('a move of what was read doesn’t say everything is here: its sentence says the rest weren’t read, and what to set', async () => {
   const found = (await api(page, 'GET', '/orgs/current/migration/google/people')).body;
   const made = await api(page, 'POST', '/users/import', { csv: found.csv });

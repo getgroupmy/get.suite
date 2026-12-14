@@ -1424,6 +1424,10 @@ test('Ready to switch?: what is left before the company stops using Google, in t
     const few = await dp(admin.org_id);
     assert.deepEqual([few.length, few.cut], [3, 3]);
     assert.equal(dpl(admin.org_id, few).counts.cut, 3);
+    // Before a move, too: said as something to set, before anything is moved.
+    const { checkGoogle: cg } = await import('../src/migrate/googledomain.js');
+    const before = (await cg(admin.org_id)).find((c) => c.key === 'everyone');
+    assert.ok(before && !before.ok && /^Google lists more than 3 people, and only the first 3 \(by address\) would be moved\. Set GOOGLE_MAX_PEOPLE higher/.test(before.problem), JSON.stringify(before));
     const cutStep = (await switchChecklist(admin.org_id, { mx: async () => true })).find((s) => s.key === 'directory');
     assert.ok(cutStep && !cutStep.ok && /more than 3 people, and only the first 3/.test(cutStep.detail), JSON.stringify(cutStep));
     // The count against Google isn't "everything is here" then, whatever it counted; and the move's own sentence says what to do.
@@ -1439,6 +1443,7 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.ok(allOf.length > 3 && allOf.cut === undefined && !('cut' in dplAll(admin.org_id, allOf).counts));
   assert.ok(!(await switchChecklist(admin.org_id, { mx: async () => true })).some((s) => s.key === 'directory'));
   assert.ok(!('cut' in (await verifyMove(admin.org_id))) && !('cut' in lastVerified(admin.org_id)));
+  { const { checkGoogle: cg2 } = await import('../src/migrate/googledomain.js'); assert.ok(!(await cg2(admin.org_id)).some((c) => c.key === 'everyone')); }
   // A count that is going can be stopped: it ends after the people it is on, and what was verified before stays as it was.
   const keptBefore = JSON.stringify(lastVerified(admin.org_id));
   USERS.push(...crowd);

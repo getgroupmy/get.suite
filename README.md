@@ -1538,7 +1538,7 @@ Your business fixed IP is what makes this work. Do these once:
 - Admins can bring an export into a colleague's account with **Admin → Users → ⋮ → Bring in their data…**, as for a Workspace .zip.
 - **Ready to switch?** (Admin → Moving here, once Google is connected) lists what is left before the company stops using Google, in the order to do it: everyone at Google has an account here; the last run brought everything (or how many things it couldn't, with the report to look in); it ran within the last day (if not: *Bring what's new since*, just before you switch); everyone's Gmail was copied (how many mailboxes, and how many are copying now); new mail for each of the company's domains arrives here (its MX record: change it last); and how many people have signed in here so far. It also names the accounts that are **suspended at Google** (a line marked –, which doesn't hold the switch up): Google lets nobody read a suspended account, so its own files, calendar and mail aren't moved. To keep them, transfer its files to someone else at Google or un-suspend it, then run the move again; what it had shared with colleagues has already come, as copies.
 - **What the one click does, start to finish** (the details of each step follow below):
-  1. **Checks what Google allows.** If something needs setting first it stops before moving anything and says what; **Move anyway** leaves that part out.
+  1. **Checks what Google allows.** If something needs setting first it stops before moving anything and says what; **Move anyway** leaves that part out. That includes a Google directory larger than the server reads (`GOOGLE_MAX_PEOPLE`, 100,000 by default).
   2. **Makes accounts** for everyone at Google who has none here (passwords shown once).
   3. **Brings the company-wide things:** groups, meeting rooms, directory details, other addresses as mail aliases, profile photos.
   4. **Goes through each person:** calendars, contacts, the files they own in Drive, Forms, Tasks, Keep notes, Gmail signature, vacation reply, forwarding, delegates and filters, and (where mail is set up on this server) starts copying their Gmail.
@@ -1546,7 +1546,7 @@ Your business fixed IP is what makes this work. Do these once:
   6. **Brings the shared drives**, with their members (and goes once more through any that had files Google wouldn't give).
   7. **Brings Google Chat:** spaces, group conversations and direct messages (refused ones tried once more).
   8. **Points links at the copies here** and lists what was shared outside the company, to share again by hand.
-  9. **Counts what is at Google against what is here:** files, contacts, events, tasks, notes, shared drives and their members, groups and their members, rooms, Chat conversations, and mail by each import's own tally (the first 500 people at Google are counted).
+  9. **Counts what is at Google against what is here:** files, contacts, events, tasks, notes, shared drives and their members, groups and their members, rooms, Chat conversations, and mail by each import's own tally (everyone the directory lists).
   10. **Says how it went** in one sentence on the card, in a notification to whoever started it, and as the first row of the report, with the one next thing to do.
 
   If the server restarts in the middle, the move picks itself up. It has only been run against a stand-in for Google in this project's tests, not against a real Google Workspace.

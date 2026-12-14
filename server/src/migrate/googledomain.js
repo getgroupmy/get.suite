@@ -795,6 +795,13 @@ export async function checkGoogle(orgId) {
     if (!r.ok) throw fail(`${j.error?.message || `Google answered ${r.status}`} (${sa.admin} must be an administrator at Google, and the Admin SDK API turned on, to list ${what})`);
   };
   await step('people', 'The list of people', () => admin('/admin/directory/v1/users?customer=my_customer&maxResults=1', DIRECTORY_SCOPE, 'people'));
+  // Everyone in it, once (the room check below uses the same list). More people than the server reads: said before
+  // anything is moved, as something to set (Move anyway moves the people read).
+  let everyone = null;
+  if (out.at(-1).ok) {
+    try { everyone = await directoryPeople(orgId); } catch { /* (the list itself was readable above: left to the move) */ }
+    if (everyone?.cut) out.push({ key: 'everyone', label: 'Everyone at Google can be read', ok: false, problem: `Google lists more than ${everyone.cut} people, and only the first ${everyone.cut} (by address) would be moved. Set GOOGLE_MAX_PEOPLE higher on the server and start it again; Move anyway moves those ${everyone.cut}` });
+  }
   await step('groups', 'Groups', () => admin('/admin/directory/v1/groups?customer=my_customer&maxResults=1', GROUPS_SCOPE, 'groups'));
   let data = null;
   await step('data', 'Calendars, contacts and Drive: delegated', async () => { data = await token(DATA_SCOPES); });
@@ -808,7 +815,7 @@ export async function checkGoogle(orgId) {
   // limits here (theirs and the company's) and the room on this server's disk.
   if (data) await step('room', 'Room here for everyone’s Drive', async () => {
     const MB = 1024 * 1024, size = (b) => (b >= 1024 * MB ? `${(b / 1024 / MB).toFixed(1)} GB` : b >= MB ? `${(b / MB).toFixed(1)} MB` : `${Math.ceil(b / 1024)} KB`);
-    const people = (await directoryPeople(orgId)).filter((p) => !p.suspended); // (everyone: it used to stop at the first 500)
+    const people = (everyone || await directoryPeople(orgId)).filter((p) => !p.suspended); // (everyone: it used to stop at the first 500)
     let total = 0, read = 0;
     const tight = [];
     for (let i = 0; i < people.length; i += 8) {
