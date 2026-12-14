@@ -364,6 +364,17 @@ await step('“The move from Google has finished” opens Ready to switch?: what
   await page.goto(`${B}${done.link}`);
   await card.getByRole('group', { name: 'Before you switch' }).getByText(/still to do before the company stops using Google|Everything is here/).waitFor({ timeout: 15000 });
 });
+await step('Ready to switch? stays open across a reload of the tab', async () => {
+  await page.goto(`${B}/admin?tab=moving`);
+  await card.getByRole('group', { name: 'Before you switch' }).waitFor({ timeout: 15000 });
+  // (a new tab starts without it)
+  const other = await page.context().newPage();
+  await other.goto(`${B}/admin?tab=moving`);
+  await other.getByRole('button', { name: 'Ready to switch?' }).waitFor({ timeout: 15000 });
+  await other.waitForTimeout(1500);
+  if (await other.getByRole('group', { name: 'Before you switch' }).count()) throw new Error('opened in a new tab too');
+  await other.close();
+});
 await step('Admin → Activity, “Moving from Google”: just what was done for the move', async () => {
   // (from Moving here → Ready to switch?: What was done (activity) opens it filtered)
   await page.goto(`${B}/admin`);

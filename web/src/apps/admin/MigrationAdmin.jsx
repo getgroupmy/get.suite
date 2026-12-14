@@ -36,9 +36,11 @@ function GoogleWorkspace({ onActivity }) {
   const [movedTo, setMovedTo] = useState(null); // (the switch-over day picked again: when the waiting announcement now goes up)
   const [reminded, setReminded] = useState(null); // (Ready to switch, on the day: those not here yet, reminded at home)
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
-  // (?ready=1, from a switch-over day reminder: Ready to switch? opens by itself)
+  // (?ready=1, from a switch-over day reminder, or open before a reload in this tab: Ready to switch? opens by itself)
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('ready') !== '1') return;
+    let before = false;
+    try { before = sessionStorage.getItem('gws-ready-open') === '1'; } catch { /* no storage: not remembered */ }
+    if (new URLSearchParams(window.location.search).get('ready') !== '1' && !before) return;
     get('/orgs/current/migration/google/switch').then((r) => setReady(r.steps)).catch(() => {});
   }, []);
   // While everyone's things are being brought over, the progress is read again every two seconds.
@@ -165,7 +167,10 @@ function GoogleWorkspace({ onActivity }) {
             <button type="button" className="btn" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setChecks(null); setChecks((await get('/orgs/current/migration/google/check')).checks); setG(await get('/orgs/current/migration/google')); })}>Check what Google allows</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setLinks(await post('/orgs/current/migration/signin-links', {})); })}>Sign-in links</button>
-            <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setReady(null); setReady((await get('/orgs/current/migration/google/switch')).steps); })}>Ready to switch?</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => run(async () => {
+              setReady(null); setReady((await get('/orgs/current/migration/google/switch')).steps);
+              try { sessionStorage.setItem('gws-ready-open', '1'); } catch { /* not remembered */ }
+            })}>Ready to switch?</button>
             {g.run && <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { setProof(null); setTallying(true); try { setProof(await get('/orgs/current/migration/google/verify')); } finally { setTallying(false); get('/orgs/current/migration/google').then(setG).catch(() => {}); } })}>Verify the move</button>}
             {canRetry && <button type="button" className="btn" disabled={busy} title="Brings again only the people and shared drives found short of files, not everyone" onClick={retryShort}>Retry what’s missing</button>}
             <button type="button" className="link-btn small" disabled={busy} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { clear: true })); setPlan(null); setDone(null); toast('Disconnected: the key is forgotten'); })}>Disconnect</button>
