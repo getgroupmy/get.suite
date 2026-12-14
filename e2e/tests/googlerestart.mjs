@@ -44,7 +44,7 @@ const { execSync } = await import('node:child_process');
 const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const key = JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
 // A stand-in for Google. While `hold` is on, Kim's calendars aren't answered: the move waits on her.
-let hold = false, kimAsked = 0, boFails = 0, boAsked = 0, extra = false, extraFails = 0, extraAsked = 0, team = false, teamFails = 0, teamAsked = 0;
+let hold = false, kimAsked = 0, boFails = 0, boAsked = 0, extra = false, extraFails = 0, extraAsked = 0, team = false, teamFails = 0, teamAsked = 0, talk = false, talkFails = 0, talkAsked = 0;
 const waiting = [];
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -68,7 +68,9 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/admin/directory/v1/customer/my_customer/resources/calendars') return json(200, { items: [] });
   if (u.pathname === '/tasks/v1/users/@me/lists') return json(200, { items: [] });
   if (u.pathname === '/v1/notes') return json(200, {});
-  if (u.pathname === '/v1/spaces') return json(200, { spaces: [] });
+  if (u.pathname === '/v1/spaces') return json(200, { spaces: talk && me !== 'olivia@acme.com' ? [{ name: 'spaces/S9', displayName: 'Team talk', spaceType: 'SPACE' }] : [] });
+  if (u.pathname === '/v1/spaces/S9/members') return json(200, { memberships: [{ member: { name: 'users/2', displayName: 'Bo Lind', type: 'HUMAN' } }, { member: { name: 'users/3', displayName: 'Kim Park', type: 'HUMAN' } }] });
+  if (u.pathname === '/v1/spaces/S9/messages') { talkAsked++; if (talkFails > 0) { talkFails--; return json(404, { error: { message: 'Space not found' } }); } return json(200, { messages: [{ sender: { name: 'users/2' }, createTime: '2026-11-02T09:00:00Z', text: 'Stand-up moves to ten' }] }); }
   if (u.pathname === '/drive/v3/drives') return json(200, { drives: team ? [{ id: 'd9', name: 'Team' }] : [] });
   if (u.pathname === '/drive/v3/files/d9/permissions') return json(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }] });
   if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q')?.startsWith("'d9'") ? [{ id: 't1', name: 'Team plan.txt', mimeType: 'text/plain', size: '4' }, { id: 't2', name: 'Team notes.txt', mimeType: 'text/plain', size: '5' }] : [] });
@@ -79,8 +81,8 @@ const g = http.createServer((req, res) => {
   if (/^\/drive\/v3\/files\/f-/.test(u.pathname)) { res.writeHead(200); return res.end('plan'); }
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
     { primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
-    { primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' } },
-    { primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' } },
+    { id: '2', primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' } },
+    { id: '3', primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' } },
   ] });
   json(404, {});
 });
@@ -212,6 +214,24 @@ await step('a shared drive’s file Google wouldn’t give the first time comes 
   if (!/Shared drive: Team/.test(log2) || !/second_try/.test(log2)) throw new Error(`the activity log: ${log2.slice(0, 500)}`);
   await prog.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/restart-second-drive.png`, fullPage: true });
+  errors = [];
+});
+await step('a Chat conversation Google wouldn’t give the first time comes on the run’s own second try', async () => {
+  talk = true; talkFails = 2; // (a space Bo and Kim are in; its messages are refused to both of them the first time round)
+  const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });
+  if (started.status !== 202) throw new Error(`starting: ${JSON.stringify(started).slice(0, 300)}`);
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.getByLabel('Chat history from Google').getByText(/1 more conversation came on a second try/).waitFor({ timeout: 40000 }).catch(async () => { throw new Error(`no second try shown: ${JSON.stringify([(await runNow()).chat, (await runNow()).chat_error, talkAsked, talkFails]).slice(0, 600)}`); });
+  await prog.getByText(/3 of 3 done · finished/).waitFor({ timeout: 30000 });
+  const after = await runNow();
+  if (after.chat.second_spaces !== 1 || after.chat.second_messages !== 1 || after.chat.refused !== 0 || talkAsked !== 3) throw new Error(`the run now: ${JSON.stringify([after.chat, talkAsked]).slice(0, 400)}`);
+  if (after.verified?.chat?.join() !== '1,1') throw new Error(`the count: ${JSON.stringify(after.verified)}`);
+  const report = (await api(page, 'GET', '/orgs/current/migration/google/report')).body.csv;
+  if (!/Chat,Google Chat history,,Brought over,[^\n]*1 more conversation \(1 message\) came on a second try/.test(report)) throw new Error(`the report: ${report.slice(0, 1200)}`);
+  await prog.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/restart-second-chat.png`, fullPage: true });
   errors = [];
 });
 g.close();

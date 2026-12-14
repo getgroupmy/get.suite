@@ -1299,22 +1299,27 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   // (a run that finished, with one person who couldn't be read)
   const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
   const askedOf = {}, boAsks = [];
-  let drivePasses = 0;
+  let drivePasses = 0, chatPasses = 0;
+  const chatTwice = async (_r, { onChange = () => {} }) => { chatPasses++; const st = chatPasses === 1 ? { status: 'done', spaces: 1, messages: 3, skipped: 0, left_out: 0, refused: 2 } : { status: 'done', spaces: 1, messages: 2, skipped: 1, left_out: 0, refused: 1 }; onChange(st); return st; };
   const twice = async (_r, _s, onDrive) => { drivePasses++; const l = drivePasses === 1 ? [{ id: 'dx', name: 'Sales', status: 'done', summary: '1 file, 2 members, 1 file couldn’t be downloaded from Google (Odd.txt)', refused: 1, missing: 1, missing_names: ['Odd.txt'] }] : [{ id: 'dx', name: 'Sales', status: 'done', summary: '1 new file', came: 1 }]; onDrive(l); return l; };
-  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true, forms: null, tasks: null, keep: null, groups: null, drives: twice, chat: null, rooms: null, photos: null, signatures: null, bring: async (u, _t, o) => { askedOf[u.username] = (askedOf[u.username] || 0) + 1; if (u.username === 'bo@acme.com') { boAsks.push([o.calendar, o.contacts, o.drive]); return boAsks.length === 1 ? { drive: { files: 2, failed: 1, failed_names: ['Odd.txt'] } } : { drive: { files: 1 } }; } if (u.username === 'lou@acme.com') throw new Error('Google refused: Invalid email or User ID'); if (u.username === 'kim@acme.com' && askedOf[u.username] === 1) throw new Error('Google answered 503'); return {}; } });
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true, forms: null, tasks: null, keep: null, groups: null, drives: twice, chat: chatTwice, rooms: null, photos: null, signatures: null, bring: async (u, _t, o) => { askedOf[u.username] = (askedOf[u.username] || 0) + 1; if (u.username === 'bo@acme.com') { boAsks.push([o.calendar, o.contacts, o.drive]); return boAsks.length === 1 ? { drive: { files: 2, failed: 1, failed_names: ['Odd.txt'] } } : { drive: { files: 1 } }; } if (u.username === 'lou@acme.com') throw new Error('Google refused: Invalid email or User ID'); if (u.username === 'kim@acme.com' && askedOf[u.username] === 1) throw new Error('Google answered 503'); return {}; } });
   for (let i = 0; i < 200 && googleDomainOf(admin.org_id).run.status === 'running'; i++) await new Promise((x) => setTimeout(x, 50));
   // Whoever couldn't be read is tried a second time by the run itself: Kim, refused once, is done; Lou still can't be.
   const tried2 = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)).people;
   const t2 = (e) => { const p = tried2.find((x) => x.email === e); return [p.status, !!p.second_try, p.first_error || null, p.error || null]; };
   assert.deepEqual([t2('kim@acme.com'), t2('lou@acme.com'), t2('bo@acme.com')], [['done', true, 'Google answered 503', null], ['error', true, 'Google refused: Invalid email or User ID', 'Google refused: Invalid email or User ID'], ['done', false, null, null]]);
   assert.equal(askedOf['kim@acme.com'], 2);
+  // Google Chat likewise: the conversations Google wouldn't give are tried once more; one comes, one still doesn't.
+  const chat2 = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)).chat;
+  assert.deepEqual([chatPasses, chat2.spaces, chat2.messages, chat2.second_spaces, chat2.second_messages, chat2.refused], [2, 1, 3, 1, 2, 1]);
+  assert.match((await import('../src/migrate/googledomain.js')).runReport(admin.org_id), /Chat,Google Chat history,,Brought over,"1 conversation, 3 messages; 1 more conversation \(2 messages\) came on a second try",1 conversation Google wouldn’t give: tried again on the next run/);
   // The report and the activity log say what came on a second try.
   const text2 = (await import('../src/migrate/googledomain.js')).runReport(admin.org_id);
   assert.match(text2, /Kim Park,kim@acme\.com,Brought over,[^\n]*read on a second try/);
   assert.match(text2, /Bo Lind,bo@acme\.com,Brought over,[^\n]*1 more file came on a second try/);
   assert.match(text2, /Shared drive,Sales,,Brought over,[^\n]*1 more file came on a second try/);
   const logged2 = q("SELECT target, details FROM audit_log WHERE org_id = ? AND action = 'migration.google_bring' AND details LIKE '%second_try%'").all(admin.org_id).map((r) => [r.target, JSON.parse(r.details)]);
-  assert.deepEqual(logged2, [['bo@acme.com', { second_try: true, files: 1 }], ['Shared drive: Sales', { second_try: true, files: 1 }]]);
+  assert.deepEqual(logged2, [['bo@acme.com', { second_try: true, files: 1 }], ['Shared drive: Sales', { second_try: true, files: 1 }], ['Google Chat', { second_try: true, conversations: 1, messages: 2 }]]);
   // The shared drive with a file Google wouldn't give is gone through a second time, and the file comes then.
   const dr2 = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)).drives;
   assert.deepEqual([drivePasses, dr2.length, dr2[0].summary.startsWith('1 file, 2 members'), dr2[0].second_files, dr2[0].missing, dr2[0].missing_names], [2, 1, true, 1, 0, []]);
@@ -1474,6 +1479,12 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   let grun = null;
   for (let i = 0; i < 100; i++) { grun = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)); if (grun.status !== 'running') break; await new Promise((r) => setTimeout(r, 50)); }
   assert.deepEqual([grun.status, grun.groups?.groups, grun.verified.groups, lastVerified(admin.org_id).short_groups, lastVerified(admin.org_id).group_members], ['done', 1, [1, 1], false, [3, 3]]); // (Bo is back in the group)
+  // A file Google won't give the second time either stays named as missing, and nothing is said to have come.
+  const never = [];
+  const nrun = bringEveryone({ user: admin, ip: '127.0.0.1' }, { only: { emails: new Set(['bo@acme.com']) }, forms: null, tasks: null, keep: null, signatures: null, others: null, verify: null, bring: async (u, _t, o) => { never.push(o.calendar); return { drive: { files: 0, failed: 1, failed_names: ['Never.bin'] } }; } });
+  for (let i = 0; i < 100 && nrun.status === 'running'; i++) await new Promise((r) => setTimeout(r, 50));
+  const nbo = JSON.parse(JSON.stringify(nrun)).people.find((x) => x.email === 'bo@acme.com');
+  assert.deepEqual([never, nbo.status, nbo.missing, nbo.missing_names, nbo.second_files], [[true, false], 'done', 1, ['Never.bin'], undefined]);
   assert.deepEqual([grun.chat?.spaces, grun.verified.chat, lastVerified(admin.org_id).short_chat], [1, [2, 2], false]); // (and the space is here again)
 });
 

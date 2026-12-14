@@ -65,10 +65,12 @@ const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a
  * A conversation brought before isn't brought twice: the messages written in it at Google since are added to it here
  * (a reply lands under its thread when the thread was remembered), and colleagues who joined a space there since
  * are added to the channel here; nobody is taken out.
+ * (refused: conversations whose members or messages Google wouldn't give, so they weren't brought this time.)
  * → { status, spaces, messages, skipped, left_out, updated (conversations already here that got new messages),
  *     joined (people added to conversations already here) }
  */
 export async function bringChat(req, { people, gids, tokenOf, onChange = () => {}, stopped = () => false, onListed = () => {} }) {
+  const unread = new Set(); // conversations whose members or messages Google wouldn't give to anyone asked
   const all = new Map(); // every conversation listed for someone: Google's name for it → what to call it
   const orgId = req.user.org_id;
   const st = { status: 'running', spaces: 0, messages: 0, skipped: 0, left_out: 0 };
@@ -177,7 +179,8 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
         continue;
       }
       let members, messages;
-      try { members = await googleChatMembers(token, s.name); messages = await googleChatMessages(token, s.name, { mention }); } catch { seen.delete(s.name); continue; }
+      try { members = await googleChatMembers(token, s.name); messages = await googleChatMessages(token, s.name, { mention }); } catch { seen.delete(s.name); unread.add(s.name); continue; }
+      unread.delete(s.name);
       messages = messages.filter(has);
       if (!messages.length) { leave(orgId, s.name); continue; }
       await withUploads(token, messages);
@@ -226,6 +229,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
       onChange({ ...st });
     }
   }
+  if (unread.size) st.refused = unread.size; // (not brought, not left out: the run tries these once more)
   if (listed === people.length && !stopped()) onListed(all); // (everyone's were read: the run's own count needn't list them again)
   if (!listed && refused) throw refused; // nobody's could be read: the Chat API isn't on, most likely
   if (touched.size) sendTo([...touched], { type: 'channels-changed' });

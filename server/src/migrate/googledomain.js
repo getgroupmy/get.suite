@@ -725,8 +725,8 @@ export function runReport(orgId) {
   if (run.drives_error) rows.push(['Shared drive', 'Shared drives', '', 'Not brought', '', run.drives_error]);
   const c = run.chat;
   if (c || run.chat_error) rows.push(['Chat', 'Google Chat history', '', run.chat_error ? 'Not brought' : 'Brought over',
-    c && !run.chat_error ? `${c.spaces} ${c.spaces === 1 ? 'conversation' : 'conversations'}, ${c.messages} ${c.messages === 1 ? 'message' : 'messages'}${c.skipped ? ` (${c.skipped} already brought over${c.updated ? `, ${c.updated} with new messages` : ''})` : ''}${c.joined ? `, ${c.joined} ${c.joined === 1 ? 'person' : 'people'} who joined since added` : ''}` : '',
-    join(run.chat_error, c?.left_out && `${c.left_out} with people who have no account here left out`)]);
+    c && !run.chat_error ? `${c.spaces} ${c.spaces === 1 ? 'conversation' : 'conversations'}, ${c.messages} ${c.messages === 1 ? 'message' : 'messages'}${c.skipped ? ` (${c.skipped} already brought over${c.updated ? `, ${c.updated} with new messages` : ''})` : ''}${c.joined ? `, ${c.joined} ${c.joined === 1 ? 'person' : 'people'} who joined since added` : ''}${c.second_spaces ? `; ${c.second_spaces} more ${c.second_spaces === 1 ? 'conversation' : 'conversations'} (${c.second_messages} ${c.second_messages === 1 ? 'message' : 'messages'}) came on a second try` : ''}` : '',
+    join(run.chat_error, c?.left_out && `${c.left_out} with people who have no account here left out`, c?.refused > 0 && `${c.refused} ${c.refused === 1 ? 'conversation' : 'conversations'} Google wouldn’t give: tried again on the next run`)]);
   for (const note of run.notes || []) rows.push(['Everyone', note.split(/ weren’t brought/)[0], '', 'Not brought', '', note]);
   for (const [what, e] of [['Gmail', run.mail_error], ['Google Forms', run.forms_error], ['Google Tasks', run.tasks_error], ['Google Keep notes', run.keep_error]]) if (e) rows.push(['Everyone', what, '', 'Not brought', '', e]);
   const END = { done: 'Finished', stopped: 'Stopped before the end', interrupted: 'Cut short by a server restart', running: 'Still going' };
@@ -1136,8 +1136,19 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
       try {
         const gids = new Map((await directoryPeople(orgId)).filter((x) => x.gid).map((x) => [`users/${x.gid}`, x.email]));
         const atGoogle = new Set(gids.values());
-        await chat(req, { people: run.people.filter((x) => atGoogle.has(x.email.toLowerCase())).map((x) => ({ id: x.id, email: x.email })), gids,
-          tokenOf: (email) => tokenFor(sa, email, CHAT_SCOPES.join(' ')), onChange: (st) => { run.chat = st; tell(); }, stopped: () => run.stop, onListed: (m) => { listed.chat = m; } });
+        const chatWith = { people: run.people.filter((x) => atGoogle.has(x.email.toLowerCase())).map((x) => ({ id: x.id, email: x.email })), gids,
+          tokenOf: (email) => tokenFor(sa, email, CHAT_SCOPES.join(' ')), stopped: () => run.stop, onListed: (m) => { listed.chat = m; } };
+        await chat(req, { ...chatWith, onChange: (st) => { run.chat = st; tell(); } });
+        // Conversations Google wouldn't give this time are tried once more, a little later (as people and drives are).
+        if (!run.stop && run.chat?.refused > 0) {
+          await pause(retryAfter);
+          const second = run.stop ? null : await chat(req, chatWith).catch(() => null);
+          if (second?.spaces) {
+            run.chat = { ...run.chat, second_spaces: second.spaces, second_messages: second.messages, refused: second.refused || 0 };
+            audit(req, 'migration.google_bring', { target: 'Google Chat', details: { second_try: true, conversations: second.spaces, messages: second.messages } });
+            tell();
+          }
+        }
       } catch (e) {
         run.chat_error = /Domain-wide delegation/.test(e.message) ? `Chat history wasn’t brought. ${scopesHint(e, CHAT_SCOPES)}`
           : `Chat history wasn’t brought: ${String(e.message || e).slice(0, 300)} (the Google Chat API needs to be turned on, and a Chat app configured, in the service account’s project)`;
