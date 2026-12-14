@@ -1501,6 +1501,14 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const shown = await ana('PUT', '/api/orgs/current/migration/google/switch-day', { day: '2027-03-11' });
   assert.deepEqual(shown.body, { switch_day: '2027-03-11' });
   assert.ok(switchAnnouncement(orgId).posted.starts_at < Date.now());
+  // Its words can be corrected in place (admins only; nothing posted twice).
+  const waitingId = switchAnnouncement(orgId).posted.id;
+  assert.equal((await kim('PATCH', `/api/announcements/${waitingId}`, { text: 'x' })).status, 403);
+  assert.equal((await ana('PATCH', `/api/announcements/${waitingId}`, { text: ' ' })).status, 400);
+  assert.equal((await ana('PATCH', '/api/announcements/nope', { text: 'x' })).status, 404);
+  const fixed = await ana('PATCH', `/api/announcements/${waitingId}`, { text: 'We’ve moved from Google: use Workspace from today.' });
+  assert.deepEqual([fixed.status, fixed.body.text], [200, 'We’ve moved from Google: use Workspace from today.']);
+  assert.equal(switchAnnouncement(orgId).posted.text, 'We’ve moved from Google: use Workspace from today.');
   q("DELETE FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%'").run(orgId);
   setSwitchDay(orgId, '2026-01-01', { now: Date.parse('2025-12-01T12:00:00') }); // (a day gone by: no morning to post on)
   assert.equal(switchAnnouncement(orgId).on_day, undefined);

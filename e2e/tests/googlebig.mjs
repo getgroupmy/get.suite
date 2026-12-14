@@ -287,7 +287,7 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   await card.getByRole('group', { name: 'Before you switch' }).getByRole('button', { name: 'Tell everyone' }).click();
   const tellDay = card.getByRole('group', { name: 'Tell everyone' });
   await tellDay.getByText(/^One is already up, from /).waitFor();
-  await tellDay.getByRole('button', { name: /^On the switch-over day \(/ }).click();
+  await tellDay.getByRole('button', { name: /^Another on the switch-over day \(/ }).click();
   await tellDay.getByText(/^It goes up on /).waitFor();
   const morning = new Date(`${tomorrow}T07:00:00`).getTime();
   const anns = (await api(page, 'GET', '/announcements/all')).body;
@@ -303,6 +303,17 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   const list2 = Array.isArray(anns2) ? anns2 : anns2?.items || anns2?.announcements || [];
   if (!list2.some((x) => x.starts_at === new Date(`${later}T07:00:00`).getTime() && /^We’ve moved from Google/.test(x.text))) throw new Error(`announcements after the day moved: ${JSON.stringify(anns2).slice(0, 500)}`);
   await page.screenshot({ path: `${SP}/shots/big-moved-day.png` });
+  // With one waiting, Change it puts new words on that one (nothing posted twice).
+  const box = tellDay.getByRole('textbox', { name: 'An announcement to everyone in the company' });
+  if (!/^We’ve moved from Google/.test(await box.inputValue())) throw new Error(`the words to change: ${await box.inputValue()}`);
+  const howMany = list2.filter((x) => /^We’ve moved from Google/.test(x.text)).length;
+  await box.fill('We’ve moved from Google. From Wednesday morning, please use Workspace.');
+  await tellDay.getByRole('button', { name: 'Change it' }).click();
+  await tellDay.getByText(/^Changed\./).waitFor();
+  const anns3 = (await api(page, 'GET', '/announcements/all')).body;
+  const list3 = Array.isArray(anns3) ? anns3 : anns3?.items || anns3?.announcements || [];
+  const moved = list3.filter((x) => /^We’ve moved from Google/.test(x.text));
+  if (moved.length !== howMany || !moved.some((x) => x.text === 'We’ve moved from Google. From Wednesday morning, please use Workspace.' && x.starts_at === new Date(`${later}T07:00:00`).getTime())) throw new Error(`after Change it: ${JSON.stringify(moved).slice(0, 600)}`);
   // On the switch-over day itself, "signed in here" counts since that morning, and names who hasn't come yet.
   const d = new Date();
   const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

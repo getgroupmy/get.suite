@@ -144,6 +144,16 @@ export default function announcementRoutes() {
     changed(req.user.org_id);
     res.status(201).json(q('SELECT * FROM announcements WHERE id = ?').get(id));
   });
+  // Change the words of one (up, or still to go up): those who dismissed it aren't shown it again for a correction.
+  r.patch('/:id', requireAdmin, (req, res) => {
+    const a = q('SELECT * FROM announcements WHERE id = ? AND org_id = ?').get(req.params.id, req.user.org_id);
+    if (!a) throw notFound();
+    const text = str(req.body.text, { required: true, name: 'Announcement', max: 300 });
+    q('UPDATE announcements SET text = ? WHERE id = ?').run(text, a.id);
+    audit(req, 'announcement.edit', { org: req.user.org_id, target: text.slice(0, 80) });
+    changed(req.user.org_id);
+    res.json(q('SELECT * FROM announcements WHERE id = ?').get(a.id));
+  });
   r.delete('/:id', requireAdmin, (req, res) => {
     const a = q('SELECT * FROM announcements WHERE id = ? AND org_id = ?').get(req.params.id, req.user.org_id);
     if (!a) throw notFound();
