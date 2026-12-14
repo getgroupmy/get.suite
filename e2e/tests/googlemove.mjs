@@ -725,7 +725,9 @@ await step('Retry what’s missing brings again only who the verification found 
   await card.getByRole('button', { name: 'Retry what’s missing' }).click();
   await page.getByText('Bringing again only what was found short').waitFor();
   const prog = card.getByRole('status', { name: 'Bringing everyone over' });
-  await prog.getByText(/skipped \(already brought over\).*finished/).waitFor({ timeout: 40000 });
+  await prog.getByText(/2 skipped \(not short\).*finished/).waitFor({ timeout: 40000 });
+  // The retry's own count listed only Olivia and the shared drives again; Kim and Bo keep the counts remembered.
+  await prog.getByLabel('Verified against Google').getByText(/Only who was brought again was counted anew at Google; the other 2 as counted before\./).waitFor({ timeout: 30000 });
   await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText(/Lost\.txt/).waitFor({ timeout: 20000 });
   const now = (await api(page, 'GET', '/orgs/current/migration/google')).body.run;
   const went = now.people.filter((p) => p.status !== 'skipped').map((p) => p.email);

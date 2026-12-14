@@ -923,7 +923,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, notes: [], stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), ...(run.verifying && { verifying: true }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
+    toJSON() { return { ...(only && { retry: true }), status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), ...(run.verifying && { verifying: true }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -1079,7 +1079,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     run.finished_at = Date.now();
     if (!run.stop && verify) {
       run.verifying = true; tell();
-      try { await verify(orgId, { listed }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, drive_files: v.drive_files, short: v.short.slice(0, 20), can_retry: v.short_emails.length > 0 || v.short_drives }; }
+      try { await verify(orgId, { listed, reuse: only }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, drive_files: v.drive_files, short: v.short.slice(0, 20), ...(v.reused && { reused: v.reused }), can_retry: v.short_emails.length > 0 || v.short_drives }; }
       catch (e) { console.error('[google move] verifying', e.message); }
     }
     run.verifying = false;
@@ -1143,7 +1143,11 @@ export async function nightlyNote(orgId, run) {
  * The shared drives' files likewise (drives: [{ name, files: { google, here, missing }, ok } | { name, error }]).
  * → { ok, checked_at, drives, people: [{ name, email, files: { google, here, missing: [names] }, contacts: { google, here }, ok } | { name, email, error }] }
  */
-export async function verifyMove(orgId, { listed = null } = {}) {
+export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
+  // (reuse: { emails: Set, drives: bool } after a retry of just those — everyone else, found complete by the last
+  // verification, keeps the counts it remembered instead of being listed at Google again)
+  const before = reuse ? lastVerified(orgId) : null;
+  let reused = 0;
   // (listed: what a run that just finished already listed at Google — people: email → { files, contacts }, drives: id → files —
   // so those aren't asked for a second time)
   const sa = saved(orgId);
@@ -1153,6 +1157,8 @@ export async function verifyMove(orgId, { listed = null } = {}) {
     people.push(...(await Promise.all(at.slice(i, i + 4).map(async (p) => {
       const u = q('SELECT id, name FROM users WHERE org_id = ? AND username = ? COLLATE NOCASE AND disabled = 0').get(orgId, p.email);
       if (!u) return domains.size && !domains.has(String(p.email).split('@')[1]?.toLowerCase()) ? null : { name: p.name, email: p.email, error: 'No account here yet' }; // (someone of another domain isn't moved)
+      const was = reuse && !reuse.emails.has(p.email.toLowerCase()) && before?.per?.[p.email.toLowerCase()];
+      if (was) { reused++; return { name: u.name, email: p.email, files: { google: was[0], here: was[0], missing: [] }, contacts: { google: was[1], here: was[1] }, events: { google: was[2], here: was[2] }, ok: true, reused: true }; }
       try {
         const had0 = listed?.people.get(p.email.toLowerCase());
         const token = had0?.files && had0?.contacts && had0?.events ? null : await tokenFor(sa, p.email, DATA_SCOPES.join(' '));
@@ -1172,7 +1178,8 @@ export async function verifyMove(orgId, { listed = null } = {}) {
   }
   // The shared drives the same way: each one's files, listed as one of its members, against what was brought of it.
   const drives = [];
-  try {
+  if (reuse && !reuse.drives && before?.per_drives) for (const d of before.per_drives) { reused++; drives.push({ name: d.name, files: { google: d.n, here: d.n, missing: [] }, ok: true, reused: true }); }
+  else try {
     const adminToken = await tokenFor(sa, sa.admin, DATA_SCOPES[2]);
     for (const d of (await googleSharedDrives(adminToken)).slice(0, 100)) {
       let items = listed?.drives.get(d.id) || null, why = null;
@@ -1196,7 +1203,9 @@ export async function verifyMove(orgId, { listed = null } = {}) {
   q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')], events: [sum(people, 'events', 'here'), sum(people, 'events', 'google')],
     drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`),
     // (who to bring again for Retry what's missing: the people short with an account here, and whether a shared drive is)
-    short_emails: people.filter((x) => !x.ok && x.files).slice(0, 500).map((x) => x.email.toLowerCase()), short_drives: drives.some((d) => !d.ok) }), orgId);
+    // (what was found complete, to be kept by a retry of the others: email → [files, contacts, events]; drives: [{ name, n }])
+    per: Object.fromEntries(people.filter((x) => x.ok).slice(0, 2000).map((x) => [x.email.toLowerCase(), [x.files.google, x.contacts.google, x.events.google]])), per_drives: drives.filter((d) => d.ok).map((d) => ({ name: d.name, n: d.files.google })),
+    ...(reused && { reused }), short_emails: people.filter((x) => !x.ok && x.files).slice(0, 500).map((x) => x.email.toLowerCase()), short_drives: drives.some((d) => !d.ok) }), orgId);
   return out;
 }
 /**
