@@ -1318,7 +1318,18 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const proven = (await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps.find((s) => s.key === 'verified');
   assert.deepEqual([proven.ok, !!proven.skipped], [false, false]);
   assert.match(proven.detail, /^Verified .* UTC: \d (is|are) short \(.*\(No account here yet\).*\)\. Bring what’s new since, then Verify the move again$/);
-  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ events, \d+ of \d+ files in shared drives; verified [^"]+",/);
+  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ events, \d+ of \d+ tasks, \d+ of \d+ files in shared drives; verified [^"]+",/);
+  // Google Tasks are counted too: a task of Kim's that is at Google and wasn't brought makes her short, by tasks.
+  const { verifyMove } = await import('../src/migrate/googledomain.js');
+  const kimId = q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id;
+  const oneTask = q('SELECT gid, done FROM google_tasks_brought WHERE user_id = ? LIMIT 1').get(kimId);
+  q('DELETE FROM google_tasks_brought WHERE user_id = ? AND gid = ?').run(kimId, oneTask.gid);
+  const tk = (await verifyMove(admin.org_id)).people.find((p) => p.email === 'kim@acme.com');
+  assert.deepEqual([tk.ok, tk.tasks], [false, { google: 3, here: 2 }]);
+  assert.match(lastVerified(admin.org_id).short.join('; '), /Kim Park \(2 of 3 tasks\)/);
+  q('INSERT INTO google_tasks_brought (user_id, gid, done) VALUES (?, ?, ?)').run(kimId, oneTask.gid, oneTask.done);
+  const tk2 = await verifyMove(admin.org_id);
+  assert.deepEqual([tk2.people.find((p) => p.email === 'kim@acme.com').ok, lastVerified(admin.org_id).tasks], [true, [3, 3]]);
   // Someone suspended at Google isn't moved: said (it doesn't hold the switch up), with what to do to keep what they have.
   assert.match(body.steps[1].detail, /^1 account \(gone@acme\.com\): Google lets nobody read a suspended account, so its own files, calendar and mail stay at Google\. To keep them, transfer the files/);
   assert.equal(body.steps[0].detail, '1 person at Google has no account here yet: Move the whole company here makes them');
