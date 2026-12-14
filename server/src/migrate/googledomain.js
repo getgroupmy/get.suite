@@ -915,7 +915,8 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove, only = null } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove, only = null, resumed = 0 } = {}) {
+  const asked = again; // (as it was asked for: kept with the run, so one cut short by a restart is picked up the same way)
   // (only: { emails: Set, drives: bool } — just these people again, and the shared drives if any was short; the
   // company-wide parts (groups, rooms, photos, Chat, mail) are left alone)
   if (only) { again = true; mail = false; if (!only.groups) groups = null; if (!only.rooms) rooms = null; photos = null; chat = null; if (!only.drives) drives = null; }
@@ -947,7 +948,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, notes: [], stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { ...(only && { retry: true }), status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), ...(run.verifying && { verifying: true }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
+    toJSON() { return { ...(only && { retry: true }), by: req.user.id, again: asked, ...(resumed && { resumed }), status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), ...(run.verifying && { verifying: true }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -1356,6 +1357,30 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
   steps.push({ key: 'signedin', label: 'People have signed in here', ok: been === people.length, detail: `${been} of ${n(people.length, 'person', 'people')} so far` });
   return steps;
 }
+/**
+ * A run cut short by a server restart is picked up again by itself, as the admin who started it (another admin if
+ * they are gone), the way it was asked for: people it had finished are skipped, the rest and the company-wide parts
+ * are done. At most three times for one run (a run that takes the server down isn't started for ever); a Retry
+ * what's missing run isn't picked up (its Verify says what is still short). → the companies a run was started for
+ */
+export function resumeInterrupted({ bring = bringEveryone } = {}) {
+  const started = [];
+  for (const row of q('SELECT r.org_id, r.run FROM google_runs r JOIN orgs o ON o.id = r.org_id WHERE o.g_sa_key IS NOT NULL').all()) {
+    if (runs.get(row.org_id)?.status === 'running') continue;
+    let was; try { was = JSON.parse(row.run); } catch { continue; }
+    if (was?.status !== 'running' || was.retry || (was.resumed || 0) >= 3) continue;
+    const admin = q('SELECT * FROM users WHERE id = ? AND org_id = ? AND is_admin = 1 AND disabled = 0').get(was.by || '', row.org_id)
+      || q('SELECT * FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0 ORDER BY created_at').get(row.org_id);
+    if (!admin) continue;
+    try {
+      const run = bring({ user: admin, ip: null }, { again: !!was.again, resumed: (was.resumed || 0) + 1 });
+      audit({ user: admin, ip: null }, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people`, details: { resumed: true } });
+      started.push(row.org_id);
+    } catch (e) { if (e.status !== 409) console.error('[google move] picking up', e.message); }
+  }
+  return started;
+}
 export function scheduleGoogleNightly() {
+  setTimeout(() => { try { resumeInterrupted(); } catch (e) { console.error('[google move] picking up', e.message); } }, 20e3).unref(); // (once the server is up)
   setInterval(() => { try { runNightly(); } catch (e) { console.error('[google nightly]', e.message); } }, 20 * 60e3).unref();
 }

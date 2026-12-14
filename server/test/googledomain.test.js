@@ -1378,6 +1378,26 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.match(lastVerified(admin.org_id).short.join('; '), new RegExp(`Marketing \\(\\d of \\d members: ${dwho} without it here\\)`));
   q('INSERT INTO shares (file_id, user_id, role, direct_role, shared_at, shared_by) VALUES (?, ?, ?, ?, ?, ?)').run(droot, dshare.user_id, dshare.role, dshare.direct_role, dshare.shared_at, dshare.shared_by);
   assert.equal((await verifyMove(admin.org_id)).drives[0].ok, true);
+  // A run cut short by a server restart picks itself up: as the admin who started it, the way it was asked for,
+  // at most three times, and never a Retry what's missing run.
+  const { resumeInterrupted } = await import('../src/migrate/googledomain.js');
+  const cut = (more) => q('UPDATE google_runs SET run = ? WHERE org_id = ?').run(JSON.stringify({ status: 'running', by: admin.id, again: true, people: [], ...more }), admin.org_id);
+  const asks = [];
+  const fake = (req, opts) => { asks.push([req.user.id, opts.again, opts.resumed]); return { people: [{ status: 'waiting' }, { status: 'skipped' }] }; };
+  assert.deepEqual(resumeInterrupted({ bring: fake }), [], 'a finished run isn’t picked up');
+  cut({}); assert.deepEqual(resumeInterrupted({ bring: fake }), [admin.org_id]);
+  cut({ again: false, resumed: 2, by: 'someone-gone' }); assert.deepEqual(resumeInterrupted({ bring: fake }), [admin.org_id]);
+  cut({ resumed: 3 }); assert.deepEqual(resumeInterrupted({ bring: fake }), []);
+  cut({ retry: true }); assert.deepEqual(resumeInterrupted({ bring: fake }), []);
+  assert.deepEqual(asks.map((x) => x.slice(1)), [[true, 1], [false, 3]]);
+  assert.ok(asks.every((x) => q('SELECT is_admin FROM users WHERE id = ?').get(x[0]).is_admin === 1));
+  assert.match(JSON.stringify(q("SELECT details FROM audit_log WHERE action = 'migration.google_bring' ORDER BY rowid DESC LIMIT 1").get()), /resumed/);
+  // For real: the run goes to its end, and says it was picked up.
+  cut({ again: false });
+  assert.deepEqual(resumeInterrupted(), [admin.org_id]);
+  let picked = null;
+  for (let i = 0; i < 100; i++) { picked = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)); if (picked.status !== 'running') break; await new Promise((r) => setTimeout(r, 50)); }
+  assert.deepEqual([picked.status, picked.resumed, picked.again, picked.by], ['done', 1, false, admin.id]);
   // The company's groups too: one at Google with no group here is named, and Retry what's missing makes it (the groups alone, nobody's own things).
   assert.deepEqual(tk2.groups, { google: 1, here: 1, missing: [], members: { google: 3, here: 3, missing: [] } });
   // Who is in them as well: Bo, in the group at Google and with an account here, isn't in it here.

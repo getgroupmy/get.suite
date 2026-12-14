@@ -11,6 +11,11 @@ export const checkedLine = (checked, now = Date.now()) => {
   return `Checked ${when}: ${k ? `${k} ${k === 1 ? 'thing' : 'things'} needed setting (${(checked.labels || []).join(', ')}${k > (checked.labels || []).length ? '…' : ''})` : 'Google allows everything the move uses'}${m >= 10 ? '. The one click checks again first' : ''}`;
 };
 
+/** How a run that isn't going ended, for the progress line: " · finished", or what cut it short and what happens next. */
+export const endedLine = (run) => (run.status === 'stopped' ? ' · stopped (run it again for the rest)'
+  : run.status === 'interrupted' ? ((run.resumed || 0) >= 3 || run.retry ? ' · cut short by a server restart (run it again for the rest)' : ' · cut short by a server restart: it picks itself up within a minute of the server being back')
+    : ` · finished${run.resumed ? ` (picked up again after ${run.resumed === 1 ? 'a server restart' : `${run.resumed} server restarts`})` : ''}`);
+
 /** "2 things need setting first, or they are left out of the move" */
 export const holdLine = (checks) => {
   const k = needSetting(checks).length;
