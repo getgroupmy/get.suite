@@ -2,7 +2,7 @@ import { signatureHtml } from '../mail/forwardhtml.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
-import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, stillToLook, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, switchAnnouncement, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
+import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, stillToLook, switchDayPlan, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, switchAnnouncement, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
 import { makeSignInLinks } from '../migrate/signinlinks.js';
 import { baseUrl } from './calendar.js';
@@ -436,6 +436,12 @@ export default function orgRoutes() {
     res.json(out);
   });
   // The latest run as a CSV (a row a person, then groups, shared drives, Chat, and what couldn't be done).
+  // The switch-over day as a checklist to print: { name, text } (from Ready to switch? and the real state).
+  r.get('/current/migration/google/switch-plan', requireAdmin, async (req, res) => {
+    let text;
+    try { text = await switchDayPlan(req.user.org_id); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+    res.json({ name: `switch-over-day-${new Date().toISOString().slice(0, 10)}.txt`, text });
+  });
   r.get('/current/migration/google/report', requireAdmin, (req, res) => {
     const csv = runReport(req.user.org_id);
     if (!csv) throw new HttpError(404, 'Nothing has been brought over yet');

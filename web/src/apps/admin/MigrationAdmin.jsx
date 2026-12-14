@@ -219,7 +219,17 @@ function GoogleWorkspace() {
                   })}>Suspend them here too</button>
                   {Object.keys(c.heirs || {}).length > 0 && <label className="row small" style={{ gap: 6, display: 'inline-flex' }}><input type="checkbox" checked={giveToManager} onChange={(e) => setGiveToManager(e.target.checked)} /> and give their files, the meetings they organise and a copy of their email to their manager ({Object.keys(c.heirs).length === c.ids.length ? 'each has one here' : `${Object.keys(c.heirs).length} of ${c.ids.length} have one here`}), as Google’s transfer of ownership does</label>}</>}</li>)}
               </ul>
-              {!tell && <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => run(async () => { setTell(await get('/orgs/current/migration/google/announcement')); })}>Tell everyone</button>}
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                {!tell && <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setTell(await get('/orgs/current/migration/google/announcement')); })}>Tell everyone</button>}
+                <button type="button" className="btn" disabled={busy} onClick={() => run(async () => {
+                  const r = await get('/orgs/current/migration/google/switch-plan');
+                  const a = document.createElement('a');
+                  a.href = URL.createObjectURL(new Blob([r.text], { type: 'text/plain' }));
+                  a.download = r.name;
+                  a.click();
+                  URL.revokeObjectURL(a.href);
+                })}>Switch-over day plan (.txt)</button>
+              </div>
               {tell && (
                 <div className="stack" role="group" aria-label="Tell everyone" style={{ gap: 6 }}>
                   {tell.done ? <p role="status" style={{ margin: 0 }}><strong>Posted.</strong> Everyone sees it at the top of Workspace until they dismiss it (Admin → Announcements takes it down).</p> : <>

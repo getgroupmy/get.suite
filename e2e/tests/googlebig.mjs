@@ -267,6 +267,13 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   await page.screenshot({ path: `${SP}/shots/big-left.png` });
   await line.getByRole('button', { name: 'Suspend them here too' }).click();
   await line.waitFor({ state: 'detached', timeout: 20000 });
+  // The switch-over day, written out from the real state: what's still open, the day in order, the Client ID to remove at Google.
+  const [dl] = await Promise.all([page.waitForEvent('download'), card.getByRole('button', { name: 'Switch-over day plan (.txt)' }).click()]);
+  if (!/^switch-over-day-\d{4}-\d\d-\d\d\.txt$/.test(dl.suggestedFilename())) throw new Error(`the file: ${dl.suggestedFilename()}`);
+  const fs = await import('node:fs');
+  const plan = fs.readFileSync(await dl.path(), 'utf8');
+  for (const want of ['Switch-over day: Acme Trading leaves Google Workspace', '[ ] 1. Everyone at Google was read: Google lists more than 2 people', 'ON THE DAY, IN THIS ORDER', 'Mail isn’t set up on this server: leave the MX records as they are',
+    'Everyone has been told (the announcement is up)', 'delete the client with Client ID 1234567890; then Disconnect here']) if (!plan.includes(want)) throw new Error(`the plan has no “${want}”:\n${plan}`);
   const users = (await api(page, 'GET', '/users')).body;
   const bo = (users.users || users).find((u) => u.username === 'bo@acme.com');
   if (!bo || !bo.disabled) throw new Error(`Bo here: ${JSON.stringify(bo)}`);

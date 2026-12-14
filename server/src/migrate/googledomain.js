@@ -1612,3 +1612,43 @@ export function switchAnnouncement(orgId) {
   const posted = q("SELECT id, text, created_at FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%' AND (until IS NULL OR until > ?) ORDER BY created_at DESC").get(orgId, Date.now()) || null;
   return { text: text.slice(0, 300), link: '/', posted };
 }
+
+/**
+ * The switch-over day, written out for the admin to print or keep beside them: what is still open (from Ready to
+ * switch?), then the day itself in order, from the real state (the last run, each domain's mail records to set, the
+ * announcement, the nightly run, the Client ID to remove at Google). → plain text.
+ */
+export async function switchDayPlan(orgId, { steps, mail = mailEnabled(), now = Date.now() } = {}) {
+  steps ||= await switchChecklist(orgId, { mail, now });
+  const o = q('SELECT name, g_sa_client_id, g_nightly FROM orgs WHERE id = ?').get(orgId) || {};
+  const run = JSON.parse(JSON.stringify(latestRun(orgId) || null));
+  const day = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+  const out = [`Switch-over day: ${o.name || 'the company'} leaves Google Workspace`, `Written ${day(now)} by Workspace (Admin → Moving here).`, ''];
+  const open = steps.filter((s) => !s.ok && !s.skipped && !s.key.startsWith('mx:') && s.key !== 'signedin');
+  out.push('BEFORE THE DAY');
+  if (open.length) open.forEach((s, i) => out.push(`  [ ] ${i + 1}. ${s.label}: ${s.detail}`));
+  else out.push('  Everything in Ready to switch? is done.');
+  if (mail) out.push('  [ ] The day before: lower the TTL of each domain\'s MX record (to 300 seconds, say), so the change below takes hold quickly.');
+  out.push('', 'ON THE DAY, IN THIS ORDER');
+  let k = 0;
+  const step = (t) => out.push(`  [ ] ${++k}. ${t}`);
+  step(`Admin → Moving here → Bring what’s new since: what changed at Google since the last run comes over${run?.finished_at ? ` (the last finished ${day(run.finished_at)})` : ''}.`);
+  const domains = q('SELECT name FROM domains WHERE org_id = ? ORDER BY name').all(orgId).map((d) => d.name);
+  if (mail && domains.length) {
+    const { recordsFor } = await import('../routes/mailAdmin.js');
+    for (const d of domains) {
+      step(`At the company that holds the DNS for ${d}, set these (replacing Google’s MX records: aspmx.l.google.com and the rest):`);
+      for (const r of recordsFor(d).filter((x) => ['MX', 'TXT'].includes(x.type))) out.push(`        ${r.type.padEnd(4)} ${r.host}  →  ${r.value}`);
+    }
+    step('Check: Ready to switch? says “New mail for … arrives here” for each domain (Admin → Email checks the records too).');
+  } else if (!mail) step('Mail isn’t set up on this server: leave the MX records as they are, and the company’s mail stays at Google.');
+  const told = q("SELECT 1 FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%' AND (until IS NULL OR until > ?)").get(orgId, now);
+  step(told ? 'Everyone has been told (the announcement is up): send the same words by email if some don’t sign in often.' : 'Ready to switch? → Tell everyone: an announcement everyone sees at the top of Workspace.');
+  out.push('', 'TWO DAYS LATER (once mail sent during the change has arrived)');
+  step(`Bring what’s new since once more${mail ? ': mail that still reached Gmail while the change spread comes over too' : ''}.`);
+  if (o.g_nightly) step('Untick “Bring what’s new every night”: nothing new arrives at Google any more.');
+  step('Verify the move: everything at Google is counted against what is here.');
+  step(`In Google’s Admin console → Security → API controls → Domain-wide delegation, delete the client${o.g_sa_client_id ? ` with Client ID ${o.g_sa_client_id}` : ''}; then Disconnect here (the key is forgotten).`);
+  step('Keep the Google accounts (suspended, not deleted) until nobody has asked for something from there for a while; then end the Google subscription.');
+  return out.join('\n') + '\n';
+}

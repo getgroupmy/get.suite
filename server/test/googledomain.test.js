@@ -1442,6 +1442,21 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const later = await switchChecklist(orgId, { mail: true, mx: async (d) => d !== 'acme.com', now: Date.now() + 25 * 3600e3 });
   assert.deepEqual(later.map((s) => [s.key, s.ok]), [['accounts', false], ['suspended', false], ['run', false], ['chat', false], ['fresh', false], ['verified', false], ['mail', false], ['mx:acme.com', false], ['signedin', false]]);
   assert.match(later[6].detail, /^\d of 4 mailboxes copied/);
+  // The switch-over day written out: what is still open, then the day in order, with each domain's records to set.
+  const { switchDayPlan } = await import('../src/migrate/googledomain.js');
+  const plan = await switchDayPlan(orgId, { steps: later, mail: true });
+  assert.match(plan, /^Switch-over day: .+ leaves Google Workspace\n/);
+  assert.match(plan, /BEFORE THE DAY\n {2}\[ \] 1\. Everyone at Google has an account here: /);
+  assert.ok(!/New mail for acme\.com arrives here:/.test(plan.split('ON THE DAY')[0])); // (the MX change belongs to the day itself)
+  assert.match(plan, /ON THE DAY, IN THIS ORDER\n {2}\[ \] 1\. Admin → Moving here → Bring what’s new since/);
+  assert.match(plan, /set these \(replacing Google’s MX records[^\n]*\n {8}MX {3}acme\.com {2}→ {2}10 \S+\n {8}TXT  acme\.com {2}→ {2}v=spf1 mx ~all\n/);
+  assert.match(plan, /TWO DAYS LATER[\s\S]*Domain-wide delegation, delete the client with Client ID \d+; then Disconnect here/);
+  const plain = await switchDayPlan(orgId, { steps: later, mail: false });
+  assert.match(plain, /Mail isn’t set up on this server: leave the MX records as they are/);
+  assert.ok(!plain.includes('lower the TTL') && !plain.includes('v=spf1'));
+  const viaApi = await ana('GET', '/api/orgs/current/migration/google/switch-plan');
+  assert.deepEqual([viaApi.status, /^switch-over-day-\d{4}-\d\d-\d\d\.txt$/.test(viaApi.body.name), viaApi.body.text.startsWith('Switch-over day: ')], [200, true, true]);
+  assert.equal((await kim('GET', '/api/orgs/current/migration/google/switch-plan')).status, 403);
   // Someone suspended at Google whose account here is still on (they left after it was made): said, with their id,
   // and Suspend them here too (the usual suspend for several) clears it.
   q("INSERT INTO users (id, org_id, username, name, password_hash, created_at) VALUES ('gone-here', ?, 'gone@acme.com', 'Gone Away', 'x', 0)").run(orgId);
