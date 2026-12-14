@@ -700,8 +700,9 @@ export function runReport(orgId) {
   const STATUS = { done: 'Brought over', error: 'Couldn’t be read', skipped: 'Already brought over', waiting: 'Not reached', running: 'Being read' };
   const join = (...parts) => parts.filter(Boolean).join('; ');
   const rows = [['Kind', 'Name', 'Email', 'Result', 'What came', 'Problems']];
+  const more2 = (x) => x.second_files && `${x.second_files} more ${x.second_files === 1 ? 'file' : 'files'} came on a second try`;
   for (const p of run.people || []) {
-    rows.push(['Person', p.name, p.email, STATUS[p.status] || p.status, p.status === 'done' ? join(p.summary || 'nothing new', p.mail === 'started' && 'mail importing') : '',
+    rows.push(['Person', p.name, p.email, STATUS[p.status] || p.status, p.status === 'done' ? join(p.summary || 'nothing new', p.mail === 'started' && 'mail importing', p.second_try && 'read on a second try', more2(p)) : '',
       join(p.error, p.mail_error && `mail: ${p.mail_error}`, p.forms_error && `forms: ${p.forms_error}`, p.tasks_error && `tasks: ${p.tasks_error}`, p.keep_error && `notes: ${p.keep_error}`)]);
   }
   const g = run.groups;
@@ -720,7 +721,7 @@ export function runReport(orgId) {
   const SAY = { viewer: 'view', commenter: 'comment', editor: 'edit' };
   for (const f of sharedOutside(orgId)) rows.push(['Shared outside', f.name, f.owner, 'Not shared outside here', '',
     `At Google: ${f.who.map((w) => `${w.who === 'link' ? 'anyone with the link' : w.who}${SAY[w.role] ? ` (${SAY[w.role]})` : ''}`).join('; ')}`]);
-  for (const d of run.drives || []) rows.push(['Shared drive', d.name, '', STATUS[d.status] || d.status, d.summary || '', d.error || '']);
+  for (const d of run.drives || []) rows.push(['Shared drive', d.name, '', STATUS[d.status] || d.status, join(d.summary, more2(d)), d.error || '']);
   if (run.drives_error) rows.push(['Shared drive', 'Shared drives', '', 'Not brought', '', run.drives_error]);
   const c = run.chat;
   if (c || run.chat_error) rows.push(['Chat', 'Google Chat history', '', run.chat_error ? 'Not brought' : 'Brought over',
@@ -1002,6 +1003,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
           if (!came) continue;
           const still = new Set([...(again2.drive.failed_names || []), ...(again2.drive.update_failed_names || []), ...(again2.drive.no_room_names || []), ...(again2.drive.update_no_room_names || [])]);
           Object.assign(p, { second_files: came, missing: Math.max(0, (p.missing || 0) - came), missing_names: (p.missing_names || []).filter((n) => still.has(n)) });
+          audit(req, 'migration.google_bring', { target: p.email, details: { second_try: true, files: came } });
           tell();
         } catch { /* as it was: the next run tries them again */ }
       }
@@ -1122,7 +1124,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
           const second = run.stop ? [] : await drives(req, sa, () => {}, () => run.stop, listed.drives).catch(() => []);
           for (const d of run.drives) {
             const s = (second || []).find((x) => x.id === d.id);
-            if (d.refused > 0 && s?.came) Object.assign(d, { second_files: s.came, missing: s.missing || 0, missing_names: s.missing_names || [] });
+            if (d.refused > 0 && s?.came) { Object.assign(d, { second_files: s.came, missing: s.missing || 0, missing_names: s.missing_names || [] }); audit(req, 'migration.google_bring', { target: `Shared drive: ${d.name}`, details: { second_try: true, files: s.came } }); }
           }
           tell();
         }

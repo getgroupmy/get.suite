@@ -205,6 +205,11 @@ await step('a shared drive’s file Google wouldn’t give the first time comes 
   const after = await runNow();
   if (after.drives[0].second_files !== 1 || after.drives[0].missing !== 0 || teamAsked !== 2) throw new Error(`the run now: ${JSON.stringify([after.drives, teamAsked]).slice(0, 400)}`);
   await prog.getByLabel('Verified against Google').getByText(/✓ everything at Google is here \(4 files, .*2 files in shared drives\)/).waitFor({ timeout: 30000 });
+  // The downloaded report and the activity log say it too.
+  const report = (await api(page, 'GET', '/orgs/current/migration/google/report')).body.csv;
+  if (!/Shared drive,Team,,Brought over,[^\n]*1 more file came on a second try/.test(report)) throw new Error(`the report: ${report.slice(0, 900)}`);
+  const log2 = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
+  if (!/Shared drive: Team/.test(log2) || !/second_try/.test(log2)) throw new Error(`the activity log: ${log2.slice(0, 500)}`);
   await prog.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/restart-second-drive.png`, fullPage: true });
   errors = [];

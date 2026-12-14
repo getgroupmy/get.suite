@@ -1308,6 +1308,13 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const t2 = (e) => { const p = tried2.find((x) => x.email === e); return [p.status, !!p.second_try, p.first_error || null, p.error || null]; };
   assert.deepEqual([t2('kim@acme.com'), t2('lou@acme.com'), t2('bo@acme.com')], [['done', true, 'Google answered 503', null], ['error', true, 'Google refused: Invalid email or User ID', 'Google refused: Invalid email or User ID'], ['done', false, null, null]]);
   assert.equal(askedOf['kim@acme.com'], 2);
+  // The report and the activity log say what came on a second try.
+  const text2 = (await import('../src/migrate/googledomain.js')).runReport(admin.org_id);
+  assert.match(text2, /Kim Park,kim@acme\.com,Brought over,[^\n]*read on a second try/);
+  assert.match(text2, /Bo Lind,bo@acme\.com,Brought over,[^\n]*1 more file came on a second try/);
+  assert.match(text2, /Shared drive,Sales,,Brought over,[^\n]*1 more file came on a second try/);
+  const logged2 = q("SELECT target, details FROM audit_log WHERE org_id = ? AND action = 'migration.google_bring' AND details LIKE '%second_try%'").all(admin.org_id).map((r) => [r.target, JSON.parse(r.details)]);
+  assert.deepEqual(logged2, [['bo@acme.com', { second_try: true, files: 1 }], ['Shared drive: Sales', { second_try: true, files: 1 }]]);
   // The shared drive with a file Google wouldn't give is gone through a second time, and the file comes then.
   const dr2 = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)).drives;
   assert.deepEqual([drivePasses, dr2.length, dr2[0].summary.startsWith('1 file, 2 members'), dr2[0].second_files, dr2[0].missing, dr2[0].missing_names], [2, 1, true, 1, 0, []]);
