@@ -358,6 +358,19 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual(q("SELECT name FROM files WHERE name IN ('Broken.txt', 'Video.bin') AND trashed = 0 ORDER BY name").all().map((f) => f.name), ['Broken.txt', 'Video.bin']);
   const none = await ana('POST', '/api/orgs/current/migration/google/bring', { retry: true });
   assert.deepEqual([none.status, none.body.error], [400, 'Nothing was found short: Verify the move first']);
+  // Calendars are counted too: an event of Bo's that is at Google and not here makes him short, by events; the retry brings it.
+  const boCal = q("SELECT id FROM users WHERE username = 'bo@acme.com'").get().id;
+  const gone = q('SELECT id, ical_uid FROM events WHERE owner_id = ? AND recur_parent IS NULL LIMIT 1').get(boCal);
+  q('DELETE FROM events WHERE id = ?').run(gone.id);
+  q('DELETE FROM google_events_brought WHERE user_id = ? AND uid = ?').run(boCal, gone.ical_uid);
+  const cal = (await ana('GET', '/api/orgs/current/migration/google/verify')).body;
+  const boNow = cal.people.find((p) => p.email === 'bo@acme.com');
+  assert.deepEqual([cal.ok, boNow.ok, boNow.events.google - boNow.events.here, cal.people.find((p) => p.email === 'kim@acme.com').events.google > 0], [false, false, 1, true]);
+  assert.match((await import("../src/migrate/googledomain.js")).lastVerified(q("SELECT org_id FROM users WHERE id = ?").get(boCal).org_id).short.join('; '), new RegExp(`Bo Lind \\(${boNow.events.here} of ${boNow.events.google} events\\)`));
+  assert.equal((await ana('POST', '/api/orgs/current/migration/google/bring', { retry: true })).status, 202);
+  const calRun = await finished();
+  assert.ok(q('SELECT 1 FROM events WHERE owner_id = ? AND ical_uid = ?').get(boCal, gone.ical_uid), 'the event is back');
+  assert.deepEqual([calRun.verified.events[0], calRun.verified.can_retry], [calRun.verified.events[1], false]);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.
@@ -1294,7 +1307,7 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const proven = (await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps.find((s) => s.key === 'verified');
   assert.deepEqual([proven.ok, !!proven.skipped], [false, false]);
   assert.match(proven.detail, /^Verified .* UTC: \d (is|are) short \(.*\(No account here yet\).*\)\. Bring what’s new since, then Verify the move again$/);
-  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ files in shared drives; verified [^"]+",/);
+  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ events, \d+ of \d+ files in shared drives; verified [^"]+",/);
   // Someone suspended at Google isn't moved: said (it doesn't hold the switch up), with what to do to keep what they have.
   assert.match(body.steps[1].detail, /^1 account \(gone@acme\.com\): Google lets nobody read a suspended account, so its own files, calendar and mail stay at Google\. To keep them, transfer the files/);
   assert.equal(body.steps[0].detail, '1 person at Google has no account here yet: Move the whole company here makes them');

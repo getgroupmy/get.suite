@@ -333,8 +333,8 @@ await step('Check what Google allows: everything at first; with the Chat API off
   const arrived = card.getByRole('group', { name: 'What arrived' });
   await arrived.waitFor({ timeout: 20000 });
   const said = await arrived.textContent();
-  if (!/^1 of 3 people and 0 of 1 shared drive has things at Google that aren’t here\. For everyone together: \d+ of \d+ files and \d+ of \d+ contacts arrived; in the shared drives, 1 of 1 file\./.test(said)) throw new Error(`what arrived: ${said}`);
-  await arrived.locator('li', { hasText: 'Bo Lind' }).getByText(/1 of 3 files \(not here: Broken\.txt, Video\.bin\), \d of \d contacts?/).waitFor();
+  if (!/^1 of 3 people and 0 of 1 shared drive has things at Google that aren’t here\. For everyone together: \d+ of \d+ files, \d+ of \d+ contacts and (\d+) of \1 events arrived; in the shared drives, 1 of 1 file\./.test(said)) throw new Error(`what arrived: ${said}`);
+  await arrived.locator('li', { hasText: 'Bo Lind' }).getByText(/1 of 3 files \(not here: Broken\.txt, Video\.bin\), \d of \d contacts?, (\d) of \1 events?/).waitFor(); // (his calendar is all here: the events are counted too)
   if (await arrived.locator('li').count() !== 1) throw new Error(`who is short: ${await arrived.textContent()}`);
   await axe(page, 'checks');
   await list.scrollIntoViewIfNeeded();

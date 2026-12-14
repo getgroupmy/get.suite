@@ -12,9 +12,9 @@ import { notify } from '../notifications.js';
 import { setPhotoOf } from '../routes/users.js';
 import { cleanFeatures } from '../routes/rooms.js';
 import { sendTo } from '../hub.js';
-import { rememberFolders, noteSharedOutside, companyDomains, bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged } from '../mail/googleimport.js';
+import { rememberFolders, noteSharedOutside, companyDomains, bringGoogleData, commentsAsAtGoogle, groupFromGoogle, detailsAsAtGoogle, updateChanged, eventsAtGoogle, eventsHere } from '../mail/googleimport.js';
 import '../othercontacts.js';
-import { googleContacts, personToVcard, googleDriveUsage, googleOtherContacts, googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
+import { googleCalendars, googleContacts, personToVcard, googleDriveUsage, googleOtherContacts, googleSharedDrives, googleDriveMembers, googleDriveItems, googleTaskLists, googleProbe, googleSignatures, googleVacation, googleAutoForwarding, googleMailDelegates, googleMailFilters, googleMailLabels } from './googleapi.js';
 import { gmailFilterRules } from './gmailfilters.js';
 import { forwardingAllowed, cleanAddress, rowOf as forwardingOf } from '../mail/forwarding.js';
 import { setVacation } from '../mail/vacation.js';
@@ -703,7 +703,7 @@ export function runReport(orgId) {
   for (const [what, e] of [['Gmail', run.mail_error], ['Google Forms', run.forms_error], ['Google Tasks', run.tasks_error], ['Google Keep notes', run.keep_error]]) if (e) rows.push(['Everyone', what, '', 'Not brought', '', e]);
   const END = { done: 'Finished', stopped: 'Stopped before the end', interrupted: 'Cut short by a server restart', running: 'Still going' };
   const v = lastVerified(orgId);
-  if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
+  if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.events ? `${v.events[0]} of ${v.events[1]} events, ` : ''}${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
   rows.push(['Run', 'The whole run', '', END[run.status] || run.status, `${run.started_at ? new Date(run.started_at).toISOString() : ''}${run.finished_at ? ` to ${new Date(run.finished_at).toISOString()}` : ''}`, run.error || '']);
   return csvText(rows);
 }
@@ -1079,7 +1079,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     run.finished_at = Date.now();
     if (!run.stop && verify) {
       run.verifying = true; tell();
-      try { await verify(orgId, { listed }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, drive_files: v.drive_files, short: v.short.slice(0, 20), can_retry: v.short_emails.length > 0 || v.short_drives }; }
+      try { await verify(orgId, { listed }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, drive_files: v.drive_files, short: v.short.slice(0, 20), can_retry: v.short_emails.length > 0 || v.short_drives }; }
       catch (e) { console.error('[google move] verifying', e.message); }
     }
     run.verifying = false;
@@ -1155,15 +1155,18 @@ export async function verifyMove(orgId, { listed = null } = {}) {
       if (!u) return domains.size && !domains.has(String(p.email).split('@')[1]?.toLowerCase()) ? null : { name: p.name, email: p.email, error: 'No account here yet' }; // (someone of another domain isn't moved)
       try {
         const had0 = listed?.people.get(p.email.toLowerCase());
-        const token = had0?.files && had0?.contacts ? null : await tokenFor(sa, p.email, DATA_SCOPES.join(' '));
+        const token = had0?.files && had0?.contacts && had0?.events ? null : await tokenFor(sa, p.email, DATA_SCOPES.join(' '));
         const files = had0?.files || (await googleDriveItems(token)).filter((x) => !x.dir && x.gid).map((x) => ({ gid: x.gid, name: x.path.split('/').pop() }));
         const got = new Set(q('SELECT gid FROM google_files_brought WHERE user_id = ?').all(u.id).map((r) => r.gid));
         const lost = files.filter((x) => !got.has(x.gid));
         const cards = had0?.contacts || (await googleContacts(token)).filter((c) => c.resourceName && personToVcard(c)).map((c) => String(c.resourceName));
         const had = new Set(q('SELECT gid FROM google_contacts_brought WHERE user_id = ?').all(u.id).map((r) => r.gid));
         const contactsHere = cards.filter((g) => had.has(g)).length;
+        // Their calendars: the events of the calendars they own (a series once), against what is in their calendar here.
+        const uids = had0?.events || eventsAtGoogle(await googleCalendars(token));
+        const eventsGot = eventsHere(u, uids);
         return { name: u.name, email: p.email, files: { google: files.length, here: files.length - lost.length, missing: lost.slice(0, 5).map((x) => x.name) },
-          contacts: { google: cards.length, here: contactsHere }, ok: !lost.length && contactsHere === cards.length };
+          contacts: { google: cards.length, here: contactsHere }, events: { google: uids.length, here: eventsGot }, ok: !lost.length && contactsHere === cards.length && eventsGot === uids.length };
       } catch (e) { return { name: u.name, email: p.email, error: String(e.message || e).slice(0, 200) }; }
     }))).filter(Boolean));
   }
@@ -1188,9 +1191,9 @@ export async function verifyMove(orgId, { listed = null } = {}) {
   } catch { /* the shared drives can't be listed: the people alone */ }
   const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok), checked_at: Date.now(), people, drives };
   // Remembered (for Ready to switch? and the report): the totals, and who is short of what.
-  const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`].filter(Boolean).join(', ');
+  const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`, x.events && x.events.here < x.events.google && `${x.events.here} of ${x.events.google} events`].filter(Boolean).join(', ');
   const sum = (l, part, k) => l.filter((x) => !x.error).reduce((a, x) => a + x[part][k], 0);
-  q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')],
+  q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')], events: [sum(people, 'events', 'here'), sum(people, 'events', 'google')],
     drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`),
     // (who to bring again for Retry what's missing: the people short with an account here, and whether a shared drive is)
     short_emails: people.filter((x) => !x.ok && x.files).slice(0, 500).map((x) => x.email.toLowerCase()), short_drives: drives.some((d) => !d.ok) }), orgId);
@@ -1238,7 +1241,7 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
     const fresh = now - (run.finished_at || 0) < 24 * 3600e3;
     // The last Verify the move: proof that it arrived, if it was made after the last run.
     const v = lastVerified(orgId), day = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
-    const counted = v && `${v.files[0]} of ${n(v.files[1], 'file', 'files')}, ${v.contacts[0]} of ${n(v.contacts[1], 'contact', 'contacts')}${v.drive_files[1] ? `, ${v.drive_files[0]} of ${n(v.drive_files[1], 'file', 'files')} in shared drives` : ''}`;
+    const counted = v && `${v.files[0]} of ${n(v.files[1], 'file', 'files')}, ${v.contacts[0]} of ${n(v.contacts[1], 'contact', 'contacts')}${v.events ? `, ${v.events[0]} of ${n(v.events[1], 'event', 'events')}` : ''}${v.drive_files[1] ? `, ${v.drive_files[0]} of ${n(v.drive_files[1], 'file', 'files')} in shared drives` : ''}`;
     const verifiedStep = !v ? { ok: false, skipped: true, detail: 'Not verified yet: Verify the move counts what is at Google against what is here' }
       : v.at < (run.finished_at || 0) ? { ok: false, skipped: true, at: v.at, detail: `Verified ${day(v.at)} UTC, before the last run: Verify the move again` }
         : v.ok ? { ok: true, at: v.at, detail: `Verified ${day(v.at)} UTC: everything at Google is here (${counted})` }

@@ -23,7 +23,7 @@ import { setReminders, remindersOf, readReminders } from '../reminders.js';
 import { cleanCalPrefs } from '../calprefs.js';
 import { setPhoto } from '../contactphotos.js';
 import '../routes/location.js';
-import { googleCalendars, googleCalendarSettings, googleContactPhoto, googleEventColor, googleEventKind, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, personToVcard } from '../migrate/googleapi.js';
+import { googleCalendars, googleCalendarSettings, googleContactPhoto, googleEventColor, googleEventKind, googleContacts, googleContactGroups, googleDriveItems, googleComments, calendarIcs, eventToIcs, personToVcard } from '../migrate/googleapi.js';
 import { intoDrive } from '../routes/takeout.js';
 import { importCalendar } from '../calimport.js';
 import { addCalendar } from '../mycalendars.js';
@@ -246,13 +246,28 @@ const CAL_COLORS = ['#039be5', '#7986cb', '#33b679', '#8e24aa', '#e67c73', '#f6b
  * Bring the person's Google calendars (the main one into theirs, each other as a calendar of its own, the
  * same one again next time) and contacts (people already here are skipped). → { calendar, contacts }
  */
+/**
+ * The events of someone's own Google calendars that a move brings, by their iCal ids: a series once, without the
+ * cancelled ones and those that can't be made into an event. (For counting what is at Google against what is here.)
+ */
+export const eventsAtGoogle = (cals) => [...new Set(cals.flatMap((c) => c.events).filter((ev) => !ev.recurringEventId && ev.status !== 'cancelled' && eventToIcs(ev)).map((ev) => ev.iCalUID || `${ev.id}@google.com`))];
+/**
+ * How many of those are here for this person: brought into their calendar (also when deleted here since), in it
+ * already, or a colleague's meeting here they are a guest of (their own copy of it isn't brought).
+ */
+export const eventsHere = (user, uids) => {
+  const got = new Set(q('SELECT uid FROM google_events_brought WHERE user_id = ?').all(user.id).map((r) => r.uid));
+  return uids.filter((uid) => got.has(uid) || !!q('SELECT 1 FROM events WHERE owner_id = ? AND ical_uid = ?').get(user.id, uid)
+    || !!q('SELECT 1 FROM events e JOIN event_guests g ON g.event_id = e.id AND g.user_id = ? WHERE e.ical_uid = ? AND e.recur_parent IS NULL').get(user.id, uid)).length;
+};
 export async function bringGoogleData(user, token, { calendar = true, contacts = true, drive = false, aclToken = null, sayUnshared = false, seen = null } = {}, onStep = () => {}) {
-  // (seen: filled with what was listed at Google — files: [{ gid, name }], contacts: [gid] — for the run's own count afterwards)
+  // (seen: filled with what was listed at Google — files: [{ gid, name }], contacts: [gid], events: [uid] — for the run's own count afterwards)
   const out = {};
   if (calendar) {
     onStep('calendar');
     const cals = await googleCalendars(token, { aclToken }).catch((e) => { throw bad(`Couldn’t read your Google calendars: ${e.message}`); });
     const res = { added: 0, skipped: 0, calendars: [] };
+    if (seen) seen.events = eventsAtGoogle(cals);
     const known = new Map(q('SELECT uid, updated, sig, extra FROM google_events_brought WHERE user_id = ?').all(user.id).map((r) => [r.uid, r]));
     const fresh = new Set(); // the events added or updated this time
     const me = String(user.username).toLowerCase();
