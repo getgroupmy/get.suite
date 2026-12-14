@@ -1143,7 +1143,7 @@ test('every night: once turned on by an admin, what is new at Google is brought 
   let note = null;
   for (let i = 0; i < 100 && !note; i++) { note = q("SELECT title, body, link FROM notifications WHERE user_id = ? AND title LIKE 'Last night%' ORDER BY created_at DESC").get(admin.id); if (!note) await new Promise((x) => setTimeout(x, 50)); }
   assert.match(note.title, /^Last night’s move from Google: \d+ problems?/);
-  assert.deepEqual([note.link, /Download report/.test(note.body)], ['/admin?tab=moving', true]);
+  assert.deepEqual([note.link, /Download report/.test(note.body)], ['/admin?tab=moving&ready=1', true]);
   assert.equal(q("SELECT COUNT(*) AS n FROM notifications n JOIN users u ON u.id = n.user_id WHERE n.title LIKE 'Last night%' AND u.username = 'kim@acme.com'").get().n, 0); // not to someone who isn't an admin
   // Files that didn't come (no room here, or Google wouldn't give them) are said too, by name, even with no other problem.
   const { nightlyNote } = await import('../src/migrate/googledomain.js');
@@ -1844,7 +1844,7 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   let told = null;
   for (let i = 0; i < 40 && !told; i++) { told = q("SELECT title, body, link FROM notifications WHERE user_id = ? AND title LIKE 'The move from Google has finished:%' ORDER BY rowid DESC LIMIT 1").get(admin.id); if (!told) await new Promise((r) => setTimeout(r, 50)); }
   assert.ok(told, 'no notification');
-  assert.deepEqual([told.title, told.body, told.link], [`The move from Google has finished: ${grun.how.text}`, grun.how.next, '/admin?tab=moving']);
+  assert.deepEqual([told.title, told.body, told.link], [`The move from Google has finished: ${grun.how.text}`, grun.how.next, '/admin?tab=moving&ready=1']);
   assert.match(grun.how.text, /^(Everything at Google is here|Not everything is here yet): /);
   // A file Google won't give the second time either stays named as missing, and nothing is said to have come.
   const never = [];

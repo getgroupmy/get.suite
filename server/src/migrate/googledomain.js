@@ -1298,7 +1298,7 @@ export function runNightly({ now = Date.now(), bring = bringEveryone } = {}) {
 export function finishedNote(userId, run) {
   if (run?.status !== 'done') return; // (stopped by them, or cut short: the card says so)
   const how = run.how || moveSummary(run);
-  notify([userId], { kind: 'system', title: `The move from Google has finished: ${how.text}`.slice(0, 300), body: how.next, link: '/admin?tab=moving', actor: null });
+  notify([userId], { kind: 'system', title: `The move from Google has finished: ${how.text}`.slice(0, 300), body: how.next, link: '/admin?tab=moving&ready=1', actor: null }); // (Ready to switch? opened: what is left)
 }
 export async function nightlyNote(orgId, run) {
   const problems = (run.people || []).filter((p) => p.status === 'error').length + (run.drives || []).filter((d) => d.status === 'error').length
@@ -1311,7 +1311,7 @@ export async function nightlyNote(orgId, run) {
   const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
   const said = [problems && n(problems, 'problem', 'problems'), fresh && `${n(fresh, 'person', 'people')} new at Google with no account here`, miss.n && `${n(miss.n, 'file', 'files')} that didn’t come`, short.length && `${short.length} short of what ${short.length === 1 ? 'it has' : 'they have'} at Google`].filter(Boolean).join(', ');
   notify(q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id), { kind: 'system', title: `Last night’s move from Google: ${said}`,
-    body: `${problems ? 'Admin → Moving here shows what couldn’t be brought, and Download report (.csv) lists it. ' : ''}${fresh ? 'Move the whole company here makes their accounts and shows their passwords. ' : ''}${miss.n ? `Still at Google: ${miss.names.slice(0, 5).join(', ')}${miss.n > Math.min(5, miss.names.length) ? '…' : ''}. If there was no room here, give more storage (Admin → Storage): tonight’s run tries again. ` : ''}${short.length ? `Counted against Google after the run, short: ${short.slice(0, 5).join('; ')}${short.length > 5 ? '…' : ''}.` : ''}`.trim(), link: '/admin?tab=moving', actor: null });
+    body: `${problems ? 'Admin → Moving here shows what couldn’t be brought, and Download report (.csv) lists it. ' : ''}${fresh ? 'Move the whole company here makes their accounts and shows their passwords. ' : ''}${miss.n ? `Still at Google: ${miss.names.slice(0, 5).join(', ')}${miss.n > Math.min(5, miss.names.length) ? '…' : ''}. If there was no room here, give more storage (Admin → Storage): tonight’s run tries again. ` : ''}${short.length ? `Counted against Google after the run, short: ${short.slice(0, 5).join('; ')}${short.length > 5 ? '…' : ''}.` : ''}`.trim(), link: '/admin?tab=moving&ready=1', actor: null });
 }
 /**
  * Proof that it arrived: for each person at Google with an account here, the files they own in Google Drive and
