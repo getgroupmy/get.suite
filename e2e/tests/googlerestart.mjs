@@ -1,0 +1,136 @@
+// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8193/token GOOGLE_ADMIN_URL=http://127.0.0.1:8193 GOOGLE_API_URL=http://127.0.0.1:8193 GOOGLE_PEOPLE_URL=http://127.0.0.1:8193 GOOGLE_CHAT_URL=http://127.0.0.1:8193 GOOGLE_FORMS_URL=http://127.0.0.1:8193 GOOGLE_TASKS_URL=http://127.0.0.1:8193 GOOGLE_KEEP_URL=http://127.0.0.1:8193 GOOGLE_GMAIL_URL=http://127.0.0.1:8193 GOOGLE_RESUME_AFTER_MS=1500
+// e2e-restart (the server is stopped in the middle of a move; like Docker, it is started again)
+// A whole-company move from Google cut short by a server restart picks itself up and goes to its end.
+import { chromium } from 'playwright';
+const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
+const SP = process.argv[2];
+const B = process.env.BASE || 'http://localhost:8080';
+const browser = await chromium.launch();
+let errors = [];
+let failed = 0;
+const mk = async (who) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
+  p.on('console', (m) => m.type() === 'error' && !/40[0-4]|50[0-9]|Failed to fetch|ERR_CONNECTION|WebSocket|Content Security|sandboxed/.test(m.text()) && errors.push(`${who}: ${m.text()}`));
+  return p;
+};
+const page = await mk('olivia');
+const step = async (name, fn, p = page) => {
+  try { await fn(); console.log('PASS', name); }
+  catch (e) { failed++; console.log('FAIL', name, e.message.split('\n')[0], (String(e.stack).match(/e2e[\w-]*\.mjs:\d+/g) || []).slice(0, 2).join(' ')); await p.screenshot({ path: `${SP}/shots/fail-${name.replace(/\W+/g, '_')}.png` }); }
+};
+const api = (p, method, url, body) => p.evaluate(async ([m, u, b]) => {
+  const r = await fetch('/api' + u, { method: m, headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
+  return { status: r.status, body: await r.json().catch(() => null) };
+}, [method, url, body]);
+const signIn = async (p, email) => { await p.goto(B); await p.evaluate(async (e) => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: e, password: 'password123' }) }), email); };
+const until = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; for (;;) { v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 150)); } };
+await step('setup', async () => {
+  await page.goto(B);
+  await page.getByLabel('Your company name').fill('Acme Trading');
+  await page.getByLabel('Company domain').fill('acme.com');
+  await page.getByLabel('Your full name').fill('Olivia Owner');
+  await page.getByLabel('Address before @').fill('olivia');
+  await page.getByLabel('Password', { exact: true }).fill('password123');
+  await page.getByLabel('Confirm password').fill('password123');
+  await page.getByRole('button', { name: 'Create workspace' }).click();
+  await page.getByRole('link', { name: 'Drive', exact: true }).first().waitFor();
+});
+const http = await import('node:http');
+const crypto = await import('node:crypto');
+const fs = await import('node:fs');
+const { execSync } = await import('node:child_process');
+const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const key = JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
+// A stand-in for Google. While `hold` is on, Kim's calendars aren't answered: the move waits on her.
+let hold = false, kimAsked = 0;
+const waiting = [];
+const g = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  const json = (code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+  if (u.pathname === '/token') {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => json(200, { access_token: `tok:${JSON.parse(Buffer.from(String(new URLSearchParams(body).get('assertion')).split('.')[1], 'base64url')).sub}`, expires_in: 3600 }));
+    return undefined;
+  }
+  const me = String(req.headers.authorization || '').replace('Bearer tok:', '');
+  if (u.pathname === '/calendar/v3/users/me/calendarList') {
+    const answer = () => json(200, { items: [{ id: 'main', summary: me, primary: true }] });
+    if (me === 'kim@acme.com') { kimAsked++; if (hold) return waiting.push(answer); }
+    return answer();
+  }
+  if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
+  if (u.pathname === '/v1/people/me/connections') return json(200, { connections: [{ resourceName: 'people/1', names: [{ displayName: `Supplier of ${me}` }], emailAddresses: [{ value: 'supplier@example.com' }] }] });
+  if (u.pathname === '/admin/directory/v1/groups') return json(200, { groups: [] });
+  if (u.pathname === '/admin/directory/v1/customer/my_customer/resources/calendars') return json(200, { items: [] });
+  if (u.pathname === '/tasks/v1/users/@me/lists') return json(200, { items: [] });
+  if (u.pathname === '/v1/notes') return json(200, {});
+  if (u.pathname === '/v1/spaces') return json(200, { spaces: [] });
+  if (u.pathname === '/drive/v3/drives') return json(200, { drives: [] });
+  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q')?.startsWith("'root'") ? { files: [{ id: `f-${me}`, name: `Plan of ${me}.txt`, mimeType: 'text/plain', size: '4' }] } : { files: [] });
+  if (/^\/drive\/v3\/files\/f-/.test(u.pathname)) { res.writeHead(200); return res.end('plan'); }
+  if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
+    { primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
+    { primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' } },
+    { primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' } },
+  ] });
+  json(404, {});
+});
+await new Promise((r) => g.listen(8193, '127.0.0.1', r));
+const card = page.getByRole('region', { name: 'Everyone from Google Workspace' });
+const runNow = async () => (await api(page, 'GET', '/orgs/current/migration/google')).body?.run;
+await step('a whole-company move is under way: Bo is done, Kim is being read', async () => {
+  const saved = await api(page, 'PUT', '/orgs/current/migration/google', { key, admin: 'olivia@acme.com' });
+  if (saved.status !== 200) throw new Error(`connecting: ${JSON.stringify(saved).slice(0, 300)}`);
+  const found = (await api(page, 'GET', '/orgs/current/migration/google/people')).body;
+  const made = await api(page, 'POST', '/users/import', { csv: found.csv });
+  if (made.status !== 200) throw new Error(`accounts: ${JSON.stringify(made).slice(0, 300)}`);
+  hold = true;
+  const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { anyway: true });
+  if (started.status !== 202) throw new Error(`starting: ${JSON.stringify(started).slice(0, 300)}`);
+  await until(async () => { const r = await runNow(); return r?.status === 'running' && r.people.some((p) => p.status === 'done') && waiting.length > 0; }, 30000);
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByRole('status', { name: 'Bringing everyone over' }).getByText(/of 3 done/).waitFor({ timeout: 15000 });
+  await page.screenshot({ path: `${SP}/shots/restart-before.png`, fullPage: true });
+});
+await step('the server restarts in the middle: the move picks itself up, skips who was done, and finishes', async () => {
+  const before = await runNow();
+  const doneBefore = before.people.filter((p) => p.status === 'done').map((p) => p.email);
+  const port = new URL(B).port || '8080';
+  const pid = execSync(`lsof -ti tcp:${port} -sTCP:LISTEN`).toString().trim().split('\n')[0];
+  if (!/^\d+$/.test(pid)) throw new Error(`the server's process: ${pid}`);
+  process.kill(Number(pid), 'SIGKILL'); // (cut off, as a crash or a power cut would)
+  hold = false; waiting.length = 0; // Google answers again
+  const asked = kimAsked;
+  // Back up (started again, as Docker would), and the run goes on by itself: nobody clicks anything.
+  await until(async () => { try { return (await fetch(`${B}/api/health`)).status < 500; } catch { return false; } }, 30000);
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.getByText(/finished \(picked up again after a server restart\)/).waitFor({ timeout: 60000 });
+  const after = await runNow();
+  if (after.status !== 'done' || after.resumed !== 1) throw new Error(`the run now: ${JSON.stringify([after.status, after.resumed])}`);
+  // Who was finished before the restart wasn't read again; Kim, cut off half-way, was.
+  const skipped = after.people.filter((p) => p.status === 'skipped').map((p) => p.email);
+  if (doneBefore.some((e) => !skipped.includes(e)) || after.people.find((p) => p.email === 'kim@acme.com').status !== 'done' || kimAsked <= asked) throw new Error(`after: ${JSON.stringify([doneBefore, after.people.map((p) => [p.email, p.status]), kimAsked, asked])}`);
+  await prog.locator('li', { hasText: 'Kim Park' }).getByText(/✓ 1 file, 1 event, 1 contact/).waitFor();
+  // Nothing came twice: one Plan and one Review for each person.
+  await signIn(page, 'olivia@acme.com');
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByRole('button', { name: 'Verify the move' }).click();
+  await card.getByRole('group', { name: 'What arrived' }).getByText(/^Everything at Google is here: 3 files, 3 contacts and 3 events/).waitFor({ timeout: 30000 });
+  const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
+  if (!/resumed/.test(log)) throw new Error(`the activity log: ${log.slice(0, 400)}`);
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/restart-after.png`, fullPage: true });
+  errors = []; // (requests cut off while the server was down)
+});
+g.close();
+if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
+console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
+await browser.close();
+process.exit(failed ? 1 : 0);

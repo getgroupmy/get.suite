@@ -1381,6 +1381,6 @@ export function resumeInterrupted({ bring = bringEveryone } = {}) {
   return started;
 }
 export function scheduleGoogleNightly() {
-  setTimeout(() => { try { resumeInterrupted(); } catch (e) { console.error('[google move] picking up', e.message); } }, 20e3).unref(); // (once the server is up)
+  setTimeout(() => { try { resumeInterrupted(); } catch (e) { console.error('[google move] picking up', e.message); } }, Number(process.env.GOOGLE_RESUME_AFTER_MS) || 20e3).unref(); // (once the server is up)
   setInterval(() => { try { runNightly(); } catch (e) { console.error('[google nightly]', e.message); } }, 20 * 60e3).unref();
 }

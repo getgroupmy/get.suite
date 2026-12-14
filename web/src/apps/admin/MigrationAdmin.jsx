@@ -31,12 +31,14 @@ function GoogleWorkspace() {
   const [ready, setReady] = useState(null); // what is left before switching over, when asked
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
   // While everyone's things are being brought over, the progress is read again every two seconds.
+  // (Also while a run cut short by a server restart waits to pick itself up: the page then shows it going again.)
   const running = g?.run?.status === 'running';
+  const waking = g?.run?.status === 'interrupted' && !g.run.retry && (g.run.resumed || 0) < 3;
   useEffect(() => {
-    if (!running) return undefined;
-    const t = setInterval(() => get('/orgs/current/migration/google').then(setG).catch(() => {}), 2000);
+    if (!running && !waking) return undefined;
+    const t = setInterval(() => get('/orgs/current/migration/google').then(setG).catch(() => {}), running ? 2000 : 4000);
     return () => clearInterval(t);
-  }, [running]);
+  }, [running, waking]);
   if (!g) return null;
   const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : []), ...(g.chat_scopes || []), ...(g.forms_scopes || []), ...(g.groups_scope ? [g.groups_scope] : []), ...(g.tasks_scope ? [g.tasks_scope] : []), ...(g.keep_scope ? [g.keep_scope] : []), ...(g.rooms_scope ? [g.rooms_scope] : []), ...(g.mail_settings_scope ? [g.mail_settings_scope] : []), ...(g.cal_sharing_scope ? [g.cal_sharing_scope] : []), ...(g.other_contacts_scope ? [g.other_contacts_scope] : [])].join(', ');
   const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive', forms: 'forms', tasks: 'tasks', keep: 'notes', mail: 'mail' };
