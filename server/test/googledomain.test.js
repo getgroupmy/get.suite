@@ -348,6 +348,16 @@ test('everyone’s calendars, contacts and Drive are brought over in the backgro
   assert.deepEqual([run.people[1].missing, run.people[1].missing_names], [2, ['Broken.txt', 'Video.bin']]);
   q("UPDATE users SET drive_quota_mb = NULL WHERE username = 'bo@acme.com'").run(); // (given more storage since)
   brokenAtGoogle = false; // (from here on Google gives the file: it comes on the next run that looks at Bo's Drive, as a new one)
+  // Retry what's missing: only Bo, whom the run's own count found short, is brought again (not everyone, and not the
+  // company-wide parts); both his files come now, and nothing is left to retry.
+  assert.equal((await kim('POST', '/api/orgs/current/migration/google/bring', { retry: true })).status, 403);
+  const retry = await ana('POST', '/api/orgs/current/migration/google/bring', { retry: true });
+  assert.deepEqual([retry.status, retry.body.people.filter((p) => p.status !== 'skipped').map((p) => p.email)], [202, ['bo@acme.com']]);
+  const retried = await finished();
+  assert.deepEqual([retried.people.find((p) => p.email === 'bo@acme.com').summary, retried.groups, retried.chat, retried.verified.can_retry], ['2 new files', null, null, false]);
+  assert.deepEqual(q("SELECT name FROM files WHERE name IN ('Broken.txt', 'Video.bin') AND trashed = 0 ORDER BY name").all().map((f) => f.name), ['Broken.txt', 'Video.bin']);
+  const none = await ana('POST', '/api/orgs/current/migration/google/bring', { retry: true });
+  assert.deepEqual([none.status, none.body.error], [400, 'Nothing was found short: Verify the move first']);
   assert.match(run.people[3].error, /Google refused: Invalid email or User ID/);
   // The company's shared drives came after the people: Marketing with its folder and file, read as its manager Kim,
   // hers here with Bo able to edit and Ana to comment; the one with no one left here is the admin's, empty.

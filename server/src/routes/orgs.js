@@ -2,7 +2,7 @@ import { signatureHtml } from '../mail/forwardhtml.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
-import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan, bringEveryone, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, verifyMove } from '../migrate/googledomain.js';
+import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan, bringEveryone, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, verifyMove, lastVerified } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
 import { cleanGoogleApp } from '../mail/googleimport.js';
 import { sweepInboxes } from '../mail/sweep.js';
@@ -363,7 +363,7 @@ export default function orgRoutes() {
   // answers 412 with { error, checks } and nothing is moved, unless { anyway: true }. A check that passed in the
   // last ten minutes (GET …/check) isn't made again.
   r.post('/current/migration/google/bring', requireAdmin, async (req, res) => {
-    if (req.body?.again !== true && req.body?.anyway !== true) {
+    if (req.body?.again !== true && req.body?.anyway !== true && req.body?.retry !== true) {
       const orgId = req.user.org_id;
       const failing = (c) => c.checks.filter((x) => !x.ok && !x.skipped);
       let c = lastCheck.get(orgId);
@@ -375,6 +375,15 @@ export default function orgRoutes() {
       if (k) { res.status(412).json({ error: `Nothing was moved: ${k} ${k === 1 ? 'thing needs' : 'things need'} setting first (${failing(c).map((x) => x.label).slice(0, 4).join(', ')}${k > 4 ? '…' : ''}). Check what Google allows says how; Move anyway leaves ${k === 1 ? 'it' : 'them'} out`, checks: c.checks }); return; }
     }
     let run;
+    // { retry: true }: only the people and shared drives the last verification found short.
+    if (req.body?.retry === true) {
+      const v = lastVerified(req.user.org_id);
+      if (!v || (!v.short_emails?.length && !v.short_drives)) throw new HttpError(400, 'Nothing was found short: Verify the move first');
+      try { run = bringEveryone(req, { only: { emails: new Set(v.short_emails || []), drives: !!v.short_drives } }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+      audit(req, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people`, details: { retry: true } });
+      res.status(202).json(run);
+      return;
+    }
     try { run = bringEveryone(req, { again: req.body?.again === true }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
     audit(req, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people` });
     res.status(202).json(run);

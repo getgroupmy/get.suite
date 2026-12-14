@@ -891,7 +891,10 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove, only = null } = {}) {
+  // (only: { emails: Set, drives: bool } — just these people again, and the shared drives if any was short; the
+  // company-wide parts (groups, rooms, photos, Chat, mail) are left alone)
+  if (only) { again = true; mail = false; groups = null; rooms = null; photos = null; chat = null; if (!only.drives) drives = null; }
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -910,6 +913,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const mailed = new Set(q("SELECT DISTINCT m.user_id FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status IN ('running', 'done')").all(orgId).map((m) => m.user_id));
   const people = q('SELECT * FROM users WHERE org_id = ? AND disabled = 0 ORDER BY name COLLATE NOCASE').all(orgId).map((u) => {
     // (Forms and Tasks are looked for once per person: someone brought over before those were, gets just them.)
+    if (only && !only.emails.has(u.username.toLowerCase())) return { id: u.id, name: u.name, email: u.username, status: 'skipped', needs: { data: false, mail: false, forms: false, tasks: false, keep: false }, user: u };
     const data = again || !done.has(u.id), post = mail && !mailed.has(u.id);
     const f = !!forms && (data || !formsDone.has(u.id)), t = !!tasks && (data || !tasksDone.has(u.id)), k = !!keep && (data || !keepDone.has(u.id));
     return { id: u.id, name: u.name, email: u.username, status: data || post || f || t || k ? 'waiting' : 'skipped', needs: { data, mail: post, forms: f, tasks: t, keep: k }, user: u };
@@ -1075,7 +1079,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     run.finished_at = Date.now();
     if (!run.stop && verify) {
       run.verifying = true; tell();
-      try { await verify(orgId, { listed }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, drive_files: v.drive_files, short: v.short.slice(0, 20) }; }
+      try { await verify(orgId, { listed }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, drive_files: v.drive_files, short: v.short.slice(0, 20), can_retry: v.short_emails.length > 0 || v.short_drives }; }
       catch (e) { console.error('[google move] verifying', e.message); }
     }
     run.verifying = false;
@@ -1187,7 +1191,9 @@ export async function verifyMove(orgId, { listed = null } = {}) {
   const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`].filter(Boolean).join(', ');
   const sum = (l, part, k) => l.filter((x) => !x.error).reduce((a, x) => a + x[part][k], 0);
   q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')],
-    drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`) }), orgId);
+    drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`),
+    // (who to bring again for Retry what's missing: the people short with an account here, and whether a shared drive is)
+    short_emails: people.filter((x) => !x.ok && x.files).slice(0, 500).map((x) => x.email.toLowerCase()), short_drives: drives.some((d) => !d.ok) }), orgId);
   return out;
 }
 /**

@@ -65,6 +65,14 @@ function GoogleWorkspace() {
     setG(await get('/orgs/current/migration/google'));
     toast(everyone ? 'Bringing over what’s new: it carries on in the background' : 'Moving everyone over: it carries on in the background');
   });
+  // Only the people and shared drives the last verification found short of files, not everyone.
+  const retryShort = () => run(async () => {
+    await post('/orgs/current/migration/google/bring', { retry: true });
+    setProof(null);
+    setG(await get('/orgs/current/migration/google'));
+    toast('Bringing again only what was found short: it carries on in the background');
+  });
+  const canRetry = g.run && !running && (proof ? !proof.ok : !!(g.run.verified && !g.run.verified.ok && g.run.verified.can_retry));
   const tried = g.run ? g.run.people.filter((p) => p.status !== 'skipped') : [];
   const run = async (fn) => { setBusy(true); setError(''); try { await fn(); } catch (e) { setError(e.message); } setBusy(false); };
   const find = () => run(async () => { setDone(null); setPlan(await get('/orgs/current/migration/google/people')); });
@@ -138,6 +146,7 @@ function GoogleWorkspace() {
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setChecks(null); setChecks((await get('/orgs/current/migration/google/check')).checks); })}>Check what Google allows</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setReady(null); setReady((await get('/orgs/current/migration/google/switch')).steps); })}>Ready to switch?</button>
             {g.run && <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { setProof(null); setProof(await get('/orgs/current/migration/google/verify')); })}>Verify the move</button>}
+            {canRetry && <button type="button" className="btn" disabled={busy} title="Brings again only the people and shared drives found short of files, not everyone" onClick={retryShort}>Retry what’s missing</button>}
             <button type="button" className="link-btn small" disabled={busy} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { clear: true })); setPlan(null); setDone(null); toast('Disconnected: the key is forgotten'); })}>Disconnect</button>
           </div>
           {proof && (() => {

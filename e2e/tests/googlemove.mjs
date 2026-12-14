@@ -713,6 +713,30 @@ await step('Bring what’s new every night can be turned on, stays on after a re
   await box.click();
   await page.getByText('Not every night any more').waitFor();
 });
+await step('Retry what’s missing brings again only who the verification found short, not everyone', async () => {
+  more = true; // (the shared drive has a file Google won't give, again)
+  const st = async () => (await api(page, 'GET', '/orgs/current/migration/google')).body.run?.status;
+  for (let i = 0; i < 60 && (await st()) === 'running'; i++) await page.waitForTimeout(500); // (the run before has finished)
+  await page.reload();
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByText('One click does all of it').waitFor({ timeout: 15000 });
+  await card.getByRole('button', { name: 'Verify the move' }).click({ timeout: 10000 }).catch(async (e) => { throw new Error(`${e.message.slice(0, 200)} :: ${(await card.textContent()).slice(0, 1200)}`); });
+  await card.getByRole('group', { name: 'What arrived' }).locator('li', { hasText: 'Marketing (shared drive)' }).getByText(/not here: .*Lost\.txt/).waitFor({ timeout: 30000 }).catch(async (e) => { throw new Error(`what arrived: ${(await card.getByRole('group', { name: 'What arrived' }).textContent().catch(() => 'no such group')).slice(0, 1500)}`); });
+  await card.getByRole('button', { name: 'Retry what’s missing' }).click();
+  await page.getByText('Bringing again only what was found short').waitFor();
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.getByText(/skipped \(already brought over\).*finished/).waitFor({ timeout: 40000 });
+  await prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Marketing' }).getByText(/Lost\.txt/).waitFor({ timeout: 20000 });
+  const now = (await api(page, 'GET', '/orgs/current/migration/google')).body.run;
+  const went = now.people.filter((p) => p.status !== 'skipped').map((p) => p.email);
+  if (JSON.stringify(went) !== '["olivia@acme.com"]') // (the one person short of a file by now; Kim and Bo are skipped)
+    throw new Error(`who was brought again: ${JSON.stringify(went)}`);
+  if (now.drives?.[0]?.status !== 'done' || now.groups || now.chat) throw new Error(`the rest of the run: ${JSON.stringify([now.drives, now.groups, now.chat]).slice(0, 300)}`);
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/move-retry.png`, fullPage: true });
+  await axe(page, 'retry');
+  more = false;
+});
 g.close();
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
