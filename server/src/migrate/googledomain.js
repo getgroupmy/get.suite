@@ -554,16 +554,15 @@ export const GROUPS_SCOPE = 'https://www.googleapis.com/auth/admin.directory.gro
  * A group with no email address here gets the one it has at Google (when at one of the company's domains here, and free).
  * → { status, groups, created, members (added), left_out (addresses with no account here), addresses (given, when any) }
  */
-export async function bringGroups(req, sa) {
-  const orgId = req.user.org_id;
-  const token = await tokenFor(sa, sa.admin, GROUPS_SCOPE);
-  const get = async (url) => {
-    let r, j;
-    try { r = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) }); j = await r.json().catch(() => ({})); }
-    catch { throw fail('Google couldn’t be reached. Try again in a moment.', 502); }
-    if (!r.ok) throw fail(`Google wouldn’t list the groups (${j.error?.message || r.status})`);
-    return j;
-  };
+const groupsGet = (token) => async (url) => {
+  let r, j;
+  try { r = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30000) }); j = await r.json().catch(() => ({})); }
+  catch { throw fail('Google couldn’t be reached. Try again in a moment.', 502); }
+  if (!r.ok) throw fail(`Google wouldn’t list the groups (${j.error?.message || r.status})`);
+  return j;
+};
+/** The company's groups at Google (not their members): [{ id, email, name, description }], up to 2,000. */
+const googleGroupList = async (get) => {
   const list = [];
   let page = '';
   do {
@@ -571,6 +570,12 @@ export async function bringGroups(req, sa) {
     for (const g of j.groups || []) if (g.id && EMAIL.test(String(g.email || ''))) list.push({ id: String(g.id), email: String(g.email).toLowerCase(), name: String(g.name || g.email).trim().slice(0, 80), description: String(g.description || '').trim().slice(0, 300) });
     page = j.nextPageToken || '';
   } while (page && list.length < 2000);
+  return list;
+};
+export async function bringGroups(req, sa) {
+  const orgId = req.user.org_id;
+  const get = groupsGet(await tokenFor(sa, sa.admin, GROUPS_SCOPE));
+  const list = await googleGroupList(get);
   const here = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
   const domains = new Set(q('SELECT name FROM domains WHERE org_id = ?').all(orgId).map((d) => d.name.toLowerCase()));
   const st = { status: 'done', groups: 0, created: 0, members: 0, left_out: 0 };
@@ -712,7 +717,7 @@ export function runReport(orgId) {
   for (const [what, e] of [['Gmail', run.mail_error], ['Google Forms', run.forms_error], ['Google Tasks', run.tasks_error], ['Google Keep notes', run.keep_error]]) if (e) rows.push(['Everyone', what, '', 'Not brought', '', e]);
   const END = { done: 'Finished', stopped: 'Stopped before the end', interrupted: 'Cut short by a server restart', running: 'Still going' };
   const v = lastVerified(orgId);
-  if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.events ? `${v.events[0]} of ${v.events[1]} events, ` : ''}${v.tasks ? `${v.tasks[0]} of ${v.tasks[1]} tasks, ` : ''}${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
+  if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.events ? `${v.events[0]} of ${v.events[1]} events, ` : ''}${v.tasks ? `${v.tasks[0]} of ${v.tasks[1]} tasks, ` : ''}${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives${v.groups ? `, ${v.groups[0]} of ${v.groups[1]} groups` : ''}; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
   rows.push(['Run', 'The whole run', '', END[run.status] || run.status, `${run.started_at ? new Date(run.started_at).toISOString() : ''}${run.finished_at ? ` to ${new Date(run.finished_at).toISOString()}` : ''}`, run.error || '']);
   return csvText(rows);
 }
@@ -903,7 +908,7 @@ export function directoryPlan(orgId, people) {
 export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove, only = null } = {}) {
   // (only: { emails: Set, drives: bool } — just these people again, and the shared drives if any was short; the
   // company-wide parts (groups, rooms, photos, Chat, mail) are left alone)
-  if (only) { again = true; mail = false; groups = null; rooms = null; photos = null; chat = null; if (!only.drives) drives = null; }
+  if (only) { again = true; mail = false; if (!only.groups) groups = null; rooms = null; photos = null; chat = null; if (!only.drives) drives = null; }
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -1088,7 +1093,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     run.finished_at = Date.now();
     if (!run.stop && verify) {
       run.verifying = true; tell();
-      try { await verify(orgId, { listed, reuse: only }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, ...(v.tasks && { tasks: v.tasks }), drive_files: v.drive_files, short: v.short.slice(0, 20), ...(v.reused && { reused: v.reused }), can_retry: v.short_emails.length > 0 || v.short_drives }; }
+      try { await verify(orgId, { listed, reuse: only }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, ...(v.tasks && { tasks: v.tasks }), drive_files: v.drive_files, short: v.short.slice(0, 20), ...(v.reused && { reused: v.reused }), ...(v.groups && { groups: v.groups }), can_retry: v.short_emails.length > 0 || v.short_drives || !!v.short_groups }; }
       catch (e) { console.error('[google move] verifying', e.message); }
     }
     run.verifying = false;
@@ -1211,12 +1216,23 @@ export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
       drives.push({ name: d.name, files: { google: files.length, here: files.length - lost.length, missing: lost.slice(0, 5).map((x) => x.name) }, ok: !lost.length });
     }
   } catch { /* the shared drives can't be listed: the people alone */ }
-  const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok), checked_at: Date.now(), people, drives };
+  // The company's groups: each one at Google against the group made (or found) for it here. Left out when Google
+  // won't list the groups (their own scope).
+  let groups = null;
+  if (reuse && !reuse.groups && before?.groups) { groups = { google: before.groups[1], here: before.groups[0], missing: [] }; }
+  else try {
+    const at = await googleGroupList(groupsGet(await tokenFor(sa, sa.admin, GROUPS_SCOPE)));
+    const lost = at.filter((g) => !groupFromGoogle(orgId, g.email));
+    groups = { google: at.length, here: at.length - lost.length, missing: lost.slice(0, 5).map((g) => g.name) };
+  } catch { groups = null; }
+  const groupsOk = !groups || groups.here === groups.google;
+  const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok) && groupsOk, checked_at: Date.now(), people, drives, ...(groups && { groups }) };
   // Remembered (for Ready to switch? and the report): the totals, and who is short of what.
   const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`, x.events && x.events.here < x.events.google && `${x.events.here} of ${x.events.google} events`, x.tasks && x.tasks.here < x.tasks.google && `${x.tasks.here} of ${x.tasks.google} tasks`].filter(Boolean).join(', ');
   const sum = (l, part, k) => l.filter((x) => !x.error).reduce((a, x) => a + (x[part]?.[k] || 0), 0);
   q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')], events: [sum(people, 'events', 'here'), sum(people, 'events', 'google')], ...(people.some((x) => x.tasks) && { tasks: [sum(people, 'tasks', 'here'), sum(people, 'tasks', 'google')] }),
-    drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`),
+    drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...[...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`), ...(groupsOk ? [] : [`Groups (${groups.here} of ${groups.google}: ${groups.missing.join(', ')}${groups.google - groups.here > groups.missing.length ? '…' : ''} not here)`])],
+    ...(groups && { groups: [groups.here, groups.google] }), short_groups: !groupsOk,
     // (who to bring again for Retry what's missing: the people short with an account here, and whether a shared drive is)
     // (what was found complete, to be kept by a retry of the others: email → [files, contacts, events]; drives: [{ name, n }])
     per: Object.fromEntries(people.filter((x) => x.ok).slice(0, 2000).map((x) => [x.email.toLowerCase(), [x.files.google, x.contacts.google, x.events.google, x.tasks ? x.tasks.google : null]])), per_drives: drives.filter((d) => d.ok).map((d) => ({ name: d.name, n: d.files.google })),

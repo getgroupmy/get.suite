@@ -1318,7 +1318,7 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const proven = (await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps.find((s) => s.key === 'verified');
   assert.deepEqual([proven.ok, !!proven.skipped], [false, false]);
   assert.match(proven.detail, /^Verified .* UTC: \d (is|are) short \(.*\(No account here yet\).*\)\. Bring what’s new since, then Verify the move again$/);
-  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ events, \d+ of \d+ tasks, \d+ of \d+ files in shared drives; verified [^"]+",/);
+  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ events, \d+ of \d+ tasks, \d+ of \d+ files in shared drives, \d+ of \d+ groups; verified [^"]+",/);
   // Google Tasks are counted too: a task of Kim's that is at Google and wasn't brought makes her short, by tasks.
   const { verifyMove } = await import('../src/migrate/googledomain.js');
   const kimId = q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id;
@@ -1350,6 +1350,17 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const all = await switchChecklist(orgId);
   USERS.push(spare[0]);
   assert.deepEqual([all[0].ok, all[0].detail], [true, 'All 3 at Google']);
+  // The company's groups too: one at Google with no group here is named, and Retry what's missing makes it (the groups alone, nobody's own things).
+  assert.deepEqual(tk2.groups, { google: 1, here: 1, missing: [] });
+  q('DELETE FROM google_groups_brought WHERE org_id = ?').run(admin.org_id);
+  const gv = await verifyMove(admin.org_id);
+  assert.deepEqual([gv.ok, gv.groups], [false, { google: 1, here: 0, missing: ['Everyone'] }]);
+  assert.ok(lastVerified(admin.org_id).short.includes('Groups (0 of 1: Everyone not here)') && lastVerified(admin.org_id).short_groups);
+  const gr = await ana('POST', '/api/orgs/current/migration/google/bring', { retry: true });
+  assert.equal(gr.status, 202);
+  let grun = null;
+  for (let i = 0; i < 100; i++) { grun = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)); if (grun.status !== 'running') break; await new Promise((r) => setTimeout(r, 50)); }
+  assert.deepEqual([grun.status, grun.groups?.groups, grun.verified.groups, lastVerified(admin.org_id).short_groups], ['done', 1, [1, 1], false]);
 });
 
 test('a run can be stopped: it finishes the person it is on, leaves the rest waiting, and a later run does them', async () => {
