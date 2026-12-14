@@ -1442,6 +1442,15 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const later = await switchChecklist(orgId, { mail: true, mx: async (d) => d !== 'acme.com', now: Date.now() + 25 * 3600e3 });
   assert.deepEqual(later.map((s) => [s.key, s.ok]), [['accounts', false], ['suspended', false], ['run', false], ['chat', false], ['fresh', false], ['verified', false], ['mail', false], ['mx:acme.com', false], ['signedin', false]]);
   assert.match(later[6].detail, /^\d of 4 mailboxes copied/);
+  // Someone suspended at Google whose account here is still on (they left after it was made): said, with their id,
+  // and Suspend them here too (the usual suspend for several) clears it.
+  q("INSERT INTO users (id, org_id, username, name, password_hash, created_at) VALUES ('gone-here', ?, 'gone@acme.com', 'Gone Away', 'x', 0)").run(orgId);
+  const leftStep = (await switchChecklist(orgId, { mail: false })).find((s) => s.key === 'left');
+  assert.deepEqual([leftStep?.ok, leftStep?.ids, leftStep?.label], [false, ['gone-here'], 'People suspended at Google are suspended here too']);
+  assert.equal(leftStep.detail, '1 person is suspended at Google but can still sign in here (gone@acme.com): Suspend them here too keeps what they have here, as for anyone suspended');
+  assert.equal((await ana('POST', '/api/users/bulk', { ids: leftStep.ids, action: 'suspend' })).status, 200);
+  assert.equal((await switchChecklist(orgId, { mail: false })).find((s) => s.key === 'left'), undefined);
+  q("DELETE FROM users WHERE id = 'gone-here'").run();
   assert.match(later[7].detail, /MX record still points elsewhere/);
   // Someone whose latest import from Gmail stopped part-way is named on the mail line, with what starts it again.
   const boUser = q("SELECT id FROM users WHERE username = 'bo@acme.com'").get().id;

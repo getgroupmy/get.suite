@@ -1504,6 +1504,12 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
     const gone = plan.people.filter((p) => p.suspended && !p.here);
     if (gone.length) steps.push({ key: 'suspended', label: 'Suspended accounts at Google aren’t moved', ok: false, skipped: true,
       detail: `${n(gone.length, 'account', 'accounts')} (${gone.slice(0, 5).map((p) => p.email).join(', ')}${gone.length > 5 ? ` and ${gone.length - 5} more` : ''}): Google lets nobody read a suspended account, so ${gone.length === 1 ? 'its' : 'their'} own files, calendar and mail stay at Google. To keep them, transfer the files to someone else at Google or un-suspend the account, then run the move again. What they shared with colleagues has come, as copies` });
+    // Someone suspended at Google after their account here was made (they left, say) can still sign in here: said,
+    // with their ids, so they can be suspended here too in one go (what they have here stays, as for anyone suspended).
+    const active = new Map(q('SELECT id, lower(username) AS e FROM users WHERE org_id = ? AND disabled = 0 AND is_super = 0').all(orgId).map((u) => [u.e, u.id]));
+    const left = plan.people.filter((p) => p.suspended && active.has(p.email));
+    if (left.length) steps.push({ key: 'left', label: 'People suspended at Google are suspended here too', ok: false, ids: left.map((p) => active.get(p.email)),
+      detail: `${n(left.length, 'person is', 'people are')} suspended at Google but can still sign in here (${left.slice(0, 5).map((p) => p.email).join(', ')}${left.length > 5 ? ` and ${left.length - 5} more` : ''}): Suspend them here too keeps what they have here, as for anyone suspended` });
   } catch (e) { steps.push({ key: 'accounts', label: 'Everyone at Google has an account here', ok: false, detail: String(e.message || e).slice(0, 300) }); }
   // Accounts made for people who haven't chosen a password of their own yet: until they do, they can't sign in
   // without the password the admin was shown (Sign-in links gives each a link to choose theirs).

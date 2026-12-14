@@ -210,7 +210,8 @@ function GoogleWorkspace() {
             <div className="stack" role="group" aria-label="Before you switch" style={{ gap: 4 }}>
               <p style={{ margin: 0 }}>{ready.every((c) => c.ok || c.skipped) ? <strong>Everything is here: the company can stop using Google.</strong> : <><strong>{ready.filter((c) => !c.ok && !c.skipped).length}</strong> of {ready.length} still to do before the company stops using Google.</>}</p>
               <ul className="gws-people small" style={{ maxHeight: 'none' }}>
-                {ready.map((c) => <li key={c.key}>{c.ok ? '✓' : c.skipped ? '–' : '✗'} {c.label} <span className={c.ok || c.skipped ? 'muted' : 'error'}>· {c.detail}</span></li>)}
+                {ready.map((c) => <li key={c.key}>{c.ok ? '✓' : c.skipped ? '–' : '✗'} {c.label} <span className={c.ok || c.skipped ? 'muted' : 'error'}>· {c.detail}</span>
+                  {c.key === 'left' && c.ids?.length > 0 && <> <button type="button" className="btn small" disabled={busy} onClick={() => run(async () => { await post('/users/bulk', { ids: c.ids, action: 'suspend' }); setReady((await get('/orgs/current/migration/google/switch')).steps); })}>Suspend them here too</button></>}</li>)}
               </ul>
               {!tell && <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => run(async () => { setTell(await get('/orgs/current/migration/google/announcement')); })}>Tell everyone</button>}
               {tell && (
