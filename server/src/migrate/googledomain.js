@@ -986,9 +986,23 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     for (let pass = 0; pass < 2 && !run.stop && !run.error; pass++) {
     if (pass) {
       const failed = run.people.filter((p) => p.status === 'error');
-      if (!failed.length) break;
+      // (and whoever was read, but had files Google wouldn't give: just their Drive again, which brings only what isn't here yet)
+      const refused = run.people.filter((p) => p.status === 'done' && p.refused > 0);
+      if (!failed.length && !refused.length) break;
       await pause(retryAfter);
       if (run.stop) break;
+      for (const p of refused) {
+        if (run.stop) break;
+        try {
+          const again2 = await bring(p.user, await tokenFor(sa, p.email, DATA_SCOPES.join(' ')), { calendar: false, contacts: false, drive: true, sayUnshared: true, seen: null }, () => {});
+          const came = again2?.drive?.files || 0;
+          if (!came) continue;
+          const still = new Set([...(again2.drive.failed_names || []), ...(again2.drive.update_failed_names || []), ...(again2.drive.no_room_names || []), ...(again2.drive.update_no_room_names || [])]);
+          Object.assign(p, { second_files: came, missing: Math.max(0, (p.missing || 0) - came), missing_names: (p.missing_names || []).filter((n) => still.has(n)) });
+          tell();
+        } catch { /* as it was: the next run tries them again */ }
+      }
+      if (!failed.length) break;
       for (const p of failed) { p.first_error = p.error; delete p.error; Object.assign(p, { status: 'waiting', second_try: true }); }
       tell();
     }
@@ -1070,6 +1084,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
           audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });
           p.summary = broughtIn(result);
           const lost = (result.drive?.failed || 0) + (result.drive?.update_failed || 0) + (result.drive?.no_room || 0) + (result.drive?.update_no_room || 0);
+          if (result.drive?.failed) p.refused = result.drive.failed;
           if (lost) Object.assign(p, { missing: lost, missing_names: [...(result.drive.failed_names || []), ...(result.drive.update_failed_names || []), ...(result.drive.no_room_names || []), ...(result.drive.update_no_room_names || [])] });
         }
         if (p.needs.mail && mailOn) {

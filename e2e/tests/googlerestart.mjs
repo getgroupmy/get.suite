@@ -44,7 +44,7 @@ const { execSync } = await import('node:child_process');
 const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const key = JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
 // A stand-in for Google. While `hold` is on, Kim's calendars aren't answered: the move waits on her.
-let hold = false, kimAsked = 0, boFails = 0, boAsked = 0;
+let hold = false, kimAsked = 0, boFails = 0, boAsked = 0, extra = false, extraFails = 0, extraAsked = 0;
 const waiting = [];
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -70,7 +70,8 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/v1/notes') return json(200, {});
   if (u.pathname === '/v1/spaces') return json(200, { spaces: [] });
   if (u.pathname === '/drive/v3/drives') return json(200, { drives: [] });
-  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q')?.startsWith("'root'") ? { files: [{ id: `f-${me}`, name: `Plan of ${me}.txt`, mimeType: 'text/plain', size: '4' }] } : { files: [] });
+  if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q')?.startsWith("'root'") ? { files: [{ id: `f-${me}`, name: `Plan of ${me}.txt`, mimeType: 'text/plain', size: '4' }, ...(extra && me === 'bo@acme.com' ? [{ id: 'x-bo', name: 'Notes of Bo.txt', mimeType: 'text/plain', size: '5' }] : [])] } : { files: [] });
+  if (u.pathname === '/drive/v3/files/x-bo') { extraAsked++; if (extraFails > 0) { extraFails--; return json(404, { error: { message: 'File not found' } }); } res.writeHead(200); return res.end('notes'); }
   if (/^\/drive\/v3\/files\/f-/.test(u.pathname)) { res.writeHead(200); return res.end('plan'); }
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
     { primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
@@ -168,6 +169,23 @@ await step('someone Google wouldn’t answer for is tried a second time by the m
   await prog.getByLabel('Verified against Google').getByText(/✓ everything at Google is here/).waitFor({ timeout: 30000 });
   await prog.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/restart-second-try.png`, fullPage: true });
+  errors = [];
+});
+await step('a file Google wouldn’t give the first time comes on the run’s own second try: just that file, nobody clicks', async () => {
+  extra = true; extraFails = 1; // (Bo has a new file at Google, and the first download of it is refused)
+  const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });
+  if (started.status !== 202) throw new Error(`starting: ${JSON.stringify(started).slice(0, 300)}`);
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.locator('li', { hasText: 'Bo Lind' }).getByText(/\(1 more file came on a second try\)/).waitFor({ timeout: 40000 }).catch(async () => { throw new Error(`no second try shown: ${JSON.stringify([(await runNow()).people.find((p) => p.email === 'bo@acme.com'), extraAsked, extraFails]).slice(0, 600)}`); });
+  await prog.getByText(/3 of 3 done · finished/).waitFor({ timeout: 30000 });
+  const after = await runNow();
+  const bo = after.people.find((p) => p.email === 'bo@acme.com');
+  if (bo.second_files !== 1 || bo.missing !== 0 || bo.second_try || extraAsked !== 2) throw new Error(`the run now: ${JSON.stringify([bo, extraAsked]).slice(0, 400)}`);
+  await prog.getByLabel('Verified against Google').getByText(/✓ everything at Google is here \(4 files/).waitFor({ timeout: 30000 });
+  await prog.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/restart-second-file.png`, fullPage: true });
   errors = [];
 });
 g.close();
