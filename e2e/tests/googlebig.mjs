@@ -326,6 +326,9 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   if (!new RegExp(`\\d+ of \\d+ people since ${today}; not yet: `).test(sinceText)) throw new Error(`the line: ${sinceText}`);
   if (await sinceLine.getByRole('button', { name: /^Remind them at home/ }).count()) throw new Error('Remind them at home is offered though this server doesn’t send mail');
   await page.screenshot({ path: `${SP}/shots/big-since-day.png` });
+  // The plan, written on the day, names them too (to ask directly where the server doesn't send mail).
+  const planToday = (await api(page, 'GET', '/orgs/current/migration/google/switch-plan')).body.text;
+  if (!/\[ \] \d+\. Not signed in here since the day began \(\d+\): .*Cy Moss/.test(planToday)) throw new Error(`the plan on the day: ${planToday.slice(0, 1500)}`);
   const users = (await api(page, 'GET', '/users')).body;
   const bo = (users.users || users).find((u) => u.username === 'bo@acme.com');
   if (!bo || !bo.disabled) throw new Error(`Bo here: ${JSON.stringify(bo)}`);

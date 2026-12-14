@@ -1566,10 +1566,9 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
     }
   }
   // Once the switch-over day has come: who has been here since it began (the rest named, to remind).
-  const day = q('SELECT g_switch_day FROM orgs WHERE id = ?').get(orgId)?.g_switch_day;
-  const since = day ? Date.parse(`${day}T00:00:00`) : NaN;
-  if (since <= now) {
-    const not = people.filter((p) => !(p.last_active >= since));
+  const notYet = notHereSince(orgId, now);
+  if (notYet) {
+    const { day, people: not } = notYet;
     steps.push({ key: 'signedin', label: 'People have signed in here since the switch-over day began', ok: !not.length, ids: not.map((p) => p.id),
       detail: `${people.length - not.length} of ${n(people.length, 'person', 'people')} since ${day}${not.length ? `; not yet: ${not.slice(0, 5).map((p) => p.name).join(', ')}${not.length > 5 ? '…' : ''}` : ''}` });
   } else {
@@ -1578,6 +1577,17 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
   }
   return steps;
 }
+/**
+ * Once the switch-over day has come (by the server's clock): the company's active people who haven't been here since
+ * it began, by name. → { day, people: [{ id, name }] }, or null before the day (or with none picked).
+ */
+export function notHereSince(orgId, now = Date.now()) {
+  const day = q('SELECT g_switch_day FROM orgs WHERE id = ?').get(orgId)?.g_switch_day;
+  const since = day ? Date.parse(`${day}T00:00:00`) : NaN;
+  if (!(since <= now)) return null;
+  return { day, people: q('SELECT id, name FROM users WHERE org_id = ? AND disabled = 0 AND (last_active IS NULL OR last_active < ?) ORDER BY name COLLATE NOCASE').all(orgId, since) };
+}
+const someNames = (people, most = 5) => `${people.slice(0, most).map((p) => p.name).join(', ')}${people.length > most ? ` and ${people.length - most} more` : ''}`;
 /**
  * A run cut short by a server restart is picked up again by itself, as the admin who started it (another admin if
  * they are gone), the way it was asked for: people it had finished are skipped, the rest and the company-wide parts
@@ -1665,6 +1675,8 @@ export async function switchDayPlan(orgId, { steps, mail = mailEnabled(), now = 
   step(!told ? 'Ready to switch? → Tell everyone: an announcement everyone sees at the top of Workspace.'
     : told.starts_at > now ? `The announcement goes up by itself at ${day(told.starts_at)}: check it is there, and send the same words by email if some don’t sign in often.`
       : 'Everyone has been told (the announcement is up): send the same words by email if some don’t sign in often.');
+  const notYet = notHereSince(orgId, now);
+  if (notYet?.people.length) step(`Not signed in here since the day began (${notYet.people.length}): ${someNames(notYet.people, 10)}. Ready to switch? reminds them at home (where this server sends mail); otherwise ask them directly.`);
   out.push('', 'TWO DAYS LATER (once mail sent during the change has arrived)');
   step(`Bring what’s new since once more${mail ? ': mail that still reached Gmail while the change spread comes over too' : ''}.`);
   if (o.g_nightly) step('Untick “Bring what’s new every night”: nothing new arrives at Google any more.');
@@ -1715,6 +1727,9 @@ export function switchDayReminders({ now = Date.now(), orgId = null } = {}) {
       after: { title: 'Two days since switch-over day', body: 'Bring what’s new since once more (mail that still reached Gmail comes over), untick the nightly run, Verify the move, then remove the Client ID at Google and Disconnect here.' },
     }[which];
     const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(o.id).map((u) => u.id);
+    // (two days on: who still hasn't been here since the day, by name: they may be using Google still)
+    const still = which === 'after' ? notHereSince(o.id, now)?.people || [] : [];
+    if (still.length) note.body += ` Not signed in here since the switch-over day: ${someNames(still)}; they may still be using Google (Ready to switch? reminds them).`;
     if (admins.length) notify(admins, { kind: 'system', ...note, link: '/admin?tab=moving', actor: null });
     // (a day passed over, say the server was off: the later reminder stands for it too)
     const done = which === 'after' ? ['before', 'day', 'after'] : which === 'day' ? ['before', 'day'] : ['before'];
