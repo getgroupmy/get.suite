@@ -61,7 +61,7 @@ await step('an announcement for one group: its members see it, others don\'t', a
 await step('Change words: a typo fixed in place; the group sees the new words without reloading', async () => {
   const cur = page.getByRole('list', { name: 'Current announcements' });
   await page.goto(`${B}/admin?tab=announcements`);
-  await cur.locator('li', { hasText: 'New rota for the night shift' }).getByRole('button', { name: 'Change words' }).click();
+  await cur.locator('li', { hasText: 'New rota for the night shift' }).getByRole('button', { name: 'Change' }).click();
   await cur.getByRole('textbox', { name: 'New words' }).fill('New rota for the night shift, from Monday');
   await cur.getByRole('button', { name: 'Save' }).click();
   await page.getByText('Announcement changed').waitFor();
@@ -86,6 +86,17 @@ await step('scheduled for later: listed under Scheduled, not shown yet', async (
   await sched.getByRole('button', { name: 'Cancel' }).waitFor();
   await page.screenshot({ path: `${SP}/shots/announce-scheduled.png` });
   if (await kim.getByText('Maintenance tonight from 22:00').count()) throw new Error('shown before it starts');
+  // Changed while waiting: a later start and an end, the same words.
+  await sched.locator('li', { hasText: 'Maintenance tonight from 22:00' }).getByRole('button', { name: 'Change' }).click();
+  const later = new Date(start + 60e3), end = new Date(start + 864e5);
+  await sched.getByLabel('Starts').fill(localInput(later));
+  await sched.getByLabel(/^Ends/).fill(localInput(end));
+  await sched.getByRole('button', { name: 'Save' }).click();
+  await page.getByText('Announcement changed').waitFor();
+  const row = (await api(page, 'GET', '/announcements/all')).body.find((x) => x.text === 'Maintenance tonight from 22:00');
+  if (row?.starts_at !== later.getTime() || row?.until !== end.getTime()) throw new Error(`after the change: ${JSON.stringify(row)}`);
+  await sched.getByText(`until ${end.toLocaleDateString()}`, { exact: false }).waitFor();
+  start = later.getTime();
 });
 await step('when it starts, it appears in open tabs without reloading, and moves to Showing now', async () => {
   await kim.getByRole('region', { name: 'Announcements' }).getByText('Maintenance tonight from 22:00').waitFor({ timeout: start - Date.now() + 90e3 });

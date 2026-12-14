@@ -144,12 +144,26 @@ export default function announcementRoutes() {
     changed(req.user.org_id);
     res.status(201).json(q('SELECT * FROM announcements WHERE id = ?').get(id));
   });
-  // Change the words of one (up, or still to go up): those who dismissed it aren't shown it again for a correction.
+  // Change one (up, or still to go up): its words { text }, when it ends { until } (null: when taken down) and, while
+  // it hasn't started, when it starts { starts_at } (null or past: now). Those who dismissed it aren't shown it again.
   r.patch('/:id', requireAdmin, (req, res) => {
     const a = q('SELECT * FROM announcements WHERE id = ? AND org_id = ?').get(req.params.id, req.user.org_id);
     if (!a) throw notFound();
-    const text = str(req.body.text, { required: true, name: 'Announcement', max: 300 });
-    q('UPDATE announcements SET text = ? WHERE id = ?').run(text, a.id);
+    const has = (k) => Object.prototype.hasOwnProperty.call(req.body || {}, k);
+    if (!has('text') && !has('starts_at') && !has('until')) throw bad('Nothing to change');
+    const text = has('text') ? str(req.body.text, { required: true, name: 'Announcement', max: 300 }) : a.text;
+    let startsAt = a.starts_at;
+    if (has('starts_at')) {
+      if (!(a.starts_at > now())) throw bad('It has started already: take it down and post it again to start it later');
+      startsAt = req.body.starts_at == null || req.body.starts_at === '' ? now() : Number(req.body.starts_at);
+      if (!Number.isFinite(startsAt)) throw bad('starts_at must be a time');
+      if (startsAt <= now()) startsAt = now(); // (already: straight away)
+      if (startsAt > now() + 366 * 864e5) throw bad('Start it within a year');
+    }
+    const until = has('until') ? (req.body.until == null || req.body.until === '' ? null : Number(req.body.until)) : a.until;
+    if (has('until') && until !== null && (!Number.isFinite(until) || until <= now())) throw bad('Pick an end in the future');
+    if (until !== null && until <= (startsAt || 0)) throw bad('It has to end after it starts');
+    q('UPDATE announcements SET text = ?, starts_at = ?, until = ? WHERE id = ?').run(text, startsAt, until, a.id);
     audit(req, 'announcement.edit', { org: req.user.org_id, target: text.slice(0, 80) });
     changed(req.user.org_id);
     res.json(q('SELECT * FROM announcements WHERE id = ?').get(a.id));

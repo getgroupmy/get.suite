@@ -5751,6 +5751,23 @@ test('announcements: an admin posts one; everyone sees it until they dismiss it 
   assert.deepEqual([changedAnn.status, changedAnn.body.text, changedAnn.body.tone, changedAnn.body.link], [200, 'Office closed Friday and Monday', 'warn', '/calendar']);
   assert.deepEqual((await a('GET', '/api/announcements')).body, [], 'still dismissed');
   assert.equal((await owner('GET', '/api/announcements/all')).body.find((x) => x.id === ann.id).text, 'Office closed Friday and Monday');
+  // When it ends can change too; when it starts only while it hasn't (and never to end before it starts).
+  const day = 864e5, soonStart = Date.now() + 2 * day;
+  assert.equal((await owner('PATCH', `/api/announcements/${ann.id}`, {})).status, 400);
+  assert.equal((await owner('PATCH', `/api/announcements/${ann.id}`, { starts_at: soonStart })).status, 400, 'started already');
+  assert.equal((await owner('PATCH', `/api/announcements/${ann.id}`, { until: Date.now() - 1000 })).status, 400);
+  const ends = await owner('PATCH', `/api/announcements/${ann.id}`, { until: Date.now() + day });
+  assert.deepEqual([ends.status, ends.body.text, ends.body.until > Date.now()], [200, 'Office closed Friday and Monday', true]);
+  assert.equal((await owner('PATCH', `/api/announcements/${ann.id}`, { until: null })).body.until, null);
+  const later = (await owner('POST', '/api/announcements', { text: 'Fire drill', starts_at: soonStart })).body;
+  assert.equal((await owner('PATCH', `/api/announcements/${later.id}`, { until: soonStart - 1000 })).status, 400, 'ends before it starts');
+  const moved = await owner('PATCH', `/api/announcements/${later.id}`, { starts_at: soonStart + day, until: soonStart + 2 * day });
+  assert.deepEqual([moved.status, moved.body.starts_at, moved.body.until, moved.body.text], [200, soonStart + day, soonStart + 2 * day, 'Fire drill']);
+  assert.ok(!(await a('GET', '/api/announcements')).body.some((x) => x.id === later.id), 'not yet');
+  const nowStart = await owner('PATCH', `/api/announcements/${later.id}`, { starts_at: null });
+  assert.ok(nowStart.body.starts_at <= Date.now());
+  assert.ok((await a('GET', '/api/announcements')).body.some((x) => x.id === later.id), 'started now');
+  await owner('DELETE', `/api/announcements/${later.id}`);
   assert.equal((await owner('DELETE', `/api/announcements/${ann.id}`)).status, 200);
   assert.ok(!(await owner('GET', '/api/announcements/all')).body.some((x) => x.id === ann.id));
   void old;

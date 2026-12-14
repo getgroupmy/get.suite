@@ -31,9 +31,9 @@ export default function AnnouncementsAdmin({ mail = false }) {
     } catch (err) { toast(err.message, 'error'); }
   };
   const remove = async (a) => { await del(`/announcements/${a.id}`).catch((e) => toast(e.message, 'error')); load(); };
-  // New words for one (a typo, a changed time): those who dismissed it aren't shown it again.
-  const reword = async (a, text) => {
-    try { await patch(`/announcements/${a.id}`, { text }); toast('Announcement changed'); load(); return true; } catch (e) { toast(e.message, 'error'); return false; }
+  // New words for one (a typo, a changed time), when it ends, and when a scheduled one starts.
+  const reword = async (a, body) => {
+    try { await patch(`/announcements/${a.id}`, body); toast('Announcement changed'); load(); return true; } catch (e) { toast(e.message, 'error'); return false; }
   };
   return (
     <div className="stack" style={{ maxWidth: 720 }}>
@@ -74,15 +74,22 @@ const pad = (n) => String(n).padStart(2, '0');
 const localInput = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
 function AnnouncementList({ list, label, empty, onRemove, onReword }) {
-  const [editing, setEditing] = useState(null); // { id, text } while its words are being changed
+  const [editing, setEditing] = useState(null); // { id, text, start, end } while it is being changed (times as datetime-local values)
   if (list?.length === 0) return empty ? <p className="muted">{empty}</p> : null;
   return (
     <ul className="announcement-admin-list" aria-label={label}>
       {list?.map((a) => (
         <li key={a.id} className="row">
           {editing?.id === a.id ? (
-            <form className="row grow" style={{ gap: 6 }} onSubmit={async (e) => { e.preventDefault(); if (await onReword(a, editing.text.trim())) setEditing(null); }}>
+            <form className="row grow wrap" style={{ gap: 6, alignItems: 'flex-end' }} onSubmit={async (e) => {
+              e.preventDefault();
+              const body = { text: editing.text.trim(), until: editing.end ? new Date(editing.end).getTime() : null };
+              if (a.starts_at > Date.now()) body.starts_at = editing.start ? new Date(editing.start).getTime() : null;
+              if (await onReword(a, body)) setEditing(null);
+            }}>
               <input className="input grow" aria-label="New words" required maxLength={300} autoFocus value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })} />
+              {a.starts_at > Date.now() && <label className="field small"><span>Starts</span><input type="datetime-local" value={editing.start} min={localInput(Date.now())} onChange={(e) => setEditing({ ...editing, start: e.target.value })} /></label>}
+              <label className="field small"><span>Ends (empty: when taken down)</span><input type="datetime-local" value={editing.end} min={localInput(Date.now())} onChange={(e) => setEditing({ ...editing, end: e.target.value })} /></label>
               <button className="btn small primary" disabled={!editing.text.trim()}>Save</button>
               <button type="button" className="btn small" onClick={() => setEditing(null)}>Cancel</button>
             </form>
@@ -92,7 +99,7 @@ function AnnouncementList({ list, label, empty, onRemove, onReword }) {
             {a.starts_at > Date.now() ? ` · from ${when(a.starts_at)}` : ''} · {a.until ? `until ${new Date(a.until).toLocaleDateString()}` : 'until taken down'}
             {!(a.starts_at > Date.now()) && ` · dismissed by ${a.dismissed}`}
             {a.email ? (a.emailed_at ? ` · ✉ emailed to ${a.emailed_to ?? 0}` : ' · ✉ will be emailed') : ''}</span></span>
-          <button type="button" className="btn small" onClick={() => setEditing({ id: a.id, text: a.text })}>Change words</button>
+          <button type="button" className="btn small" onClick={() => setEditing({ id: a.id, text: a.text, start: a.starts_at > Date.now() ? localInput(a.starts_at) : '', end: a.until ? localInput(a.until) : '' })}>Change</button>
           <button type="button" className="btn small" onClick={() => onRemove(a)}>{a.starts_at > Date.now() ? 'Cancel' : 'Take down'}</button>
           </>}
         </li>
