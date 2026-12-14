@@ -1044,6 +1044,10 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   const look = googleDomainOf(admin.org_id).to_look;
   assert.deepEqual(Object.keys(look), ['tasks'], JSON.stringify(look));
   assert.equal(look.tasks.scope, 'https://www.googleapis.com/auth/tasks.readonly');
+  // The run's report lists them too, every address, with the scope to add.
+  const still = (await ana('GET', '/api/orgs/current/migration/google/report')).body.csv.trim().split('\r\n').filter((l) => l.startsWith('Still to look for,'));
+  assert.equal(still.length, 1, JSON.stringify(still));
+  assert.match(still[0], /^Still to look for,Google Tasks,,Not looked for yet,,"?\d+ (person|people) \([^)]*kim@acme\.com[^)]*\): add the scope https:\/\/www\.googleapis\.com\/auth\/tasks\.readonly to the service account’s domain-wide delegation in Google’s Admin console, then Admin → Moving here → Look again"?$/);
   // Ready to switch? says so too, with who and the scope (and not once they have been looked for).
   const sw = (await ana('GET', '/api/orgs/current/migration/google/switch')).body;
   const step = (sw.steps || []).find((x) => x.key === 'looked');
@@ -1058,6 +1062,7 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   assert.ok(visited.includes('kim@acme.com') && visited.length === look.tasks.count, JSON.stringify(visited));
   assert.ok(lookRun.people.filter((p) => p.status === 'done').every((p) => visited.includes(p.email)), JSON.stringify(lookRun.people.map((p) => [p.email, p.status, p.error])));
   assert.equal(googleDomainOf(admin.org_id).to_look, undefined);
+  assert.ok(!(await ana('GET', '/api/orgs/current/migration/google/report')).body.csv.includes('Still to look for'));
   assert.equal(((await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps || []).find((x) => x.key === 'looked'), undefined);
   q("DELETE FROM audit_log WHERE action = 'takeout.restore' AND rowid > (SELECT MAX(rowid) FROM audit_log WHERE action = 'takeout.restore') - ?").run(restores() - r0);
   for (const m of marked) q('UPDATE audit_log SET details = ? WHERE rowid = ?').run(m.details, m.id);

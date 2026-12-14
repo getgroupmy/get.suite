@@ -226,6 +226,11 @@ await step('“Still to look for”: Google Tasks not delegated is named with it
   const before = (await api(page, 'GET', '/audit?limit=500')).body;
   const rowsOf = (log) => (log.entries || log).filter((e) => e.action === 'takeout.restore' && e.target === 'bo@acme.com').map((e) => (typeof e.details === 'string' ? JSON.parse(e.details) : e.details) || {});
   const had = rowsOf(before).length;
+  // The run's report lists them, every address, with the scope to add (for whoever runs Google's Admin console).
+  const [dl] = await Promise.all([page.waitForEvent('download'), card.getByRole('button', { name: 'Download report (.csv)' }).click()]);
+  const fs = await import('node:fs');
+  const row = fs.readFileSync(await dl.path(), 'utf8').split('\r\n').find((l) => l.startsWith('Still to look for,'));
+  if (!row || !/^Still to look for,Google Tasks,,Not looked for yet,,"?\d+ (person|people) \(bo@acme\.com[^)]*\): add the scope https:\/\/www\.googleapis\.com\/auth\/tasks\.readonly /.test(row)) throw new Error(`the report's row: ${row}`);
   // Ready to switch? says so too: who, and the scope to add.
   await card.getByRole('button', { name: 'Ready to switch?' }).click();
   await card.getByText(/✗ Everyone’s Forms, Tasks and Keep notes were looked for · Not yet: Google Tasks for \d+ (person|people) \(Bo Lind.*; scope https:\/\/www\.googleapis\.com\/auth\/tasks\.readonly\)/).waitFor({ timeout: 20000 })

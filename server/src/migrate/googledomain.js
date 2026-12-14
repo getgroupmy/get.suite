@@ -760,6 +760,13 @@ export function runReport(orgId) {
     join(run.chat_error, c?.left_out && `${c.left_out} with people who have no account here left out`, c?.refused > 0 && `${c.refused} ${c.refused === 1 ? 'conversation' : 'conversations'} Google wouldn’t give: tried again on the next run`)]);
   for (const note of run.notes || []) rows.push(['Everyone', note.split(/ weren’t brought/)[0], '', 'Not brought', '', note]);
   for (const [what, e] of [['Gmail', run.mail_error], ['Google Forms', run.forms_error], ['Google Tasks', run.tasks_error], ['Google Keep notes', run.keep_error]]) if (e) rows.push(['Everyone', what, '', 'Not brought', '', e]);
+  // Forms, Tasks or Keep notes no run could look for yet, across every run: who (every address, for whoever sets
+  // Google's Admin console), and the scope to add there.
+  const look = live.status === 'running' ? null : stillToLook(orgId);
+  for (const [k, what] of [['forms', 'Google Forms'], ['tasks', 'Google Tasks'], ['keep', 'Google Keep notes']]) {
+    const x = look?.[k];
+    if (x) rows.push(['Still to look for', what, '', 'Not looked for yet', '', `${x.count} ${x.count === 1 ? 'person' : 'people'} (${x.emails.join('; ')}): add the ${k === 'forms' ? 'scopes' : 'scope'} ${x.scope} to the service account’s domain-wide delegation in Google’s Admin console, then Admin → Moving here → Look again`]);
+  }
   const END = { done: 'Finished', stopped: 'Stopped before the end', interrupted: 'Cut short by a server restart', running: 'Still going' };
   const v = lastVerified(orgId);
   if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.events ? `${v.events[0]} of ${v.events[1]} events, ` : ''}${v.tasks ? `${v.tasks[0]} of ${v.tasks[1]} tasks, ` : ''}${v.notes ? `${v.notes[0]} of ${v.notes[1]} notes, ` : ''}${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives${v.groups ? `, ${v.groups[0]} of ${v.groups[1]} groups` : ''}${v.group_members ? ` (${v.group_members[0]} of ${v.group_members[1]} members)` : ''}${v.rooms ? `, ${v.rooms[0]} of ${v.rooms[1]} rooms` : ''}${v.chat ? `, ${v.chat[0]} of ${v.chat[1]} Chat conversations` : ''}${v.mail ? `, ${v.mail[0]} of ${v.mail[1]} messages (as the mail imports recorded)` : ''}; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
