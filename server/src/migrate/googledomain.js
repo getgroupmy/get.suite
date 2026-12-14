@@ -915,7 +915,7 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove, only = null, resumed = 0, carried = null } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove, only = null, resumed = 0, carried = null, retryAfter = Number(process.env.GOOGLE_RETRY_AFTER_MS ?? 5000) } = {}) {
   // (carried: user id → what a run cut short by a restart had finished for them: kept as done, not read again)
   const asked = again; // (as it was asked for: kept with the run, so one cut short by a restart is picked up the same way)
   // (only: { emails: Set, drives: bool } — just these people again, and the shared drives if any was short; the
@@ -981,6 +981,17 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     }
     // Profile photos, for those who have none here yet.
     if (photos) { try { const n = await photos(req, sa, run.people); if (n) { run.photos = n; tell(); } } catch { /* the rest still comes */ } }
+    // Everyone in turn. Then, once, whoever couldn't be read (Google answered with an error, or not at all) is
+    // tried a second time by the run itself, a little later: nobody has to click again for a passing fault.
+    for (let pass = 0; pass < 2 && !run.stop && !run.error; pass++) {
+    if (pass) {
+      const failed = run.people.filter((p) => p.status === 'error');
+      if (!failed.length) break;
+      await pause(retryAfter);
+      if (run.stop) break;
+      for (const p of failed) { p.first_error = p.error; delete p.error; Object.assign(p, { status: 'waiting', second_try: true }); }
+      tell();
+    }
     for (const p of run.people) {
       if (run.stop) break; // asked to stop: whoever is waiting stays waiting, for the next run
       if (p.status !== 'waiting') continue;
@@ -1080,6 +1091,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
         Object.assign(p, { status: 'error', step: null, error: String(e.message || e).slice(0, 300) });
       }
       tell();
+    }
     }
     // Then the company's shared drives (once everyone's account and own things are in, so their members are here).
     if (!run.error && !run.stop && drives) {

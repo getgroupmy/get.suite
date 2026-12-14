@@ -1298,8 +1298,14 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.equal((await kim('GET', '/api/orgs/current/migration/google/switch')).status, 403);
   // (a run that finished, with one person who couldn't be read)
   const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
-  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true, forms: null, tasks: null, keep: null, groups: null, drives: null, chat: null, rooms: null, photos: null, signatures: null, bring: async (u) => { if (u.username === 'lou@acme.com') throw new Error('Google refused: Invalid email or User ID'); return {}; } });
+  const askedOf = {};
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true, forms: null, tasks: null, keep: null, groups: null, drives: null, chat: null, rooms: null, photos: null, signatures: null, bring: async (u) => { askedOf[u.username] = (askedOf[u.username] || 0) + 1; if (u.username === 'lou@acme.com') throw new Error('Google refused: Invalid email or User ID'); if (u.username === 'kim@acme.com' && askedOf[u.username] === 1) throw new Error('Google answered 503'); return {}; } });
   for (let i = 0; i < 200 && googleDomainOf(admin.org_id).run.status === 'running'; i++) await new Promise((x) => setTimeout(x, 50));
+  // Whoever couldn't be read is tried a second time by the run itself: Kim, refused once, is done; Lou still can't be.
+  const tried2 = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)).people;
+  const t2 = (e) => { const p = tried2.find((x) => x.email === e); return [p.status, !!p.second_try, p.first_error || null, p.error || null]; };
+  assert.deepEqual([t2('kim@acme.com'), t2('lou@acme.com'), t2('bo@acme.com')], [['done', true, 'Google answered 503', null], ['error', true, 'Google refused: Invalid email or User ID', 'Google refused: Invalid email or User ID'], ['done', false, null, null]]);
+  assert.deepEqual([askedOf['kim@acme.com'], askedOf['bo@acme.com']], [2, 1]); // (Bo, read the first time, isn't read again)
   const { status, body } = await ana('GET', '/api/orgs/current/migration/google/switch');
   assert.equal(status, 200);
   // One person at Google has no account here; the last run had a problem (Lou isn't at Google); mail isn't set up here.

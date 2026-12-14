@@ -1,4 +1,4 @@
-// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8193/token GOOGLE_ADMIN_URL=http://127.0.0.1:8193 GOOGLE_API_URL=http://127.0.0.1:8193 GOOGLE_PEOPLE_URL=http://127.0.0.1:8193 GOOGLE_CHAT_URL=http://127.0.0.1:8193 GOOGLE_FORMS_URL=http://127.0.0.1:8193 GOOGLE_TASKS_URL=http://127.0.0.1:8193 GOOGLE_KEEP_URL=http://127.0.0.1:8193 GOOGLE_GMAIL_URL=http://127.0.0.1:8193 GOOGLE_RESUME_AFTER_MS=1500
+// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8193/token GOOGLE_ADMIN_URL=http://127.0.0.1:8193 GOOGLE_API_URL=http://127.0.0.1:8193 GOOGLE_PEOPLE_URL=http://127.0.0.1:8193 GOOGLE_CHAT_URL=http://127.0.0.1:8193 GOOGLE_FORMS_URL=http://127.0.0.1:8193 GOOGLE_TASKS_URL=http://127.0.0.1:8193 GOOGLE_KEEP_URL=http://127.0.0.1:8193 GOOGLE_GMAIL_URL=http://127.0.0.1:8193 GOOGLE_RESUME_AFTER_MS=1500 GOOGLE_RETRY_AFTER_MS=1000
 // e2e-restart (the server is stopped in the middle of a move; like Docker, it is started again)
 // A whole-company move from Google cut short by a server restart picks itself up and goes to its end.
 import { chromium } from 'playwright';
@@ -44,7 +44,7 @@ const { execSync } = await import('node:child_process');
 const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const key = JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
 // A stand-in for Google. While `hold` is on, Kim's calendars aren't answered: the move waits on her.
-let hold = false, kimAsked = 0;
+let hold = false, kimAsked = 0, boFails = 0, boAsked = 0;
 const waiting = [];
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -59,6 +59,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/calendar/v3/users/me/calendarList') {
     const answer = () => json(200, { items: [{ id: 'main', summary: me, primary: true }] });
     if (me === 'kim@acme.com') { kimAsked++; if (hold) return waiting.push(answer); }
+    if (me === 'bo@acme.com') { boAsked++; if (boFails > 0) { boFails--; return json(401, { error: { message: 'Invalid Credentials' } }); } }
     return answer();
   }
   if (u.pathname === '/calendar/v3/calendars/main/events') return json(200, { items: [{ id: `e-${me}`, summary: `Review for ${me}`, start: { dateTime: '2026-12-03T09:00:00Z' }, end: { dateTime: '2026-12-03T10:00:00Z' } }] });
@@ -148,6 +149,25 @@ await step('“Bring what’s new since” cut short the same way: who was finis
   if (!after.again || after.resumed !== 1 || !after.people.find((p) => p.email === 'bo@acme.com').carried || after.people.find((p) => p.email === 'kim@acme.com').carried) throw new Error(`the run now: ${JSON.stringify([after.again, after.resumed, after.people.map((p) => [p.email, p.status, p.carried])])}`);
   await prog.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/restart-again.png`, fullPage: true });
+  errors = [];
+});
+await step('someone Google wouldn’t answer for is tried a second time by the move itself: nobody clicks again', async () => {
+  boFails = 1; // (a passing fault at Google that asking again at once doesn't cure: Bo's sign-in is refused the first time)
+  const asked = boAsked;
+  const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });
+  if (started.status !== 202) throw new Error(`starting: ${JSON.stringify(started).slice(0, 300)}`);
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.locator('li', { hasText: 'Bo Lind' }).getByText(/\(read on a second try\)/).waitFor({ timeout: 40000 }).catch(async () => { throw new Error(`no second try shown: ${JSON.stringify([(await runNow()).people.find((p) => p.email === 'bo@acme.com'), boAsked, boFails]).slice(0, 500)}`); });
+  await prog.getByText(/3 of 3 done · finished/).waitFor({ timeout: 30000 });
+  const after = await runNow();
+  const bo = after.people.find((p) => p.email === 'bo@acme.com');
+  if (after.status !== 'done' || bo.status !== 'done' || !bo.second_try || !/Invalid Credentials|401|refused|sign/i.test(bo.first_error || '') || boAsked < asked + 2) throw new Error(`the run now: ${JSON.stringify([after.status, bo, boAsked, asked]).slice(0, 400)}`);
+  if (after.people.some((p) => p.email !== 'bo@acme.com' && p.second_try)) throw new Error('someone who was read the first time was tried again');
+  await prog.getByLabel('Verified against Google').getByText(/✓ everything at Google is here/).waitFor({ timeout: 30000 });
+  await prog.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/restart-second-try.png`, fullPage: true });
   errors = [];
 });
 g.close();
