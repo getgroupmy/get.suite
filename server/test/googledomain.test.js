@@ -1471,6 +1471,14 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.deepEqual([pw?.ok, pw?.label, pw?.detail], [false, 'Everyone has chosen their own password', '1 person hasn’t yet (Bo Lind): Sign-in links gives each a link to choose theirs']);
   q("UPDATE users SET must_change_password = 0 WHERE org_id = ? AND username = 'bo@acme.com'").run(admin.org_id);
   assert.ok(!(await switchChecklist(admin.org_id, { mx: async () => true })).some((s) => s.key === 'passwords'));
+  // Telling everyone: a draft from the run, to edit and post as a company announcement; one up already is said.
+  const draft = (await ana('GET', '/api/orgs/current/migration/google/announcement')).body;
+  assert.match(draft.text, /^We’ve moved from Google: everyone’s calendars, contacts, Drive files.* \(\d+ people\) are here in Workspace\. From now on, please use Workspace, not Google\./);
+  assert.ok(draft.text.length <= 300 && draft.link === '/' && draft.posted === null, JSON.stringify(draft));
+  assert.equal((await ana('POST', '/api/announcements', { text: `${draft.text} Questions? Ask Ana.`, link: draft.link })).status, 201);
+  const again = (await ana('GET', '/api/orgs/current/migration/google/announcement')).body;
+  assert.ok(again.posted && again.posted.text.endsWith('Questions? Ask Ana.'), JSON.stringify(again.posted));
+  q("DELETE FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%'").run(admin.org_id);
   assert.ok(!('cut' in (await verifyMove(admin.org_id))) && !('cut' in lastVerified(admin.org_id)));
   { const { checkGoogle: cg2 } = await import('../src/migrate/googledomain.js'); assert.ok(!(await cg2(admin.org_id)).some((c) => c.key === 'everyone')); }
   // A count that is going can be stopped: it ends after the people it is on, and what was verified before stays as it was.

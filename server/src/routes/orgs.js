@@ -2,7 +2,7 @@ import { signatureHtml } from '../mail/forwardhtml.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
-import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
+import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, switchAnnouncement, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
 import { makeSignInLinks } from '../migrate/signinlinks.js';
 import { baseUrl } from './calendar.js';
@@ -413,6 +413,8 @@ export default function orgRoutes() {
     if (!stopCounting(req.user.org_id)) throw new HttpError(409, 'No count is going');
     res.json({ stopping: true });
   });
+  // The announcement that tells everyone the company has moved, drafted from the latest run, to edit and post.
+  r.get('/current/migration/google/announcement', requireAdmin, (req, res) => { res.json(switchAnnouncement(req.user.org_id)); });
   // Sign-in links for those whose accounts were made for them and who haven't chosen a password yet: a one-time link
   // each (7 days), to hand out, or ({ send: true }, when this server sends mail) emailed to their home address.
   // Making them again stops the earlier ones. The links are only in this answer; the activity log has the count.

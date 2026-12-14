@@ -28,6 +28,7 @@ function GoogleWorkspace() {
   const [checking, setChecking] = useState(false); // the one click is looking at what Google allows
   const [hold, setHold] = useState(false); // the move waits: the check found things to set first
   const [tallying, setTallying] = useState(false); // a count against Google, asked for here, is going
+  const [tell, setTell] = useState(null); // the announcement telling everyone of the move, being written: { text, posted, done }
   const [links, setLinks] = useState(null); // one-time sign-in links for those who haven't chosen a password yet, when made
   const [proof, setProof] = useState(null); // what is at Google against what arrived here, when asked
   const [ready, setReady] = useState(null); // what is left before switching over, when asked
@@ -211,6 +212,20 @@ function GoogleWorkspace() {
               <ul className="gws-people small" style={{ maxHeight: 'none' }}>
                 {ready.map((c) => <li key={c.key}>{c.ok ? '✓' : c.skipped ? '–' : '✗'} {c.label} <span className={c.ok || c.skipped ? 'muted' : 'error'}>· {c.detail}</span></li>)}
               </ul>
+              {!tell && <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => run(async () => { setTell(await get('/orgs/current/migration/google/announcement')); })}>Tell everyone</button>}
+              {tell && (
+                <div className="stack" role="group" aria-label="Tell everyone" style={{ gap: 6 }}>
+                  {tell.done ? <p role="status" style={{ margin: 0 }}><strong>Posted.</strong> Everyone sees it at the top of Workspace until they dismiss it (Admin → Announcements takes it down).</p> : <>
+                    {tell.posted && <p className="muted small" style={{ margin: 0 }}>One is already up, from {new Date(tell.posted.created_at).toLocaleDateString()}: “{tell.posted.text}”</p>}
+                    <label className="field"><span>An announcement to everyone in the company</span>
+                      <textarea className="input" rows={3} maxLength={300} value={tell.text} onChange={(e) => setTell({ ...tell, text: e.target.value })} /></label>
+                    <div className="row" style={{ gap: 8 }}>
+                      <button type="button" className="btn primary" disabled={busy || !tell.text.trim()} onClick={() => run(async () => { await post('/announcements', { text: tell.text.trim(), link: tell.link || null, tone: 'info' }); setTell({ ...tell, done: true }); })}>Post to everyone</button>
+                      <button type="button" className="btn" disabled={busy} onClick={() => setTell(null)}>Cancel</button>
+                    </div>
+                  </>}
+                </div>
+              )}
             </div>
           )}
           {checks && (

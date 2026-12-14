@@ -165,6 +165,29 @@ await step('sign-in links: each person the move made an account for gets a link 
   await card.getByText(/✗ Everyone has chosen their own password · 1 person hasn’t yet \(Cy Moss\): Sign-in links gives each a link to choose theirs/).waitFor({ timeout: 20000 });
   errors = errors.filter((e) => !/40\d|50\d/.test(e));
 });
+await step('“Tell everyone”: an announcement drafted from the move, edited and posted; the people moved see it', async () => {
+  const before = card.getByRole('group', { name: 'Before you switch' });
+  await before.getByRole('button', { name: 'Tell everyone' }).click();
+  const tellBox = card.getByRole('group', { name: 'Tell everyone' });
+  const text = tellBox.getByLabel('An announcement to everyone in the company');
+  await text.waitFor({ timeout: 20000 });
+  const drafted = await text.inputValue();
+  if (!/^We’ve moved from Google: everyone’s calendars, contacts and Drive files \(3 people\) are here in Workspace\./.test(drafted)) throw new Error(`the draft: ${drafted}`);
+  await text.fill(`${drafted} Questions? Ask Olivia.`);
+  await tellBox.getByRole('button', { name: 'Post to everyone' }).click();
+  await tellBox.getByRole('status').getByText(/Posted\./).waitFor({ timeout: 20000 });
+  await page.screenshot({ path: `${SP}/shots/big-told.png`, fullPage: true });
+  // Bo, signed in with the password he chose, sees it at the top of Workspace.
+  const bo = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+  bo.on('pageerror', (e) => errors.push(`bo: ${e.message}`));
+  await bo.goto(B);
+  await bo.evaluate(async () => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'bo@acme.com', password: 'bos own choice 42' }) }));
+  await bo.goto(B);
+  await bo.getByRole('region', { name: 'Announcements' }).getByText(/We’ve moved from Google: .* Questions\? Ask Olivia\./).waitFor({ timeout: 30000 });
+  await bo.screenshot({ path: `${SP}/shots/big-bo-told.png` });
+  await bo.context().close();
+  errors = errors.filter((e) => !/40\d|50\d/.test(e));
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();

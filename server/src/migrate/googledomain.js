@@ -1544,3 +1544,19 @@ export function scheduleGoogleNightly() {
   setTimeout(() => { try { resumeInterrupted(); } catch (e) { console.error('[google move] picking up', e.message); } }, Number(process.env.GOOGLE_RESUME_AFTER_MS) || 20e3).unref(); // (once the server is up)
   setInterval(() => { try { runNightly(); } catch (e) { console.error('[google nightly]', e.message); } }, 20 * 60e3).unref();
 }
+
+/**
+ * The announcement that tells the company it has moved, drafted from the latest run (what came over, for how many),
+ * for the admin to edit and post (POST /api/announcements). → { text, link, posted }: `posted` is such an
+ * announcement still up, when there is one (so it isn't posted twice by mistake).
+ */
+export function switchAnnouncement(orgId) {
+  const run = JSON.parse(JSON.stringify(latestRun(orgId) || null));
+  const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+  const people = (run?.people || []).filter((p) => p.status === 'done').length;
+  const what = ['calendars', 'contacts', 'Drive files', ...((run?.drives || []).length ? ['shared drives'] : []), ...(run?.chat ? ['Chat history'] : [])];
+  const list = `${what.slice(0, -1).join(', ')} and ${what.at(-1)}`;
+  const text = `We’ve moved from Google: ${people ? `everyone’s ${list} (${n(people, 'person', 'people')})` : `your ${list}`} are here in Workspace. From now on, please use Workspace, not Google. Sign in with your usual address.`;
+  const posted = q("SELECT id, text, created_at FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%' AND (until IS NULL OR until > ?) ORDER BY created_at DESC").get(orgId, Date.now()) || null;
+  return { text: text.slice(0, 300), link: '/', posted };
+}
