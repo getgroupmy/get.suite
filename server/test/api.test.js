@@ -5744,6 +5744,13 @@ test('announcements: an admin posts one; everyone sees it until they dismiss it 
   await a('POST', `/api/announcements/${ann.id}/dismiss`);
   assert.deepEqual((await a('GET', '/api/announcements')).body, [], 'dismissed');
   assert.equal((await owner('GET', '/api/announcements/all')).body.find((x) => x.id === ann.id).dismissed, 1);
+  // Its words can be changed (admins only): those who dismissed it aren't shown it again.
+  assert.equal((await a('PATCH', `/api/announcements/${ann.id}`, { text: 'Mine now' })).status, 403);
+  assert.equal((await owner('PATCH', `/api/announcements/${ann.id}`, { text: 'x'.repeat(301) })).status, 400);
+  const changedAnn = await owner('PATCH', `/api/announcements/${ann.id}`, { text: 'Office closed Friday and Monday' });
+  assert.deepEqual([changedAnn.status, changedAnn.body.text, changedAnn.body.tone, changedAnn.body.link], [200, 'Office closed Friday and Monday', 'warn', '/calendar']);
+  assert.deepEqual((await a('GET', '/api/announcements')).body, [], 'still dismissed');
+  assert.equal((await owner('GET', '/api/announcements/all')).body.find((x) => x.id === ann.id).text, 'Office closed Friday and Monday');
   assert.equal((await owner('DELETE', `/api/announcements/${ann.id}`)).status, 200);
   assert.ok(!(await owner('GET', '/api/announcements/all')).body.some((x) => x.id === ann.id));
   void old;

@@ -58,6 +58,19 @@ await step('an announcement for one group: its members see it, others don\'t', a
   await page.waitForTimeout(500);
   if (await page.getByText('New rota for the night shift').count()) throw new Error('shown to someone outside the group');
 });
+await step('Change words: a typo fixed in place; the group sees the new words without reloading', async () => {
+  const cur = page.getByRole('list', { name: 'Current announcements' });
+  await page.goto(`${B}/admin?tab=announcements`);
+  await cur.locator('li', { hasText: 'New rota for the night shift' }).getByRole('button', { name: 'Change words' }).click();
+  await cur.getByRole('textbox', { name: 'New words' }).fill('New rota for the night shift, from Monday');
+  await cur.getByRole('button', { name: 'Save' }).click();
+  await page.getByText('Announcement changed').waitFor();
+  await cur.getByText('New rota for the night shift, from Monday').waitFor();
+  await kim.getByRole('region', { name: 'Announcements' }).getByText('New rota for the night shift, from Monday').waitFor({ timeout: 10000 });
+  const all = (await api(page, 'GET', '/announcements/all')).body;
+  if (all.filter((x) => /^New rota/.test(x.text)).length !== 1) throw new Error(`announcements: ${JSON.stringify(all.map((x) => x.text))}`);
+  await page.screenshot({ path: `${SP}/shots/announce-changed.png` });
+});
 let start;
 await step('scheduled for later: listed under Scheduled, not shown yet', async () => {
   const d = new Date(Date.now() + 60e3); d.setSeconds(0, 0); // the next whole minute, at least a few seconds ahead

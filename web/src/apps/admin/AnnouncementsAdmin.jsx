@@ -1,7 +1,7 @@
 // Admin: post a company announcement (for everyone or one group, now or from a set time), see who has
 // dismissed each, take one down.
 import { useEffect, useState } from 'react';
-import { get, post, del, onLive } from '../../api.js';
+import { get, post, patch, del, onLive } from '../../api.js';
 import { useToast } from '../../components/ui.jsx';
 
 const ENDS = [['', 'When I take it down'], ['1', 'After 1 day'], ['7', 'After 1 week'], ['30', 'After 30 days']];
@@ -31,6 +31,10 @@ export default function AnnouncementsAdmin({ mail = false }) {
     } catch (err) { toast(err.message, 'error'); }
   };
   const remove = async (a) => { await del(`/announcements/${a.id}`).catch((e) => toast(e.message, 'error')); load(); };
+  // New words for one (a typo, a changed time): those who dismissed it aren't shown it again.
+  const reword = async (a, text) => {
+    try { await patch(`/announcements/${a.id}`, { text }); toast('Announcement changed'); load(); return true; } catch (e) { toast(e.message, 'error'); return false; }
+  };
   return (
     <div className="stack" style={{ maxWidth: 720 }}>
       <form className="card stack" onSubmit={submit}>
@@ -55,10 +59,10 @@ export default function AnnouncementsAdmin({ mail = false }) {
         <div className="row end"><button className="btn primary">{f.start ? 'Schedule' : 'Post'}</button></div>
       </form>
       <h2 style={{ margin: 0 }}>Showing now</h2>
-      <AnnouncementList list={list?.filter((a) => !a.starts_at || a.starts_at <= Date.now())} label="Current announcements" empty="No announcements." onRemove={remove} />
+      <AnnouncementList list={list?.filter((a) => !a.starts_at || a.starts_at <= Date.now())} label="Current announcements" empty="No announcements." onRemove={remove} onReword={reword} />
       {list?.some((a) => a.starts_at > Date.now()) && <>
         <h2 style={{ margin: 0 }}>Scheduled</h2>
-        <AnnouncementList list={list.filter((a) => a.starts_at > Date.now())} label="Scheduled announcements" onRemove={remove} />
+        <AnnouncementList list={list.filter((a) => a.starts_at > Date.now())} label="Scheduled announcements" onRemove={remove} onReword={reword} />
       </>}
     </div>
   );
@@ -69,18 +73,28 @@ const pad = (n) => String(n).padStart(2, '0');
 /** A time as a datetime-local input's value (local time, to the minute). */
 const localInput = (t) => { const d = new Date(t); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 
-function AnnouncementList({ list, label, empty, onRemove }) {
+function AnnouncementList({ list, label, empty, onRemove, onReword }) {
+  const [editing, setEditing] = useState(null); // { id, text } while its words are being changed
   if (list?.length === 0) return empty ? <p className="muted">{empty}</p> : null;
   return (
     <ul className="announcement-admin-list" aria-label={label}>
       {list?.map((a) => (
         <li key={a.id} className="row">
+          {editing?.id === a.id ? (
+            <form className="row grow" style={{ gap: 6 }} onSubmit={async (e) => { e.preventDefault(); if (await onReword(a, editing.text.trim())) setEditing(null); }}>
+              <input className="input grow" aria-label="New words" required maxLength={300} autoFocus value={editing.text} onChange={(e) => setEditing({ ...editing, text: e.target.value })} />
+              <button className="btn small primary" disabled={!editing.text.trim()}>Save</button>
+              <button type="button" className="btn small" onClick={() => setEditing(null)}>Cancel</button>
+            </form>
+          ) : <>
           <span className="grow">{a.tone === 'warn' ? '⚠️ ' : '📣 '}{a.text} <span className="muted small">
             · {a.author_name || 'someone'} · {a.group_name ? `for ${a.group_name} (${a.group_size})` : 'for everyone'}
             {a.starts_at > Date.now() ? ` · from ${when(a.starts_at)}` : ''} · {a.until ? `until ${new Date(a.until).toLocaleDateString()}` : 'until taken down'}
             {!(a.starts_at > Date.now()) && ` · dismissed by ${a.dismissed}`}
             {a.email ? (a.emailed_at ? ` · ✉ emailed to ${a.emailed_to ?? 0}` : ' · ✉ will be emailed') : ''}</span></span>
+          <button type="button" className="btn small" onClick={() => setEditing({ id: a.id, text: a.text })}>Change words</button>
           <button type="button" className="btn small" onClick={() => onRemove(a)}>{a.starts_at > Date.now() ? 'Cancel' : 'Take down'}</button>
+          </>}
         </li>
       ))}
     </ul>
