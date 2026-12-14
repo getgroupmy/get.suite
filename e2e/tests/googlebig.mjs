@@ -354,9 +354,13 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   errors = errors.filter((e) => !/40\d|50\d/.test(e));
 });
 await step('Admin → Activity, “Moving from Google”: just what was done for the move', async () => {
+  // (from Moving here → Ready to switch?: What was done (activity) opens it filtered)
   await page.goto(`${B}/admin`);
-  await page.getByRole('tab', { name: 'Activity' }).or(page.getByRole('button', { name: 'Activity' })).first().click();
-  await page.getByLabel('Kind of activity').selectOption({ label: 'Moving from Google' });
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByRole('button', { name: 'Ready to switch?' }).click();
+  await card.getByRole('button', { name: 'What was done (activity)' }).click();
+  await page.getByRole('tab', { name: 'Activity', selected: true }).waitFor();
+  if (await page.getByLabel('Kind of activity').inputValue() !== 'google-move') throw new Error('not opened filtered');
   const rows = page.locator('table.activity tbody tr');
   await rows.filter({ hasText: 'Picked the day to switch over from Google' }).first().waitFor({ timeout: 10000 });
   await rows.filter({ hasText: 'Noted asking people directly to sign in' }).first().waitFor();

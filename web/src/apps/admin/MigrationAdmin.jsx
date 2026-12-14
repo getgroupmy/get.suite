@@ -13,7 +13,7 @@ const SHOW = [['all', 'Everyone'], ['nothing', 'Not started'], ['failed', 'Impor
  * The whole company from Google Workspace, first step: connect the company's Google service account once, then
  * make an account here for everyone in Google's list of people who doesn't have one (server: migrate/googledomain.js).
  */
-function GoogleWorkspace() {
+function GoogleWorkspace({ onActivity }) {
   const toast = useToast();
   const [g, setG] = useState(null);
   const [key, setKey] = useState('');
@@ -254,6 +254,7 @@ function GoogleWorkspace() {
                   a.click();
                   URL.revokeObjectURL(a.href);
                 })}>Switch-over day plan (.txt)</button>
+                {onActivity && <button type="button" className="btn" onClick={() => onActivity('google-move')}>What was done (activity)</button>}
               </div>
               {tell && (
                 <div className="stack" role="group" aria-label="Tell everyone" style={{ gap: 6 }}>
@@ -383,7 +384,7 @@ function GoogleWorkspace() {
   );
 }
 
-export default function MigrationAdmin() {
+export default function MigrationAdmin({ onActivity }) {
   const [data, setData] = useState(null);
   const [show, setShow] = useState('all');
   const [reminding, setReminding] = useState(null); // the note being written, or null
@@ -414,7 +415,7 @@ export default function MigrationAdmin() {
         <label className="field" style={{ maxWidth: 260 }}><span>Show</span>
           <select value={show} onChange={(e) => setShow(e.target.value)}>{SHOW.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
       </section>
-      <GoogleWorkspace />
+      <GoogleWorkspace onActivity={onActivity} />
       {!list.length ? <Empty icon="people" title="Nobody here" /> : (
         <div className="table-scroll">
           <table className="data-table migration-table" aria-label="People">

@@ -163,7 +163,7 @@ export default function Admin() {
       {tab === 'announcements' && <AnnouncementsAdmin mail={!!mail?.enabled} />}
       {tab === 'activity' && <ActivityAdmin initialKind={activityKind} orgId={orgId} orgPicker={user.is_super ? <OrgPicker orgId={orgId} setOrgId={setOrgId} /> : null} />}
       {tab === 'reports' && <ReportsAdmin orgId={user.is_super && orgId !== user.org_id ? orgId : null} orgPicker={user.is_super ? <OrgPicker orgId={orgId} setOrgId={setOrgId} /> : null} />}
-      {tab === 'moving' && <MigrationAdmin />}
+      {tab === 'moving' && <MigrationAdmin onActivity={(filter) => { setActivityKind(filter); setTab('activity'); }} />}
       {tab === 'storage' && <StorageAdmin orgId={user.is_super ? orgId : null} orgPicker={user.is_super ? <OrgPicker orgId={orgId} setOrgId={setOrgId} /> : null} />}
       {tab === 'drives' && <DrivesAdmin orgId={user.is_super ? orgId : null} orgPicker={user.is_super ? <OrgPicker orgId={orgId} setOrgId={setOrgId} /> : null} />}
       {tab === 'links' && <LinksAdmin />}
