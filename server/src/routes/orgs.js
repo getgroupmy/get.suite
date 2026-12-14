@@ -4,7 +4,7 @@ import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock 
 import { migrationOf } from '../migrationstatus.js';
 import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, stillToLook, switchDayPlan, setSwitchDay, switchDayReminders, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, switchAnnouncement, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
-import { makeSignInLinks, remindToSignIn } from '../migrate/signinlinks.js';
+import { makeSignInLinks, remindToSignIn, markAsked } from '../migrate/signinlinks.js';
 import { baseUrl } from './calendar.js';
 import { cleanGoogleApp } from '../mail/googleimport.js';
 import { sweepInboxes } from '../mail/sweep.js';
@@ -456,6 +456,14 @@ export default function orgRoutes() {
     const out = await remindToSignIn(req.user.org_id, ids, { base: baseUrl(req), exceptId: req.user.id, company });
     audit(req, 'migration.google_signin_reminder', { target: `${out.sent} people`, details: out });
     res.json(out);
+  });
+  // Those the admin has asked directly to sign in ({ ids }): Ready to switch? counts them as reminded for a day.
+  r.post('/current/migration/google/asked', requireAdmin, (req, res) => {
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 5000) throw new HttpError(400, 'Say who you asked');
+    const asked = markAsked(req.user.org_id, ids, req.user.id);
+    audit(req, 'migration.google_signin_asked', { target: `${asked} people` });
+    res.json({ asked });
   });
   // The latest run as a CSV (a row a person, then groups, shared drives, Chat, and what couldn't be done).
   // The switch-over day as a checklist to print: { name, text } (from Ready to switch? and the real state).

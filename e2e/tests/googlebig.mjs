@@ -329,6 +329,10 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   await sinceLine.getByText(/Copied \d+ lines?: a name and address each/).waitFor();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   if (!/^Cy Moss <cy@acme\.com>/m.test(copied)) throw new Error(`copied: ${copied}`);
+  // Asked them directly: kept for a day, and the line says so.
+  await sinceLine.getByRole('button', { name: 'I’ve asked them' }).click();
+  await card.getByRole('group', { name: 'Before you switch' }).getByText(/· Kept: 1 person asked today/).waitFor();
+  await card.getByRole('group', { name: 'Before you switch' }).locator('li', { hasText: '(reminded in the last day)' }).waitFor();
   if (await sinceLine.getByRole('button', { name: /^Remind them at home/ }).count()) throw new Error('Remind them at home is offered though this server doesn’t send mail');
   await page.screenshot({ path: `${SP}/shots/big-since-day.png` });
   // The plan, written on the day, names them too (to ask directly where the server doesn't send mail).

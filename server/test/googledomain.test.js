@@ -1544,12 +1544,27 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   setWelcomeMailer(async (u, to, link) => { welcomes.push([u.username, to, link]); });
   setReminderMailer(async (u, to, address) => { if (to === 'bad@home.example') throw new Error('no'); reminders2.push([u.username, to, address]); });
   const anaUser = q("SELECT id FROM users WHERE username = 'ana@acme.com'").get();
-  assert.deepEqual(await remindToSignIn(orgId, [a1.id, a2.id, a3.id, 'not-someone'], { base: 'https://ws.example', exceptId: anaUser.id }), { sent: 2, no_address: 1, failed: 0 });
+  assert.deepEqual(await remindToSignIn(orgId, [a1.id, a2.id, a3.id, 'not-someone'], { base: 'https://ws.example', exceptId: anaUser.id }), { sent: 2, no_address: 1, failed: 0, already: 0 });
   assert.deepEqual(welcomes.map((w) => w.slice(0, 2)), [[a1.username, 'one@home.example']]);
   assert.match(welcomes[0][2], /^https:\/\/ws\.example\/reset\/[A-Za-z0-9_-]{43}$/);
   assert.deepEqual(reminders2, [[a2.username, 'two@home.example', 'https://ws.example']]);
   q("UPDATE users SET recovery_email = 'bad@home.example' WHERE id = ?").run(a3.id);
-  assert.deepEqual(await remindToSignIn(orgId, [a3.id], { base: 'https://ws.example' }), { sent: 0, no_address: 0, failed: 1 });
+  assert.deepEqual(await remindToSignIn(orgId, [a3.id], { base: 'https://ws.example' }), { sent: 0, no_address: 0, failed: 1, already: 0 });
+  // Emailed once a day at most; the step says how many were reminded (by email, or asked directly by an admin).
+  assert.deepEqual(await remindToSignIn(orgId, [a1.id, a2.id], { base: 'https://ws.example' }), { sent: 0, no_address: 0, failed: 0, already: 2 });
+  const onDayClock = () => q('UPDATE signin_nudges SET at = ?').run(at('2027-03-10') - 36e5); // (as if done that morning)
+  onDayClock();
+  const remindedStep = (await switchChecklist(orgId, { mail: false, now: at('2027-03-10') })).find((s) => s.key === 'signedin');
+  assert.match(remindedStep.detail, /\(2 reminded in the last day\)$/);
+  const asked = await ana('POST', '/api/orgs/current/migration/google/asked', { ids: active.slice(1).map((u) => u.id).concat('not-someone') });
+  assert.deepEqual([asked.status, asked.body], [200, { asked: active.length - 1 }]);
+  assert.equal((await kim('POST', '/api/orgs/current/migration/google/asked', { ids: [a1.id] })).status, 403);
+  assert.equal((await ana('POST', '/api/orgs/current/migration/google/asked', {})).status, 400);
+  onDayClock();
+  assert.match((await switchChecklist(orgId, { mail: false, now: at('2027-03-10') })).find((s) => s.key === 'signedin').detail, active.length - 1 === 1 ? /\(reminded in the last day\)$/ : /\(all reminded in the last day\)$/);
+  // (asked directly isn't emailed: the next email goes out)
+  assert.equal((await remindToSignIn(orgId, [a2.id], { base: 'https://ws.example' })).sent, 1);
+  q('DELETE FROM signin_nudges').run();
   // (only where this server sends mail; only an admin)
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/remind-signin', { ids: [a2.id] })).status, 409);
   assert.equal((await kim('POST', '/api/orgs/current/migration/google/remind-signin', { ids: [a2.id] })).status, 403);

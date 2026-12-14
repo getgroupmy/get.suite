@@ -219,9 +219,15 @@ function GoogleWorkspace() {
                   })}>Remind them at home ({c.ids.length})</button></>}
                   {c.key === 'signedin' && c.contacts?.length > 0 && <> <button type="button" className="btn small" onClick={async () => {
                     try { await navigator.clipboard.writeText(c.contacts.join('\n') + '\n'); setReminded({ copied: c.contacts.length }); } catch { setError('Copying didn’t work here: the names are in the Switch-over day plan too'); }
-                  }}>Copy their names and addresses</button></>}
+                  }}>Copy their names and addresses</button>
+                  {' '}<button type="button" className="btn small" disabled={busy} onClick={() => run(async () => {
+                    const r = await post('/orgs/current/migration/google/asked', { ids: c.ids });
+                    setReminded({ asked: r.asked });
+                    setReady((await get('/orgs/current/migration/google/switch')).steps);
+                  })}>I’ve asked them</button></>}
+                  {c.key === 'signedin' && reminded?.asked != null && <span className="muted" role="status"> · Kept: {reminded.asked === 1 ? '1 person' : `${reminded.asked} people`} asked today</span>}
                   {c.key === 'signedin' && reminded?.copied && <span className="muted" role="status"> · Copied {reminded.copied === 1 ? '1 line' : `${reminded.copied} lines`}: a name and address each, to ask them directly</span>}
-                  {c.key === 'signedin' && reminded && !reminded.copied && <span className="muted"> · Reminded {reminded.sent}{reminded.no_address ? `; ${reminded.no_address} have no home address here` : ''}{reminded.failed ? `; ${reminded.failed} couldn’t be sent` : ''}</span>}
+                  {c.key === 'signedin' && reminded && !reminded.copied && reminded.asked == null && <span className="muted"> · Reminded {reminded.sent}{reminded.no_address ? `; ${reminded.no_address} have no home address here` : ''}{reminded.failed ? `; ${reminded.failed} couldn’t be sent` : ''}</span>}
                   {c.key === 'left' && c.ids?.length > 0 && <> <button type="button" className="btn small" disabled={busy} onClick={() => run(async () => {
                     await post('/users/bulk', { ids: c.ids, action: 'suspend' });
                     if (giveToManager) for (const [id, to] of Object.entries(c.heirs || {})) await post(`/users/${id}/give-files`, { to, events_to: to, mail_to: to });

@@ -32,7 +32,7 @@ import { isSharedAddress, delegatesOf, MAX_DELEGATES } from '../mail/shared.js';
 import { broughtIn, noRoom, noRoomNewer } from '../migrationstatus.js';
 import { bringChat, chatCount, CHAT_SCOPES } from './googlechat.js';
 import { moveSummary } from './movesummary.js';
-import { waitingForPassword } from './signinlinks.js';
+import { waitingForPassword, nudgedSince } from './signinlinks.js';
 import { bringForms, FORMS_SCOPES } from './googleforms.js';
 import { relinkGoogle, attachGoogleFiles, makeGoogleShortcuts, baseOf } from './googlelinks.js';
 
@@ -1569,9 +1569,10 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
   const notYet = notHereSince(orgId, now);
   if (notYet) {
     const { day, people: not } = notYet;
+    const lately = nudgedSince(orgId, now - 864e5), told = not.filter((p) => lately.has(p.id)).length;
     steps.push({ key: 'signedin', label: 'People have signed in here since the switch-over day began', ok: !not.length, ids: not.map((p) => p.id),
       contacts: not.map((p) => `${p.name} <${p.username}>${p.recovery_email ? ` (home: ${p.recovery_email})` : ''}`), // (to ask them directly)
-      detail: `${people.length - not.length} of ${n(people.length, 'person', 'people')} since ${day}${not.length ? `; not yet: ${not.slice(0, 5).map((p) => p.name).join(', ')}${not.length > 5 ? '…' : ''}` : ''}` });
+      detail: `${people.length - not.length} of ${n(people.length, 'person', 'people')} since ${day}${not.length ? `; not yet: ${not.slice(0, 5).map((p) => p.name).join(', ')}${not.length > 5 ? '…' : ''}${told ? ` (${told === not.length ? (told === 1 ? 'reminded' : 'all reminded') : `${told} reminded`} in the last day)` : ''}` : ''}` });
   } else {
     const been = people.filter((p) => p.last_active).length;
     steps.push({ key: 'signedin', label: 'People have signed in here', ok: been === people.length, detail: `${been} of ${n(people.length, 'person', 'people')} so far` });

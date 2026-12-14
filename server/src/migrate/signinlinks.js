@@ -15,6 +15,9 @@ const ensure = () => {
   q(`CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER)`).run();
   if (!q('PRAGMA table_info(password_resets)').all().some((c) => c.name === 'welcome')) q('ALTER TABLE password_resets ADD COLUMN welcome INTEGER').run();
+  // (the last time each person was reminded to sign in: by email from here, or asked directly by an admin)
+  q(`CREATE TABLE IF NOT EXISTS signin_nudges (user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    at INTEGER NOT NULL, how TEXT NOT NULL, by_id TEXT)`).run();
   ready = true;
 };
 
@@ -74,16 +77,19 @@ export const setReminderMailer = (fn) => { reminderMailer = fn; };
 /**
  * A reminder to sign in, emailed to the home address of each of `ids` (active people of the company, never
  * `exceptId`): someone still to choose a password gets a fresh one-time link (any earlier one stops working), anyone
- * else where to sign in. → { sent, no_address, failed } (counts only: the links are never kept or returned).
+ * else where to sign in. Someone emailed so in the last day isn't emailed again (`already`).
+ * → { sent, no_address, failed, already } (counts only: the links are never kept or returned).
  */
 export async function remindToSignIn(orgId, ids, { base, exceptId, company = null } = {}) {
   ensure();
   const want = new Set((Array.isArray(ids) ? ids : []).map(String));
   const people = q('SELECT id, username, name, recovery_email, must_change_password FROM users WHERE org_id = ? AND disabled = 0 AND id != ? ORDER BY name')
     .all(orgId, exceptId || '').filter((u) => want.has(u.id));
-  const out = { sent: 0, no_address: 0, failed: 0 };
+  const out = { sent: 0, no_address: 0, failed: 0, already: 0 };
+  const lately = nudgedSince(orgId, Date.now() - 864e5);
   for (const p of people) {
     if (!p.recovery_email) { out.no_address++; continue; }
+    if (lately.get(p.id)?.how === 'email') { out.already++; continue; }
     try {
       if (p.must_change_password) {
         const token = crypto.randomBytes(32).toString('base64url'), t = Date.now();
@@ -93,10 +99,26 @@ export async function remindToSignIn(orgId, ids, { base, exceptId, company = nul
         });
         await welcomeMailer(p, p.recovery_email, `${base}/reset/${token}`, company);
       } else await reminderMailer(p, p.recovery_email, base, company);
+      nudged(p.id, 'email', exceptId);
       out.sent++;
     } catch { out.failed++; }
   }
   return out;
+}
+const nudged = (id, how, by) => q('INSERT INTO signin_nudges (user_id, at, how, by_id) VALUES (?, ?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET at = excluded.at, how = excluded.how, by_id = excluded.by_id')
+  .run(id, Date.now(), how, by || null);
+/** Those of `ids` (the company's active people) an admin has asked directly to sign in: kept as reminded now. → how many */
+export function markAsked(orgId, ids, byId) {
+  ensure();
+  const want = new Set((Array.isArray(ids) ? ids : []).map(String));
+  const people = q('SELECT id FROM users WHERE org_id = ? AND disabled = 0').all(orgId).filter((u) => want.has(u.id));
+  tx(() => { for (const p of people) nudged(p.id, 'asked', byId); });
+  return people.length;
+}
+/** The company's people reminded (by email or asked directly) since `since`: Map id → { at, how }. */
+export function nudgedSince(orgId, since) {
+  ensure();
+  return new Map(q('SELECT n.user_id, n.at, n.how FROM signin_nudges n JOIN users u ON u.id = n.user_id WHERE u.org_id = ? AND n.at >= ?').all(orgId, since).map((r) => [r.user_id, { at: r.at, how: r.how }]));
 }
 /** Is this reset link one made as a welcome? (the page then says "choose your password") */
 export const isWelcome = (tokenHash) => { ensure(); return !!q('SELECT welcome FROM password_resets WHERE token_hash = ?').get(tokenHash)?.welcome; };
