@@ -365,7 +365,7 @@ function Users({ orgId, setOrgId }) {
         {shown.map((u) => (
           <tr key={u.id} className={`${u.disabled ? 'dim' : ''} ${picked.has(u.id) ? 'selected' : ''}`}>
             <td className="check-col"><input type="checkbox" aria-label={`Select ${u.name}`} checked={picked.has(u.id)} onChange={() => toggle(u.id)} /></td>
-            <td className="name"><Avatar name={u.name} size={28} userId={u.id} /><span>{u.name}{u.disabled ? ' (disabled)' : ''}</span></td>
+            <td className="name"><Avatar name={u.name} size={28} userId={u.id} /><span>{u.name}{u.disabled ? ' (disabled)' : ''}{u.disabled && u.left_mail_to ? <span className="muted small" title="A copy of the email still arriving for them goes to this colleague"> · email → {(users || []).find((x) => x.id === u.left_mail_to)?.name || 'a colleague'}</span> : null}</span></td>
             <td className="hide-sm muted">{u.username}</td>
             <td className="hide-sm">{u.is_super ? <span className="pill">Platform owner</span> : u.is_admin ? <span className="pill">Admin</span> : 'User'}
               {u.two_factor ? <span className="pill ok" title="Signs in with a password and a code from their phone">2-step</span> : null}
@@ -391,6 +391,7 @@ function Users({ orgId, setOrgId }) {
                     : { label: 'Put on legal hold…', icon: 'shield', onClick: () => setDialog({ type: 'hold', user: u }) }),
                   { label: 'Download their data (.zip)', icon: 'download', onClick: () => { window.location.href = `/api/takeout?user=${encodeURIComponent(u.id)}`; } },
                   { label: 'Bring in their data…', icon: 'upload', onClick: () => { restoreFor.current = u; restoreRef.current?.click(); } },
+                  u.disabled && u.left_mail_to && { label: `Stop sending their email to ${(users || []).find((x) => x.id === u.left_mail_to)?.name || 'a colleague'}`, icon: 'mail', onClick: act(() => del(`/users/${u.id}/left-mail`), 'Their email now stays in their mailbox only') },
                   u.disabled && !u.is_super && { label: 'Give their files to…', icon: 'folder', onClick: () => { const m = (users || []).some((x) => x.id === u.manager_id && !x.disabled) ? u.manager_id : ''; setDialog({ type: 'givefiles', user: u, to: m, eventsTo: m, mailTo: u.left_mail_to || m }); } },
                   u.id !== me.id && !u.is_super && '-',
                   u.id !== me.id && !u.is_super && { label: 'Delete user and their files', icon: 'trash', danger: true, onClick: () => setDialog({ type: 'delete', user: u }) },

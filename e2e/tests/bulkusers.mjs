@@ -122,6 +122,13 @@ await step('someone suspended: Give their files to… hands their Drive to a col
   const sync = (Array.isArray(evs) ? evs : evs.events || []).find((e) => e.title === 'Field team sync');
   if (!sync || sync.owner_id !== ids.ann) throw new Error(`the meeting: ${JSON.stringify(sync || evs).slice(0, 400)}`);
   await ann.context().close();
+  // Admin → Users says where Bo's email goes, and it can be stopped there.
+  await page.getByText('Bo Chen (disabled) · email → Cy Diaz').waitFor();
+  await page.getByRole('button', { name: 'Actions for Bo Chen' }).click();
+  await page.getByRole('menuitem', { name: 'Stop sending their email to Cy Diaz' }).click();
+  await page.getByText('Their email now stays in their mailbox only').waitFor();
+  await page.getByText('Bo Chen (disabled) · email →').waitFor({ state: 'detached' });
+  if ((await api(page, 'GET', '/users')).body.find((u) => u.id === ids.bo).left_mail_to) throw new Error('still sent on');
 });
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');

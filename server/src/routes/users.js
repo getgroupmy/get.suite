@@ -894,7 +894,7 @@ export default function userRoutes() {
       if (u.is_super && !req.user.is_super) { skipped.push({ name: u.name, reason: 'Only the platform owner can change this account' }); continue; }
       if (u.id === req.user.id && ['suspend', 'signout'].includes(action)) { skipped.push({ name: u.name, reason: action === 'suspend' ? 'You cannot suspend yourself' : 'Not your own account (use Settings → Signed-in devices)' }); continue; }
       if (action === 'suspend') { q('UPDATE users SET disabled = 1 WHERE id = ?').run(u.id); q('DELETE FROM sessions WHERE user_id = ?').run(u.id); sweepSoon(); }
-      if (action === 'restore') q('UPDATE users SET disabled = 0 WHERE id = ?').run(u.id);
+      if (action === 'restore') q('UPDATE users SET disabled = 0, left_mail_to = NULL WHERE id = ?').run(u.id); // (back: their mail is theirs alone again)
       if (action === 'signout') { q('DELETE FROM sessions WHERE user_id = ?').run(u.id); sweepSoon(); }
       if (action === 'department') q('UPDATE users SET department = ? WHERE id = ?').run(department || null, u.id);
       orgs.add(u.org_id);
@@ -925,6 +925,7 @@ export default function userRoutes() {
     if (disabled !== undefined) {
       if (self) throw bad('You cannot disable yourself');
       q('UPDATE users SET disabled = ? WHERE id = ?').run(disabled ? 1 : 0, u.id);
+      if (!disabled) q('UPDATE users SET left_mail_to = NULL WHERE id = ?').run(u.id); // (back: their mail is theirs alone again)
       if (disabled) { q('DELETE FROM sessions WHERE user_id = ?').run(u.id); sweepSoon(); }
       syncCompanyGroupAliases(u.org_id); // group email addresses reach active people only
     }
@@ -1007,6 +1008,17 @@ export default function userRoutes() {
     if (mailHeir) scheduleMailConfig();
     audit(req, 'user.give_files', { org: u.org_id, target: u.username, details: { ...(heir && { to: heir.name, items: moved }), ...(eventsHeir && { meetings_to: eventsHeir.name, meetings }), ...(mailHeir && { mail_to: mailHeir.name }) } });
     res.json({ moved, drive_items_kept: kept, meetings_moved: meetings, mail_to: mailHeir ? q('SELECT username FROM users WHERE id = ?').get(mailHeir.id).username : null });
+  });
+
+  // Stop the copy of a suspended person's email going to a colleague (their mailbox keeps getting it).
+  r.delete('/:id/left-mail', (req, res) => {
+    const u = loadManagedUser(req);
+    const was = q('SELECT c.name FROM users x JOIN users c ON c.id = x.left_mail_to WHERE x.id = ?').get(u.id);
+    if (!was) throw bad('Their email isn’t going to anyone else');
+    q('UPDATE users SET left_mail_to = NULL WHERE id = ?').run(u.id);
+    scheduleMailConfig();
+    audit(req, 'user.left_mail_off', { org: u.org_id, target: u.username, details: { was: was.name } });
+    res.json({ ok: true });
   });
 
   // Permanently delete a user and everything they own.

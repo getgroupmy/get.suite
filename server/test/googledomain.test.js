@@ -1477,6 +1477,19 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   q('UPDATE users SET disabled = 1 WHERE id = ?').run(anaId);
   assert.equal(buildMailConfig()['sieve/gone@acme.com.sieve'], undefined);
   q('UPDATE users SET disabled = 0 WHERE id = ?').run(anaId);
+  // Stopped by hand: their mailbox alone gets it again (and there is nothing to stop a second time).
+  assert.equal((await ana('DELETE', '/api/users/gone-here/left-mail')).status, 200);
+  assert.equal(buildMailConfig()['sieve/gone@acme.com.sieve'], undefined);
+  assert.equal((await ana('DELETE', '/api/users/gone-here/left-mail')).status, 400);
+  // Cleared when the colleague's account goes, and when theirs is restored.
+  q("INSERT INTO users (id, org_id, username, name, password_hash, created_at) VALUES ('heir-tmp', ?, 'heir@acme.com', 'Heir Temp', 'x', 0)").run(orgId);
+  q("UPDATE users SET left_mail_to = 'heir-tmp' WHERE id = 'gone-here'").run();
+  q("DELETE FROM users WHERE id = 'heir-tmp'").run();
+  assert.equal(q("SELECT left_mail_to FROM users WHERE id = 'gone-here'").get().left_mail_to, null);
+  q('UPDATE users SET left_mail_to = ? WHERE id = ?').run(anaId, 'gone-here');
+  assert.equal((await ana('PATCH', '/api/users/gone-here', { disabled: false })).status, 200);
+  assert.equal(q("SELECT left_mail_to FROM users WHERE id = 'gone-here'").get().left_mail_to, null);
+  q("UPDATE users SET disabled = 1 WHERE id = 'gone-here'").run();
   const top = q("SELECT f.id, f.name, f.owner_id FROM files f WHERE f.id = (SELECT parent_id FROM files WHERE id = ?)").get(goneFolder);
   assert.deepEqual([top.name, top.owner_id, q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ?').get('gone-here').n], ['Files from Gone Away', anaId, 0]);
   assert.equal(q("SELECT owner_id FROM files WHERE name = 'q3.txt' AND parent_id = ?").get(goneFolder).owner_id, anaId);
