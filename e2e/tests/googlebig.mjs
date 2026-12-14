@@ -364,6 +364,16 @@ await step('“The move from Google has finished” opens Ready to switch?: what
   await page.goto(`${B}${done.link}`);
   await card.getByRole('group', { name: 'Before you switch' }).getByText(/still to do before the company stops using Google|Everything is here/).waitFor({ timeout: 15000 });
 });
+await step('on the switch-over day, an open Ready to switch? reads itself again by itself', async () => {
+  await page.goto(`${B}/admin?tab=moving&ready=1&refresh=2`);
+  await card.getByRole('group', { name: 'Before you switch' }).waitFor({ timeout: 15000 });
+  let asked = 0;
+  const count = (r) => { if (/\/api\/orgs\/current\/migration\/google\/switch$/.test(r.url())) asked++; };
+  page.on('request', count);
+  await page.waitForTimeout(5000);
+  page.off('request', count);
+  if (asked < 1) throw new Error('not read again');
+});
 await step('Ready to switch? stays open across a reload of the tab', async () => {
   await page.goto(`${B}/admin?tab=moving`);
   await card.getByRole('group', { name: 'Before you switch' }).waitFor({ timeout: 15000 });

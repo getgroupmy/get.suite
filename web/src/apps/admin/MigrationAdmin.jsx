@@ -36,6 +36,19 @@ function GoogleWorkspace({ onActivity }) {
   const [movedTo, setMovedTo] = useState(null); // (the switch-over day picked again: when the waiting announcement now goes up)
   const [reminded, setReminded] = useState(null); // (Ready to switch, on the day: those not here yet, reminded at home)
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
+  // On the switch-over day and after, Ready to switch? (while open, and the page in view) reads itself again every
+  // minute, so who has signed in since the day began goes up as they do. (?refresh=<seconds> for a check)
+  const today = (() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })();
+  const liveDay = !!ready && !!g?.switch_day && g.switch_day <= today;
+  useEffect(() => {
+    if (!liveDay) return undefined;
+    const every = Math.max(2, Number(new URLSearchParams(window.location.search).get('refresh')) || 60) * 1000;
+    const t = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      get('/orgs/current/migration/google/switch').then((r) => setReady(r.steps)).catch(() => {});
+    }, every);
+    return () => clearInterval(t);
+  }, [liveDay]);
   // (?ready=1, from a switch-over day reminder, or open before a reload in this tab: Ready to switch? opens by itself)
   useEffect(() => {
     let before = false;
