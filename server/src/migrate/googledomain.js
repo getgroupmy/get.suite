@@ -1677,13 +1677,21 @@ export async function switchDayPlan(orgId, { steps, mail = mailEnabled(), now = 
 // A calendar day ('YYYY-MM-DD') by the server's clock, a number of days from `now`.
 const dayOf = (now, plus = 0) => { const d = new Date(now); d.setDate(d.getDate() + plus); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const longDay = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
-/** Pick the switch-over day ('YYYY-MM-DD', today or later; null: none). The reminders start again for it. */
+/**
+ * Pick the switch-over day ('YYYY-MM-DD', today or later; null: none). The reminders start again for it, and the
+ * "We've moved" announcement put up for the old day's morning and not shown yet moves to the new day's (7 by the
+ * server's clock; today with 7 gone by: now), keeping how long it stays up. With no day it stays as it is.
+ */
 export function setSwitchDay(orgId, day, { now = Date.now() } = {}) {
   if (day === null || day === '') { q('UPDATE orgs SET g_switch_day = NULL, g_switch_told = NULL WHERE id = ?').run(orgId); return null; }
   const d = String(day);
   if (!/^\d{4}-\d\d-\d\d$/.test(d) || Number.isNaN(Date.parse(`${d}T12:00:00Z`))) throw fail('Choose a day');
   if (d < dayOf(now)) throw fail('Choose today or a day to come');
   q('UPDATE orgs SET g_switch_day = ?, g_switch_told = NULL WHERE id = ?').run(d, orgId);
+  const start = Math.max(new Date(`${d}T07:00:00`).getTime(), now);
+  for (const a of q("SELECT id, starts_at FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%' AND starts_at > ?").all(orgId, now)) {
+    q('UPDATE announcements SET starts_at = ?, until = CASE WHEN until IS NULL THEN NULL ELSE until + ? END WHERE id = ?').run(start, start - a.starts_at, a.id);
+  }
   return d;
 }
 /**

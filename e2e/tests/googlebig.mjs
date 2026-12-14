@@ -293,6 +293,16 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   const anns = (await api(page, 'GET', '/announcements/all')).body;
   const list = Array.isArray(anns) ? anns : anns?.items || anns?.announcements || [];
   if (!list.some((x) => x.starts_at === morning && /^We’ve moved from Google/.test(x.text))) throw new Error(`announcements: ${JSON.stringify(anns).slice(0, 500)}`);
+  // The day picked again: the waiting announcement moves to the new morning by itself, and says so.
+  const t2 = new Date(Date.now() + 2 * 864e5);
+  const later = `${t2.getFullYear()}-${String(t2.getMonth() + 1).padStart(2, '0')}-${String(t2.getDate()).padStart(2, '0')}`;
+  await card.getByLabel(/^Switch-over day/).fill(later);
+  await card.getByText(/^The announcement moved with it: it goes up on /).waitFor({ timeout: 10000 });
+  await tellDay.getByText(/^One goes up on /).waitFor();
+  const anns2 = (await api(page, 'GET', '/announcements/all')).body;
+  const list2 = Array.isArray(anns2) ? anns2 : anns2?.items || anns2?.announcements || [];
+  if (!list2.some((x) => x.starts_at === new Date(`${later}T07:00:00`).getTime() && /^We’ve moved from Google/.test(x.text))) throw new Error(`announcements after the day moved: ${JSON.stringify(anns2).slice(0, 500)}`);
+  await page.screenshot({ path: `${SP}/shots/big-moved-day.png` });
   // On the switch-over day itself, "signed in here" counts since that morning, and names who hasn't come yet.
   const d = new Date();
   const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;

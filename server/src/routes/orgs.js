@@ -406,7 +406,9 @@ export default function orgRoutes() {
     try { day = setSwitchDay(req.user.org_id, req.body?.day ?? null); } catch (e) { throw new HttpError(e.status || 400, e.message); }
     audit(req, 'migration.google_switch_day', { target: day || 'none' });
     switchDayReminders({ orgId: req.user.org_id }); // (picked for tomorrow: the first reminder is now)
-    res.json({ switch_day: day });
+    // (the announcement waiting for the day's morning, moved with it: when it now goes up)
+    const waiting = switchAnnouncement(req.user.org_id).posted;
+    res.json({ switch_day: day, ...(waiting?.starts_at > Date.now() && { announcement_at: waiting.starts_at }) });
   });
   // Bring what is new from Google every night ({ on: true | false }), until it is turned off.
   r.put('/current/migration/google/nightly', requireAdmin, (req, res) => {

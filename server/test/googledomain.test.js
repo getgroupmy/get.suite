@@ -1487,6 +1487,20 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.equal(up.status, 201, JSON.stringify(up.body));
   assert.equal(switchAnnouncement(orgId).posted.starts_at, onDay.on_day.starts_at);
   assert.match(await switchDayPlan(orgId, { steps: later, mail: false }), /The announcement goes up by itself at 2027-03-10 \d\d:\d\d UTC: check it is there/);
+  // The day picked again: the announcement waiting for the old morning moves to the new one (how long it stays up kept).
+  const m10 = new Date('2027-03-10T07:00:00').getTime(), m12 = new Date('2027-03-12T07:00:00').getTime(), m11 = new Date('2027-03-11T07:00:00').getTime();
+  q('UPDATE announcements SET until = ? WHERE id = ?').run(m10 + 3 * 864e5, switchAnnouncement(orgId).posted.id);
+  setSwitchDay(orgId, '2027-03-12');
+  assert.equal(switchAnnouncement(orgId).posted.starts_at, m12);
+  assert.equal(q('SELECT until FROM announcements WHERE id = ?').get(switchAnnouncement(orgId).posted.id).until, m12 + 3 * 864e5);
+  const repicked = await ana('PUT', '/api/orgs/current/migration/google/switch-day', { day: '2027-03-11' });
+  assert.deepEqual(repicked.body, { switch_day: '2027-03-11', announcement_at: m11 });
+  // (one already up stays as it is; so does a day cleared)
+  assert.deepEqual((await ana('PUT', '/api/orgs/current/migration/google/switch-day', { day: null })).body, { switch_day: null, announcement_at: m11 });
+  q('UPDATE announcements SET starts_at = ? WHERE id = ?').run(Date.now() - 1000, switchAnnouncement(orgId).posted.id);
+  const shown = await ana('PUT', '/api/orgs/current/migration/google/switch-day', { day: '2027-03-11' });
+  assert.deepEqual(shown.body, { switch_day: '2027-03-11' });
+  assert.ok(switchAnnouncement(orgId).posted.starts_at < Date.now());
   q("DELETE FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%'").run(orgId);
   setSwitchDay(orgId, '2026-01-01', { now: Date.parse('2025-12-01T12:00:00') }); // (a day gone by: no morning to post on)
   assert.equal(switchAnnouncement(orgId).on_day, undefined);

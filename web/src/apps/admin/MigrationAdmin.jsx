@@ -33,6 +33,7 @@ function GoogleWorkspace() {
   const [proof, setProof] = useState(null); // what is at Google against what arrived here, when asked
   const [ready, setReady] = useState(null); // what is left before switching over, when asked
   const [giveToManager, setGiveToManager] = useState(true); // (Ready to switch: a leaver's files go to their manager)
+  const [movedTo, setMovedTo] = useState(null); // (the switch-over day picked again: when the waiting announcement now goes up)
   const [reminded, setReminded] = useState(null); // (Ready to switch, on the day: those not here yet, reminded at home)
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
   // While everyone's things are being brought over, the progress is read again every two seconds.
@@ -225,7 +226,13 @@ function GoogleWorkspace() {
                   {Object.keys(c.heirs || {}).length > 0 && <label className="row small" style={{ gap: 6, display: 'inline-flex' }}><input type="checkbox" checked={giveToManager} onChange={(e) => setGiveToManager(e.target.checked)} /> and give their files, the meetings they organise and a copy of their email to their manager ({Object.keys(c.heirs).length === c.ids.length ? 'each has one here' : `${Object.keys(c.heirs).length} of ${c.ids.length} have one here`}), as Google’s transfer of ownership does</label>}</>}</li>)}
               </ul>
               <label className="row small" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><span>Switch-over day</span>
-                <input type="date" className="input" style={{ width: 'auto' }} value={g.switch_day || ''} disabled={busy} onChange={(e) => { const day = e.target.value || null; run(async () => { await put('/orgs/current/migration/google/switch-day', { day }); setG(await get('/orgs/current/migration/google')); }); }} />
+                <input type="date" className="input" style={{ width: 'auto' }} value={g.switch_day || ''} disabled={busy} onChange={(e) => { const day = e.target.value || null; run(async () => {
+                  const r = await put('/orgs/current/migration/google/switch-day', { day });
+                  setMovedTo(r.announcement_at || null);
+                  if (tell) { const fresh = await get('/orgs/current/migration/google/announcement'); setTell({ ...fresh, ...(!tell.done && { text: tell.text }) }); }
+                  setG(await get('/orgs/current/migration/google'));
+                }); }} />
+                {movedTo && <span role="status"><strong>The announcement moved with it: it goes up on {new Date(movedTo).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</strong>, at {new Date(movedTo).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</span>}
                 <span className="muted">{g.switch_day ? 'The admins are reminded the day before (to lower the MX records’ TTL), on the day and two days after; the plan names the day.' : 'Pick one, and the admins are reminded the day before, on the day and two days after.'}</span></label>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                 {!tell && <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setTell(await get('/orgs/current/migration/google/announcement')); })}>Tell everyone</button>}
