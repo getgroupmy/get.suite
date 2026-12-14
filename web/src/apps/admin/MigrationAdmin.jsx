@@ -36,6 +36,11 @@ function GoogleWorkspace({ onActivity }) {
   const [movedTo, setMovedTo] = useState(null); // (the switch-over day picked again: when the waiting announcement now goes up)
   const [reminded, setReminded] = useState(null); // (Ready to switch, on the day: those not here yet, reminded at home)
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
+  // (?ready=1, from a switch-over day reminder: Ready to switch? opens by itself)
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('ready') !== '1') return;
+    get('/orgs/current/migration/google/switch').then((r) => setReady(r.steps)).catch(() => {});
+  }, []);
   // While everyone's things are being brought over, the progress is read again every two seconds.
   // (Also while a run cut short by a server restart waits to pick itself up: the page then shows it going again.)
   const running = g?.run?.status === 'running';

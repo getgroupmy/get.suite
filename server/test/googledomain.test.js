@@ -1475,6 +1475,7 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.deepEqual(switchDayReminders({ now: at('2027-03-20') }), []);
   assert.deepEqual(reminders().slice(had), ['Switch-over day is tomorrow', 'Today is switch-over day', 'Two days since switch-over day']);
   // (two days on, the reminder names who hasn't been here since the day: nobody here has, by that clock)
+  assert.deepEqual([...new Set(q("SELECT n.link FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.username = 'ana@acme.com' AND n.title LIKE '%witch-over day%'").all().map((n) => n.link))], ['/admin?tab=moving&ready=1']);
   const twoDays = q("SELECT n.body FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.username = 'ana@acme.com' AND n.title = 'Two days since switch-over day' ORDER BY n.rowid DESC").get().body;
   const activeNames = q('SELECT name FROM users WHERE org_id = ? AND disabled = 0 ORDER BY name COLLATE NOCASE').all(orgId).map((u) => u.name);
   assert.ok(twoDays.includes(`Not signed in here since the switch-over day: ${activeNames.slice(0, 5).join(', ')}${activeNames.length > 5 ? ` and ${activeNames.length - 5} more` : ''}; they may still be using Google`), twoDays);

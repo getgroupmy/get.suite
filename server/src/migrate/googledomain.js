@@ -1732,7 +1732,7 @@ export function switchDayReminders({ now = Date.now(), orgId = null } = {}) {
     // (two days on: who still hasn't been here since the day, by name: they may be using Google still)
     const still = which === 'after' ? notHereSince(o.id, now)?.people || [] : [];
     if (still.length) note.body += ` Not signed in here since the switch-over day: ${someNames(still)}; they may still be using Google (Ready to switch? reminds them).`;
-    if (admins.length) notify(admins, { kind: 'system', ...note, link: '/admin?tab=moving', actor: null });
+    if (admins.length) notify(admins, { kind: 'system', ...note, link: '/admin?tab=moving&ready=1', actor: null }); // (Ready to switch? opened)
     // (a day passed over, say the server was off: the later reminder stands for it too)
     const done = which === 'after' ? ['before', 'day', 'after'] : which === 'day' ? ['before', 'day'] : ['before'];
     q('UPDATE orgs SET g_switch_told = ? WHERE id = ?').run(JSON.stringify([...new Set([...told, ...done])]), o.id);

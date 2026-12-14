@@ -280,6 +280,11 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   await card.getByLabel(/^Switch-over day/).fill(tomorrow);
   await card.getByText('The admins are reminded the day before (to lower the MX records’ TTL)').waitFor({ timeout: 10000 });
   await until(async () => (await api(page, 'GET', '/notifications')).body.items.some((n) => n.title === 'Switch-over day is tomorrow' && /lower the TTL/.test(n.body)), 10000);
+  // The reminder opens Ready to switch? straight away.
+  const note = (await api(page, 'GET', '/notifications')).body.items.find((n) => n.title === 'Switch-over day is tomorrow');
+  if (note?.link !== '/admin?tab=moving&ready=1') throw new Error(`the reminder's link: ${note?.link}`);
+  await page.goto(`${B}${note.link}`);
+  await card.getByRole('group', { name: 'Before you switch' }).waitFor({ timeout: 15000 });
   const plan2 = (await api(page, 'GET', '/orgs/current/migration/google/switch-plan')).body.text;
   if (!/\nThe day: \w+day, \d{1,2} \w+ \d{4}\.\n/.test(plan2)) throw new Error(`the plan's day: ${plan2.slice(0, 200)}`);
   await page.screenshot({ path: `${SP}/shots/big-switch-day.png` });
