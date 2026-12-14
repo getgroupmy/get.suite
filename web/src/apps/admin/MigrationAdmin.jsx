@@ -27,6 +27,7 @@ function GoogleWorkspace() {
   const [checks, setChecks] = useState(null); // what Google allows, when asked
   const [checking, setChecking] = useState(false); // the one click is looking at what Google allows
   const [hold, setHold] = useState(false); // the move waits: the check found things to set first
+  const [tallying, setTallying] = useState(false); // a count against Google, asked for here, is going
   const [proof, setProof] = useState(null); // what is at Google against what arrived here, when asked
   const [ready, setReady] = useState(null); // what is left before switching over, when asked
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
@@ -39,6 +40,12 @@ function GoogleWorkspace() {
     const t = setInterval(() => get('/orgs/current/migration/google').then(setG).catch(() => {}), running ? 2000 : 4000);
     return () => clearInterval(t);
   }, [running, waking]);
+  // While a count against Google is going (asked for here), how far it has got is read every second.
+  useEffect(() => {
+    if (!tallying) return undefined;
+    const t = setInterval(() => get('/orgs/current/migration/google').then(setG).catch(() => {}), 1000);
+    return () => clearInterval(t);
+  }, [tallying]);
   if (!g) return null;
   const scopes = [g.scope, ...(g.data_scopes || []), ...(g.mail && g.mail_scope ? [g.mail_scope] : []), ...(g.chat_scopes || []), ...(g.forms_scopes || []), ...(g.groups_scope ? [g.groups_scope] : []), ...(g.tasks_scope ? [g.tasks_scope] : []), ...(g.keep_scope ? [g.keep_scope] : []), ...(g.rooms_scope ? [g.rooms_scope] : []), ...(g.mail_settings_scope ? [g.mail_settings_scope] : []), ...(g.cal_sharing_scope ? [g.cal_sharing_scope] : []), ...(g.other_contacts_scope ? [g.other_contacts_scope] : [])].join(', ');
   const STEP = { calendar: 'calendars', contacts: 'contacts', drive: 'Drive', forms: 'forms', tasks: 'tasks', keep: 'notes', mail: 'mail' };
@@ -148,7 +155,7 @@ function GoogleWorkspace() {
             <button type="button" className="btn" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setChecks(null); setChecks((await get('/orgs/current/migration/google/check')).checks); setG(await get('/orgs/current/migration/google')); })}>Check what Google allows</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setReady(null); setReady((await get('/orgs/current/migration/google/switch')).steps); })}>Ready to switch?</button>
-            {g.run && <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { setProof(null); setProof(await get('/orgs/current/migration/google/verify')); })}>Verify the move</button>}
+            {g.run && <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { setProof(null); setTallying(true); try { setProof(await get('/orgs/current/migration/google/verify')); } finally { setTallying(false); get('/orgs/current/migration/google').then(setG).catch(() => {}); } })}>Verify the move</button>}
             {canRetry && <button type="button" className="btn" disabled={busy} title="Brings again only the people and shared drives found short of files, not everyone" onClick={retryShort}>Retry what’s missing</button>}
             <button type="button" className="link-btn small" disabled={busy} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { clear: true })); setPlan(null); setDone(null); toast('Disconnected: the key is forgotten'); })}>Disconnect</button>
           </div>
@@ -249,6 +256,7 @@ function GoogleWorkspace() {
                 {g.run.shortcuts > 0 && <p style={{ margin: 0 }} aria-label="Drive shortcuts"><strong>Drive shortcuts</strong> <span className="muted small">· ✓ {g.run.shortcuts} made here, to the {g.run.shortcuts === 1 ? 'file it pointed' : 'files they pointed'} at</span></p>}
                 {(() => { const lost = [...(g.run.people || []), ...(g.run.drives || [])].reduce((a, x) => a + (x.missing || 0), 0); return lost > 0 && <p style={{ margin: 0 }} aria-label="Still at Google"><strong>Still at Google</strong> <span className="muted small">· {lost} {lost === 1 ? 'file' : 'files'} didn’t come from Google in this run (Google wouldn’t give {lost === 1 ? 'it' : 'them'}, or there was no room here); everything else came. Bring what’s new since tries {lost === 1 ? 'it' : 'them'} again, and Download report (.csv) names {lost === 1 ? 'it' : 'them'}.</span></p>; })()}
                 {g.run.verifying && <p style={{ margin: 0 }} className="muted small">Everything is brought; now counting what is at Google against what is here…</p>}
+                {g.counting && <p style={{ margin: 0 }} className="muted small" role="status" aria-label="Counting against Google">Counting what is at Google against what is here: {g.counting.done} of {g.counting.total} {g.counting.total === 1 ? 'person' : 'people'} so far…</p>}
                 {g.run.verified && <p style={{ margin: 0 }} aria-label="Verified against Google"><strong>Verified against Google</strong> <span className="muted small">· {g.run.verified.ok ? `✓ everything at Google is here (${g.run.verified.files[0]} files, ${g.run.verified.contacts[0]} contacts${g.run.verified.events ? `, ${g.run.verified.events[0]} events` : ''}${g.run.verified.tasks ? `, ${g.run.verified.tasks[0]} tasks` : ''}${g.run.verified.notes ? `, ${g.run.verified.notes[0]} notes` : ''}${g.run.verified.drive_files[1] ? `, ${g.run.verified.drive_files[0]} files in shared drives` : ''})` : `${g.run.verified.short.length} short of what ${g.run.verified.short.length === 1 ? 'it has' : 'they have'} at Google: ${g.run.verified.short.slice(0, 5).join('; ')}${g.run.verified.short.length > 5 ? '…' : ''}`}. Counted when the run finished (files, contacts, calendar events, tasks, notes, shared drives, groups, rooms and Chat conversations).{g.run.verified.reused > 0 && ` Only who was brought again was counted anew at Google; the other ${g.run.verified.reused} as counted before.`}</span></p>}
                 {g.run.outside > 0 && <p style={{ margin: 0 }} aria-label="Shared outside the company"><strong>Shared outside the company</strong> <span className="muted small">· {g.run.outside} {g.run.outside === 1 ? 'file or folder was' : 'files and folders were'} shared with people outside the company or by link at Google; {g.run.outside === 1 ? 'it isn’t' : 'they aren’t'} shared outside here. The report lists {g.run.outside === 1 ? 'it' : 'them'}, to share again where still needed</span></p>}
                 {g.run.links > 0 && <p style={{ margin: 0 }} aria-label="Links to Google files"><strong>Links to Google files</strong> <span className="muted small">· ✓ {g.run.links} in chat, events, notes and tasks now open the {g.run.links === 1 ? 'copy' : 'copies'} here</span></p>}

@@ -79,7 +79,7 @@ export function cleanServiceAccount(text) {
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin, g_nightly, g_nightly_at FROM orgs WHERE id = ?').get(orgId) || {};
   const c = lastChecked(orgId), failing = c ? c.checks.filter((x) => !x.ok && !x.skipped) : [];
-  return { ...(c && { checked: { at: c.at, failing: failing.length, labels: failing.slice(0, 4).map((x) => x.label) } }), nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, other_contacts_scope: OTHER_CONTACTS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
+  return { ...(countingNow(orgId) && { counting: countingNow(orgId) }), ...(c && { checked: { at: c.at, failing: failing.length, labels: failing.slice(0, 4).map((x) => x.label) } }), nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, other_contacts_scope: OTHER_CONTACTS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -1242,7 +1242,13 @@ export async function nightlyNote(orgId, run) {
  * The shared drives' files likewise (drives: [{ name, files: { google, here, missing }, ok } | { name, error }]).
  * → { ok, checked_at, drives, people: [{ name, email, files: { google, here, missing: [names] }, contacts: { google, here }, ok } | { name, email, error }] }
  */
-export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
+// How far a count against Google has got, while it is going: company → { done, total } people (shown on the card).
+const counting = new Map();
+export const countingNow = (orgId) => counting.get(orgId) || null;
+export async function verifyMove(orgId, opts = {}) {
+  try { return await verifyEveryone(orgId, opts); } finally { counting.delete(orgId); }
+}
+async function verifyEveryone(orgId, { listed = null, reuse = null } = {}) {
   // (reuse: { emails: Set, drives: bool } after a retry of just those — everyone else, found complete by the last
   // verification, keeps the counts it remembered instead of being listed at Google again)
   const before = reuse ? lastVerified(orgId) : null;
@@ -1250,7 +1256,9 @@ export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
   // (listed: what a run that just finished already listed at Google — people: email → { files, contacts }, drives: id → files —
   // so those aren't asked for a second time)
   const sa = saved(orgId);
-  const at = (await directoryPeople(orgId)).filter((p) => !p.suspended).slice(0, 500);
+  const at = (await directoryPeople(orgId)).filter((p) => !p.suspended); // (everyone the directory lists: no cap of its own)
+  let counted = 0;
+  counting.set(orgId, { done: 0, total: at.length });
   const people = [], domains = companyDomains(orgId);
   for (let i = 0; i < at.length; i += 4) {
     people.push(...(await Promise.all(at.slice(i, i + 4).map(async (p) => {
@@ -1282,7 +1290,7 @@ export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
           contacts: { google: cards.length, here: contactsHere }, events: { google: uids.length, here: eventsGot }, ...(taskIds && { tasks: { google: taskIds.length, here: tasksHere } }),
           ok: !lost.length && contactsHere === cards.length && eventsGot === uids.length && (!taskIds || tasksHere === taskIds.length) && (!notes || notes.here === notes.google) };
       } catch (e) { return { name: u.name, email: p.email, error: String(e.message || e).slice(0, 200) }; }
-    }))).filter(Boolean));
+    }).map((one) => one.finally(() => { counting.set(orgId, { done: ++counted, total: at.length }); })))).filter(Boolean));
   }
   // Their mail: not counted at Google a second time. Each person's latest import from Gmail recorded how many
   // messages it found there and how many it dealt with (copied, or already here); one that stopped, or dealt with
@@ -1380,8 +1388,8 @@ export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
     ...(groups && { groups: [groups.here, groups.google] }), ...(groups?.members && { group_members: [groups.members.here, groups.members.google] }), short_groups: !groupsOk,
     // (who to bring again for Retry what's missing: the people short with an account here, and whether a shared drive is)
     // (what was found complete, to be kept by a retry of the others: email → [files, contacts, events]; drives: [{ name, n }])
-    per: Object.fromEntries(people.filter((x) => x.ok).slice(0, 2000).map((x) => [x.email.toLowerCase(), [x.files.google, x.contacts.google, x.events.google, x.tasks ? x.tasks.google : null, x.notes ? x.notes.google : null]])), per_drives: drives.filter((d) => d.ok).map((d) => ({ name: d.name, n: d.files.google })),
-    ...(reused && { reused }), short_emails: people.filter((x) => !x.ok && x.files).slice(0, 500).map((x) => x.email.toLowerCase()), short_drives: drives.some((d) => !d.ok) }), orgId);
+    per: Object.fromEntries(people.filter((x) => x.ok).slice(0, 10000).map((x) => [x.email.toLowerCase(), [x.files.google, x.contacts.google, x.events.google, x.tasks ? x.tasks.google : null, x.notes ? x.notes.google : null]])), per_drives: drives.filter((d) => d.ok).map((d) => ({ name: d.name, n: d.files.google })),
+    ...(reused && { reused }), people_counted: people.length, short_emails: people.filter((x) => !x.ok && x.files).slice(0, 5000).map((x) => x.email.toLowerCase()), short_drives: drives.some((d) => !d.ok) }), orgId);
   return out;
 }
 /**

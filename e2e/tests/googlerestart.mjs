@@ -142,6 +142,16 @@ await step('the server restarts in the middle: the move picks itself up, skips w
   await page.screenshot({ path: `${SP}/shots/restart-after.png`, fullPage: true });
   errors = []; // (requests cut off while the server was down)
 });
+await step('“Verify the move” says how far the count has got, person by person, while it is going', async () => {
+  hold = true; // Kim's calendars aren't answered: the count waits on her
+  await card.getByRole('button', { name: 'Verify the move' }).click();
+  await card.getByRole('status', { name: 'Counting against Google' }).getByText(/Counting what is at Google against what is here: 2 of 3 people so far/).waitFor({ timeout: 30000 });
+  await page.screenshot({ path: `${SP}/shots/restart-counting.png`, fullPage: true });
+  hold = false; waiting.splice(0).forEach((answer) => answer()); // Google answers again
+  await card.getByRole('status', { name: 'Counting against Google' }).waitFor({ state: 'detached', timeout: 30000 });
+  const now = await api(page, 'GET', '/orgs/current/migration/google');
+  if (now.body.counting) throw new Error(`still counting: ${JSON.stringify(now.body.counting)}`);
+});
 await step('“Bring what’s new since” cut short the same way: who was finished stays finished, and isn’t read again', async () => {
   hold = true;
   const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });

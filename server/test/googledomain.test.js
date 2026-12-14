@@ -1404,6 +1404,19 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.deepEqual([rv.ok, rv.rooms], [false, { google: 2, here: 1, missing: ['boardroom'] }]);
   assert.ok(lastVerified(admin.org_id).short.includes('Rooms (1 of 2: boardroom not here)') && lastVerified(admin.org_id).short_rooms);
   q("UPDATE rooms SET name = 'boardroom' WHERE org_id = ? AND name = 'Somewhere else'").run(admin.org_id);
+  // A big company: everyone the directory lists is counted (not only the first 500), and while it goes the card can say how far it has got.
+  const crowd = Array.from({ length: 620 }, (_, i) => ({ id: `9${i}`, primaryEmail: `zz${i}@acme.com`, name: { fullName: `Crowd ${i}` } }));
+  USERS.push(...crowd);
+  const big = verifyMove(admin.org_id), seenAt = [];
+  for (let i = 0; i < 20000 && !seenAt.some((c) => c.done > 500); i++) { const c = googleDomainOf(admin.org_id).counting; if (c) seenAt.push(c); await new Promise((r) => setImmediate(r)); }
+  const bigDone = await big;
+  USERS.splice(USERS.indexOf(crowd[0]), crowd.length);
+  assert.ok(bigDone.people.length > 620 && bigDone.people.some((p) => p.email === 'zz619@acme.com'), `people counted: ${bigDone.people.length}`);
+  assert.ok(seenAt.length && seenAt.every((c) => c.total >= bigDone.people.length && c.total === seenAt[0].total && c.done <= c.total) && seenAt.at(-1).done > 500, JSON.stringify(seenAt.slice(-2)));
+  assert.equal(googleDomainOf(admin.org_id).counting, undefined); // (over: nothing left saying it is going)
+  assert.equal(lastVerified(admin.org_id).people_counted, bigDone.people.length);
+  await verifyMove(admin.org_id);
+
   assert.deepEqual([(await verifyMove(admin.org_id)).rooms.here, lastVerified(admin.org_id).short_rooms], [2, false]);
   // Who can open each shared drive too: a member at Google with an account here who doesn't have the drive here is named.
   const droot = q("SELECT b.file_id FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE b.org_id = ? AND f.name = 'Marketing'").get(admin.org_id).file_id;
