@@ -1490,6 +1490,39 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   q("DELETE FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%'").run(orgId);
   setSwitchDay(orgId, '2026-01-01', { now: Date.parse('2025-12-01T12:00:00') }); // (a day gone by: no morning to post on)
   assert.equal(switchAnnouncement(orgId).on_day, undefined);
+  // Once the day has come, "signed in here" counts since it began, naming who hasn't been (to remind them).
+  setSwitchDay(orgId, '2027-03-10', { now: at('2027-03-01') });
+  const active = q('SELECT id, name, username FROM users WHERE org_id = ? AND disabled = 0 ORDER BY name COLLATE NOCASE').all(orgId);
+  const keepActive = q('SELECT id, last_active, recovery_email, must_change_password FROM users WHERE org_id = ?').all(orgId);
+  q('UPDATE users SET last_active = ? WHERE org_id = ?').run(Date.parse('2027-03-09T18:00:00'), orgId);
+  q('UPDATE users SET last_active = ? WHERE id = ?').run(Date.parse('2027-03-10T08:00:00'), active[0].id);
+  const before = (await switchChecklist(orgId, { mail: false, now: at('2027-03-09') })).find((s) => s.key === 'signedin');
+  assert.deepEqual([before.label, before.ok, before.ids], ['People have signed in here', true, undefined]);
+  const onTheDay = (await switchChecklist(orgId, { mail: false, now: at('2027-03-10') })).find((s) => s.key === 'signedin');
+  assert.equal(onTheDay.label, 'People have signed in here since the switch-over day began');
+  assert.deepEqual([onTheDay.ok, onTheDay.ids], [false, active.slice(1).map((u) => u.id)]);
+  assert.equal(onTheDay.detail, `1 of ${active.length} people since 2027-03-10; not yet: ${active.slice(1, 6).map((u) => u.name).join(', ')}${active.length > 6 ? '…' : ''}`);
+  // Reminded at their home address: a fresh link for someone still to choose a password, where to sign in for the rest.
+  const { remindToSignIn, setWelcomeMailer, setReminderMailer } = await import('../src/migrate/signinlinks.js');
+  const [a1, a2, a3] = active.slice(1);
+  q("UPDATE users SET recovery_email = NULL WHERE org_id = ?").run(orgId);
+  q("UPDATE users SET recovery_email = 'one@home.example', must_change_password = 1 WHERE id = ?").run(a1.id);
+  q("UPDATE users SET recovery_email = 'two@home.example', must_change_password = 0 WHERE id = ?").run(a2.id);
+  const welcomes = [], reminders2 = [];
+  setWelcomeMailer(async (u, to, link) => { welcomes.push([u.username, to, link]); });
+  setReminderMailer(async (u, to, address) => { if (to === 'bad@home.example') throw new Error('no'); reminders2.push([u.username, to, address]); });
+  const anaUser = q("SELECT id FROM users WHERE username = 'ana@acme.com'").get();
+  assert.deepEqual(await remindToSignIn(orgId, [a1.id, a2.id, a3.id, 'not-someone'], { base: 'https://ws.example', exceptId: anaUser.id }), { sent: 2, no_address: 1, failed: 0 });
+  assert.deepEqual(welcomes.map((w) => w.slice(0, 2)), [[a1.username, 'one@home.example']]);
+  assert.match(welcomes[0][2], /^https:\/\/ws\.example\/reset\/[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(reminders2, [[a2.username, 'two@home.example', 'https://ws.example']]);
+  q("UPDATE users SET recovery_email = 'bad@home.example' WHERE id = ?").run(a3.id);
+  assert.deepEqual(await remindToSignIn(orgId, [a3.id], { base: 'https://ws.example' }), { sent: 0, no_address: 0, failed: 1 });
+  // (only where this server sends mail; only an admin)
+  assert.equal((await ana('POST', '/api/orgs/current/migration/google/remind-signin', { ids: [a2.id] })).status, 409);
+  assert.equal((await kim('POST', '/api/orgs/current/migration/google/remind-signin', { ids: [a2.id] })).status, 403);
+  for (const u of keepActive) q('UPDATE users SET last_active = ?, recovery_email = ?, must_change_password = ? WHERE id = ?').run(u.last_active, u.recovery_email, u.must_change_password, u.id);
+  q("DELETE FROM password_resets WHERE user_id = ?").run(a1.id);
   // Through the API: cleared with null; nothing is said for no day.
   assert.equal((await ana('PUT', '/api/orgs/current/migration/google/switch-day', { day: 'nope' })).status, 400);
   assert.deepEqual((await ana('PUT', '/api/orgs/current/migration/google/switch-day', { day: null })).body, { switch_day: null });

@@ -1549,7 +1549,7 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
     steps.push({ key: 'fresh', label: 'What changed at Google lately is here too', ok: fresh, at: run.finished_at, detail: fresh ? 'Brought within the last day' : 'The last run was more than a day ago: Bring what’s new since, just before you switch' });
     steps.push({ key: 'verified', label: 'Verified against Google', ...verifiedStep });
   }
-  const people = q('SELECT id, last_active FROM users WHERE org_id = ? AND disabled = 0').all(orgId);
+  const people = q('SELECT id, name, last_active FROM users WHERE org_id = ? AND disabled = 0 ORDER BY name COLLATE NOCASE').all(orgId);
   if (!mail) steps.push({ key: 'mail', label: 'Everyone’s Gmail was copied', ok: false, skipped: true, detail: 'Mail isn’t set up on this server, so mail stays at Google' });
   else {
     const done = new Set(q("SELECT DISTINCT m.user_id FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status = 'done'").all(orgId).map((m) => m.user_id));
@@ -1565,8 +1565,17 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
       steps.push({ key: `mx:${d.name}`, label: `New mail for ${d.name} arrives here`, ok: here, detail: here ? 'Its MX record points to this server' : 'Its MX record still points elsewhere: change it last, when the rest is done (Admin → Email shows the records)' });
     }
   }
-  const been = people.filter((p) => p.last_active).length;
-  steps.push({ key: 'signedin', label: 'People have signed in here', ok: been === people.length, detail: `${been} of ${n(people.length, 'person', 'people')} so far` });
+  // Once the switch-over day has come: who has been here since it began (the rest named, to remind).
+  const day = q('SELECT g_switch_day FROM orgs WHERE id = ?').get(orgId)?.g_switch_day;
+  const since = day ? Date.parse(`${day}T00:00:00`) : NaN;
+  if (since <= now) {
+    const not = people.filter((p) => !(p.last_active >= since));
+    steps.push({ key: 'signedin', label: 'People have signed in here since the switch-over day began', ok: !not.length, ids: not.map((p) => p.id),
+      detail: `${people.length - not.length} of ${n(people.length, 'person', 'people')} since ${day}${not.length ? `; not yet: ${not.slice(0, 5).map((p) => p.name).join(', ')}${not.length > 5 ? '…' : ''}` : ''}` });
+  } else {
+    const been = people.filter((p) => p.last_active).length;
+    steps.push({ key: 'signedin', label: 'People have signed in here', ok: been === people.length, detail: `${been} of ${n(people.length, 'person', 'people')} so far` });
+  }
   return steps;
 }
 /**

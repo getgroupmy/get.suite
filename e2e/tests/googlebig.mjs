@@ -293,6 +293,18 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   const anns = (await api(page, 'GET', '/announcements/all')).body;
   const list = Array.isArray(anns) ? anns : anns?.items || anns?.announcements || [];
   if (!list.some((x) => x.starts_at === morning && /^We’ve moved from Google/.test(x.text))) throw new Error(`announcements: ${JSON.stringify(anns).slice(0, 500)}`);
+  // On the switch-over day itself, "signed in here" counts since that morning, and names who hasn't come yet.
+  const d = new Date();
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  await card.getByLabel(/^Switch-over day/).fill(today);
+  await until(async () => (await api(page, 'GET', '/orgs/current/migration/google')).body.switch_day === today, 10000);
+  await card.getByRole('button', { name: 'Ready to switch?' }).click();
+  const sinceLine = card.getByRole('group', { name: 'Before you switch' }).locator('li', { hasText: 'People have signed in here since the switch-over day began' });
+  await sinceLine.waitFor({ timeout: 15000 });
+  const sinceText = await sinceLine.innerText();
+  if (!new RegExp(`\\d+ of \\d+ people since ${today}; not yet: `).test(sinceText)) throw new Error(`the line: ${sinceText}`);
+  if (await sinceLine.getByRole('button', { name: /^Remind them at home/ }).count()) throw new Error('Remind them at home is offered though this server doesn’t send mail');
+  await page.screenshot({ path: `${SP}/shots/big-since-day.png` });
   const users = (await api(page, 'GET', '/users')).body;
   const bo = (users.users || users).find((u) => u.username === 'bo@acme.com');
   if (!bo || !bo.disabled) throw new Error(`Bo here: ${JSON.stringify(bo)}`);

@@ -4,7 +4,7 @@ import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock 
 import { migrationOf } from '../migrationstatus.js';
 import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, stillToLook, switchDayPlan, setSwitchDay, switchDayReminders, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, switchAnnouncement, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
-import { makeSignInLinks } from '../migrate/signinlinks.js';
+import { makeSignInLinks, remindToSignIn } from '../migrate/signinlinks.js';
 import { baseUrl } from './calendar.js';
 import { cleanGoogleApp } from '../mail/googleimport.js';
 import { sweepInboxes } from '../mail/sweep.js';
@@ -441,6 +441,18 @@ export default function orgRoutes() {
     const company = q('SELECT name FROM orgs WHERE id = ?').get(req.user.org_id)?.name || null;
     const out = await makeSignInLinks(req.user.org_id, { base: baseUrl(req), exceptId: req.user.id, send: req.body?.send === true, company });
     audit(req, 'user.signin_links', { details: { people: out.people.length, emailed: out.people.filter((p) => p.sent).length } });
+    res.json(out);
+  });
+  // On the switch-over day, those not signed in here since it began are reminded at their home address ({ ids }):
+  // a fresh sign-in link for someone still to choose a password, where to sign in for anyone else. Only where this
+  // server sends mail; the answer and the activity log have the counts, never a link.
+  r.post('/current/migration/google/remind-signin', requireAdmin, async (req, res) => {
+    if (!mailEnabled()) throw new HttpError(409, 'This server doesn’t send mail');
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 5000) throw new HttpError(400, 'Say who to remind');
+    const company = q('SELECT name FROM orgs WHERE id = ?').get(req.user.org_id)?.name || null;
+    const out = await remindToSignIn(req.user.org_id, ids, { base: baseUrl(req), exceptId: req.user.id, company });
+    audit(req, 'migration.google_signin_reminder', { target: `${out.sent} people`, details: out });
     res.json(out);
   });
   // The latest run as a CSV (a row a person, then groups, shared drives, Chat, and what couldn't be done).

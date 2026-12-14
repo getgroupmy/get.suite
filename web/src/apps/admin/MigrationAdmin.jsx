@@ -33,6 +33,7 @@ function GoogleWorkspace() {
   const [proof, setProof] = useState(null); // what is at Google against what arrived here, when asked
   const [ready, setReady] = useState(null); // what is left before switching over, when asked
   const [giveToManager, setGiveToManager] = useState(true); // (Ready to switch: a leaver's files go to their manager)
+  const [reminded, setReminded] = useState(null); // (Ready to switch, on the day: those not here yet, reminded at home)
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
   // While everyone's things are being brought over, the progress is read again every two seconds.
   // (Also while a run cut short by a server restart waits to pick itself up: the page then shows it going again.)
@@ -212,6 +213,10 @@ function GoogleWorkspace() {
               <p style={{ margin: 0 }}>{ready.every((c) => c.ok || c.skipped) ? <strong>Everything is here: the company can stop using Google.</strong> : <><strong>{ready.filter((c) => !c.ok && !c.skipped).length}</strong> of {ready.length} still to do before the company stops using Google.</>}</p>
               <ul className="gws-people small" style={{ maxHeight: 'none' }}>
                 {ready.map((c) => <li key={c.key}>{c.ok ? '✓' : c.skipped ? '–' : '✗'} {c.label} <span className={c.ok || c.skipped ? 'muted' : 'error'}>· {c.detail}</span>
+                  {c.key === 'signedin' && c.ids?.length > 0 && g.mail && <> <button type="button" className="btn small" disabled={busy} onClick={() => run(async () => {
+                    setReminded(await post('/orgs/current/migration/google/remind-signin', { ids: c.ids }));
+                  })}>Remind them at home ({c.ids.length})</button></>}
+                  {c.key === 'signedin' && reminded && <span className="muted"> · Reminded {reminded.sent}{reminded.no_address ? `; ${reminded.no_address} have no home address here` : ''}{reminded.failed ? `; ${reminded.failed} couldn’t be sent` : ''}</span>}
                   {c.key === 'left' && c.ids?.length > 0 && <> <button type="button" className="btn small" disabled={busy} onClick={() => run(async () => {
                     await post('/users/bulk', { ids: c.ids, action: 'suspend' });
                     if (giveToManager) for (const [id, to] of Object.entries(c.heirs || {})) await post(`/users/${id}/give-files`, { to, events_to: to, mail_to: to });

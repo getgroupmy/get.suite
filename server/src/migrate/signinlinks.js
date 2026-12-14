@@ -60,5 +60,43 @@ export async function makeSignInLinks(orgId, { base, exceptId, send = false, com
   }
   return { people: out, expires_at: expires, can_email: !!mail && out.some((p) => !p.no_address) };
 }
+/** How a reminder to sign in is emailed to someone who has a password already (replaceable in tests). */
+let reminderMailer = async (user, to, address, company) => {
+  await smtpFor(user).sendMail({
+    from: { name: company || 'Workspace', address: user.username }, to, subject: `${company || 'Your company'} has moved: sign in to your new account`,
+    text: [`${company || 'Your company'} has moved to Workspace, and you haven't signed in to your new account yet.`, '',
+      `Sign in at ${address} as ${user.username}, with the password you chose.`, '',
+      'Your mail, calendars, contacts, files and Chat are all there now.'].join('\n'),
+  });
+};
+export const setReminderMailer = (fn) => { reminderMailer = fn; };
+
+/**
+ * A reminder to sign in, emailed to the home address of each of `ids` (active people of the company, never
+ * `exceptId`): someone still to choose a password gets a fresh one-time link (any earlier one stops working), anyone
+ * else where to sign in. → { sent, no_address, failed } (counts only: the links are never kept or returned).
+ */
+export async function remindToSignIn(orgId, ids, { base, exceptId, company = null } = {}) {
+  ensure();
+  const want = new Set((Array.isArray(ids) ? ids : []).map(String));
+  const people = q('SELECT id, username, name, recovery_email, must_change_password FROM users WHERE org_id = ? AND disabled = 0 AND id != ? ORDER BY name')
+    .all(orgId, exceptId || '').filter((u) => want.has(u.id));
+  const out = { sent: 0, no_address: 0, failed: 0 };
+  for (const p of people) {
+    if (!p.recovery_email) { out.no_address++; continue; }
+    try {
+      if (p.must_change_password) {
+        const token = crypto.randomBytes(32).toString('base64url'), t = Date.now();
+        tx(() => {
+          q('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(t, p.id);
+          q('INSERT INTO password_resets (token_hash, user_id, created_at, expires_at, welcome) VALUES (?, ?, ?, ?, 1)').run(hash(token), p.id, t, t + LINK_DAYS * 864e5);
+        });
+        await welcomeMailer(p, p.recovery_email, `${base}/reset/${token}`, company);
+      } else await reminderMailer(p, p.recovery_email, base, company);
+      out.sent++;
+    } catch { out.failed++; }
+  }
+  return out;
+}
 /** Is this reset link one made as a welcome? (the page then says "choose your password") */
 export const isWelcome = (tokenHash) => { ensure(); return !!q('SELECT welcome FROM password_resets WHERE token_hash = ?').get(tokenHash)?.welcome; };
