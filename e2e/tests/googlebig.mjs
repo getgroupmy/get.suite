@@ -197,6 +197,10 @@ await step('“Tell everyone”: an announcement drafted from the move, edited a
   const plans = await bo.evaluate(async () => (await (await fetch('/api/files?view=search&q=Plan')).json()));
   const mine = (Array.isArray(plans) ? plans : plans.files || []).filter((f) => f.name === 'Plan.txt' && !f.trashed);
   if (mine.length !== 1) throw new Error(`Bo has ${mine.length} copies of Plan.txt`);
+  // And the activity log doesn't record his bring again as if it had come once more: a later row only for something new, marked.
+  const log = (await api(page, 'GET', '/audit?limit=200')).body;
+  const rows = (log.entries || log).filter((e) => e.action === 'takeout.restore' && e.target === 'bo@acme.com').map((e) => (typeof e.details === 'string' ? JSON.parse(e.details) : e.details) || {});
+  if (rows.filter((d) => !d.carried).length !== 1) throw new Error(`Bo’s brings in the activity log: ${JSON.stringify(rows).slice(0, 600)}`);
   await bo.screenshot({ path: `${SP}/shots/big-bo-welcome.png` });
   await welcome.getByRole('button', { name: 'Got it' }).click();
   await welcome.waitFor({ state: 'detached', timeout: 10000 });

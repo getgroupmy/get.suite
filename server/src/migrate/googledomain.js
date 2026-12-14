@@ -1128,7 +1128,14 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
             try { const n = await others(p.user, await tokenFor(sa, p.email, OTHER_CONTACTS_SCOPE)); if (n) result.other_contacts = n; }
             catch (e) { if (/Domain-wide delegation/.test(e.message)) { othersOn = false; run.notes.push(`Other contacts (people written to, for address suggestions) weren’t brought. ${scopesHint(e, [OTHER_CONTACTS_SCOPE])}`); } }
           }
-          audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result } });
+          // Someone whose calendars, contacts and Drive came before, visited only for Forms, Tasks or Keep: recorded only
+          // when that found something or could be looked for at last (marked as carrying the earlier summary), not
+          // again on every run as if all of it had been brought once more.
+          const prev = last.get(p.id) || {};
+          const same = (k) => JSON.stringify(result[k] ?? null) === JSON.stringify(prev[k] ?? null);
+          if (p.needs.data || !['forms', 'tasks', 'notes', 'forms_checked', 'tasks_checked', 'keep_checked'].every(same)) {
+            audit(req, 'takeout.restore', { target: p.email, details: { from: 'Google', ...result, ...(!p.needs.data && { carried: true }) } });
+          }
           p.summary = broughtIn(result);
           const lost = (result.drive?.failed || 0) + (result.drive?.update_failed || 0) + (result.drive?.no_room || 0) + (result.drive?.update_no_room || 0);
           if (result.drive?.failed) p.refused = result.drive.failed;

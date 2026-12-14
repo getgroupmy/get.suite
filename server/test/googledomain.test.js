@@ -1027,6 +1027,20 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   assert.equal((await ana('POST', '/api/users/me/from-google/seen')).status, 200);
   assert.equal((await ana('GET', '/api/users/me/from-google')).body.welcome, null);
   q('UPDATE users SET google_welcome_seen = NULL WHERE username = ?').run('ana@acme.com');
+  // A run that can't look for Tasks (not delegated) doesn't record everyone's earlier summary again as if brought once more.
+  const restores = () => q("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'takeout.restore'").get().n;
+  // (Kim's Tasks as never looked for, so each run visits her for them)
+  const marked = q("SELECT rowid AS id, details FROM audit_log WHERE action = 'takeout.restore' AND target = 'kim@acme.com' AND details LIKE '%\"tasks_checked\":true%'").all();
+  for (const m of marked) q('UPDATE audit_log SET details = ? WHERE rowid = ?').run(m.details.replaceAll('"tasks_checked":true', '"tasks_checked":false'), m.id);
+  assert.ok(marked.length > 0);
+  const r0 = restores();
+  const noTasks = async () => { throw new Error('Domain-wide delegation for this scope is not allowed'); };
+  for (let i = 0; i < 2; i++) {
+    bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, forms: null, keep: null, tasks: noTasks, groups: null, chat: null, drives: null, rooms: null, photos: null });
+    await settle();
+  }
+  assert.equal(restores(), r0);
+  for (const m of marked) q('UPDATE audit_log SET details = ? WHERE rowid = ?').run(m.details, m.id);
   assert.equal(r.status, 200);
   assert.match(r.body.name, /^move-from-google-\d{4}-\d\d-\d\d\.csv$/);
   const lines = r.body.csv.trim().split('\r\n');
