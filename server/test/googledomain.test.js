@@ -1318,7 +1318,7 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const proven = (await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps.find((s) => s.key === 'verified');
   assert.deepEqual([proven.ok, !!proven.skipped], [false, false]);
   assert.match(proven.detail, /^Verified .* UTC: \d (is|are) short \(.*\(No account here yet\).*\)\. Bring what’s new since, then Verify the move again$/);
-  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ events, \d+ of \d+ tasks, \d+ of \d+ notes, \d+ of \d+ files in shared drives, \d+ of \d+ groups \(\d+ of \d+ members\), \d+ of \d+ rooms; verified [^"]+",/);
+  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ events, \d+ of \d+ tasks, \d+ of \d+ notes, \d+ of \d+ files in shared drives, \d+ of \d+ groups \(\d+ of \d+ members\), \d+ of \d+ rooms, \d+ of \d+ Chat conversations; verified [^"]+",/);
   // Google Tasks are counted too: a task of Kim's that is at Google and wasn't brought makes her short, by tasks.
   const { verifyMove } = await import('../src/migrate/googledomain.js');
   const kimId = q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id;
@@ -1418,8 +1418,15 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const mv = await verifyMove(admin.org_id);
   assert.deepEqual([mv.ok, mv.groups.members], [false, { google: 3, here: 2, missing: ['bo@acme.com in Everyone'] }]);
   assert.ok(lastVerified(admin.org_id).short.includes('Groups (2 of 3 members: bo@acme.com in Everyone not in it here)'), lastVerified(admin.org_id).short.join('; '));
+  // Google Chat conversations as well: the space and Kim and Bo's direct messages are here; Kim's with the client,
+  // deliberately left out, isn't called missing. One that isn't here any more is named, and retried with the rest.
+  assert.deepEqual(mv.chat, { google: 2, here: 2, missing: [] });
+  assert.deepEqual(q('SELECT space FROM google_chat_left WHERE org_id = ?').all(admin.org_id).map((r) => r.space), ['spaces/D2']);
+  q("DELETE FROM google_chat_brought WHERE org_id = ? AND space = 'spaces/S1'").run(admin.org_id);
   q('DELETE FROM google_groups_brought WHERE org_id = ?').run(admin.org_id);
   const gv = await verifyMove(admin.org_id);
+  assert.deepEqual(gv.chat, { google: 2, here: 1, missing: ['Launch Team!'] });
+  assert.ok(lastVerified(admin.org_id).short.includes('Chat (1 of 2 conversations: Launch Team! not here)') && lastVerified(admin.org_id).short_chat, lastVerified(admin.org_id).short.join('; '));
   assert.deepEqual([gv.ok, gv.groups], [false, { google: 1, here: 0, missing: ['Everyone'], members: { google: 0, here: 0, missing: [] } }]);
   assert.ok(lastVerified(admin.org_id).short.includes('Groups (0 of 1: Everyone not here)') && lastVerified(admin.org_id).short_groups);
   const gr = await ana('POST', '/api/orgs/current/migration/google/bring', { retry: true });
@@ -1427,6 +1434,7 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   let grun = null;
   for (let i = 0; i < 100; i++) { grun = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)); if (grun.status !== 'running') break; await new Promise((r) => setTimeout(r, 50)); }
   assert.deepEqual([grun.status, grun.groups?.groups, grun.verified.groups, lastVerified(admin.org_id).short_groups, lastVerified(admin.org_id).group_members], ['done', 1, [1, 1], false, [3, 3]]); // (Bo is back in the group)
+  assert.deepEqual([grun.chat?.spaces, grun.verified.chat, lastVerified(admin.org_id).short_chat], [1, [2, 2], false]); // (and the space is here again)
 });
 
 test('a run can be stopped: it finishes the person it is on, leaves the rest waiting, and a later run does them', async () => {

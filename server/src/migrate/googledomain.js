@@ -30,7 +30,7 @@ import { startImport } from '../mail/importer.js';
 import { mailEnabled, scheduleMailConfig } from '../mail/config.js';
 import { isSharedAddress, delegatesOf, MAX_DELEGATES } from '../mail/shared.js';
 import { broughtIn, noRoom, noRoomNewer } from '../migrationstatus.js';
-import { bringChat, CHAT_SCOPES } from './googlechat.js';
+import { bringChat, chatCount, CHAT_SCOPES } from './googlechat.js';
 import { bringForms, FORMS_SCOPES } from './googleforms.js';
 import { relinkGoogle, attachGoogleFiles, makeGoogleShortcuts, baseOf } from './googlelinks.js';
 
@@ -727,7 +727,7 @@ export function runReport(orgId) {
   for (const [what, e] of [['Gmail', run.mail_error], ['Google Forms', run.forms_error], ['Google Tasks', run.tasks_error], ['Google Keep notes', run.keep_error]]) if (e) rows.push(['Everyone', what, '', 'Not brought', '', e]);
   const END = { done: 'Finished', stopped: 'Stopped before the end', interrupted: 'Cut short by a server restart', running: 'Still going' };
   const v = lastVerified(orgId);
-  if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.events ? `${v.events[0]} of ${v.events[1]} events, ` : ''}${v.tasks ? `${v.tasks[0]} of ${v.tasks[1]} tasks, ` : ''}${v.notes ? `${v.notes[0]} of ${v.notes[1]} notes, ` : ''}${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives${v.groups ? `, ${v.groups[0]} of ${v.groups[1]} groups` : ''}${v.group_members ? ` (${v.group_members[0]} of ${v.group_members[1]} members)` : ''}${v.rooms ? `, ${v.rooms[0]} of ${v.rooms[1]} rooms` : ''}; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
+  if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.events ? `${v.events[0]} of ${v.events[1]} events, ` : ''}${v.tasks ? `${v.tasks[0]} of ${v.tasks[1]} tasks, ` : ''}${v.notes ? `${v.notes[0]} of ${v.notes[1]} notes, ` : ''}${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives${v.groups ? `, ${v.groups[0]} of ${v.groups[1]} groups` : ''}${v.group_members ? ` (${v.group_members[0]} of ${v.group_members[1]} members)` : ''}${v.rooms ? `, ${v.rooms[0]} of ${v.rooms[1]} rooms` : ''}${v.chat ? `, ${v.chat[0]} of ${v.chat[1]} Chat conversations` : ''}; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
   rows.push(['Run', 'The whole run', '', END[run.status] || run.status, `${run.started_at ? new Date(run.started_at).toISOString() : ''}${run.finished_at ? ` to ${new Date(run.finished_at).toISOString()}` : ''}`, run.error || '']);
   return csvText(rows);
 }
@@ -920,7 +920,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const asked = again; // (as it was asked for: kept with the run, so one cut short by a restart is picked up the same way)
   // (only: { emails: Set, drives: bool } — just these people again, and the shared drives if any was short; the
   // company-wide parts (groups, rooms, photos, Chat, mail) are left alone)
-  if (only) { again = true; mail = false; if (!only.groups) groups = null; if (!only.rooms) rooms = null; photos = null; chat = null; if (!only.drives) drives = null; }
+  if (only) { again = true; mail = false; if (!only.groups) groups = null; if (!only.rooms) rooms = null; photos = null; if (!only.chat) chat = null; if (!only.drives) drives = null; }
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -1092,7 +1092,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
         const gids = new Map((await directoryPeople(orgId)).filter((x) => x.gid).map((x) => [`users/${x.gid}`, x.email]));
         const atGoogle = new Set(gids.values());
         await chat(req, { people: run.people.filter((x) => atGoogle.has(x.email.toLowerCase())).map((x) => ({ id: x.id, email: x.email })), gids,
-          tokenOf: (email) => tokenFor(sa, email, CHAT_SCOPES.join(' ')), onChange: (st) => { run.chat = st; tell(); }, stopped: () => run.stop });
+          tokenOf: (email) => tokenFor(sa, email, CHAT_SCOPES.join(' ')), onChange: (st) => { run.chat = st; tell(); }, stopped: () => run.stop, onListed: (m) => { listed.chat = m; } });
       } catch (e) {
         run.chat_error = /Domain-wide delegation/.test(e.message) ? `Chat history wasn’t brought. ${scopesHint(e, CHAT_SCOPES)}`
           : `Chat history wasn’t brought: ${String(e.message || e).slice(0, 300)} (the Google Chat API needs to be turned on, and a Chat app configured, in the service account’s project)`;
@@ -1107,7 +1107,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     run.finished_at = Date.now();
     if (!run.stop && verify) {
       run.verifying = true; tell();
-      try { await verify(orgId, { listed, reuse: only }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, ...(v.tasks && { tasks: v.tasks }), ...(v.notes && { notes: v.notes }), drive_files: v.drive_files, short: v.short.slice(0, 20), ...(v.reused && { reused: v.reused }), ...(v.groups && { groups: v.groups }), ...(v.rooms && { rooms: v.rooms }), can_retry: v.short_emails.length > 0 || v.short_drives || !!v.short_groups || !!v.short_rooms }; }
+      try { await verify(orgId, { listed, reuse: only }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, ...(v.tasks && { tasks: v.tasks }), ...(v.notes && { notes: v.notes }), drive_files: v.drive_files, short: v.short.slice(0, 20), ...(v.reused && { reused: v.reused }), ...(v.groups && { groups: v.groups }), ...(v.rooms && { rooms: v.rooms }), ...(v.chat && { chat: v.chat }), can_retry: v.short_emails.length > 0 || v.short_drives || !!v.short_groups || !!v.short_rooms || !!v.short_chat }; }
       catch (e) { console.error('[google move] verifying', e.message); }
     }
     run.verifying = false;
@@ -1279,13 +1279,21 @@ export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
     rooms = { google: names.length, here: names.length - lost.length, missing: lost.slice(0, 5) };
   } catch { rooms = null; }
   const roomsOk = !rooms || rooms.here === rooms.google;
-  const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok) && groupsOk && roomsOk, checked_at: Date.now(), people, drives, ...(groups && { groups }), ...(rooms && { rooms }) };
+  // Google Chat: the conversations people are in there (without those deliberately left out) against the ones brought.
+  // Left out when Google won't list anyone's (the Chat API is off, or its scopes aren't allowed).
+  let chat = null;
+  if (reuse && !reuse.chat && before?.chat) chat = { google: before.chat[1], here: before.chat[0], missing: [] };
+  else try {
+    chat = await chatCount(orgId, people.filter((p) => !p.error).map((p) => p.email), (email) => tokenFor(sa, email, CHAT_SCOPES.join(' ')), listed?.chat || null);
+  } catch { chat = null; }
+  const chatOk = !chat || chat.here === chat.google;
+  const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok) && groupsOk && roomsOk && chatOk, checked_at: Date.now(), people, drives, ...(groups && { groups }), ...(rooms && { rooms }), ...(chat && { chat }) };
   // Remembered (for Ready to switch? and the report): the totals, and who is short of what.
   const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`, x.events && x.events.here < x.events.google && `${x.events.here} of ${x.events.google} events`, x.tasks && x.tasks.here < x.tasks.google && `${x.tasks.here} of ${x.tasks.google} tasks`, x.notes && x.notes.here < x.notes.google && `${x.notes.here} of ${x.notes.google} notes`, x.members && x.members.here < x.members.google && `${x.members.here} of ${x.members.google} members: ${x.members.missing.join(', ')}${x.members.google - x.members.here > x.members.missing.length ? '…' : ''} without it here`].filter(Boolean).join(', ');
   const sum = (l, part, k) => l.filter((x) => !x.error).reduce((a, x) => a + (x[part]?.[k] || 0), 0);
   q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')], events: [sum(people, 'events', 'here'), sum(people, 'events', 'google')], ...(people.some((x) => x.tasks) && { tasks: [sum(people, 'tasks', 'here'), sum(people, 'tasks', 'google')] }), ...(people.some((x) => x.notes) && { notes: [sum(people, 'notes', 'here'), sum(people, 'notes', 'google')] }),
-    drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...[...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`), ...(groupsOk ? [] : [`Groups (${groupsSay})`]), ...(roomsOk ? [] : [`Rooms (${rooms.here} of ${rooms.google}: ${rooms.missing.join(', ')}${rooms.google - rooms.here > rooms.missing.length ? '…' : ''} not here)`])],
-    ...(rooms && { rooms: [rooms.here, rooms.google] }), short_rooms: !roomsOk,
+    drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...[...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`), ...(groupsOk ? [] : [`Groups (${groupsSay})`]), ...(roomsOk ? [] : [`Rooms (${rooms.here} of ${rooms.google}: ${rooms.missing.join(', ')}${rooms.google - rooms.here > rooms.missing.length ? '…' : ''} not here)`]), ...(chatOk ? [] : [`Chat (${chat.here} of ${chat.google} conversations: ${chat.missing.join(', ')}${chat.google - chat.here > chat.missing.length ? '…' : ''} not here)`])],
+    ...(rooms && { rooms: [rooms.here, rooms.google] }), short_rooms: !roomsOk, ...(chat && { chat: [chat.here, chat.google] }), short_chat: !chatOk,
     ...(groups && { groups: [groups.here, groups.google] }), ...(groups?.members && { group_members: [groups.members.here, groups.members.google] }), short_groups: !groupsOk,
     // (who to bring again for Retry what's missing: the people short with an account here, and whether a shared drive is)
     // (what was found complete, to be kept by a retry of the others: email → [files, contacts, events]; drives: [{ name, n }])

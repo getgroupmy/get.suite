@@ -21,6 +21,36 @@ q(`CREATE TABLE IF NOT EXISTS google_chat_brought (
 q('CREATE TABLE IF NOT EXISTS google_chat_threads (org_id TEXT NOT NULL, thread TEXT NOT NULL, message_id TEXT NOT NULL, PRIMARY KEY (org_id, thread))').run();
 try { q('ALTER TABLE google_chat_brought ADD COLUMN upto INTEGER').run(); } catch { /* already there */ } // the time of the last message brought
 
+// Conversations looked at and deliberately not brought (nothing written in them, or a direct message with someone
+// who has no account here): kept so the count of what arrived doesn't call them missing.
+q('CREATE TABLE IF NOT EXISTS google_chat_left (org_id TEXT NOT NULL, space TEXT NOT NULL, PRIMARY KEY (org_id, space))').run();
+const leave = (orgId, space) => q('INSERT OR IGNORE INTO google_chat_left (org_id, space) VALUES (?, ?)').run(orgId, space);
+const label = (s, email) => (s.type === 'SPACE' && s.title ? s.title : `${s.type === 'DIRECT_MESSAGE' ? 'a direct message' : 'a group conversation'} of ${email}`);
+
+/**
+ * Proof for Chat: the conversations the people in `emails` are in at Google (each once; listed again as them unless
+ * `listed`, a Map of Google's name for a conversation → what to call it, is given), without those deliberately left
+ * out, against the ones brought here. → { google, here, missing: [up to 5 names] }, or null when nobody's could be listed.
+ */
+export async function chatCount(orgId, emails, tokenOf, listed = null) {
+  let spaces = listed;
+  if (!spaces) {
+    spaces = new Map();
+    let ok = 0;
+    for (let i = 0; i < emails.length; i += 4) {
+      await Promise.all(emails.slice(i, i + 4).map(async (e) => {
+        try { for (const s of await googleChatSpaces(await tokenOf(e))) if (!spaces.has(s.name)) spaces.set(s.name, label(s, e)); ok++; } catch { /* without theirs */ }
+      }));
+    }
+    if (!ok) return null;
+  }
+  const left = new Set(q('SELECT space FROM google_chat_left WHERE org_id = ?').all(orgId).map((r) => r.space));
+  const got = new Set(q('SELECT b.space FROM google_chat_brought b JOIN channels c ON c.id = b.channel_id WHERE b.org_id = ?').all(orgId).map((r) => r.space));
+  const want = [...spaces.keys()].filter((s) => got.has(s) || !left.has(s));
+  const lost = want.filter((s) => !got.has(s));
+  return { google: want.length, here: want.length - lost.length, missing: lost.slice(0, 5).map((s) => spaces.get(s)) };
+}
+
 const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a-z0-9_ -]/g, '').trim().replace(/\s+/g, '-').slice(0, 50).replace(/^-+|-+$/g, '');
 
 /**
@@ -38,7 +68,8 @@ const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a
  * → { status, spaces, messages, skipped, left_out, updated (conversations already here that got new messages),
  *     joined (people added to conversations already here) }
  */
-export async function bringChat(req, { people, gids, tokenOf, onChange = () => {}, stopped = () => false }) {
+export async function bringChat(req, { people, gids, tokenOf, onChange = () => {}, stopped = () => false, onListed = () => {} }) {
+  const all = new Map(); // every conversation listed for someone: Google's name for it → what to call it
   const orgId = req.user.org_id;
   const st = { status: 'running', spaces: 0, messages: 0, skipped: 0, left_out: 0 };
   const here = new Map(people.map((p) => [p.email.toLowerCase(), p.id]));
@@ -99,6 +130,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
     try { spaces = await googleChatSpaces(token); listed++; } catch (e) { refused = e; continue; }
     for (const s of spaces) {
       if (stopped()) break;
+      if (!all.has(s.name)) all.set(s.name, label(s, p.email));
       if (seen.has(s.name)) continue;
       seen.add(s.name);
       const had = q('SELECT c.id, c.dm_key, b.upto, b.at FROM google_chat_brought b JOIN channels c ON c.id = b.channel_id WHERE b.org_id = ? AND b.space = ?').get(orgId, s.name);
@@ -147,7 +179,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
       let members, messages;
       try { members = await googleChatMembers(token, s.name); messages = await googleChatMessages(token, s.name, { mention }); } catch { seen.delete(s.name); continue; }
       messages = messages.filter(has);
-      if (!messages.length) continue;
+      if (!messages.length) { leave(orgId, s.name); continue; }
       await withUploads(token, messages);
       await withReactions(token, messages);
       const memberIds = [...new Set([p.id, ...members.map((m) => idOf(m.id)).filter(Boolean)])];
@@ -156,7 +188,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
       tx(() => {
         if (s.type === 'DIRECT_MESSAGE') {
           // Only between two people who are both here.
-          if (memberIds.length !== 2 || members.length > 2) { st.left_out++; return; }
+          if (memberIds.length !== 2 || members.length > 2) { st.left_out++; leave(orgId, s.name); return; }
           const key = [...memberIds].sort().join(':');
           channelId = q('SELECT id FROM channels WHERE dm_key = ?').get(key)?.id;
           if (!channelId) {
@@ -187,12 +219,14 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
         }
         for (const u of memberIds) q('INSERT INTO channel_reads (channel_id, user_id, read_at) VALUES (?, ?, ?) ON CONFLICT(channel_id, user_id) DO UPDATE SET read_at = excluded.read_at').run(channelId, u, Date.now());
         q('INSERT OR REPLACE INTO google_chat_brought (org_id, space, channel_id, at, upto) VALUES (?, ?, ?, ?, ?)').run(orgId, s.name, channelId, Date.now(), messages[messages.length - 1].at);
+        q('DELETE FROM google_chat_left WHERE org_id = ? AND space = ?').run(orgId, s.name);
         st.spaces++;
         for (const u of memberIds) touched.add(u);
       });
       onChange({ ...st });
     }
   }
+  if (listed === people.length && !stopped()) onListed(all); // (everyone's were read: the run's own count needn't list them again)
   if (!listed && refused) throw refused; // nobody's could be read: the Chat API isn't on, most likely
   if (touched.size) sendTo([...touched], { type: 'channels-changed' });
   if (st.spaces) audit(req, 'chat.import', { details: { from: 'Google Chat', channels: st.spaces, messages: st.messages } });
