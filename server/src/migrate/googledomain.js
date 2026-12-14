@@ -1408,14 +1408,18 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
     steps.push({ key: 'run', label: 'Everything was brought over', ok: !bad && !waiting, at: run.finished_at, detail: bad ? `${n(bad, 'thing', 'things')} couldn’t be brought in the last run: Download report (.csv) lists ${bad === 1 ? 'it' : 'them'}` : waiting ? `${n(waiting, 'person', 'people')} still to do` : 'The last run had no problems' });
     const miss = missingIn(run); // (Google wouldn't give them, or there was no room for them here)
     if (miss.n) steps.push({ key: 'missing', label: 'Every file came from Google', ok: false, at: run.finished_at, detail: `${n(miss.n, 'file', 'files')} didn’t come from Google in the last run (${miss.names.slice(0, 5).join(', ')}${miss.n > Math.min(5, miss.names.length) ? '…' : ''}): Bring what’s new since tries ${miss.n === 1 ? 'it' : 'them'} again (the report says why ${miss.n === 1 ? 'it' : 'each'} didn’t come)` });
+    // Chat conversations Google wouldn't give, even on the run's own second try.
+    if (run.chat?.refused > 0) steps.push({ key: 'chat', label: 'Every Chat conversation came from Google', ok: false, at: run.finished_at, detail: `${n(run.chat.refused, 'conversation', 'conversations')} in Google Chat couldn’t be read in the last run, even on its second try: Bring what’s new since tries ${run.chat.refused === 1 ? 'it' : 'them'} again` });
     const fresh = now - (run.finished_at || 0) < 24 * 3600e3;
     // The last Verify the move: proof that it arrived, if it was made after the last run.
     const v = lastVerified(orgId), day = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');
-    const counted = v && `${v.files[0]} of ${n(v.files[1], 'file', 'files')}, ${v.contacts[0]} of ${n(v.contacts[1], 'contact', 'contacts')}${v.events ? `, ${v.events[0]} of ${n(v.events[1], 'event', 'events')}` : ''}${v.tasks ? `, ${v.tasks[0]} of ${n(v.tasks[1], 'task', 'tasks')}` : ''}${v.notes ? `, ${v.notes[0]} of ${n(v.notes[1], 'note', 'notes')}` : ''}${v.drive_files[1] ? `, ${v.drive_files[0]} of ${n(v.drive_files[1], 'file', 'files')} in shared drives` : ''}`;
+    const counted = v && `${v.files[0]} of ${n(v.files[1], 'file', 'files')}, ${v.contacts[0]} of ${n(v.contacts[1], 'contact', 'contacts')}${v.events ? `, ${v.events[0]} of ${n(v.events[1], 'event', 'events')}` : ''}${v.tasks ? `, ${v.tasks[0]} of ${n(v.tasks[1], 'task', 'tasks')}` : ''}${v.notes ? `, ${v.notes[0]} of ${n(v.notes[1], 'note', 'notes')}` : ''}${v.drive_files[1] ? `, ${v.drive_files[0]} of ${n(v.drive_files[1], 'file', 'files')} in shared drives` : ''}${v.groups ? `, ${v.groups[0]} of ${n(v.groups[1], 'group', 'groups')}` : ''}${v.rooms ? `, ${v.rooms[0]} of ${n(v.rooms[1], 'room', 'rooms')}` : ''}${v.chat ? `, ${v.chat[0]} of ${n(v.chat[1], 'Chat conversation', 'Chat conversations')}` : ''}${v.mail ? `, ${v.mail[0]} of ${n(v.mail[1], 'message', 'messages')} of mail` : ''}`;
+    // (what to do about it: Retry what's missing when the short things can be brought again just by themselves)
+    const retryable = v && (v.short_emails?.length > 0 || v.short_drives || v.short_groups || v.short_rooms || v.short_chat);
     const verifiedStep = !v ? { ok: false, skipped: true, detail: 'Not verified yet: Verify the move counts what is at Google against what is here' }
       : v.at < (run.finished_at || 0) ? { ok: false, skipped: true, at: v.at, detail: `Verified ${day(v.at)} UTC, before the last run: Verify the move again` }
         : v.ok ? { ok: true, at: v.at, detail: `Verified ${day(v.at)} UTC: everything at Google is here (${counted})` }
-          : { ok: false, at: v.at, detail: `Verified ${day(v.at)} UTC: ${n(v.short.length, 'is', 'are')} short (${v.short.slice(0, 5).join('; ')}${v.short.length > 5 ? '…' : ''}). Bring what’s new since, then Verify the move again` };
+          : { ok: false, at: v.at, detail: `Verified ${day(v.at)} UTC: ${n(v.short.length, 'is', 'are')} short (${v.short.slice(0, 5).join('; ')}${v.short.length > 5 ? '…' : ''}). ${retryable ? 'Retry what’s missing brings just that again, and counts again by itself' : 'Bring what’s new since, then Verify the move again'}` };
     steps.push({ key: 'fresh', label: 'What changed at Google lately is here too', ok: fresh, at: run.finished_at, detail: fresh ? 'Brought within the last day' : 'The last run was more than a day ago: Bring what’s new since, just before you switch' });
     steps.push({ key: 'verified', label: 'Verified against Google', ...verifiedStep });
   }
@@ -1425,7 +1429,10 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
     const done = new Set(q("SELECT DISTINCT m.user_id FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status = 'done'").all(orgId).map((m) => m.user_id));
     const going = q("SELECT COUNT(DISTINCT m.user_id) AS n FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status = 'running'").get(orgId).n;
     const have = people.filter((p) => done.has(p.id)).length;
-    steps.push({ key: 'mail', label: 'Everyone’s Gmail was copied', ok: have === people.length, detail: `${have} of ${n(people.length, 'mailbox', 'mailboxes')} copied${going ? `, ${going} copying now` : ''}` });
+    // (whose latest import from Gmail stopped part-way: named, with what starts it again)
+    const stopped = q(`SELECT u.name FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND u.disabled = 0 AND m.status = 'failed' AND m.host = ?
+                       AND m.started_at = (SELECT MAX(started_at) FROM mail_imports x WHERE x.user_id = m.user_id) ORDER BY u.name COLLATE NOCASE`).all(orgId, IMAP_HOST()).map((r) => r.name);
+    steps.push({ key: 'mail', label: 'Everyone’s Gmail was copied', ok: have === people.length && !stopped.length, detail: `${have} of ${n(people.length, 'mailbox', 'mailboxes')} copied${going ? `, ${going} copying now` : ''}${stopped.length ? `; ${n(stopped.length, 'import', 'imports')} stopped part-way (${stopped.slice(0, 5).join(', ')}${stopped.length > 5 ? '…' : ''}): Bring what’s new since starts ${stopped.length === 1 ? 'it' : 'them'} again` : ''}` });
     for (const d of q('SELECT name FROM domains WHERE org_id = ? ORDER BY name').all(orgId)) {
       let here = false;
       try { here = await mx(d.name); } catch { /* couldn't be looked up */ }

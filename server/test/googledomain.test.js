@@ -1329,16 +1329,18 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const { status, body } = await ana('GET', '/api/orgs/current/migration/google/switch');
   assert.equal(status, 200);
   // One person at Google has no account here; the last run had a problem (Lou isn't at Google); mail isn't set up here.
-  assert.deepEqual(body.steps.map((s) => [s.key, s.ok, !!s.skipped]), [['accounts', false, false], ['suspended', false, true], ['run', false, false], ['fresh', true, false], ['verified', false, false], ['mail', false, true], ['signedin', false, false]]);
+  assert.deepEqual(body.steps.map((s) => [s.key, s.ok, !!s.skipped]), [['accounts', false, false], ['suspended', false, true], ['run', false, false], ['chat', false, false], ['fresh', true, false], ['verified', false, false], ['mail', false, true], ['signedin', false, false]]);
+  // (the Chat conversation Google wouldn't give even on the second try has a line of its own, with what to do)
+  assert.equal(body.steps.find((s) => s.key === 'chat').detail, '1 conversation in Google Chat couldn’t be read in the last run, even on its second try: Bring what’s new since tries it again');
   // (the run verified itself when it finished: no second click was needed, and the run carries the result)
-  assert.match(body.steps[4].detail, /^Verified \d{4}-\d\d-\d\d \d\d:\d\d UTC: \d (is|are) short \(/);
+  assert.match(body.steps[5].detail, /^Verified \d{4}-\d\d-\d\d \d\d:\d\d UTC: \d (is|are) short \(/);
   const own = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)).verified;
   assert.deepEqual([own.ok, own.short.some((x) => /No account here yet/.test(x))], [false, true]);
   // A verification from before a later run is said to be old.
   const { lastVerified } = await import('../src/migrate/googledomain.js');
   const kept = lastVerified(admin.org_id);
   q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ ...kept, at: 1000 }), admin.org_id);
-  assert.match((await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps[4].detail, /^Verified 1970-01-01 00:00 UTC, before the last run: Verify the move again$/);
+  assert.match((await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps[5].detail, /^Verified 1970-01-01 00:00 UTC, before the last run: Verify the move again$/);
   // Verified again by hand: it names who is short (someone at Google has no account here yet), and the report has the same.
   await ana('GET', '/api/orgs/current/migration/google/verify');
   const proven = (await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps.find((s) => s.key === 'verified');
@@ -1360,14 +1362,20 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.match(body.steps[1].detail, /^1 account \(gone@acme\.com\): Google lets nobody read a suspended account, so its own files, calendar and mail stay at Google\. To keep them, transfer the files/);
   assert.equal(body.steps[0].detail, '1 person at Google has no account here yet: Move the whole company here makes them');
   assert.match(body.steps[2].detail, /^1 thing couldn’t be brought in the last run/);
-  assert.match(body.steps[6].detail, /^\d of 4 people so far$/);
+  assert.match(body.steps[7].detail, /^\d of 4 people so far$/);
   // With mail set up: how many mailboxes were copied, and whether each domain's mail arrives here yet; a day later
   // the last run is too old to switch on.
   const orgId = q("SELECT org_id FROM users WHERE username = 'ana@acme.com'").get().org_id;
   const later = await switchChecklist(orgId, { mail: true, mx: async (d) => d !== 'acme.com', now: Date.now() + 25 * 3600e3 });
-  assert.deepEqual(later.map((s) => [s.key, s.ok]), [['accounts', false], ['suspended', false], ['run', false], ['fresh', false], ['verified', false], ['mail', false], ['mx:acme.com', false], ['signedin', false]]);
-  assert.match(later[5].detail, /^\d of 4 mailboxes copied/);
-  assert.match(later[6].detail, /MX record still points elsewhere/);
+  assert.deepEqual(later.map((s) => [s.key, s.ok]), [['accounts', false], ['suspended', false], ['run', false], ['chat', false], ['fresh', false], ['verified', false], ['mail', false], ['mx:acme.com', false], ['signedin', false]]);
+  assert.match(later[6].detail, /^\d of 4 mailboxes copied/);
+  assert.match(later[7].detail, /MX record still points elsewhere/);
+  // Someone whose latest import from Gmail stopped part-way is named on the mail line, with what starts it again.
+  const boUser = q("SELECT id FROM users WHERE username = 'bo@acme.com'").get().id;
+  q('INSERT INTO mail_imports (id, user_id, host, username, status, total, copied, skipped, error, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run('stopped-1', boUser, 'imap.gmail.com', 'bo@acme.com', 'failed', 20, 5, 0, 'The connection went', Date.now());
+  assert.match((await switchChecklist(orgId, { mail: true, mx: async () => true })).find((s) => s.key === 'mail').detail, /^\d of 4 mailboxes copied; 1 import stopped part-way \(Bo Lind\): Bring what’s new since starts it again$/);
+  q("DELETE FROM mail_imports WHERE id = 'stopped-1'").run();
+  assert.match((await switchChecklist(orgId, { mail: true, mx: async () => true })).find((s) => s.key === 'mail').detail, /^\d of 4 mailboxes copied$/);
   assert.equal((await switchChecklist(orgId, { mail: true, mx: async () => true })).find((s) => s.key === 'mx:acme.com').ok, true);
   // Once that person has an account here too, the first line is ticked.
   const spare = USERS.filter((u) => !u.suspended && /@acme\.com$/i.test(u.primaryEmail) && !q('SELECT 1 FROM users WHERE username = ? COLLATE NOCASE').get(u.primaryEmail));

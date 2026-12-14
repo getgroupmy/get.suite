@@ -609,7 +609,7 @@ await step('run again later for what is new at Google: the new file comes, in a 
   if (await arrivedNow.locator('li').count() !== 1) throw new Error(`who is short now: ${await arrivedNow.textContent()}`);
   // The verification is remembered: Ready to switch? has it as a line, with when and who is short.
   await card.getByRole('button', { name: 'Ready to switch?' }).click();
-  await card.getByRole('group', { name: 'Before you switch' }).locator('li', { hasText: 'Verified against Google' }).getByText(/Verified \d{4}-\d\d-\d\d \d\d:\d\d UTC: 1 is short \(Marketing \(2 of 3 files\)\)\. Bring what’s new since, then Verify the move again/).waitFor({ timeout: 20000 });
+  await card.getByRole('group', { name: 'Before you switch' }).locator('li', { hasText: 'Verified against Google' }).getByText(/Verified \d{4}-\d\d-\d\d \d\d:\d\d UTC: 1 is short \(Marketing \(2 of 3 files\)\)\. Retry what’s missing brings just that again, and counts again by itself/).waitFor({ timeout: 20000 });
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/move-new-only.png`, fullPage: true });
   const top = (await api(page, 'GET', '/files')).body;
