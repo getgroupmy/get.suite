@@ -915,7 +915,8 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove, only = null, resumed = 0 } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove, only = null, resumed = 0, carried = null } = {}) {
+  // (carried: user id → what a run cut short by a restart had finished for them: kept as done, not read again)
   const asked = again; // (as it was asked for: kept with the run, so one cut short by a restart is picked up the same way)
   // (only: { emails: Set, drives: bool } — just these people again, and the shared drives if any was short; the
   // company-wide parts (groups, rooms, photos, Chat, mail) are left alone)
@@ -938,6 +939,8 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const mailed = new Set(q("SELECT DISTINCT m.user_id FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND m.status IN ('running', 'done')").all(orgId).map((m) => m.user_id));
   const people = q('SELECT * FROM users WHERE org_id = ? AND disabled = 0 ORDER BY name COLLATE NOCASE').all(orgId).map((u) => {
     // (Forms and Tasks are looked for once per person: someone brought over before those were, gets just them.)
+    const was = carried?.get(u.id);
+    if (was) return { ...was, id: u.id, name: u.name, email: u.username, status: 'done', carried: true, needs: { data: false, mail: false, forms: false, tasks: false, keep: false }, user: u };
     if (only && !only.emails.has(u.username.toLowerCase())) return { id: u.id, name: u.name, email: u.username, status: 'skipped', needs: { data: false, mail: false, forms: false, tasks: false, keep: false }, user: u };
     const data = again || !done.has(u.id), post = mail && !mailed.has(u.id);
     const f = !!forms && (data || !formsDone.has(u.id)), t = !!tasks && (data || !tasksDone.has(u.id)), k = !!keep && (data || !keepDone.has(u.id));
@@ -1373,7 +1376,9 @@ export function resumeInterrupted({ bring = bringEveryone } = {}) {
       || q('SELECT * FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0 ORDER BY created_at').get(row.org_id);
     if (!admin) continue;
     try {
-      const run = bring({ user: admin, ip: null }, { again: !!was.again, resumed: (was.resumed || 0) + 1 });
+      // (A "Bring what's new" run reads everyone again: who it had finished before the restart stays finished.)
+      const kept = was.again ? new Map((was.people || []).filter((p) => p.status === 'done' && p.id).map((p) => [p.id, p])) : null;
+      const run = bring({ user: admin, ip: null }, { again: !!was.again, resumed: (was.resumed || 0) + 1, ...(kept?.size && { carried: kept }) });
       audit({ user: admin, ip: null }, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people`, details: { resumed: true } });
       started.push(row.org_id);
     } catch (e) { if (e.status !== 409) console.error('[google move] picking up', e.message); }

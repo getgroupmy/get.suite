@@ -1390,6 +1390,18 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   cut({ resumed: 3 }); assert.deepEqual(resumeInterrupted({ bring: fake }), []);
   cut({ retry: true }); assert.deepEqual(resumeInterrupted({ bring: fake }), []);
   assert.deepEqual(asks.map((x) => x.slice(1)), [[true, 1], [false, 3]]);
+  // A "Bring what's new" run cut short: who it had finished stays finished (with what came), and isn't read again.
+  const kimRow = q("SELECT id FROM users WHERE username = 'kim@acme.com'").get();
+  let carriedTo = null;
+  cut({ people: [{ id: kimRow.id, email: 'kim@acme.com', status: 'done', summary: '2 new files' }, { id: admin.id, email: 'ana@acme.com', status: 'running' }] });
+  resumeInterrupted({ bring: (req, opts) => { carriedTo = opts.carried; return { people: [] }; } });
+  assert.deepEqual([...carriedTo.keys()], [kimRow.id]);
+  cut({ people: [{ id: kimRow.id, email: 'kim@acme.com', status: 'done', summary: '2 new files' }, { id: admin.id, email: 'ana@acme.com', status: 'running' }] });
+  assert.deepEqual(resumeInterrupted(), [admin.org_id]);
+  let again2 = null;
+  for (let i = 0; i < 100; i++) { again2 = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)); if (again2.status !== 'running') break; await new Promise((r) => setTimeout(r, 50)); }
+  const kimAfter = again2.people.find((p) => p.email === 'kim@acme.com');
+  assert.deepEqual([again2.status, again2.again, kimAfter.status, kimAfter.carried, kimAfter.summary, again2.people.find((p) => p.email === 'ana@acme.com').status], ['done', true, 'done', true, '2 new files', 'done']);
   assert.ok(asks.every((x) => q('SELECT is_admin FROM users WHERE id = ?').get(x[0]).is_admin === 1));
   assert.match(JSON.stringify(q("SELECT details FROM audit_log WHERE action = 'migration.google_bring' ORDER BY rowid DESC LIMIT 1").get()), /resumed/);
   // For real: the run goes to its end, and says it was picked up.

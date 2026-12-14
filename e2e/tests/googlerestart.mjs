@@ -129,6 +129,27 @@ await step('the server restarts in the middle: the move picks itself up, skips w
   await page.screenshot({ path: `${SP}/shots/restart-after.png`, fullPage: true });
   errors = []; // (requests cut off while the server was down)
 });
+await step('“Bring what’s new since” cut short the same way: who was finished stays finished, and isn’t read again', async () => {
+  hold = true;
+  const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });
+  if (started.status !== 202) throw new Error(`starting: ${JSON.stringify(started).slice(0, 300)}`);
+  await until(async () => { const r = await runNow(); return r?.status === 'running' && r.people.some((p) => p.email === 'bo@acme.com' && p.status === 'done') && waiting.length > 0; }, 30000);
+  const port = new URL(B).port || '8080';
+  process.kill(Number(execSync(`lsof -ti tcp:${port} -sTCP:LISTEN`).toString().trim().split('\n')[0]), 'SIGKILL');
+  hold = false; waiting.length = 0;
+  await until(async () => { try { return (await fetch(`${B}/api/health`)).status < 500; } catch { return false; } }, 30000);
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  await prog.getByText(/3 of 3 done · finished \(picked up again after a server restart\)/).waitFor({ timeout: 60000 });
+  await prog.locator('li', { hasText: 'Bo Lind' }).getByText(/\(done before the restart\)/).waitFor();
+  if (await prog.locator('li', { hasText: 'Kim Park' }).getByText(/done before the restart/).count()) throw new Error('Kim, cut off half-way, is shown as done before the restart');
+  const after = await runNow();
+  if (!after.again || after.resumed !== 1 || !after.people.find((p) => p.email === 'bo@acme.com').carried || after.people.find((p) => p.email === 'kim@acme.com').carried) throw new Error(`the run now: ${JSON.stringify([after.again, after.resumed, after.people.map((p) => [p.email, p.status, p.carried])])}`);
+  await prog.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/restart-again.png`, fullPage: true });
+  errors = [];
+});
 g.close();
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
