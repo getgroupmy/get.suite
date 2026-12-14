@@ -13,6 +13,7 @@ const asked = [], driveReads = [], commentReads = [];
 const photoAsks = [];
 let contactsAsked = 0, rootsAsked = 0; // (how often Kim's contacts and the top of her Drive were listed)
 let videoAsked = 0; // (how often Bo's big file was downloaded)
+let dirPages = 0; // (how many pages of Google's list of people were asked for)
 let bigDrives = false; // (Bo's Drive at Google holds more than his storage here)
 let editedAgain = false; // (Ana's plan changed at Google once more, to something bigger than her storage here)
 let editBroken = false; // (Google won't give the newer copy of Ana's plan, for one run)
@@ -44,6 +45,7 @@ const google = http.createServer((req, res) => {
       return send(200, { access_token: `tok:${claims.sub}`, expires_in: 3600 });
     }
     if (url.pathname === '/admin/directory/v1/users') {
+      dirPages++;
       if (req.headers.authorization !== 'Bearer tok:ana@acme.com') return send(401, { error: { message: 'no token' } });
       const second = url.searchParams.get('pageToken') === 'p2';
       return send(200, second ? { users: USERS.slice(3) } : { users: USERS.slice(0, 3), nextPageToken: 'p2' });
@@ -993,8 +995,11 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
   const settle = async () => { for (let i = 0; i < 200; i++) { const r = googleDomainOf(admin.org_id).run; if (r.status !== 'running') return r; await new Promise((x) => setTimeout(x, 50)); } throw new Error('never finished'); };
   chatAllowed = false;
+  const pagesBefore = dirPages;
   bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true });
   await settle();
+  // Google's list of people is read once in the run (two pages here), though directory details, Chat and the count all use it.
+  assert.equal(dirPages - pagesBefore, 2);
   chatAllowed = true;
   const r = await ana('GET', '/api/orgs/current/migration/google/report');
   assert.equal(r.status, 200);

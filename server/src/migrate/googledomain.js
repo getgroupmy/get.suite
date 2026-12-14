@@ -946,6 +946,10 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
   const done = new Set(), formsDone = new Set(), tasksDone = new Set(), keepDone = new Set(), last = new Map(); // last: what each person's latest bring from Google brought
+  // Google's list of people, read once for the run (directory details, Chat, the count at the end all use the same
+  // list: a big company isn't listed again for each, and the people counted are the people the run saw).
+  let dirOnce = null;
+  const directory = () => (dirOnce ||= directoryPeople(orgId).catch((e) => { dirOnce = null; throw e; }));
   const byName = new Map(q('SELECT id, username FROM users WHERE org_id = ?').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
   for (const a of q("SELECT actor_id, target, details FROM audit_log WHERE org_id = ? AND action = 'takeout.restore' ORDER BY at").all(orgId)) {
     let d = {}; try { d = JSON.parse(a.details || '{}') || {}; } catch { /* keep {} */ }
@@ -994,7 +998,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     // And their other addresses there, as mail aliases here, so mail sent to those still reaches them.
     if (photos) {
       try {
-        const dir = await directoryPeople(orgId);
+        const dir = await directory();
         const n = fillProfiles(orgId, dir); if (n) { run.profiles = n; tell(); }
         const rec = fillRecovery(orgId, dir); if (rec) { run.recovery = rec; audit(req, 'user.update', { details: { from: 'Google', recovery_addresses: rec } }); tell(); }
         const a = bringAliases(req, dir); if (a) { run.aliases = a; tell(); }
@@ -1151,7 +1155,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     // And everyone's Google Chat history: spaces, group conversations and direct messages, once each.
     if (!run.error && !run.stop && chat) {
       try {
-        const gids = new Map((await directoryPeople(orgId)).filter((x) => x.gid).map((x) => [`users/${x.gid}`, x.email]));
+        const gids = new Map((await directory()).filter((x) => x.gid).map((x) => [`users/${x.gid}`, x.email]));
         const atGoogle = new Set(gids.values());
         const chatWith = { people: run.people.filter((x) => atGoogle.has(x.email.toLowerCase())).map((x) => ({ id: x.id, email: x.email })), gids,
           tokenOf: (email) => tokenFor(sa, email, CHAT_SCOPES.join(' ')), stopped: () => run.stop, onListed: (m) => { listed.chat = m; } };
@@ -1184,7 +1188,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     run.finished_at = Date.now();
     if (!run.stop && verify) {
       run.verifying = true; tell();
-      try { await verify(orgId, { listed, reuse: only }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, ...(v.tasks && { tasks: v.tasks }), ...(v.notes && { notes: v.notes }), drive_files: v.drive_files, short: v.short.slice(0, 20), ...(v.reused && { reused: v.reused }), ...(v.groups && { groups: v.groups }), ...(v.rooms && { rooms: v.rooms }), ...(v.chat && { chat: v.chat }), ...(v.mail && { mail: v.mail }), ...(v.cut && { cut: v.cut }), can_retry: v.short_emails.length > 0 || v.short_drives || !!v.short_groups || !!v.short_rooms || !!v.short_chat }; }
+      try { await verify(orgId, { listed, reuse: only, directory }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, ...(v.tasks && { tasks: v.tasks }), ...(v.notes && { notes: v.notes }), drive_files: v.drive_files, short: v.short.slice(0, 20), ...(v.reused && { reused: v.reused }), ...(v.groups && { groups: v.groups }), ...(v.rooms && { rooms: v.rooms }), ...(v.chat && { chat: v.chat }), ...(v.mail && { mail: v.mail }), ...(v.cut && { cut: v.cut }), can_retry: v.short_emails.length > 0 || v.short_drives || !!v.short_groups || !!v.short_rooms || !!v.short_chat }; }
       catch (e) { console.error('[google move] verifying', e.message); }
     }
     run.verifying = false;
@@ -1262,7 +1266,7 @@ export function stopCounting(orgId) { const c = counting.get(orgId); if (c) c.st
 export async function verifyMove(orgId, opts = {}) {
   try { return await verifyEveryone(orgId, opts); } finally { counting.delete(orgId); }
 }
-async function verifyEveryone(orgId, { listed = null, reuse = null } = {}) {
+async function verifyEveryone(orgId, { listed = null, reuse = null, directory = null } = {}) {
   // (reuse: { emails: Set, drives: bool } after a retry of just those — everyone else, found complete by the last
   // verification, keeps the counts it remembered instead of being listed at Google again)
   const before = reuse ? lastVerified(orgId) : null;
@@ -1270,7 +1274,7 @@ async function verifyEveryone(orgId, { listed = null, reuse = null } = {}) {
   // (listed: what a run that just finished already listed at Google — people: email → { files, contacts }, drives: id → files —
   // so those aren't asked for a second time)
   const sa = saved(orgId);
-  const dir = await directoryPeople(orgId), cut = dir.cut || 0; // (cut: Google lists more people than are read — then not everything can be said to be here)
+  const dir = await (directory ? directory() : directoryPeople(orgId)), cut = dir.cut || 0; // (cut: Google lists more people than are read — then not everything can be said to be here)
   const at = dir.filter((p) => !p.suspended); // (everyone the directory gave: no cap of its own)
   const tally = { done: 0, total: at.length, stop: false };
   counting.set(orgId, tally);

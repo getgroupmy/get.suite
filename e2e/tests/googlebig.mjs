@@ -41,6 +41,7 @@ const crypto = await import('node:crypto');
 const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const key = JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
 // A stand-in for Google: three people, given two at a time.
+let dirPages = 0; // (pages of the list of people asked for)
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const json = (code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
@@ -50,6 +51,7 @@ const g = http.createServer((req, res) => {
     req.on('end', () => json(200, { access_token: 'tok', expires_in: 3600 }));
     return undefined;
   }
+  if (u.pathname === '/admin/directory/v1/users') dirPages++;
   if (u.pathname === '/admin/directory/v1/users') return json(200, u.searchParams.get('pageToken') === 'p2'
     ? { users: [{ id: '3', primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' } }] }
     : { users: [{ id: '2', primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' } }, { id: '4', primaryEmail: 'cy@acme.com', name: { fullName: 'Cy Moss' } }], nextPageToken: 'p2' });
@@ -90,9 +92,12 @@ await step('a move of what was read doesn’t say everything is here: its senten
   const found = (await api(page, 'GET', '/orgs/current/migration/google/people')).body;
   const made = await api(page, 'POST', '/users/import', { csv: found.csv });
   if (made.status !== 200) throw new Error(`accounts: ${JSON.stringify(made).slice(0, 300)}`);
+  const pagesBefore = dirPages;
   const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });
   if (started.status !== 202) throw new Error(`starting: ${JSON.stringify(started).slice(0, 300)}`);
   const run = await until(async () => { const r = (await api(page, 'GET', '/orgs/current/migration/google')).body?.run; return r && r.status !== 'running' && r; }, 60000);
+  // The list of people was read once by the whole move (one page, at a limit of 2), not again for Chat and the count.
+  if (dirPages - pagesBefore !== 1) throw new Error(`the list of people was asked for ${dirPages - pagesBefore} times in one move`);
   if (run.status !== 'done' || !run.verified || run.verified.ok || run.verified.cut !== 2) throw new Error(`the run: ${JSON.stringify([run.status, run.verified]).slice(0, 500)}`);
   await page.reload();
   await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
