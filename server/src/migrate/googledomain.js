@@ -82,7 +82,29 @@ export function cleanServiceAccount(text) {
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin, g_nightly, g_nightly_at FROM orgs WHERE id = ?').get(orgId) || {};
   const c = lastChecked(orgId), failing = c ? c.checks.filter((x) => !x.ok && !x.skipped) : [];
-  return { ...(countingNow(orgId) && { counting: countingNow(orgId) }), ...(c && { checked: { at: c.at, failing: failing.length, labels: failing.slice(0, 4).map((x) => x.label) } }), nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, other_contacts_scope: OTHER_CONTACTS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
+  const look = runs.get(orgId)?.status === 'running' ? null : stillToLook(orgId);
+  if (look) for (const k of Object.keys(look)) delete look[k].emails; // (the names are enough here: a big company's list isn't sent each time)
+  return { ...(look && { to_look: look }), ...(countingNow(orgId) && { counting: countingNow(orgId) }), ...(c && { checked: { at: c.at, failing: failing.length, labels: failing.slice(0, 4).map((x) => x.label) } }), nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, other_contacts_scope: OTHER_CONTACTS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
+}
+/**
+ * The people whose calendars, contacts and Drive came from Google, but whose Google Forms, Tasks or Keep notes were
+ * never looked for (a run couldn't: those scopes weren't delegated, or the API was off) → { forms|tasks|keep:
+ * { count, names (the first 20), emails, scope } } for those with anyone, or null. "Look again" runs just them.
+ */
+export function stillToLook(orgId) {
+  const rows = q(`SELECT lower(COALESCE(a.target, u.username)) AS who,
+      MAX(COALESCE(json_extract(a.details, '$.forms_checked'), 0)) AS f, MAX(COALESCE(json_extract(a.details, '$.tasks_checked'), 0)) AS t,
+      MAX(COALESCE(json_extract(a.details, '$.keep_checked'), 0)) AS k
+    FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
+    WHERE a.org_id = ? AND a.action = 'takeout.restore' AND json_valid(a.details) AND json_extract(a.details, '$.from') = 'Google'
+    GROUP BY who`).all(orgId);
+  const here = new Map(q('SELECT lower(username) AS e, name FROM users WHERE org_id = ? AND disabled = 0').all(orgId).map((u) => [u.e, u.name]));
+  const out = {};
+  for (const [key, col, scope] of [['forms', 'f', FORMS_SCOPES.slice(1).join(', ')], ['tasks', 't', TASKS_SCOPE], ['keep', 'k', KEEP_SCOPE]]) {
+    const who = rows.filter((r) => !r[col] && here.has(r.who)).map((r) => r.who).sort();
+    if (who.length) out[key] = { count: who.length, names: who.slice(0, 20).map((e) => here.get(e)), emails: who, scope };
+  }
+  return Object.keys(out).length ? out : null;
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
@@ -960,7 +982,8 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const asked = again; // (as it was asked for: kept with the run, so one cut short by a restart is picked up the same way)
   // (only: { emails: Set, drives: bool } — just these people again, and the shared drives if any was short; the
   // company-wide parts (groups, rooms, photos, Chat, mail) are left alone)
-  if (only) { again = true; if (!only.mail) mail = false; if (!only.groups) groups = null; if (!only.rooms) rooms = null; photos = null; if (!only.chat) chat = null; if (!only.drives) drives = null; }
+  // (only.extras: just their Forms, Tasks and Keep, looked for again: what came before isn't brought a second time)
+  if (only) { again = !only.extras; if (!only.mail) mail = false; if (!only.groups) groups = null; if (!only.rooms) rooms = null; photos = null; if (!only.chat) chat = null; if (!only.drives) drives = null; }
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);

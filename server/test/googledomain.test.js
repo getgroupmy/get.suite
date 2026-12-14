@@ -1040,6 +1040,21 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
     await settle();
   }
   assert.equal(restores(), r0);
+  // The admin is told who is still to be looked for, and the scope to delegate; Look again visits just them, for just that.
+  const look = googleDomainOf(admin.org_id).to_look;
+  assert.deepEqual(Object.keys(look), ['tasks'], JSON.stringify(look));
+  assert.equal(look.tasks.scope, 'https://www.googleapis.com/auth/tasks.readonly');
+  assert.ok(look.tasks.names.some((n) => /^Kim/.test(n)) && look.tasks.count >= 1 && !look.tasks.emails, JSON.stringify(look));
+  const { stillToLook } = await import('../src/migrate/googledomain.js');
+  const visited = [];
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, { only: { emails: new Set(stillToLook(admin.org_id).tasks.emails), extras: true }, mail: false, forms: null, keep: null, groups: null, chat: null, drives: null, rooms: null, photos: null,
+    bring: async () => { throw new Error('calendars, contacts and Drive were brought again'); },
+    tasks: async (u) => { visited.push(u.username); return { lists: 1, tasks: 0, ticked: 0 }; } });
+  const lookRun = await settle();
+  assert.ok(visited.includes('kim@acme.com') && visited.length === look.tasks.count, JSON.stringify(visited));
+  assert.ok(lookRun.people.filter((p) => p.status === 'done').every((p) => visited.includes(p.email)), JSON.stringify(lookRun.people.map((p) => [p.email, p.status, p.error])));
+  assert.equal(googleDomainOf(admin.org_id).to_look, undefined);
+  q("DELETE FROM audit_log WHERE action = 'takeout.restore' AND rowid > (SELECT MAX(rowid) FROM audit_log WHERE action = 'takeout.restore') - ?").run(restores() - r0);
   for (const m of marked) q('UPDATE audit_log SET details = ? WHERE rowid = ?').run(m.details, m.id);
   assert.equal(r.status, 200);
   assert.match(r.body.name, /^move-from-google-\d{4}-\d\d-\d\d\.csv$/);

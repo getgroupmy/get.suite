@@ -1,4 +1,4 @@
-// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8194/token GOOGLE_ADMIN_URL=http://127.0.0.1:8194 GOOGLE_API_URL=http://127.0.0.1:8194 GOOGLE_PEOPLE_URL=http://127.0.0.1:8194 GOOGLE_MAX_PEOPLE=2
+// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8194/token GOOGLE_ADMIN_URL=http://127.0.0.1:8194 GOOGLE_API_URL=http://127.0.0.1:8194 GOOGLE_PEOPLE_URL=http://127.0.0.1:8194 GOOGLE_CHAT_URL=http://127.0.0.1:8194 GOOGLE_FORMS_URL=http://127.0.0.1:8194 GOOGLE_TASKS_URL=http://127.0.0.1:8194 GOOGLE_KEEP_URL=http://127.0.0.1:8194 GOOGLE_GMAIL_URL=http://127.0.0.1:8194 GOOGLE_MAX_PEOPLE=2
 // A Google directory with more people than the server reads: the card says so, rather than leaving people out quietly.
 import { chromium } from 'playwright';
 const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
@@ -42,13 +42,18 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 const key = JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
 // A stand-in for Google: three people, given two at a time.
 let dirPages = 0; // (pages of the list of people asked for)
+let tasksFor = false; // (Google Tasks not delegated for Bo, until the admin adds it: the run then can't look for anyone's after him)
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const json = (code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
   if (u.pathname === '/token') {
     let body = '';
     req.on('data', (c) => { body += c; });
-    req.on('end', () => json(200, { access_token: 'tok', expires_in: 3600 }));
+    req.on('end', () => {
+      const { sub, scope } = JSON.parse(Buffer.from(String(new URLSearchParams(body).get('assertion')).split('.')[1], 'base64url'));
+      if (!tasksFor && sub === 'bo@acme.com' && /tasks\.readonly/.test(scope)) return json(401, { error: 'unauthorized_client' });
+      return json(200, { access_token: 'tok', expires_in: 3600 });
+    });
     return undefined;
   }
   if (u.pathname === '/admin/directory/v1/users') dirPages++;
@@ -175,7 +180,7 @@ await step('“Tell everyone”: an announcement drafted from the move, edited a
   const text = tellBox.getByLabel('An announcement to everyone in the company');
   await text.waitFor({ timeout: 20000 });
   const drafted = await text.inputValue();
-  if (!/^We’ve moved from Google: everyone’s calendars, contacts and Drive files \(3 people\) are here in Workspace\./.test(drafted)) throw new Error(`the draft: ${drafted}`);
+  if (!/^We’ve moved from Google: everyone’s calendars, contacts, Drive files and Chat history \(3 people\) are here in Workspace\./.test(drafted)) throw new Error(`the draft: ${drafted}`);
   await text.fill(`${drafted} Questions? Ask Olivia.`);
   await tellBox.getByRole('button', { name: 'Post to everyone' }).click();
   await tellBox.getByRole('status').getByText(/Posted\./).waitFor({ timeout: 20000 });
@@ -209,6 +214,31 @@ await step('“Tell everyone”: an announcement drafted from the move, edited a
   await bo.waitForTimeout(1500);
   if (await welcome.count()) throw new Error('the welcome came back after Got it');
   await bo.context().close();
+  errors = errors.filter((e) => !/40\d|50\d/.test(e));
+});
+await step('“Still to look for”: Google Tasks not delegated is named with its scope, and Look again brings just that for just those people', async () => {
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  const still = card.getByRole('group', { name: 'Still to look for' });
+  await still.waitFor({ timeout: 15000 });
+  const text = await still.innerText();
+  if (!/Google Tasks · \d+ (person|people) \(.*Bo Lind/.test(text) || !text.includes('https://www.googleapis.com/auth/tasks.readonly')) throw new Error(`the list: ${text}`);
+  const before = (await api(page, 'GET', '/audit?limit=500')).body;
+  const rowsOf = (log) => (log.entries || log).filter((e) => e.action === 'takeout.restore' && e.target === 'bo@acme.com').map((e) => (typeof e.details === 'string' ? JSON.parse(e.details) : e.details) || {});
+  const had = rowsOf(before).length;
+  tasksFor = true; // (the admin adds the scope at Google)
+  const clicked = Date.now();
+  await still.getByRole('button', { name: 'Look again' }).click();
+  await until(async () => { const run = (await api(page, 'GET', '/orgs/current/migration/google')).body.run; return run?.status === 'done' && run.started_at >= clicked - 5000 && run.retry; }, 30000);
+  await page.reload();
+  await card.getByRole('button', { name: 'Bring them over' }).waitFor({ timeout: 20000 }).catch(() => {});
+  if (await still.count()) throw new Error(`still listed after Look again: ${await still.innerText()}`);
+  const after = rowsOf((await api(page, 'GET', '/audit?limit=500')).body);
+  const fresh = after.slice(0, after.length - had); // (newest first)
+  if (fresh.length !== 1 || !fresh[0].tasks_checked || !fresh[0].carried) throw new Error(`Bo’s new rows: ${JSON.stringify(fresh).slice(0, 600)}`);
+  const plans = await page.evaluate(async () => (await (await fetch('/api/orgs/current/migration/google')).json()).to_look);
+  if (plans) throw new Error(`still to look for: ${JSON.stringify(plans)}`);
+  await page.screenshot({ path: `${SP}/shots/big-look-again.png` });
   errors = errors.filter((e) => !/40\d|50\d/.test(e));
 });
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }

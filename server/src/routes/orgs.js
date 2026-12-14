@@ -2,7 +2,7 @@ import { signatureHtml } from '../mail/forwardhtml.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
-import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, switchAnnouncement, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
+import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, stillToLook, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, switchAnnouncement, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
 import { makeSignInLinks } from '../migrate/signinlinks.js';
 import { baseUrl } from './calendar.js';
@@ -387,6 +387,17 @@ export default function orgRoutes() {
     }
     try { run = bringEveryone(req, { again: req.body?.again === true, onDone: (done) => finishedNote(req.user.id, done) }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
     audit(req, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people` });
+    res.status(202).json(run);
+  });
+  // Look again for the Google Forms, Tasks and Keep notes of the people they were never looked for (GET …/google's
+  // to_look): just those, for just those (once their scopes are delegated); what came before isn't brought again.
+  r.post('/current/migration/google/look-again', requireAdmin, (req, res) => {
+    const look = stillToLook(req.user.org_id);
+    const emails = new Set(Object.values(look || {}).flatMap((x) => x.emails));
+    if (!emails.size) throw new HttpError(400, 'Everyone’s Forms, Tasks and Keep notes have been looked for');
+    let run;
+    try { run = bringEveryone(req, { only: { emails, extras: true }, onDone: (done) => finishedNote(req.user.id, done) }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+    audit(req, 'migration.google_bring', { target: `${emails.size} ${emails.size === 1 ? 'person' : 'people'}`, details: { look_again: Object.keys(look) } });
     res.status(202).json(run);
   });
   // Bring what is new from Google every night ({ on: true | false }), until it is turned off.
