@@ -44,6 +44,11 @@ for (const [col, type] of [['g_nightly', 'INTEGER'], ['g_nightly_by', 'TEXT'], [
 // The last "Verify the move": g_verified (JSON: { at, ok, files, contacts, drive_files, short: ['who (what)'] }).
 if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === 'g_verified')) q('ALTER TABLE orgs ADD COLUMN g_verified TEXT').run();
 /** The last verification of the move, as remembered: { at, ok, files, contacts, drive_files, short } or null. */
+// What Google allowed when last asked ("Check what Google allows"): g_checked (JSON: { at, checks }), kept across restarts.
+if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === 'g_checked')) q('ALTER TABLE orgs ADD COLUMN g_checked TEXT').run();
+/** The last check of what Google allows, as remembered: { at, checks } or null. */
+export const lastChecked = (orgId) => { try { return JSON.parse(q('SELECT g_checked FROM orgs WHERE id = ?').get(orgId)?.g_checked || 'null'); } catch { return null; } };
+export const rememberCheck = (orgId, checks, at = Date.now()) => { q('UPDATE orgs SET g_checked = ? WHERE id = ?').run(JSON.stringify({ at, checks: checks.map((c) => ({ key: c.key, label: c.label, ok: !!c.ok, ...(c.skipped && { skipped: true }), ...(c.problem && { problem: String(c.problem).slice(0, 600) }), ...(c.note && { note: String(c.note).slice(0, 300) }) })) }), orgId); return { at, checks }; };
 export const lastVerified = (orgId) => { try { return JSON.parse(q('SELECT g_verified FROM orgs WHERE id = ?').get(orgId)?.g_verified || 'null'); } catch { return null; } };
 const TOKEN = () => process.env.GOOGLE_TOKEN_URL || 'https://oauth2.googleapis.com/token';
 const ADMIN = () => (process.env.GOOGLE_ADMIN_URL || 'https://admin.googleapis.com').replace(/\/$/, '');
@@ -72,17 +77,18 @@ export function cleanServiceAccount(text) {
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin, g_nightly, g_nightly_at FROM orgs WHERE id = ?').get(orgId) || {};
-  return { nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, other_contacts_scope: OTHER_CONTACTS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
+  const c = lastChecked(orgId), failing = c ? c.checks.filter((x) => !x.ok && !x.skipped) : [];
+  return { ...(c && { checked: { at: c.at, failing: failing.length, labels: failing.slice(0, 4).map((x) => x.label) } }), nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, other_contacts_scope: OTHER_CONTACTS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
 }
 export function saveGoogleDomain(orgId, { key, admin }) {
   const a = String(admin || '').trim().toLowerCase();
   if (!EMAIL.test(a)) throw fail('Give the address of an administrator of your Google Workspace');
   const sa = cleanServiceAccount(key);
-  q('UPDATE orgs SET g_sa_email = ?, g_sa_key = ?, g_sa_client_id = ?, g_sa_admin = ? WHERE id = ?').run(sa.email, sa.key, sa.clientId, a, orgId);
+  q('UPDATE orgs SET g_sa_email = ?, g_sa_key = ?, g_sa_client_id = ?, g_sa_admin = ?, g_checked = NULL WHERE id = ?').run(sa.email, sa.key, sa.clientId, a, orgId);
   return googleDomainOf(orgId);
 }
 export function clearGoogleDomain(orgId) {
-  q('UPDATE orgs SET g_sa_email = NULL, g_sa_key = NULL, g_sa_client_id = NULL, g_sa_admin = NULL, g_nightly = NULL, g_nightly_by = NULL, g_nightly_at = NULL, g_verified = NULL WHERE id = ?').run(orgId);
+  q('UPDATE orgs SET g_sa_email = NULL, g_sa_key = NULL, g_sa_client_id = NULL, g_sa_admin = NULL, g_nightly = NULL, g_nightly_by = NULL, g_nightly_at = NULL, g_verified = NULL, g_checked = NULL WHERE id = ?').run(orgId);
   q('DELETE FROM google_runs WHERE org_id = ?').run(orgId);
 }
 // Google's shared drives already brought here (so a later run doesn't bring one twice).

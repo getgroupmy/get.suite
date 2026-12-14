@@ -2,7 +2,7 @@ import { signatureHtml } from '../mail/forwardhtml.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
-import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan, bringEveryone, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, verifyMove, lastVerified } from '../migrate/googledomain.js';
+import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan, bringEveryone, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
 import { cleanGoogleApp } from '../mail/googleimport.js';
 import { sweepInboxes } from '../mail/sweep.js';
@@ -82,7 +82,6 @@ function describe(full) {
   };
 }
 
-const lastCheck = new Map(); // org → { at, checks }: what Google allowed when last asked (before a whole-company move)
 function updateOrg(orgId, body, { asSuper, user }) {
   if (body.name !== undefined) q('UPDATE orgs SET name = ? WHERE id = ?').run(str(body.name, { required: true, name: 'Company name', max: 100 }), orgId);
   if (body.allow_external !== undefined) q('UPDATE orgs SET allow_external = ? WHERE id = ?').run(body.allow_external ? 1 : 0, orgId);
@@ -366,10 +365,9 @@ export default function orgRoutes() {
     if (req.body?.again !== true && req.body?.anyway !== true && req.body?.retry !== true) {
       const orgId = req.user.org_id;
       const failing = (c) => c.checks.filter((x) => !x.ok && !x.skipped);
-      let c = lastCheck.get(orgId);
+      let c = lastChecked(orgId); // (remembered in the database: a restart between checking and clicking doesn't ask again)
       if (!c || Date.now() - c.at > 10 * 60e3 || failing(c).length) {
-        try { c = { at: Date.now(), checks: await checkGoogle(orgId) }; } catch (e) { throw new HttpError(e.status || 400, e.message); }
-        lastCheck.set(orgId, c);
+        try { c = rememberCheck(orgId, await checkGoogle(orgId)); } catch (e) { throw new HttpError(e.status || 400, e.message); }
       }
       const k = failing(c).length;
       if (k) { res.status(412).json({ error: `Nothing was moved: ${k} ${k === 1 ? 'thing needs' : 'things need'} setting first (${failing(c).map((x) => x.label).slice(0, 4).join(', ')}${k > 4 ? '…' : ''}). Check what Google allows says how; Move anyway leaves ${k === 1 ? 'it' : 'them'} out`, checks: c.checks }); return; }
@@ -397,7 +395,7 @@ export default function orgRoutes() {
   });
   // Before a move: what Google allows of each kind of access the move uses (nothing is brought).
   r.get('/current/migration/google/check', requireAdmin, async (req, res) => {
-    try { const checks = await checkGoogle(req.user.org_id); lastCheck.set(req.user.org_id, { at: Date.now(), checks }); res.json({ checks }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+    try { const checks = await checkGoogle(req.user.org_id); rememberCheck(req.user.org_id, checks); res.json({ checks }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
   });
   // What is left before switching over from Google: { steps: [{ key, label, ok, skipped, detail, at }] }.
   r.get('/current/migration/google/switch', requireAdmin, async (req, res) => {

@@ -305,6 +305,8 @@ await step('Check what Google allows: everything at first; with the Chat API off
   await list.getByText('Google allows everything the move uses.').waitFor({ timeout: 20000 });
   for (const t of ['✓ The list of people', '✓ Groups', '✓ Calendars', '✓ Shared drives', '✓ Room here for everyone’s Drive', '✓ Who calendars are shared with', '✓ Google Tasks', '✓ Email signatures', '✓ Google Keep notes', '✓ Google Chat history', '✓ Meeting rooms', '✓ Other contacts (people written to)']) await list.getByText(t, { exact: false }).first().waitFor();
   await list.locator('li', { hasText: 'Gmail' }).getByText('Mail isn’t set up on this server, so mail would be left out').waitFor();
+  // The card remembers the check (on the server, so a restart keeps it) and says when it was.
+  await card.getByLabel('Last check of what Google allows').getByText('Checked just now: Google allows everything the move uses.').waitFor();
   // Everyone's Drive at Google was sized up against the storage here: it fits.
   await list.locator('li', { hasText: 'Room here for everyone’s Drive' }).getByText(/\d people’s Drives and 1 shared drive hold about \d+ KB at Google: it fits here/).waitFor();
   chatOff = true; bigDrives = true;
@@ -313,6 +315,12 @@ await step('Check what Google allows: everything at first; with the Chat API off
   // Bo's Drive at Google has grown past the company's 5 MB here: said before anything is moved, with what to do.
   await list.locator('li', { hasText: 'Room here for everyone’s Drive' }).getByText(/\d people’s Drives and 1 shared drive hold about 8\.0 MB at Google, with [\d.]+ (KB|MB) free of the company’s 5 MB here\. Give more storage here first \(Admin → Storage\): what doesn’t fit is left at Google, and named/).waitFor();
   bigDrives = false;
+  await card.getByLabel('Last check of what Google allows').getByText(/^Checked just now: \d things needed setting \(.*Google Chat history.*\)\.$/).waitFor();
+  await page.reload();
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByLabel('Last check of what Google allows').getByText(/^Checked (just now|1 min ago): \d things needed setting/).waitFor({ timeout: 15000 }); // (still there after a reload)
+  await card.getByRole('button', { name: 'Check what Google allows' }).click();
+  await list.getByText('of 17 need setting first. The rest would still be brought.').waitFor({ timeout: 20000 });
   await list.locator('li', { hasText: 'Google Chat history' }).getByText(/Google Chat API has not been used.*turn on the Google Chat API, with a Chat app configured/).waitFor();
   chatOff = false;
   // Ready to switch?: what is left before the company stops using Google.

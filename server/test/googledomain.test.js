@@ -816,6 +816,11 @@ test('with mail set up here, the run starts each person’s Gmail import too, as
 
 test('Check what Google allows: each kind of access is asked for and read once, and what is missing says what to set', async () => {
   const all = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
+  // The check is remembered in the database (not in memory: a restart keeps it), and the card is told when it was and what it found.
+  const seenAt = (await ana('GET', '/api/orgs/current/migration/google')).body.checked;
+  assert.deepEqual([seenAt.failing, seenAt.labels, Date.now() - seenAt.at < 60e3], [0, [], true]);
+  const kept = q("SELECT g_checked FROM orgs WHERE id = (SELECT org_id FROM users WHERE username = 'ana@acme.com')").get().g_checked;
+  assert.ok(JSON.parse(kept).checks.length === all.length && !/PRIVATE KEY/.test(kept));
   assert.deepEqual(all.map((c) => [c.key, c.ok]), [['people', true], ['groups', true], ['data', true], ['calendar', true], ['contacts', true], ['drive', true], ['drives', true], ['room', true], ['calsharing', true], ['tasks', true], ['signatures', true], ['keep', true], ['forms', true], ['mail', false], ['chat', true], ['rooms', true], ['others', true]]);
   assert.deepEqual([all[13].skipped, all[13].problem], [true, 'Mail isn’t set up on this server, so mail would be left out']);
   // Will everyone's Drive fit here? What each person's Drive holds at Google was read as them (not the suspended one).
@@ -860,6 +865,9 @@ test('Check what Google allows: each kind of access is asked for and read once, 
   await idle();
   chatAllowed = true; groupsOn = true; chatOn = false;
   const off = (await ana('GET', '/api/orgs/current/migration/google/check')).body.checks;
+  const offSeen = (await ana('GET', '/api/orgs/current/migration/google')).body.checked;
+  assert.deepEqual([offSeen.failing, offSeen.labels], [off.filter((c) => !c.ok && !c.skipped).length, off.filter((c) => !c.ok && !c.skipped).slice(0, 4).map((c) => c.label)]);
+  assert.ok(offSeen.failing > 0);
   assert.match(off.find((c) => c.key === 'chat').problem, /Google Chat API has not been used.*turn on the Google Chat API, with a Chat app configured, in the service account’s Google Cloud project\)$/);
   chatOn = true;
   // The data scopes not delegated: said once, and the reads that need them aren't tried.

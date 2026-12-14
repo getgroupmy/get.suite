@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { get, post, put } from '../../api.js';
 import { Empty, Modal, useToast } from '../../components/ui.jsx';
 import { csvCell } from '../../csvcell.js';
-import { needSetting, holdLine } from './movecheck.js';
+import { needSetting, holdLine, checkedLine } from './movecheck.js';
 
 const when = (t) => (t ? new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const SHOW = [['all', 'Everyone'], ['nothing', 'Not started'], ['failed', 'Import stopped'], ['running', 'Importing now'], ['done', 'Mail imported']];
@@ -124,6 +124,7 @@ function GoogleWorkspace() {
               {checking && <span className="muted small" role="status">Looking at what Google allows and whether everyone’s Drive fits here, before anything is moved. With many people this takes a minute or two.</span>}
               {g.run && !running && <button type="button" className="btn" disabled={busy} onClick={() => moveAll(true)}>Bring what’s new since</button>}
             </div>
+            {g.checked && !checking && <p className="muted small" style={{ margin: 0 }} aria-label="Last check of what Google allows">{checkedLine(g.checked)}.</p>}
             {hold && checks && (
               <div className="stack" role="group" aria-label="Before the move" style={{ gap: 6 }}>
                 <p role="alert" style={{ margin: 0 }}><strong>Nothing has been moved yet.</strong> {holdLine(checks)}: What Google allows, below, says what and how.</p>
@@ -143,7 +144,7 @@ function GoogleWorkspace() {
           </div>
           <div className="row wrap">
             <button type="button" className="btn" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
-            <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setChecks(null); setChecks((await get('/orgs/current/migration/google/check')).checks); })}>Check what Google allows</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setChecks(null); setChecks((await get('/orgs/current/migration/google/check')).checks); setG(await get('/orgs/current/migration/google')); })}>Check what Google allows</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setReady(null); setReady((await get('/orgs/current/migration/google/switch')).steps); })}>Ready to switch?</button>
             {g.run && <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { setProof(null); setProof(await get('/orgs/current/migration/google/verify')); })}>Verify the move</button>}
             {canRetry && <button type="button" className="btn" disabled={busy} title="Brings again only the people and shared drives found short of files, not everyone" onClick={retryShort}>Retry what’s missing</button>}
