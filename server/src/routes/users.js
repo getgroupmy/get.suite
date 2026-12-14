@@ -726,7 +726,7 @@ export default function userRoutes() {
 
   r.get('/', (req, res) => {
     const orgId = targetOrg(req);
-    res.json(q(`SELECT u.id, u.username, u.name, u.is_admin, u.is_super, u.disabled, u.created_at, u.legal_hold, u.hold_note, u.hold_at, (SELECT name FROM users b WHERE b.id = u.hold_by) AS hold_by_name, u.mail_quota_mb, u.drive_quota_mb, u.last_active, u.job_title, u.department, u.work_phone, u.manager_id,
+    res.json(q(`SELECT u.id, u.username, u.name, u.is_admin, u.is_super, u.disabled, u.left_mail_to, u.created_at, u.legal_hold, u.hold_note, u.hold_at, (SELECT name FROM users b WHERE b.id = u.hold_by) AS hold_by_name, u.mail_quota_mb, u.drive_quota_mb, u.last_active, u.job_title, u.department, u.work_phone, u.manager_id,
                   (SELECT COALESCE(SUM(size), 0) FROM files f WHERE f.owner_id = u.id) AS storage_used,
                   (SELECT COUNT(*) FROM two_factor t WHERE t.user_id = u.id AND t.enabled = 1) AS two_factor, (SELECT COUNT(*) FROM passkeys pk WHERE pk.user_id = u.id) AS passkeys, (SELECT COUNT(*) FROM passkeys pk WHERE pk.user_id = u.id) AS passkeys
                 FROM users u WHERE u.org_id = ? ORDER BY u.name`).all(orgId));
@@ -991,8 +991,8 @@ export default function userRoutes() {
       if (!c || c.disabled || c.org_id !== u.org_id || c.id === u.id) throw bad(`Choose someone else in the same company to give their ${what} to`);
       return c;
     };
-    const heir = colleague(req.body?.to, 'files'), eventsHeir = colleague(req.body?.events_to, 'meetings');
-    if (!heir && !eventsHeir) throw bad('Choose someone else in the same company to give their files to');
+    const heir = colleague(req.body?.to, 'files'), eventsHeir = colleague(req.body?.events_to, 'meetings'), mailHeir = colleague(req.body?.mail_to, 'email');
+    if (!heir && !eventsHeir && !mailHeir) throw bad('Choose someone else in the same company to give their files to');
     const kept = heir ? keepDriveFiles(u.id, heir.id, req.user.id) : 0;
     const [moved, meetings] = tx(() => {
       let n = 0;
@@ -1000,10 +1000,13 @@ export default function userRoutes() {
         n = giveFiles(u.id, heir.id);
         q(`UPDATE share_links SET created_by = ? WHERE created_by = ? AND (SELECT owner_id FROM files WHERE files.id = share_links.file_id) = ?`).run(heir.id, u.id, heir.id);
       }
+      // (their mail from now on: a copy to the colleague, while they stay suspended)
+      if (mailHeir) q('UPDATE users SET left_mail_to = ? WHERE id = ?').run(mailHeir.id, u.id);
       return [n, eventsHeir ? giveMeetings(u.id, eventsHeir.id) : 0];
     });
-    audit(req, 'user.give_files', { org: u.org_id, target: u.username, details: { ...(heir && { to: heir.name, items: moved }), ...(eventsHeir && { meetings_to: eventsHeir.name, meetings }) } });
-    res.json({ moved, drive_items_kept: kept, meetings_moved: meetings });
+    if (mailHeir) scheduleMailConfig();
+    audit(req, 'user.give_files', { org: u.org_id, target: u.username, details: { ...(heir && { to: heir.name, items: moved }), ...(eventsHeir && { meetings_to: eventsHeir.name, meetings }), ...(mailHeir && { mail_to: mailHeir.name }) } });
+    res.json({ moved, drive_items_kept: kept, meetings_moved: meetings, mail_to: mailHeir ? q('SELECT username FROM users WHERE id = ?').get(mailHeir.id).username : null });
   });
 
   // Permanently delete a user and everything they own.

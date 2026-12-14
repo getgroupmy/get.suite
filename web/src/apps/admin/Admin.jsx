@@ -391,7 +391,7 @@ function Users({ orgId, setOrgId }) {
                     : { label: 'Put on legal hold…', icon: 'shield', onClick: () => setDialog({ type: 'hold', user: u }) }),
                   { label: 'Download their data (.zip)', icon: 'download', onClick: () => { window.location.href = `/api/takeout?user=${encodeURIComponent(u.id)}`; } },
                   { label: 'Bring in their data…', icon: 'upload', onClick: () => { restoreFor.current = u; restoreRef.current?.click(); } },
-                  u.disabled && !u.is_super && { label: 'Give their files to…', icon: 'folder', onClick: () => { const m = (users || []).some((x) => x.id === u.manager_id && !x.disabled) ? u.manager_id : ''; setDialog({ type: 'givefiles', user: u, to: m, eventsTo: m }); } },
+                  u.disabled && !u.is_super && { label: 'Give their files to…', icon: 'folder', onClick: () => { const m = (users || []).some((x) => x.id === u.manager_id && !x.disabled) ? u.manager_id : ''; setDialog({ type: 'givefiles', user: u, to: m, eventsTo: m, mailTo: u.left_mail_to || m }); } },
                   u.id !== me.id && !u.is_super && '-',
                   u.id !== me.id && !u.is_super && { label: 'Delete user and their files', icon: 'trash', danger: true, onClick: () => setDialog({ type: 'delete', user: u }) },
                 ]} />
@@ -429,13 +429,14 @@ function Users({ orgId, setOrgId }) {
         onClose={() => setDialog(null)} onConfirm={async () => { await patch(`/users/${dialog.user.id}`, { reset_two_factor: true }); toast('Two-step verification reset. They were signed out everywhere.'); load(); }} />
     )}
     {dialog?.type === 'givefiles' && (
-      <ConfirmModal title={`Give ${dialog.user.name}’s files and meetings to a colleague?`} confirm="Give them" danger={false}
+      <ConfirmModal title={`Hand over ${dialog.user.name}’s work?`} confirm="Give them" danger={false}
         message={`Everything in ${dialog.user.name}’s Drive (${formatBytes(dialog.user.storage_used)}) goes into a “Files from ${dialog.user.name}” folder in the colleague’s Drive, as when someone leaves: links and shares keep working, now the colleague’s. Their upcoming meetings can get a new organiser too, keeping the guests. ${dialog.user.name} stays suspended.`}
         onClose={() => setDialog(null)} onConfirm={async () => {
-          if (!dialog.to && !dialog.eventsTo) throw new Error('Choose who gets them');
-          const r = await post(`/users/${dialog.user.id}/give-files`, { ...(dialog.to && { to: dialog.to }), ...(dialog.eventsTo && { events_to: dialog.eventsTo }) });
+          const mail = dialog.mailTo && dialog.mailTo !== dialog.user.left_mail_to;
+          if (!dialog.to && !dialog.eventsTo && !mail) throw new Error('Choose who gets them');
+          const r = await post(`/users/${dialog.user.id}/give-files`, { ...(dialog.to && { to: dialog.to }), ...(dialog.eventsTo && { events_to: dialog.eventsTo }), ...(mail && { mail_to: dialog.mailTo }) });
           const who = (id) => users.find((x) => x.id === id)?.name;
-          toast([dialog.to && `${r.moved} item${r.moved === 1 ? '' : 's'} given to ${who(dialog.to)}`, dialog.eventsTo && `${r.meetings_moved} meeting${r.meetings_moved === 1 ? '' : 's'} now organised by ${who(dialog.eventsTo)}`].filter(Boolean).join('; ')); load();
+          toast([dialog.to && `${r.moved} item${r.moved === 1 ? '' : 's'} given to ${who(dialog.to)}`, dialog.eventsTo && `${r.meetings_moved} meeting${r.meetings_moved === 1 ? '' : 's'} now organised by ${who(dialog.eventsTo)}`, r.mail_to && `their email also goes to ${r.mail_to}`].filter(Boolean).join('; ')); load();
         }}>
         <label className="field"><span>Give them to</span>
           <select value={dialog.to || ''} onChange={(e) => setDialog({ ...dialog, to: e.target.value })}>
@@ -447,6 +448,12 @@ function Users({ orgId, setOrgId }) {
           <select value={dialog.eventsTo || ''} onChange={(e) => setDialog({ ...dialog, eventsTo: e.target.value })}>
             <option value="">Leave them with {dialog.user.name} (nobody can change them)</option>
             {(users || []).filter((x) => x.id !== dialog.user.id && !x.disabled).map((x) => <option key={x.id} value={x.id}>{x.name} organises them{x.id === dialog.user.manager_id ? ' (their manager)' : ''}</option>)}
+          </select>
+        </label>
+        <label className="field"><span>Email still arriving for {dialog.user.username}</span>
+          <select value={dialog.mailTo || ''} onChange={(e) => setDialog({ ...dialog, mailTo: e.target.value })} disabled={!!dialog.user.left_mail_to}>
+            <option value="">Keep it in their mailbox only</option>
+            {(users || []).filter((x) => x.id !== dialog.user.id && (!x.disabled || x.id === dialog.user.left_mail_to)).map((x) => <option key={x.id} value={x.id}>Also send a copy to {x.name}{x.id === dialog.user.manager_id ? ' (their manager)' : ''}</option>)}
           </select>
         </label>
       </ConfirmModal>

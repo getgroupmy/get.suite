@@ -191,6 +191,8 @@ if (!hasColumn('messages', 'echo')) db.exec('ALTER TABLE messages ADD COLUMN ech
 db.exec('CREATE INDEX IF NOT EXISTS messages_parent ON messages(parent_id, created_at)');
 if (!hasColumn('users', 'org_id')) db.exec('ALTER TABLE users ADD COLUMN org_id TEXT REFERENCES orgs(id) ON DELETE CASCADE');
 if (!hasColumn('users', 'is_super')) db.exec('ALTER TABLE users ADD COLUMN is_super INTEGER NOT NULL DEFAULT 0');
+// Someone suspended (they left): a colleague a copy of the mail still arriving for them goes to (their own mailbox keeps it too).
+if (!hasColumn('users', 'left_mail_to')) db.exec('ALTER TABLE users ADD COLUMN left_mail_to TEXT REFERENCES users(id) ON DELETE SET NULL');
 if (!hasColumn('channels', 'org_id')) db.exec('ALTER TABLE channels ADD COLUMN org_id TEXT REFERENCES orgs(id) ON DELETE CASCADE');
 db.exec('CREATE INDEX IF NOT EXISTS users_org ON users(org_id)');
 

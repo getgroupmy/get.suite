@@ -22,7 +22,7 @@ export const ACTIONS = {
   'sign-in': 'Signed in', 'sign-in.failed': 'Failed sign-in', 'sign-out': 'Signed out',
   'password.change': 'Changed their password', '2fa.on': 'Turned on two-step verification', '2fa.off': 'Turned off two-step verification',
   'session.revoke': 'Signed out a device', 'mail-app.create': 'Made a mail-app password', 'mail-app.remove': 'Removed the mail-app password',
-  'user.create': 'Added a person', 'user.update': 'Changed a person', 'user.delete': 'Deleted a person', 'user.give_files': 'Gave someone’s files or meetings to a colleague',
+  'user.create': 'Added a person', 'user.update': 'Changed a person', 'user.delete': 'Deleted a person', 'user.give_files': 'Gave someone’s files, meetings or email to a colleague',
   'company.update': 'Changed company settings', 'domain.update': 'Changed a mail domain', 'alias.create': 'Added an alias', 'alias.update': 'Changed an alias', 'alias.delete': 'Deleted an alias',
   'file.share': 'Changed sharing', 'file.share_export': 'Downloaded the list of files shared outside the company', 'file.template': 'Made a company template', 'file.untemplate': 'Removed a company template', 'link.create': 'Made a public link', 'link.delete': 'Removed a public link', 'file.delete': 'Deleted forever', 'trash.empty': 'Emptied the trash',
   'group.create': 'Made a group', 'group.members': 'Changed a group\'s members', 'group.delete': 'Deleted a group', 'group.email': 'Changed a group\'s email address', 'room.import': 'Brought rooms over', 'group.import': 'Imported groups from a CSV or spreadsheet', 'data.export': 'Downloaded their data', 'meet.chat_delete': 'Deleted a kept meeting chat',

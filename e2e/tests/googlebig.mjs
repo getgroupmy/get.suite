@@ -262,7 +262,7 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   const line = card.getByRole('group', { name: 'Before you switch' }).locator('li', { hasText: 'People suspended at Google are suspended here too' });
   await line.getByText(/1 person is suspended at Google but can still sign in here \(bo@acme\.com\)/).waitFor({ timeout: 20000 });
   // (his manager at Google, Olivia, is here: his files go to her, unless that is unticked)
-  const give = line.getByLabel(/and give their files and the meetings they organise to their manager \(each has one here\)/);
+  const give = line.getByLabel(/and give their files, the meetings they organise and a copy of their email to their manager \(each has one here\)/);
   if (!(await give.isChecked())) throw new Error('giving the files to the manager is not ticked');
   await page.screenshot({ path: `${SP}/shots/big-left.png` });
   await line.getByRole('button', { name: 'Suspend them here too' }).click();

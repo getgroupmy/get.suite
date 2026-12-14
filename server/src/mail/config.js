@@ -131,7 +131,7 @@ export function blockProgramsMap() {
 export function buildMailConfig() {
   const domains = q('SELECT name, org_id, catchall FROM domains ORDER BY name').all();
   if (!q('PRAGMA table_info(users)').all().some((c) => c.name === 'plus_folders')) q('ALTER TABLE users ADD COLUMN plus_folders INTEGER NOT NULL DEFAULT 0').run(); // you+name@ into the folder "name"
-  const users = q(`SELECT u.id, u.org_id, u.plus_folders, u.username, u.name, u.mail_hash, u.mail_app_hash, u.mail_quota_mb, u.mail_home, u.disabled, u.legal_hold, u.is_admin, o.mail_trash_days, o.mail_junk_days,
+  const users = q(`SELECT u.id, u.org_id, u.plus_folders, u.username, u.name, u.mail_hash, u.mail_app_hash, u.mail_quota_mb, u.mail_home, u.disabled, u.left_mail_to, u.legal_hold, u.is_admin, o.mail_trash_days, o.mail_junk_days,
                       (o.sso_required = 1 AND o.sso_issuer IS NOT NULL AND o.sso_client_id IS NOT NULL AND o.sso_secret IS NOT NULL AND u.is_admin = 0 AND u.is_super = 0) AS sso_only
                    FROM users u LEFT JOIN orgs o ON o.id = u.org_id ORDER BY u.username`).all();
   const aliases = q('SELECT org_id, address, targets FROM aliases ORDER BY address').all();
@@ -200,8 +200,15 @@ export function buildMailConfig() {
   try { for (const l of q('SELECT id, user_id, keyword FROM mail_labels').all()) labelSets.set(l.user_id, (labelSets.get(l.user_id) || new Map()).set(l.id, l.keyword)); } catch { /* no labels yet */ }
   const outsideOk = new Map(q('SELECT id, allow_forwarding FROM orgs').all().map((o) => [o.id, !!o.allow_forwarding]));
   const blockedByOrg = allBlocked(); // senders each company blocked for everyone
+  const byId = new Map(users.map((u) => [u.id, u]));
   for (const u of users) {
-    if (u.disabled) continue;
+    if (u.disabled) {
+      // Someone suspended because they left: their mail still arrives in their mailbox, and a copy goes to the
+      // colleague chosen (while that colleague's account is on); nothing else of theirs runs.
+      const to = u.left_mail_to && byId.get(u.left_mail_to);
+      if (to && !to.disabled && to.org_id === u.org_id) files[`sieve/${u.username}.sieve`] = userSieve({ username: u.username, forward: { address: to.username, keep: 'inbox' } });
+      continue;
+    }
     const v = vacations.get(u.id);
     // A company that keeps mail inside: filters don't forward copies outside either.
     const rules = (ruleSets.get(u.id) || []).map((r) => (r.actions?.forwardTo && outsideOk.get(u.org_id) === false && !insideCompany(u.org_id, r.actions.forwardTo)

@@ -96,14 +96,17 @@ await step('someone suspended: Give their files to… hands their Drive to a col
   await page.reload();
   await page.getByRole('button', { name: 'Actions for Bo Chen' }).click();
   await page.getByRole('menuitem', { name: 'Give their files to…' }).click();
-  const dlg = page.getByRole('dialog', { name: 'Give Bo Chen’s files and meetings to a colleague?' });
+  const dlg = page.getByRole('dialog', { name: 'Hand over Bo Chen’s work?' });
   const to = dlg.getByLabel('Give them to');
   if (await to.inputValue() !== ids.ann) throw new Error(`chosen first: ${await to.inputValue()}`);
   if (await dlg.getByLabel('Upcoming meetings they organise').inputValue() !== ids.ann) throw new Error('the meetings don’t go to Ann first');
-  await dlg.getByRole('option', { name: 'Ann Lee (their manager)' }).waitFor({ state: 'attached' });
+  const mailTo = dlg.getByLabel('Email still arriving for bo@acme.com');
+  if (await mailTo.inputValue() !== ids.ann) throw new Error('the email doesn’t go to Ann first');
+  await mailTo.selectOption({ label: 'Also send a copy to Cy Diaz' });
+  await dlg.getByRole('option', { name: 'Ann Lee (their manager)', exact: true }).waitFor({ state: 'attached' });
   await page.screenshot({ path: `${SP}/shots/give-files.png` });
   await dlg.getByRole('button', { name: 'Give them' }).click();
-  await page.getByText('1 item given to Ann Lee; 1 meeting now organised by Ann Lee').waitFor();
+  await page.getByText('1 item given to Ann Lee; 1 meeting now organised by Ann Lee; their email also goes to cy@acme.com').waitFor();
   const ann = await mk('ann');
   await signIn(ann, 'ann@acme.com');
   const top = (await api(ann, 'GET', '/files')).body;
@@ -111,6 +114,9 @@ await step('someone suspended: Give their files to… hands their Drive to a col
   if (!folder) throw new Error(`Ann's Drive: ${JSON.stringify(top).slice(0, 300)}`);
   const inside = (await api(ann, 'GET', `/files?parent=${folder.id}`)).body;
   if (!(Array.isArray(inside) ? inside : inside.files || []).some((f) => f.name === 'Bo’s plan')) throw new Error(`in the folder: ${JSON.stringify(inside).slice(0, 300)}`);
+  // Bo's email from now on: a copy to Cy (kept with his account; the mail server's rules for him say so).
+  const listed = (await api(page, 'GET', '/users')).body.find((u) => u.id === ids.bo);
+  if (listed.left_mail_to !== ids.cy) throw new Error(`Bo's mail goes to: ${listed.left_mail_to}`);
   // Bo's meeting is Ann's to change now, with Cy still invited.
   const evs = (await api(ann, 'GET', `/events?from=${at - 36e5}&to=${at + 2 * 36e5}`)).body;
   const sync = (Array.isArray(evs) ? evs : evs.events || []).find((e) => e.title === 'Field team sync');

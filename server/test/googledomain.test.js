@@ -1467,10 +1467,20 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.deepEqual(q("SELECT id, owner_id FROM events WHERE id IN ('gone-ev', 'gone-old') ORDER BY id").all().map((e) => [e.id, e.owner_id]), [['gone-ev', anaId], ['gone-old', 'gone-here']]);
   q("DELETE FROM events WHERE id IN ('gone-ev', 'gone-old')").run();
   assert.equal((await ana('POST', '/api/users/gone-here/give-files', {})).status, 400); // (neither: nothing to do)
+  // Their mail from now on: a copy to Ana, made by the mail server's rules for them (none run otherwise while suspended).
+  const { buildMailConfig } = await import('../src/mail/config.js');
+  assert.equal(buildMailConfig()['sieve/gone@acme.com.sieve'], undefined);
+  const mailed = await ana('POST', '/api/users/gone-here/give-files', { mail_to: anaId });
+  assert.deepEqual([mailed.status, mailed.body.mail_to], [200, 'ana@acme.com']);
+  assert.match(buildMailConfig()['sieve/gone@acme.com.sieve'] || '', /redirect :copy "ana@acme\.com";/);
+  // (not while Ana's own account is off)
+  q('UPDATE users SET disabled = 1 WHERE id = ?').run(anaId);
+  assert.equal(buildMailConfig()['sieve/gone@acme.com.sieve'], undefined);
+  q('UPDATE users SET disabled = 0 WHERE id = ?').run(anaId);
   const top = q("SELECT f.id, f.name, f.owner_id FROM files f WHERE f.id = (SELECT parent_id FROM files WHERE id = ?)").get(goneFolder);
   assert.deepEqual([top.name, top.owner_id, q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ?').get('gone-here').n], ['Files from Gone Away', anaId, 0]);
   assert.equal(q("SELECT owner_id FROM files WHERE name = 'q3.txt' AND parent_id = ?").get(goneFolder).owner_id, anaId);
-  assert.equal(q("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'user.give_files' AND target = 'gone@acme.com'").get().n, 1);
+  assert.equal(q("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'user.give_files' AND target = 'gone@acme.com'").get().n, 2); // (the files and meetings, then the mail)
   q('DELETE FROM files WHERE id IN (?, ?)').run(goneFolder, top.id);
   q("DELETE FROM files WHERE name = 'q3.txt' AND parent_id = ?").run(goneFolder);
   q("DELETE FROM users WHERE id = 'gone-here'").run();
