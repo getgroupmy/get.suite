@@ -808,7 +808,7 @@ export async function checkGoogle(orgId) {
   // limits here (theirs and the company's) and the room on this server's disk.
   if (data) await step('room', 'Room here for everyone’s Drive', async () => {
     const MB = 1024 * 1024, size = (b) => (b >= 1024 * MB ? `${(b / 1024 / MB).toFixed(1)} GB` : b >= MB ? `${(b / MB).toFixed(1)} MB` : `${Math.ceil(b / 1024)} KB`);
-    const people = (await directoryPeople(orgId)).filter((p) => !p.suspended).slice(0, 500);
+    const people = (await directoryPeople(orgId)).filter((p) => !p.suspended); // (everyone: it used to stop at the first 500)
     let total = 0, read = 0;
     const tight = [];
     for (let i = 0; i < people.length; i += 8) {
@@ -1177,7 +1177,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     run.finished_at = Date.now();
     if (!run.stop && verify) {
       run.verifying = true; tell();
-      try { await verify(orgId, { listed, reuse: only }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, ...(v.tasks && { tasks: v.tasks }), ...(v.notes && { notes: v.notes }), drive_files: v.drive_files, short: v.short.slice(0, 20), ...(v.reused && { reused: v.reused }), ...(v.groups && { groups: v.groups }), ...(v.rooms && { rooms: v.rooms }), ...(v.chat && { chat: v.chat }), ...(v.mail && { mail: v.mail }), can_retry: v.short_emails.length > 0 || v.short_drives || !!v.short_groups || !!v.short_rooms || !!v.short_chat }; }
+      try { await verify(orgId, { listed, reuse: only }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, ...(v.tasks && { tasks: v.tasks }), ...(v.notes && { notes: v.notes }), drive_files: v.drive_files, short: v.short.slice(0, 20), ...(v.reused && { reused: v.reused }), ...(v.groups && { groups: v.groups }), ...(v.rooms && { rooms: v.rooms }), ...(v.chat && { chat: v.chat }), ...(v.mail && { mail: v.mail }), ...(v.cut && { cut: v.cut }), can_retry: v.short_emails.length > 0 || v.short_drives || !!v.short_groups || !!v.short_rooms || !!v.short_chat }; }
       catch (e) { console.error('[google move] verifying', e.message); }
     }
     run.verifying = false;
@@ -1263,7 +1263,8 @@ async function verifyEveryone(orgId, { listed = null, reuse = null } = {}) {
   // (listed: what a run that just finished already listed at Google — people: email → { files, contacts }, drives: id → files —
   // so those aren't asked for a second time)
   const sa = saved(orgId);
-  const at = (await directoryPeople(orgId)).filter((p) => !p.suspended); // (everyone the directory lists: no cap of its own)
+  const dir = await directoryPeople(orgId), cut = dir.cut || 0; // (cut: Google lists more people than are read — then not everything can be said to be here)
+  const at = dir.filter((p) => !p.suspended); // (everyone the directory gave: no cap of its own)
   const tally = { done: 0, total: at.length, stop: false };
   counting.set(orgId, tally);
   const people = [], domains = companyDomains(orgId);
@@ -1386,12 +1387,12 @@ async function verifyEveryone(orgId, { listed = null, reuse = null } = {}) {
     chat = await chatCount(orgId, people.filter((p) => !p.error).map((p) => p.email), (email) => tokenFor(sa, email, CHAT_SCOPES.join(' ')), listed?.chat || null);
   } catch { chat = null; }
   const chatOk = !chat || chat.here === chat.google;
-  const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok) && groupsOk && roomsOk && chatOk, checked_at: Date.now(), people, drives, ...(groups && { groups }), ...(rooms && { rooms }), ...(chat && { chat }) };
+  const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok) && groupsOk && roomsOk && chatOk && !cut, checked_at: Date.now(), people, drives, ...(cut && { cut }), ...(groups && { groups }), ...(rooms && { rooms }), ...(chat && { chat }) };
   // Remembered (for Ready to switch? and the report): the totals, and who is short of what.
   const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`, x.events && x.events.here < x.events.google && `${x.events.here} of ${x.events.google} events`, x.tasks && x.tasks.here < x.tasks.google && `${x.tasks.here} of ${x.tasks.google} tasks`, x.notes && x.notes.here < x.notes.google && `${x.notes.here} of ${x.notes.google} notes`, x.mail && (x.mail.error || x.mail.here < x.mail.google) && `${x.mail.here} of ${x.mail.google} messages${x.mail.error ? ` (the mail import stopped: ${x.mail.error})` : ''}`, x.members && x.members.here < x.members.google && `${x.members.here} of ${x.members.google} members: ${x.members.missing.join(', ')}${x.members.google - x.members.here > x.members.missing.length ? '…' : ''} without it here`].filter(Boolean).join(', ');
   const sum = (l, part, k) => l.filter((x) => !x.error).reduce((a, x) => a + (x[part]?.[k] || 0), 0);
-  q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')], events: [sum(people, 'events', 'here'), sum(people, 'events', 'google')], ...(people.some((x) => x.tasks) && { tasks: [sum(people, 'tasks', 'here'), sum(people, 'tasks', 'google')] }), ...(people.some((x) => x.notes) && { notes: [sum(people, 'notes', 'here'), sum(people, 'notes', 'google')] }),
-    drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...[...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`), ...(groupsOk ? [] : [`Groups (${groupsSay})`]), ...(roomsOk ? [] : [`Rooms (${rooms.here} of ${rooms.google}: ${rooms.missing.join(', ')}${rooms.google - rooms.here > rooms.missing.length ? '…' : ''} not here)`]), ...(chatOk ? [] : [`Chat (${chat.here} of ${chat.google} conversations: ${chat.missing.join(', ')}${chat.google - chat.here > chat.missing.length ? '…' : ''} not here)`])],
+  q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, ...(cut && { cut }), files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')], events: [sum(people, 'events', 'here'), sum(people, 'events', 'google')], ...(people.some((x) => x.tasks) && { tasks: [sum(people, 'tasks', 'here'), sum(people, 'tasks', 'google')] }), ...(people.some((x) => x.notes) && { notes: [sum(people, 'notes', 'here'), sum(people, 'notes', 'google')] }),
+    drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...[...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`), ...(groupsOk ? [] : [`Groups (${groupsSay})`]), ...(roomsOk ? [] : [`Rooms (${rooms.here} of ${rooms.google}: ${rooms.missing.join(', ')}${rooms.google - rooms.here > rooms.missing.length ? '…' : ''} not here)`]), ...(chatOk ? [] : [`Chat (${chat.here} of ${chat.google} conversations: ${chat.missing.join(', ')}${chat.google - chat.here > chat.missing.length ? '…' : ''} not here)`]), ...(cut ? [`Google’s directory (it lists more than ${cut} people; only the first ${cut} were read)`] : [])],
     ...(rooms && { rooms: [rooms.here, rooms.google] }), short_rooms: !roomsOk, ...(chat && { chat: [chat.here, chat.google] }), short_chat: !chatOk,
     ...(people.some((x) => x.mail) && { mail: [sum(people, 'mail', 'here'), sum(people, 'mail', 'google')] }), short_mail: people.some((x) => x.mail && (x.mail.error || x.mail.here < x.mail.google)),
     ...(groups && { groups: [groups.here, groups.google] }), ...(groups?.members && { group_members: [groups.members.here, groups.members.google] }), short_groups: !groupsOk,

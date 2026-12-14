@@ -74,6 +74,27 @@ await step('more people at Google than are read: the people found say so, and so
   await page.screenshot({ path: `${SP}/shots/big-directory.png`, fullPage: true });
   errors = errors.filter((e) => !/40\d|50\d/.test(e));
 });
+await step('a move of what was read doesn’t say everything is here: its sentence says the rest weren’t read, and what to set', async () => {
+  const found = (await api(page, 'GET', '/orgs/current/migration/google/people')).body;
+  const made = await api(page, 'POST', '/users/import', { csv: found.csv });
+  if (made.status !== 200) throw new Error(`accounts: ${JSON.stringify(made).slice(0, 300)}`);
+  const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });
+  if (started.status !== 202) throw new Error(`starting: ${JSON.stringify(started).slice(0, 300)}`);
+  const run = await until(async () => { const r = (await api(page, 'GET', '/orgs/current/migration/google')).body?.run; return r && r.status !== 'running' && r; }, 60000);
+  if (run.status !== 'done' || !run.verified || run.verified.ok || run.verified.cut !== 2) throw new Error(`the run: ${JSON.stringify([run.status, run.verified]).slice(0, 500)}`);
+  await page.reload();
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  const how = card.getByLabel('How the move went');
+  await how.getByText(/Not everything is here yet/).waitFor({ timeout: 20000 });
+  await how.getByText(/Next: Google lists more than 2 people, and the rest were not read\. Set GOOGLE_MAX_PEOPLE higher on the server/).waitFor();
+  const pv = await api(page, 'GET', '/orgs/current/migration/google/verify');
+  if (pv.status !== 200 || pv.body.cut !== 2 || pv.body.ok) throw new Error(`verifying: ${JSON.stringify(pv).slice(0, 400)}`);
+  await card.getByRole('button', { name: 'Verify the move' }).click();
+  await card.getByRole('alert').getByText(/only the first 2 \(by address\) were read: the rest are not counted here, and were not moved\./).waitFor({ timeout: 15000 }).catch(async (e) => { throw new Error(`after Verify: ${(await card.innerText()).replace(/\s+/g, ' ').slice(900, 2200)} ${e.message}`); });
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/big-move.png`, fullPage: true });
+  errors = errors.filter((e) => !/40\d|50\d/.test(e));
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();

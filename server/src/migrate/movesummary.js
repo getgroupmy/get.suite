@@ -27,7 +27,9 @@ export const moveSummary = (run) => {
   const text = `${v?.ok ? `Everything at Google is here: ${scope}.`
     : v ? `Not everything is here yet: ${n(v.short.length, 'is', 'are')} short of what ${v.short.length === 1 ? 'it has' : 'they have'} at Google (${v.short.slice(0, 2).join('; ')}${v.short.length > 2 ? '…' : ''}).`
       : `The move went through ${n(tried.length, 'person', 'people')}; it wasn’t counted against Google.`}${unread ? ` ${n(unread, 'person', 'people')} couldn’t be read, even on a second try.` : ''}${second ? ` ${n(second, 'thing', 'things')} came on the run’s own second try.` : ''}`;
-  const next = blocked ? `Next: ${n(blocked, 'thing was', 'things were')} left out because of a setting at Google. The red ${blocked === 1 ? 'line says' : 'lines say'} what to set; then Bring what’s new since.`
+  // (a directory cut at the limit comes first: nothing else brings the people who weren't read)
+  const next = v?.cut ? `Next: Google lists more than ${v.cut} people, and the rest were not read. Set GOOGLE_MAX_PEOPLE higher on the server, start it again, then Move the whole company here again.`
+    : blocked ? `Next: ${n(blocked, 'thing was', 'things were')} left out because of a setting at Google. The red ${blocked === 1 ? 'line says' : 'lines say'} what to set; then Bring what’s new since.`
     : v && !v.ok ? (v.can_retry ? 'Next: Retry what’s missing brings just that again.' : 'Next: Bring what’s new since, then Verify the move.')
       : unread ? 'Next: Bring what’s new since tries them again.'
         : !v ? 'Next: Verify the move counts what is at Google against what is here.'

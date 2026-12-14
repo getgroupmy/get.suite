@@ -1426,11 +1426,19 @@ test('Ready to switch?: what is left before the company stops using Google, in t
     assert.equal(dpl(admin.org_id, few).counts.cut, 3);
     const cutStep = (await switchChecklist(admin.org_id, { mx: async () => true })).find((s) => s.key === 'directory');
     assert.ok(cutStep && !cutStep.ok && /more than 3 people, and only the first 3/.test(cutStep.detail), JSON.stringify(cutStep));
+    // The count against Google isn't "everything is here" then, whatever it counted; and the move's own sentence says what to do.
+    const cutProof = await verifyMove(admin.org_id);
+    assert.deepEqual([cutProof.ok, cutProof.cut], [false, 3]);
+    assert.ok(lastVerified(admin.org_id).cut === 3 && lastVerified(admin.org_id).short.includes('Google’s directory (it lists more than 3 people; only the first 3 were read)'), JSON.stringify(lastVerified(admin.org_id).short));
+    const { moveSummary } = await import('../src/migrate/movesummary.js');
+    const said = moveSummary({ status: 'done', people: [{ status: 'done' }], verified: { ok: false, cut: 3, short: lastVerified(admin.org_id).short, can_retry: false } });
+    assert.ok(!said.ok && /^Not everything is here yet/.test(said.text) && /^Next: Google lists more than 3 people, and the rest were not read\. Set GOOGLE_MAX_PEOPLE higher/.test(said.next), JSON.stringify(said));
   } finally { delete process.env.GOOGLE_MAX_PEOPLE; }
   const { directoryPeople: dpAll, directoryPlan: dplAll } = await import('../src/migrate/googledomain.js');
   const allOf = await dpAll(admin.org_id);
   assert.ok(allOf.length > 3 && allOf.cut === undefined && !('cut' in dplAll(admin.org_id, allOf).counts));
   assert.ok(!(await switchChecklist(admin.org_id, { mx: async () => true })).some((s) => s.key === 'directory'));
+  assert.ok(!('cut' in (await verifyMove(admin.org_id))) && !('cut' in lastVerified(admin.org_id)));
   // A count that is going can be stopped: it ends after the people it is on, and what was verified before stays as it was.
   const keptBefore = JSON.stringify(lastVerified(admin.org_id));
   USERS.push(...crowd);
