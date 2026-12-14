@@ -1318,7 +1318,7 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const proven = (await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps.find((s) => s.key === 'verified');
   assert.deepEqual([proven.ok, !!proven.skipped], [false, false]);
   assert.match(proven.detail, /^Verified .* UTC: \d (is|are) short \(.*\(No account here yet\).*\)\. Bring what’s new since, then Verify the move again$/);
-  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ events, \d+ of \d+ tasks, \d+ of \d+ notes, \d+ of \d+ files in shared drives, \d+ of \d+ groups \(\d+ of \d+ members\); verified [^"]+",/);
+  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ events, \d+ of \d+ tasks, \d+ of \d+ notes, \d+ of \d+ files in shared drives, \d+ of \d+ groups \(\d+ of \d+ members\), \d+ of \d+ rooms; verified [^"]+",/);
   // Google Tasks are counted too: a task of Kim's that is at Google and wasn't brought makes her short, by tasks.
   const { verifyMove } = await import('../src/migrate/googledomain.js');
   const kimId = q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id;
@@ -1359,6 +1359,14 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.match(lastVerified(admin.org_id).short.join('; '), /Kim Park \(1 of 2 notes\)/);
   q('INSERT INTO google_notes_brought (user_id, gid, at, note_id, updated, here_at) VALUES (?, ?, ?, ?, ?, ?)').run(kimId, oneNote.gid, oneNote.at, oneNote.note_id, oneNote.updated, oneNote.here_at);
   assert.deepEqual(lastVerified((await verifyMove(admin.org_id)) && admin.org_id).notes, [2, 2]);
+  // The rooms to book too: one named at Google with no room of that name here is named, and can be retried.
+  assert.deepEqual(tk2.rooms, { google: 2, here: 2, missing: [] });
+  q("UPDATE rooms SET name = 'Somewhere else' WHERE org_id = ? AND lower(name) = 'boardroom'").run(admin.org_id);
+  const rv = await verifyMove(admin.org_id);
+  assert.deepEqual([rv.ok, rv.rooms], [false, { google: 2, here: 1, missing: ['boardroom'] }]);
+  assert.ok(lastVerified(admin.org_id).short.includes('Rooms (1 of 2: boardroom not here)') && lastVerified(admin.org_id).short_rooms);
+  q("UPDATE rooms SET name = 'boardroom' WHERE org_id = ? AND name = 'Somewhere else'").run(admin.org_id);
+  assert.deepEqual([(await verifyMove(admin.org_id)).rooms.here, lastVerified(admin.org_id).short_rooms], [2, false]);
   // Who can open each shared drive too: a member at Google with an account here who doesn't have the drive here is named.
   const droot = q("SELECT b.file_id FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE b.org_id = ? AND f.name = 'Marketing'").get(admin.org_id).file_id;
   const dshare = q('SELECT * FROM shares WHERE file_id = ? AND direct_role IS NOT NULL LIMIT 1').get(droot);

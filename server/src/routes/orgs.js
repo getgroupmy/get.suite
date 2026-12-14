@@ -376,8 +376,8 @@ export default function orgRoutes() {
     // { retry: true }: only the people and shared drives the last verification found short.
     if (req.body?.retry === true) {
       const v = lastVerified(req.user.org_id);
-      if (!v || (!v.short_emails?.length && !v.short_drives && !v.short_groups)) throw new HttpError(400, 'Nothing was found short: Verify the move first');
-      try { run = bringEveryone(req, { only: { emails: new Set(v.short_emails || []), drives: !!v.short_drives, groups: !!v.short_groups } }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+      if (!v || (!v.short_emails?.length && !v.short_drives && !v.short_groups && !v.short_rooms)) throw new HttpError(400, 'Nothing was found short: Verify the move first');
+      try { run = bringEveryone(req, { only: { emails: new Set(v.short_emails || []), drives: !!v.short_drives, groups: !!v.short_groups, rooms: !!v.short_rooms } }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
       audit(req, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people`, details: { retry: true } });
       res.status(202).json(run);
       return;
