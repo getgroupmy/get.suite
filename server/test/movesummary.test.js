@@ -7,7 +7,12 @@ test('moveSummary says how a finished move went and the one next thing to do', (
   const fine = { ok: true, short: [], chat: [4, 4] };
   assert.equal(moveSummary(null), null);
   assert.equal(moveSummary({ status: 'running', people }), null);
-  assert.equal(moveSummary({ status: 'stopped', people }), null);
+  // Stopped, or cut short by a restart: how far it got, and whether anyone has to do anything.
+  assert.deepEqual(moveSummary({ status: 'stopped', people }), { ok: false, text: 'Stopped with 2 of 2 people done.', next: 'Next: run it again for the rest. Nothing comes twice.' });
+  const half = [{ status: 'done' }, { status: 'running' }, { status: 'waiting' }, { status: 'skipped' }];
+  assert.deepEqual(moveSummary({ status: 'interrupted', people: half }), { ok: false, text: 'Cut short by a server restart with 1 of 3 people done.', next: 'Nothing to do: it picks itself up within a minute of the server being back.' });
+  assert.equal(moveSummary({ status: 'interrupted', people: half, resumed: 3 }).next, 'Next: run it again for the rest. Nothing comes twice.');
+  assert.equal(moveSummary({ status: 'interrupted', people: half, retry: true }).next, 'Next: run it again for the rest. Nothing comes twice.');
   assert.deepEqual(moveSummary({ status: 'done', people, drives: [{ status: 'done', second_files: 1 }, { status: 'error' }], chat: { second_spaces: 1 }, verified: fine }),
     { ok: true, text: 'Everything at Google is here: 3 people, 1 shared drive, 4 Chat conversations. 5 things came on the run’s own second try.', next: 'Nothing left to do here: Ready to switch? lists what remains before you stop using Google.' });
   assert.deepEqual(moveSummary({ status: 'done', people: [{ status: 'done' }], verified: { ok: true, short: [] } }),

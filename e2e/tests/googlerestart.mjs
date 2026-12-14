@@ -135,6 +135,9 @@ await step('the server restarts in the middle: the move picks itself up, skips w
   await card.getByRole('group', { name: 'What arrived' }).getByText(/^Everything at Google is here: 3 files, 3 contacts and 3 events/).waitFor({ timeout: 30000 });
   const log = JSON.stringify((await api(page, 'GET', '/audit?limit=50')).body);
   if (!/resumed/.test(log)) throw new Error(`the activity log: ${log.slice(0, 400)}`);
+  // Olivia, who started it, is told that it finished after all, in the words of the card.
+  const told = JSON.stringify((await api(page, 'GET', '/notifications')).body);
+  if (!/The move from Google has finished: Everything at Google is here: 3 people\./.test(told)) throw new Error(`the notifications: ${told.slice(0, 500)}`);
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/restart-after.png`, fullPage: true });
   errors = []; // (requests cut off while the server was down)

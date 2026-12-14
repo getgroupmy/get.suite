@@ -1,12 +1,19 @@
 // How a finished whole-company move went, said once: on the run's card, in the admin's notification and in the report.
 /**
  * How a finished move went, in a sentence or two, with the one next thing to do (from the run and its own count
- * against Google). → { ok, text, next } — null while it is going, or when it was stopped or cut short.
+ * against Google). One that was stopped or cut short says how far it got. → { ok, text, next } — null while it is going.
  */
 export const moveSummary = (run) => {
-  if (!run || run.status !== 'done') return null;
+  if (!run || !['done', 'stopped', 'interrupted'].includes(run.status)) return null;
   const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
   const people = run.people || [], tried = people.filter((p) => p.status !== 'skipped');
+  // One that didn't get to its end: how far it got, and whether anything is needed for the rest.
+  if (run.status !== 'done') {
+    const got = `with ${tried.filter((p) => p.status === 'done').length} of ${n(tried.length, 'person', 'people')} done`;
+    if (run.status === 'stopped') return { ok: false, text: `Stopped ${got}.`, next: 'Next: run it again for the rest. Nothing comes twice.' };
+    const byItself = !run.retry && (run.resumed || 0) < 3;
+    return { ok: false, text: `Cut short by a server restart ${got}.`, next: byItself ? 'Nothing to do: it picks itself up within a minute of the server being back.' : 'Next: run it again for the rest. Nothing comes twice.' };
+  }
   const unread = people.filter((p) => p.status === 'error').length;
   const drives = (run.drives || []).filter((d) => d.status !== 'error').length;
   const v = run.verified || null;

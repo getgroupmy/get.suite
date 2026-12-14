@@ -658,7 +658,7 @@ export function latestRun(orgId) {
   const row = q('SELECT run, at FROM google_runs WHERE org_id = ?').get(orgId);
   if (!row) return null;
   let run; try { run = JSON.parse(row.run); } catch { return null; }
-  if (run.status === 'running') Object.assign(run, { status: 'interrupted', stopping: false, finished_at: row.at });
+  if (run.status === 'running') { Object.assign(run, { status: 'interrupted', stopping: false, finished_at: row.at }); run.how = moveSummary(run); }
   return run;
 }
 /**
@@ -959,7 +959,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, notes: [], stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { const o = { ...(only && { retry: true }), by: req.user.id, again: asked, ...(resumed && { resumed }), status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), ...(run.verifying && { verifying: true }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; if (run.status === 'done') o.how = moveSummary(o); return o; } };
+    toJSON() { const o = { ...(only && { retry: true }), by: req.user.id, again: asked, ...(resumed && { resumed }), status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), ...(run.verifying && { verifying: true }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; if (run.status !== 'running') o.how = moveSummary(o); return o; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -1218,8 +1218,8 @@ export function runNightly({ now = Date.now(), bring = bringEveryone } = {}) {
  */
 /** When a move an admin started has finished: they are told how it went, in the words of its card, with the next thing to do. */
 export function finishedNote(userId, run) {
-  const how = run?.how || moveSummary(run);
-  if (!how) return; // (stopped, or cut short: the card says so)
+  if (run?.status !== 'done') return; // (stopped by them, or cut short: the card says so)
+  const how = run.how || moveSummary(run);
   notify([userId], { kind: 'system', title: `The move from Google has finished: ${how.text}`.slice(0, 300), body: how.next, link: '/admin?tab=moving', actor: null });
 }
 export async function nightlyNote(orgId, run) {
@@ -1475,7 +1475,7 @@ export function resumeInterrupted({ bring = bringEveryone } = {}) {
     try {
       // (A "Bring what's new" run reads everyone again: who it had finished before the restart stays finished.)
       const kept = was.again ? new Map((was.people || []).filter((p) => p.status === 'done' && p.id).map((p) => [p.id, p])) : null;
-      const run = bring({ user: admin, ip: null }, { again: !!was.again, resumed: (was.resumed || 0) + 1, ...(kept?.size && { carried: kept }) });
+      const run = bring({ user: admin, ip: null }, { again: !!was.again, resumed: (was.resumed || 0) + 1, ...(kept?.size && { carried: kept }), onDone: (done) => finishedNote(admin.id, done) }); // (they are told when it finally finishes)
       audit({ user: admin, ip: null }, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people`, details: { resumed: true } });
       started.push(row.org_id);
     } catch (e) { if (e.status !== 409) console.error('[google move] picking up', e.message); }

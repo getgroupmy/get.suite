@@ -1525,6 +1525,7 @@ test('a run can be stopped: it finishes the person it is on, leaves the rest wai
   release();
   const run = await settle();
   assert.deepEqual([run.status, run.stopping, did], ['stopped', false, ['ana@acme.com']]);
+  assert.deepEqual(JSON.parse(JSON.stringify(run)).how, { ok: false, text: 'Stopped with 1 of 4 people done.', next: 'Next: run it again for the rest. Nothing comes twice.' });
   assert.deepEqual(run.people.map((p) => p.status), ['done', 'waiting', 'waiting', 'waiting']);
   assert.deepEqual([drives, chats, run.drives, run.chat], [0, 0, null, null]); // nor the shared drives or Chat
   assert.equal(q("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'migration.google_stop'").get().n, 1);
@@ -1548,6 +1549,7 @@ test('the latest run is still shown after a restart; one a restart cut short say
   forgetRunsInMemory();
   const cut = googleDomainOf(admin.org_id).run;
   assert.deepEqual([cut.status, cut.stopping, cut.people.map((p) => p.status)], ['interrupted', false, ['running', 'waiting', 'waiting', 'waiting']]);
+  assert.deepEqual(cut.how, { ok: false, text: 'Cut short by a server restart with 0 of 4 people done.', next: 'Nothing to do: it picks itself up within a minute of the server being back.' });
   assert.equal((await ana('POST', '/api/orgs/current/migration/google/stop', {})).status, 409);
   release();
   await new Promise((x) => setTimeout(x, 100));
