@@ -24,7 +24,7 @@ const USERS = [
   { id: '101', primaryEmail: 'Kim@acme.com', recoveryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' }, organizations: [{ title: 'Buyer', department: 'Purchasing', primary: true }], phones: [{ value: '020 7946 0001', type: 'mobile' }, { value: '+44 20 7946 0002', type: 'work' }], relations: [{ type: 'assistant', value: 'ana@acme.com' }, { type: 'manager', value: 'Bo@acme.com' }], aliases: ['Kim.Park@acme.com', 'bo@acme.com', 'kp@other.example', 'buying@acme.com'], nonEditableAliases: ['kim@acme.co.uk'] },
   { id: '102', primaryEmail: 'bo@acme.com', recoveryEmail: 'Bo.Lind@home.example', name: { givenName: 'Bo', familyName: 'Lind' }, isAdmin: true },
   { id: '103', primaryEmail: 'ana@acme.com', name: { fullName: 'Ana at Google' }, isAdmin: true, organizations: [{ title: 'Director', department: 'Management' }], phones: [{ value: 'ext. 12', type: 'work' }] },
-  { primaryEmail: 'gone@acme.com', name: { fullName: 'Gone Away' }, suspended: true },
+  { primaryEmail: 'gone@acme.com', name: { fullName: 'Gone Away' }, suspended: true, relations: [{ type: 'manager', value: 'ana@acme.com' }] },
   { primaryEmail: 'cy@other.example', name: { fullName: 'Cy Elsewhere' } },
   { primaryEmail: '=cmd@acme.com', name: { fullName: '=HYPERLINK("x")' } },
 ];
@@ -1447,9 +1447,26 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   q("INSERT INTO users (id, org_id, username, name, password_hash, created_at) VALUES ('gone-here', ?, 'gone@acme.com', 'Gone Away', 'x', 0)").run(orgId);
   const leftStep = (await switchChecklist(orgId, { mail: false })).find((s) => s.key === 'left');
   assert.deepEqual([leftStep?.ok, leftStep?.ids, leftStep?.label], [false, ['gone-here'], 'People suspended at Google are suspended here too']);
+  // (their manager at Google, Ana, is here: their files can go to her)
+  const anaId = q("SELECT id FROM users WHERE username = 'ana@acme.com'").get().id;
+  assert.deepEqual(leftStep.heirs, { 'gone-here': anaId });
+  const { insertFile } = await import('../src/routes/files.js');
+  const goneFolder = insertFile({ owner: 'gone-here', parentId: null, name: 'Plans', kind: 'folder' });
+  insertFile({ owner: 'gone-here', parentId: goneFolder, name: 'q3.txt', kind: 'file' });
+  // Only someone suspended: their files don't go while they can still sign in.
+  assert.equal((await ana('POST', '/api/users/gone-here/give-files', { to: anaId })).status, 400);
   assert.equal(leftStep.detail, '1 person is suspended at Google but can still sign in here (gone@acme.com): Suspend them here too keeps what they have here, as for anyone suspended');
   assert.equal((await ana('POST', '/api/users/bulk', { ids: leftStep.ids, action: 'suspend' })).status, 200);
   assert.equal((await switchChecklist(orgId, { mail: false })).find((s) => s.key === 'left'), undefined);
+  assert.equal((await ana('POST', '/api/users/gone-here/give-files', { to: 'gone-here' })).status, 400); // (not to themselves)
+  const gave = await ana('POST', '/api/users/gone-here/give-files', { to: anaId });
+  assert.deepEqual([gave.status, gave.body.moved], [200, 2]);
+  const top = q("SELECT f.id, f.name, f.owner_id FROM files f WHERE f.id = (SELECT parent_id FROM files WHERE id = ?)").get(goneFolder);
+  assert.deepEqual([top.name, top.owner_id, q('SELECT COUNT(*) AS n FROM files WHERE owner_id = ?').get('gone-here').n], ['Files from Gone Away', anaId, 0]);
+  assert.equal(q("SELECT owner_id FROM files WHERE name = 'q3.txt' AND parent_id = ?").get(goneFolder).owner_id, anaId);
+  assert.equal(q("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'user.give_files' AND target = 'gone@acme.com'").get().n, 1);
+  q('DELETE FROM files WHERE id IN (?, ?)').run(goneFolder, top.id);
+  q("DELETE FROM files WHERE name = 'q3.txt' AND parent_id = ?").run(goneFolder);
   q("DELETE FROM users WHERE id = 'gone-here'").run();
   assert.match(later[7].detail, /MX record still points elsewhere/);
   // Someone whose latest import from Gmail stopped part-way is named on the mail line, with what starts it again.

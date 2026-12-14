@@ -32,6 +32,7 @@ function GoogleWorkspace() {
   const [links, setLinks] = useState(null); // one-time sign-in links for those who haven't chosen a password yet, when made
   const [proof, setProof] = useState(null); // what is at Google against what arrived here, when asked
   const [ready, setReady] = useState(null); // what is left before switching over, when asked
+  const [giveToManager, setGiveToManager] = useState(true); // (Ready to switch: a leaver's files go to their manager)
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
   // While everyone's things are being brought over, the progress is read again every two seconds.
   // (Also while a run cut short by a server restart waits to pick itself up: the page then shows it going again.)
@@ -211,7 +212,12 @@ function GoogleWorkspace() {
               <p style={{ margin: 0 }}>{ready.every((c) => c.ok || c.skipped) ? <strong>Everything is here: the company can stop using Google.</strong> : <><strong>{ready.filter((c) => !c.ok && !c.skipped).length}</strong> of {ready.length} still to do before the company stops using Google.</>}</p>
               <ul className="gws-people small" style={{ maxHeight: 'none' }}>
                 {ready.map((c) => <li key={c.key}>{c.ok ? '✓' : c.skipped ? '–' : '✗'} {c.label} <span className={c.ok || c.skipped ? 'muted' : 'error'}>· {c.detail}</span>
-                  {c.key === 'left' && c.ids?.length > 0 && <> <button type="button" className="btn small" disabled={busy} onClick={() => run(async () => { await post('/users/bulk', { ids: c.ids, action: 'suspend' }); setReady((await get('/orgs/current/migration/google/switch')).steps); })}>Suspend them here too</button></>}</li>)}
+                  {c.key === 'left' && c.ids?.length > 0 && <> <button type="button" className="btn small" disabled={busy} onClick={() => run(async () => {
+                    await post('/users/bulk', { ids: c.ids, action: 'suspend' });
+                    if (giveToManager) for (const [id, to] of Object.entries(c.heirs || {})) await post(`/users/${id}/give-files`, { to });
+                    setReady((await get('/orgs/current/migration/google/switch')).steps);
+                  })}>Suspend them here too</button>
+                  {Object.keys(c.heirs || {}).length > 0 && <label className="row small" style={{ gap: 6, display: 'inline-flex' }}><input type="checkbox" checked={giveToManager} onChange={(e) => setGiveToManager(e.target.checked)} /> and give their files to their manager ({Object.keys(c.heirs).length === c.ids.length ? 'each has one here' : `${Object.keys(c.heirs).length} of ${c.ids.length} have one here`}), as Google’s transfer of ownership does</label>}</>}</li>)}
               </ul>
               {!tell && <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => run(async () => { setTell(await get('/orgs/current/migration/google/announcement')); })}>Tell everyone</button>}
               {tell && (

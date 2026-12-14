@@ -60,7 +60,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/admin/directory/v1/users') dirPages++;
   if (u.pathname === '/admin/directory/v1/users') return json(200, u.searchParams.get('pageToken') === 'p2'
     ? { users: [{ id: '3', primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' } }] }
-    : { users: [{ id: '2', primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' }, suspended: boLeft }, { id: '4', primaryEmail: 'cy@acme.com', name: { fullName: 'Cy Moss' } }], nextPageToken: 'p2' });
+    : { users: [{ id: '2', primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' }, suspended: boLeft, relations: [{ type: 'manager', value: 'olivia@acme.com' }] }, { id: '4', primaryEmail: 'cy@acme.com', name: { fullName: 'Cy Moss' } }], nextPageToken: 'p2' });
   // Each person has one file in their Drive at Google.
   if (u.pathname === '/drive/v3/files' && !u.searchParams.get('driveId')) return json(200, u.searchParams.get('q')?.startsWith("'root'") ? { files: [{ id: 'f1', name: 'Plan.txt', mimeType: 'text/plain', size: '4' }] } : { files: [] });
   if (u.pathname === '/drive/v3/files/f1') { res.writeHead(200); return res.end('plan'); }
@@ -261,12 +261,21 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   await card.getByRole('button', { name: 'Ready to switch?' }).click();
   const line = card.getByRole('group', { name: 'Before you switch' }).locator('li', { hasText: 'People suspended at Google are suspended here too' });
   await line.getByText(/1 person is suspended at Google but can still sign in here \(bo@acme\.com\)/).waitFor({ timeout: 20000 });
+  // (his manager at Google, Olivia, is here: his files go to her, unless that is unticked)
+  const give = line.getByLabel(/and give their files to their manager \(each has one here\)/);
+  if (!(await give.isChecked())) throw new Error('giving the files to the manager is not ticked');
   await page.screenshot({ path: `${SP}/shots/big-left.png` });
   await line.getByRole('button', { name: 'Suspend them here too' }).click();
   await line.waitFor({ state: 'detached', timeout: 20000 });
   const users = (await api(page, 'GET', '/users')).body;
   const bo = (users.users || users).find((u) => u.username === 'bo@acme.com');
   if (!bo || !bo.disabled) throw new Error(`Bo here: ${JSON.stringify(bo)}`);
+  // His Drive is Olivia's now, in a folder of its own at the top of her Drive.
+  const mine = await page.evaluate(async () => (await (await fetch('/api/files?view=search&q=Plan')).json()));
+  const plans = (Array.isArray(mine) ? mine : mine.files || []).filter((f) => f.name === 'Plan.txt');
+  const top = await page.evaluate(async () => (await (await fetch('/api/files')).json()));
+  const folders = (Array.isArray(top) ? top : top.files || []).map((f) => f.name);
+  if (!folders.includes('Files from Bo Lind') || plans.length !== 2) throw new Error(`Olivia's Drive: ${JSON.stringify(folders)}; Plan.txt: ${plans.length}`);
   const bob = await mk('bo');
   const login = await bob.goto(B).then(() => bob.evaluate(async () => (await fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'bo@acme.com', password: 'bos own choice 42' }) })).status));
   if (login === 200) throw new Error('Bo can still sign in');

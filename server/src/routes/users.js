@@ -84,6 +84,22 @@ function targetOrg(req) {
   return req.user.org_id;
 }
 
+// Everything someone owns in their Drive becomes a colleague's, under a "Files from <name>" folder at the top of it
+// (the rest of the tree as it was). → how many items changed hands. (Inside a transaction of the caller's.)
+function giveFiles(fromId, toId) {
+  const roots = q('SELECT id, name FROM files WHERE owner_id = ? AND parent_id IS NULL').all(fromId);
+  if (roots.length) {
+    const folder = insertFile({ owner: toId, parentId: null, name: `Files from ${q('SELECT name FROM users WHERE id = ?').get(fromId).name}`.slice(0, 255), kind: 'folder' });
+    for (const f of roots) q('UPDATE files SET parent_id = ?, name = ? WHERE id = ?').run(folder, uniqueName(folder, toId, f.name), f.id);
+  }
+  q('UPDATE files SET tell_opened = NULL WHERE tell_opened = ?').run(fromId);
+  // Their automatic reminders stop, and their notes and "switched off" marks go too (also on files where it was off).
+  q('UPDATE files SET auto_remind = NULL, auto_remind_note = NULL, auto_remind_off = NULL WHERE auto_remind = ? OR owner_id = ?').run(fromId, fromId);
+  const moved = q('UPDATE files SET owner_id = ? WHERE owner_id = ?').run(toId, fromId).changes;
+  q('DELETE FROM shares WHERE user_id = ? AND file_id IN (SELECT id FROM files WHERE owner_id = ?)').run(toId, toId);
+  return moved;
+}
+
 function loadManagedUser(req) {
   const u = q('SELECT id, org_id, is_super, username, mail_home FROM users WHERE id = ?').get(req.params.id);
   if (!u || (u.org_id !== req.user.org_id && !req.user.is_super)) throw notFound();
@@ -949,6 +965,25 @@ export default function userRoutes() {
     res.json({ ok: true });
   });
 
+  // Someone suspended (they left) keeps their account, but their Drive goes to a colleague, as Google's transfer of
+  // ownership does: { to: user id } → { moved } (into a "Files from …" folder of the colleague's; links and shares
+  // to colleagues keep working, now the colleague's). They stay suspended.
+  r.post('/:id/give-files', (req, res) => {
+    const u = loadManagedUser(req);
+    const row = q('SELECT disabled, name FROM users WHERE id = ?').get(u.id);
+    if (!row.disabled) throw bad('Suspend them first: their files go to a colleague when they have left');
+    const heir = q('SELECT id, name, org_id, disabled FROM users WHERE id = ?').get(String(req.body?.to || ''));
+    if (!heir || heir.disabled || heir.org_id !== u.org_id || heir.id === u.id) throw bad('Choose someone else in the same company to give their files to');
+    const kept = keepDriveFiles(u.id, heir.id, req.user.id);
+    const moved = tx(() => {
+      const n = giveFiles(u.id, heir.id);
+      q(`UPDATE share_links SET created_by = ? WHERE created_by = ? AND (SELECT owner_id FROM files WHERE files.id = share_links.file_id) = ?`).run(heir.id, u.id, heir.id);
+      return n;
+    });
+    audit(req, 'user.give_files', { org: u.org_id, target: u.username, details: { to: heir.name, items: moved } });
+    res.json({ moved, drive_items_kept: kept });
+  });
+
   // Permanently delete a user and everything they own.
   r.delete('/:id', (req, res) => {
     const u = loadManagedUser(req);
@@ -974,18 +1009,7 @@ export default function userRoutes() {
     const media = rehomeSharedMedia(u.id); // pictures in colleagues' files stay there, now those colleagues'
     const blobs = tx(() => {
       let moved = 0;
-      if (heir) {
-        const roots = q('SELECT id, name FROM files WHERE owner_id = ? AND parent_id IS NULL').all(u.id);
-        if (roots.length) {
-          const folder = insertFile({ owner: heir.id, parentId: null, name: `Files from ${q("SELECT name FROM users WHERE id = ?").get(u.id).name}`.slice(0, 255), kind: 'folder' });
-          for (const f of roots) q('UPDATE files SET parent_id = ?, name = ? WHERE id = ?').run(folder, uniqueName(folder, heir.id, f.name), f.id);
-        }
-        q('UPDATE files SET tell_opened = NULL WHERE tell_opened = ?').run(u.id);
-        // Their automatic reminders stop, and their notes and "switched off" marks go too (also on files where it was off).
-        q('UPDATE files SET auto_remind = NULL, auto_remind_note = NULL, auto_remind_off = NULL WHERE auto_remind = ? OR owner_id = ?').run(u.id, u.id);
-        moved = q('UPDATE files SET owner_id = ? WHERE owner_id = ?').run(heir.id, u.id).changes;
-        q('DELETE FROM shares WHERE user_id = ? AND file_id IN (SELECT id FROM files WHERE owner_id = ?)').run(heir.id, heir.id);
-      }
+      if (heir) moved = giveFiles(u.id, heir.id);
       req.moved = moved;
       req.handedOver = handOverWork(u.id, heir?.id, req.user.id);
       handOverBin(u.id, heir?.id); // their Recently deleted: the colleague's to put back, else gone with the account

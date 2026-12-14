@@ -1506,9 +1506,12 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
       detail: `${n(gone.length, 'account', 'accounts')} (${gone.slice(0, 5).map((p) => p.email).join(', ')}${gone.length > 5 ? ` and ${gone.length - 5} more` : ''}): Google lets nobody read a suspended account, so ${gone.length === 1 ? 'its' : 'their'} own files, calendar and mail stay at Google. To keep them, transfer the files to someone else at Google or un-suspend the account, then run the move again. What they shared with colleagues has come, as copies` });
     // Someone suspended at Google after their account here was made (they left, say) can still sign in here: said,
     // with their ids, so they can be suspended here too in one go (what they have here stays, as for anyone suspended).
-    const active = new Map(q('SELECT id, lower(username) AS e FROM users WHERE org_id = ? AND disabled = 0 AND is_super = 0').all(orgId).map((u) => [u.e, u.id]));
+    const on = q('SELECT id, lower(username) AS e, is_super FROM users WHERE org_id = ? AND disabled = 0').all(orgId);
+    const active = new Map(on.filter((u) => !u.is_super).map((u) => [u.e, u.id])), anyone = new Map(on.map((u) => [u.e, u.id]));
     const left = plan.people.filter((p) => p.suspended && active.has(p.email));
-    if (left.length) steps.push({ key: 'left', label: 'People suspended at Google are suspended here too', ok: false, ids: left.map((p) => active.get(p.email)),
+    // (and whose manager, by Google's directory, is here and still on: their files can go to them, as Google's transfer does)
+    const heirs = Object.fromEntries(left.filter((p) => anyone.has(p.manager) && !left.some((x) => x.email === p.manager)).map((p) => [active.get(p.email), anyone.get(p.manager)]));
+    if (left.length) steps.push({ key: 'left', label: 'People suspended at Google are suspended here too', ok: false, ids: left.map((p) => active.get(p.email)), heirs,
       detail: `${n(left.length, 'person is', 'people are')} suspended at Google but can still sign in here (${left.slice(0, 5).map((p) => p.email).join(', ')}${left.length > 5 ? ` and ${left.length - 5} more` : ''}): Suspend them here too keeps what they have here, as for anyone suspended` });
   } catch (e) { steps.push({ key: 'accounts', label: 'Everyone at Google has an account here', ok: false, detail: String(e.message || e).slice(0, 300) }); }
   // Accounts made for people who haven't chosen a password of their own yet: until they do, they can't sign in
