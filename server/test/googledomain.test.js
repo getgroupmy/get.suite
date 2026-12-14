@@ -1426,6 +1426,25 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   q('DELETE FROM google_groups_brought WHERE org_id = ?').run(admin.org_id);
   const gv = await verifyMove(admin.org_id);
   assert.deepEqual(gv.chat, { google: 2, here: 1, missing: ['Launch Team!'] });
+  // Mail, by each person's latest import from Gmail: Kim's dealt with all it found; Bo's stopped part-way, so Bo is
+  // short and named with why; someone whose mail is being brought right now isn't counted. A retry takes mail up again.
+  const uid = (e) => q('SELECT id FROM users WHERE username = ?').get(e).id;
+  const imp = (e, status, total, copied, skipped, error = null, at = Date.now()) => q('INSERT INTO mail_imports (id, user_id, host, username, status, total, copied, skipped, error, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(crypto.randomUUID(), uid(e), 'imap.gmail.com', e, status, total, copied, skipped, error, at);
+  imp('kim@acme.com', 'failed', 40, 3, 0, 'old', Date.now() - 5000); imp('kim@acme.com', 'done', 40, 30, 10);
+  imp('bo@acme.com', 'failed', 20, 5, 1, 'The connection to the other server went');
+  imp('ana@acme.com', 'running', 9, 1, 0);
+  const lv = await verifyMove(admin.org_id);
+  const pm = (e) => lv.people.find((x) => x.email === e);
+  assert.deepEqual([pm('kim@acme.com').mail, pm('bo@acme.com').mail, pm('bo@acme.com').ok, pm('ana@acme.com').mail], [{ google: 40, here: 40 }, { google: 20, here: 6, error: 'The connection to the other server went' }, false, undefined]);
+  assert.deepEqual([lastVerified(admin.org_id).mail, lastVerified(admin.org_id).short_mail, lastVerified(admin.org_id).short_emails.includes('bo@acme.com')], [[46, 60], true, true]);
+  assert.ok(lastVerified(admin.org_id).short.some((x) => /^Bo Lind \(.*6 of 20 messages \(the mail import stopped: The connection to the other server went\)\)$/.test(x)), lastVerified(admin.org_id).short.join('; '));
+  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /, 46 of 60 messages \(as the mail imports recorded\); verified/);
+  const mailStarted = [];
+  const mr = bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: true, only: { emails: new Set(['bo@acme.com', 'kim@acme.com']), mail: true }, forms: null, tasks: null, keep: null, photos: null, signatures: null, vacation: null, forwarding: null, delegates: null, filters: null, others: null, verify: null, bring: async () => ({}), start: async (u) => { mailStarted.push(u.username); } });
+  for (let i = 0; i < 100 && mr.status === 'running'; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(mailStarted, ['bo@acme.com']); // (Bo's stopped import is started again; Kim's, finished, isn't)
+  q("DELETE FROM mail_imports WHERE host = 'imap.gmail.com' AND status != 'done'").run();
+  assert.deepEqual([(await verifyMove(admin.org_id)).people.find((x) => x.email === 'bo@acme.com').mail, lastVerified(admin.org_id).mail, lastVerified(admin.org_id).short_mail], [undefined, [40, 40], false]);
   assert.ok(lastVerified(admin.org_id).short.includes('Chat (1 of 2 conversations: Launch Team! not here)') && lastVerified(admin.org_id).short_chat, lastVerified(admin.org_id).short.join('; '));
   assert.deepEqual([gv.ok, gv.groups], [false, { google: 1, here: 0, missing: ['Everyone'], members: { google: 0, here: 0, missing: [] } }]);
   assert.ok(lastVerified(admin.org_id).short.includes('Groups (0 of 1: Everyone not here)') && lastVerified(admin.org_id).short_groups);

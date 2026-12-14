@@ -727,7 +727,7 @@ export function runReport(orgId) {
   for (const [what, e] of [['Gmail', run.mail_error], ['Google Forms', run.forms_error], ['Google Tasks', run.tasks_error], ['Google Keep notes', run.keep_error]]) if (e) rows.push(['Everyone', what, '', 'Not brought', '', e]);
   const END = { done: 'Finished', stopped: 'Stopped before the end', interrupted: 'Cut short by a server restart', running: 'Still going' };
   const v = lastVerified(orgId);
-  if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.events ? `${v.events[0]} of ${v.events[1]} events, ` : ''}${v.tasks ? `${v.tasks[0]} of ${v.tasks[1]} tasks, ` : ''}${v.notes ? `${v.notes[0]} of ${v.notes[1]} notes, ` : ''}${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives${v.groups ? `, ${v.groups[0]} of ${v.groups[1]} groups` : ''}${v.group_members ? ` (${v.group_members[0]} of ${v.group_members[1]} members)` : ''}${v.rooms ? `, ${v.rooms[0]} of ${v.rooms[1]} rooms` : ''}${v.chat ? `, ${v.chat[0]} of ${v.chat[1]} Chat conversations` : ''}; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
+  if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.events ? `${v.events[0]} of ${v.events[1]} events, ` : ''}${v.tasks ? `${v.tasks[0]} of ${v.tasks[1]} tasks, ` : ''}${v.notes ? `${v.notes[0]} of ${v.notes[1]} notes, ` : ''}${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives${v.groups ? `, ${v.groups[0]} of ${v.groups[1]} groups` : ''}${v.group_members ? ` (${v.group_members[0]} of ${v.group_members[1]} members)` : ''}${v.rooms ? `, ${v.rooms[0]} of ${v.rooms[1]} rooms` : ''}${v.chat ? `, ${v.chat[0]} of ${v.chat[1]} Chat conversations` : ''}${v.mail ? `, ${v.mail[0]} of ${v.mail[1]} messages (as the mail imports recorded)` : ''}; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
   rows.push(['Run', 'The whole run', '', END[run.status] || run.status, `${run.started_at ? new Date(run.started_at).toISOString() : ''}${run.finished_at ? ` to ${new Date(run.finished_at).toISOString()}` : ''}`, run.error || '']);
   return csvText(rows);
 }
@@ -920,7 +920,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const asked = again; // (as it was asked for: kept with the run, so one cut short by a restart is picked up the same way)
   // (only: { emails: Set, drives: bool } — just these people again, and the shared drives if any was short; the
   // company-wide parts (groups, rooms, photos, Chat, mail) are left alone)
-  if (only) { again = true; mail = false; if (!only.groups) groups = null; if (!only.rooms) rooms = null; photos = null; if (!only.chat) chat = null; if (!only.drives) drives = null; }
+  if (only) { again = true; if (!only.mail) mail = false; if (!only.groups) groups = null; if (!only.rooms) rooms = null; photos = null; if (!only.chat) chat = null; if (!only.drives) drives = null; }
   const orgId = req.user.org_id;
   const sa = saved(orgId);
   if (runs.get(orgId)?.status === 'running') throw fail('It’s already running', 409);
@@ -1107,7 +1107,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     run.finished_at = Date.now();
     if (!run.stop && verify) {
       run.verifying = true; tell();
-      try { await verify(orgId, { listed, reuse: only }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, ...(v.tasks && { tasks: v.tasks }), ...(v.notes && { notes: v.notes }), drive_files: v.drive_files, short: v.short.slice(0, 20), ...(v.reused && { reused: v.reused }), ...(v.groups && { groups: v.groups }), ...(v.rooms && { rooms: v.rooms }), ...(v.chat && { chat: v.chat }), can_retry: v.short_emails.length > 0 || v.short_drives || !!v.short_groups || !!v.short_rooms || !!v.short_chat }; }
+      try { await verify(orgId, { listed, reuse: only }); const v = lastVerified(orgId); if (v && v.at >= run.finished_at) run.verified = { ok: v.ok, files: v.files, contacts: v.contacts, events: v.events, ...(v.tasks && { tasks: v.tasks }), ...(v.notes && { notes: v.notes }), drive_files: v.drive_files, short: v.short.slice(0, 20), ...(v.reused && { reused: v.reused }), ...(v.groups && { groups: v.groups }), ...(v.rooms && { rooms: v.rooms }), ...(v.chat && { chat: v.chat }), ...(v.mail && { mail: v.mail }), can_retry: v.short_emails.length > 0 || v.short_drives || !!v.short_groups || !!v.short_rooms || !!v.short_chat }; }
       catch (e) { console.error('[google move] verifying', e.message); }
     }
     run.verifying = false;
@@ -1213,6 +1213,17 @@ export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
       } catch (e) { return { name: u.name, email: p.email, error: String(e.message || e).slice(0, 200) }; }
     }))).filter(Boolean));
   }
+  // Their mail: not counted at Google a second time. Each person's latest import from Gmail recorded how many
+  // messages it found there and how many it dealt with (copied, or already here); one that stopped, or dealt with
+  // fewer than it found, is short. Left out for someone whose mail wasn't brought, or is being brought right now.
+  for (const p of people) {
+    if (p.error) continue;
+    const m = q('SELECT m.status, m.total, m.copied, m.skipped, m.error FROM mail_imports m JOIN users u ON u.id = m.user_id WHERE u.org_id = ? AND u.username = ? COLLATE NOCASE AND m.host = ? ORDER BY m.started_at DESC LIMIT 1').get(orgId, p.email, IMAP_HOST());
+    if (!m || m.status === 'running') continue;
+    const here = Math.min(m.total, m.copied + m.skipped);
+    p.mail = { google: m.total, here, ...(m.status === 'failed' && { error: String(m.error || 'The mail import stopped').slice(0, 200) }) };
+    if (p.mail.error || here < m.total) p.ok = false;
+  }
   // The shared drives the same way: each one's files, listed as one of its members, against what was brought of it.
   const drives = [];
   if (reuse && !reuse.drives && before?.per_drives) for (const d of before.per_drives) { reused++; drives.push({ name: d.name, files: { google: d.n, here: d.n, missing: [] }, ok: true, reused: true }); }
@@ -1289,11 +1300,12 @@ export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
   const chatOk = !chat || chat.here === chat.google;
   const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok) && groupsOk && roomsOk && chatOk, checked_at: Date.now(), people, drives, ...(groups && { groups }), ...(rooms && { rooms }), ...(chat && { chat }) };
   // Remembered (for Ready to switch? and the report): the totals, and who is short of what.
-  const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`, x.events && x.events.here < x.events.google && `${x.events.here} of ${x.events.google} events`, x.tasks && x.tasks.here < x.tasks.google && `${x.tasks.here} of ${x.tasks.google} tasks`, x.notes && x.notes.here < x.notes.google && `${x.notes.here} of ${x.notes.google} notes`, x.members && x.members.here < x.members.google && `${x.members.here} of ${x.members.google} members: ${x.members.missing.join(', ')}${x.members.google - x.members.here > x.members.missing.length ? '…' : ''} without it here`].filter(Boolean).join(', ');
+  const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`, x.events && x.events.here < x.events.google && `${x.events.here} of ${x.events.google} events`, x.tasks && x.tasks.here < x.tasks.google && `${x.tasks.here} of ${x.tasks.google} tasks`, x.notes && x.notes.here < x.notes.google && `${x.notes.here} of ${x.notes.google} notes`, x.mail && (x.mail.error || x.mail.here < x.mail.google) && `${x.mail.here} of ${x.mail.google} messages${x.mail.error ? ` (the mail import stopped: ${x.mail.error})` : ''}`, x.members && x.members.here < x.members.google && `${x.members.here} of ${x.members.google} members: ${x.members.missing.join(', ')}${x.members.google - x.members.here > x.members.missing.length ? '…' : ''} without it here`].filter(Boolean).join(', ');
   const sum = (l, part, k) => l.filter((x) => !x.error).reduce((a, x) => a + (x[part]?.[k] || 0), 0);
   q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')], events: [sum(people, 'events', 'here'), sum(people, 'events', 'google')], ...(people.some((x) => x.tasks) && { tasks: [sum(people, 'tasks', 'here'), sum(people, 'tasks', 'google')] }), ...(people.some((x) => x.notes) && { notes: [sum(people, 'notes', 'here'), sum(people, 'notes', 'google')] }),
     drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...[...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`), ...(groupsOk ? [] : [`Groups (${groupsSay})`]), ...(roomsOk ? [] : [`Rooms (${rooms.here} of ${rooms.google}: ${rooms.missing.join(', ')}${rooms.google - rooms.here > rooms.missing.length ? '…' : ''} not here)`]), ...(chatOk ? [] : [`Chat (${chat.here} of ${chat.google} conversations: ${chat.missing.join(', ')}${chat.google - chat.here > chat.missing.length ? '…' : ''} not here)`])],
     ...(rooms && { rooms: [rooms.here, rooms.google] }), short_rooms: !roomsOk, ...(chat && { chat: [chat.here, chat.google] }), short_chat: !chatOk,
+    ...(people.some((x) => x.mail) && { mail: [sum(people, 'mail', 'here'), sum(people, 'mail', 'google')] }), short_mail: people.some((x) => x.mail && (x.mail.error || x.mail.here < x.mail.google)),
     ...(groups && { groups: [groups.here, groups.google] }), ...(groups?.members && { group_members: [groups.members.here, groups.members.google] }), short_groups: !groupsOk,
     // (who to bring again for Retry what's missing: the people short with an account here, and whether a shared drive is)
     // (what was found complete, to be kept by a retry of the others: email → [files, contacts, events]; drives: [{ name, n }])
