@@ -572,6 +572,17 @@ const googleGroupList = async (get) => {
   } while (page && list.length < 2000);
   return list;
 };
+/** A Google group's members' addresses (people, not groups inside it), lowercased, up to 10,000. */
+const googleGroupMembers = async (get, id) => {
+  const emails = [];
+  let mp = '';
+  do {
+    const j = await get(`${ADMIN()}/admin/directory/v1/groups/${encodeURIComponent(id)}/members?maxResults=200${mp ? `&pageToken=${encodeURIComponent(mp)}` : ''}`);
+    for (const m of j.members || []) if (m.type !== 'GROUP' && m.email) emails.push(String(m.email).toLowerCase());
+    mp = j.nextPageToken || '';
+  } while (mp && emails.length < 10000);
+  return emails;
+};
 export async function bringGroups(req, sa) {
   const orgId = req.user.org_id;
   const get = groupsGet(await tokenFor(sa, sa.admin, GROUPS_SCOPE));
@@ -581,13 +592,7 @@ export async function bringGroups(req, sa) {
   const st = { status: 'done', groups: 0, created: 0, members: 0, left_out: 0 };
   const missing = new Set(), changed = [];
   for (const g of list) {
-    const emails = [];
-    let mp = '';
-    do {
-      const j = await get(`${ADMIN()}/admin/directory/v1/groups/${encodeURIComponent(g.id)}/members?maxResults=200${mp ? `&pageToken=${encodeURIComponent(mp)}` : ''}`);
-      for (const m of j.members || []) if (m.type !== 'GROUP' && m.email) emails.push(String(m.email).toLowerCase());
-      mp = j.nextPageToken || '';
-    } while (mp && emails.length < 10000);
+    const emails = await googleGroupMembers(get, g.id);
     let id = groupFromGoogle(orgId, g.email) || q('SELECT id FROM groups WHERE org_id = ? AND lower(name) = lower(?)').get(orgId, g.name)?.id;
     if (!id) {
       if (q('SELECT COUNT(*) AS n FROM groups WHERE org_id = ?').get(orgId).n >= MAX_GROUPS) continue; // (the company's limit)
@@ -717,7 +722,7 @@ export function runReport(orgId) {
   for (const [what, e] of [['Gmail', run.mail_error], ['Google Forms', run.forms_error], ['Google Tasks', run.tasks_error], ['Google Keep notes', run.keep_error]]) if (e) rows.push(['Everyone', what, '', 'Not brought', '', e]);
   const END = { done: 'Finished', stopped: 'Stopped before the end', interrupted: 'Cut short by a server restart', running: 'Still going' };
   const v = lastVerified(orgId);
-  if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.events ? `${v.events[0]} of ${v.events[1]} events, ` : ''}${v.tasks ? `${v.tasks[0]} of ${v.tasks[1]} tasks, ` : ''}${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives${v.groups ? `, ${v.groups[0]} of ${v.groups[1]} groups` : ''}; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
+  if (v) rows.push(['Verified', 'What is at Google against what is here', '', v.ok ? 'Everything is here' : 'Short', `${v.files[0]} of ${v.files[1]} files, ${v.contacts[0]} of ${v.contacts[1]} contacts, ${v.events ? `${v.events[0]} of ${v.events[1]} events, ` : ''}${v.tasks ? `${v.tasks[0]} of ${v.tasks[1]} tasks, ` : ''}${v.drive_files[0]} of ${v.drive_files[1]} files in shared drives${v.groups ? `, ${v.groups[0]} of ${v.groups[1]} groups` : ''}${v.group_members ? ` (${v.group_members[0]} of ${v.group_members[1]} members)` : ''}; verified ${new Date(v.at).toISOString()}${v.at < (run.finished_at || 0) ? ' (before this run)' : ''}`, v.short.join('; ')]);
   rows.push(['Run', 'The whole run', '', END[run.status] || run.status, `${run.started_at ? new Date(run.started_at).toISOString() : ''}${run.finished_at ? ` to ${new Date(run.finished_at).toISOString()}` : ''}`, run.error || '']);
   return csvText(rows);
 }
@@ -1219,20 +1224,37 @@ export async function verifyMove(orgId, { listed = null, reuse = null } = {}) {
   // The company's groups: each one at Google against the group made (or found) for it here. Left out when Google
   // won't list the groups (their own scope).
   let groups = null;
-  if (reuse && !reuse.groups && before?.groups) { groups = { google: before.groups[1], here: before.groups[0], missing: [] }; }
+  if (reuse && !reuse.groups && before?.groups) { groups = { google: before.groups[1], here: before.groups[0], missing: [], ...(before.group_members && { members: { google: before.group_members[1], here: before.group_members[0], missing: [] } }) }; }
   else try {
-    const at = await googleGroupList(groupsGet(await tokenFor(sa, sa.admin, GROUPS_SCOPE)));
+    const get = groupsGet(await tokenFor(sa, sa.admin, GROUPS_SCOPE));
+    const at = await googleGroupList(get);
     const lost = at.filter((g) => !groupFromGoogle(orgId, g.email));
     groups = { google: at.length, here: at.length - lost.length, missing: lost.slice(0, 5).map((g) => g.name) };
+    // Who is in them: each group's members at Google who have an account here, against the group's members here
+    // (the first 300 groups that are here).
+    const accounts = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
+    const members = { google: 0, here: 0, missing: [] };
+    for (const g of at.filter((x) => groupFromGoogle(orgId, x.email)).slice(0, 300)) {
+      const id = groupFromGoogle(orgId, g.email);
+      const inIt = new Set(q('SELECT user_id FROM group_members WHERE group_id = ?').all(id).map((r) => r.user_id));
+      for (const e of new Set(await googleGroupMembers(get, g.id))) {
+        if (!accounts.has(e)) continue; // (no account here: nobody to put in the group)
+        members.google++;
+        if (inIt.has(accounts.get(e))) members.here++; else if (members.missing.length < 5) members.missing.push(`${e} in ${g.name}`);
+      }
+    }
+    groups.members = members;
   } catch { groups = null; }
-  const groupsOk = !groups || groups.here === groups.google;
+  const groupsOk = !groups || (groups.here === groups.google && (!groups.members || groups.members.here === groups.members.google));
+  const groupsSay = !groups || groupsOk ? '' : [groups.here < groups.google && `${groups.here} of ${groups.google}: ${groups.missing.join(', ')}${groups.google - groups.here > groups.missing.length ? '…' : ''} not here`,
+    groups.members && groups.members.here < groups.members.google && `${groups.members.here} of ${groups.members.google} members: ${groups.members.missing.join(', ')}${groups.members.google - groups.members.here > groups.members.missing.length ? '…' : ''} not in it here`].filter(Boolean).join('; ');
   const out = { ok: people.every((p) => p.ok) && drives.every((d) => d.ok) && groupsOk, checked_at: Date.now(), people, drives, ...(groups && { groups }) };
   // Remembered (for Ready to switch? and the report): the totals, and who is short of what.
   const of = (x) => x.error || [x.files.here < x.files.google && `${x.files.here} of ${x.files.google} files`, x.contacts && x.contacts.here < x.contacts.google && `${x.contacts.here} of ${x.contacts.google} contacts`, x.events && x.events.here < x.events.google && `${x.events.here} of ${x.events.google} events`, x.tasks && x.tasks.here < x.tasks.google && `${x.tasks.here} of ${x.tasks.google} tasks`].filter(Boolean).join(', ');
   const sum = (l, part, k) => l.filter((x) => !x.error).reduce((a, x) => a + (x[part]?.[k] || 0), 0);
   q('UPDATE orgs SET g_verified = ? WHERE id = ?').run(JSON.stringify({ at: out.checked_at, ok: out.ok, files: [sum(people, 'files', 'here'), sum(people, 'files', 'google')], contacts: [sum(people, 'contacts', 'here'), sum(people, 'contacts', 'google')], events: [sum(people, 'events', 'here'), sum(people, 'events', 'google')], ...(people.some((x) => x.tasks) && { tasks: [sum(people, 'tasks', 'here'), sum(people, 'tasks', 'google')] }),
-    drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...[...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`), ...(groupsOk ? [] : [`Groups (${groups.here} of ${groups.google}: ${groups.missing.join(', ')}${groups.google - groups.here > groups.missing.length ? '…' : ''} not here)`])],
-    ...(groups && { groups: [groups.here, groups.google] }), short_groups: !groupsOk,
+    drive_files: [sum(drives, 'files', 'here'), sum(drives, 'files', 'google')], short: [...[...people, ...drives].filter((x) => !x.ok).slice(0, 50).map((x) => `${x.name} (${of(x)})`), ...(groupsOk ? [] : [`Groups (${groupsSay})`])],
+    ...(groups && { groups: [groups.here, groups.google] }), ...(groups?.members && { group_members: [groups.members.here, groups.members.google] }), short_groups: !groupsOk,
     // (who to bring again for Retry what's missing: the people short with an account here, and whether a shared drive is)
     // (what was found complete, to be kept by a retry of the others: email → [files, contacts, events]; drives: [{ name, n }])
     per: Object.fromEntries(people.filter((x) => x.ok).slice(0, 2000).map((x) => [x.email.toLowerCase(), [x.files.google, x.contacts.google, x.events.google, x.tasks ? x.tasks.google : null]])), per_drives: drives.filter((d) => d.ok).map((d) => ({ name: d.name, n: d.files.google })),
