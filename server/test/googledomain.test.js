@@ -1427,6 +1427,21 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   cut({ again: false, resumed: 2, by: 'someone-gone' }); assert.deepEqual(resumeInterrupted({ bring: fake }), [admin.org_id]);
   cut({ resumed: 3 }); assert.deepEqual(resumeInterrupted({ bring: fake }), []);
   cut({ retry: true }); assert.deepEqual(resumeInterrupted({ bring: fake }), []);
+  // Picked up, a run tells of itself the way it would have: one a person started says it has finished; the nightly
+  // one stays the nightly one (its own note, only when something needs attention).
+  const pickedUp = [];
+  const tells = () => q("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND title LIKE 'The move from Google has finished:%'").get(admin.id).n;
+  const grab = (req, opts) => { pickedUp.push(opts); return { people: [] }; };
+  const fineRun = { status: 'done', people: [{ status: 'done' }], drives: [], verified: { ok: true, short: [] } };
+  const told0 = tells();
+  cut({ nightly: true }); resumeInterrupted({ bring: grab });
+  assert.equal(pickedUp[0].nightly, true);
+  await pickedUp[0].onDone(fineRun);
+  assert.equal(tells(), told0, 'a nightly run picked up isn’t said to have “finished”: it keeps its own note, sent only when something needs attention');
+  cut({}); resumeInterrupted({ bring: grab });
+  assert.equal(pickedUp[1].nightly, undefined);
+  await pickedUp[1].onDone(fineRun);
+  assert.equal(tells(), told0 + 1);
   assert.deepEqual(asks.map((x) => x.slice(1)), [[true, 1], [false, 3]]);
   // A "Bring what's new" run cut short: who it had finished stays finished (with what came), and isn't read again.
   const kimRow = q("SELECT id FROM users WHERE username = 'kim@acme.com'").get();

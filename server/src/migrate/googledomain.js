@@ -923,7 +923,8 @@ export function directoryPlan(orgId, people) {
  * rest carry on. Mail imports carry on in the background (Admin → Moving here shows each); at most three at once.
  * → the run, as GET …/google gives it.
  */
-export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove, only = null, resumed = 0, carried = null, retryAfter = Number(process.env.GOOGLE_RETRY_AFTER_MS ?? 5000) } = {}) {
+export function bringEveryone(req, { again = false, mail = mailEnabled(), bring = bringGoogleData, start = startImport, drives = bringSharedDrives, chat = bringChat, forms = bringForms, groups = bringGroups, tasks = bringTasks, keep = bringKeep, photos = bringPhotos, signatures = bringSignatures, vacation = bringVacation, forwarding = bringForwarding, delegates = bringDelegates, filters = bringFilters, rooms = bringRooms, others = bringOtherContacts, pause = (ms) => new Promise((r) => setTimeout(r, ms)), onDone = null, verify = verifyMove, only = null, resumed = 0, carried = null, retryAfter = Number(process.env.GOOGLE_RETRY_AFTER_MS ?? 5000), nightly = false } = {}) {
+  // (nightly: started by the nightly timer, not by a person — kept with the run, so one picked up after a restart is told of the same way)
   // (carried: user id → what a run cut short by a restart had finished for them: kept as done, not read again)
   const asked = again; // (as it was asked for: kept with the run, so one cut short by a restart is picked up the same way)
   // (only: { emails: Set, drives: bool } — just these people again, and the shared drives if any was short; the
@@ -959,7 +960,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, notes: [], stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { const o = { ...(only && { retry: true }), by: req.user.id, again: asked, ...(resumed && { resumed }), status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), ...(run.verifying && { verifying: true }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; if (run.status !== 'running') o.how = moveSummary(o); return o; } };
+    toJSON() { const o = { ...(only && { retry: true }), ...(nightly && { nightly: true }), by: req.user.id, again: asked, ...(resumed && { resumed }), status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), ...(run.verifying && { verifying: true }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; if (run.status !== 'running') o.how = moveSummary(o); return o; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -1203,7 +1204,7 @@ export function runNightly({ now = Date.now(), bring = bringEveryone } = {}) {
       || q('SELECT * FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0 ORDER BY created_at').get(o.id);
     if (!admin) continue;
     try {
-      const run = bring({ user: admin, ip: null }, { again: true, onDone: (done) => nightlyNote(o.id, done) });
+      const run = bring({ user: admin, ip: null }, { again: true, nightly: true, onDone: (done) => nightlyNote(o.id, done) });
       q('UPDATE orgs SET g_nightly_at = ? WHERE id = ?').run(now, o.id);
       audit({ user: admin, ip: null }, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people`, details: { nightly: true } });
       started.push(o.id);
@@ -1475,7 +1476,8 @@ export function resumeInterrupted({ bring = bringEveryone } = {}) {
     try {
       // (A "Bring what's new" run reads everyone again: who it had finished before the restart stays finished.)
       const kept = was.again ? new Map((was.people || []).filter((p) => p.status === 'done' && p.id).map((p) => [p.id, p])) : null;
-      const run = bring({ user: admin, ip: null }, { again: !!was.again, resumed: (was.resumed || 0) + 1, ...(kept?.size && { carried: kept }), onDone: (done) => finishedNote(admin.id, done) }); // (they are told when it finally finishes)
+      const run = bring({ user: admin, ip: null }, { again: !!was.again, resumed: (was.resumed || 0) + 1, ...(kept?.size && { carried: kept }), ...(was.nightly && { nightly: true }),
+        onDone: (done) => (was.nightly ? nightlyNote(row.org_id, done) : finishedNote(admin.id, done)) }); // (they are told when it finally finishes; the nightly one only when something needs attention)
       audit({ user: admin, ip: null }, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people`, details: { resumed: true } });
       started.push(row.org_id);
     } catch (e) { if (e.status !== 409) console.error('[google move] picking up', e.message); }
