@@ -44,7 +44,7 @@ const { execSync } = await import('node:child_process');
 const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
 const key = JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
 // A stand-in for Google. While `hold` is on, Kim's calendars aren't answered: the move waits on her.
-let hold = false, kimAsked = 0, boFails = 0, boAsked = 0, extra = false, extraFails = 0, extraAsked = 0;
+let hold = false, kimAsked = 0, boFails = 0, boAsked = 0, extra = false, extraFails = 0, extraAsked = 0, team = false, teamFails = 0, teamAsked = 0;
 const waiting = [];
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -69,7 +69,11 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/tasks/v1/users/@me/lists') return json(200, { items: [] });
   if (u.pathname === '/v1/notes') return json(200, {});
   if (u.pathname === '/v1/spaces') return json(200, { spaces: [] });
-  if (u.pathname === '/drive/v3/drives') return json(200, { drives: [] });
+  if (u.pathname === '/drive/v3/drives') return json(200, { drives: team ? [{ id: 'd9', name: 'Team' }] : [] });
+  if (u.pathname === '/drive/v3/files/d9/permissions') return json(200, { permissions: [{ type: 'user', role: 'organizer', emailAddress: 'kim@acme.com' }, { type: 'user', role: 'writer', emailAddress: 'bo@acme.com' }] });
+  if (u.pathname === '/drive/v3/files' && u.searchParams.get('driveId')) return json(200, { files: u.searchParams.get('q')?.startsWith("'d9'") ? [{ id: 't1', name: 'Team plan.txt', mimeType: 'text/plain', size: '4' }, { id: 't2', name: 'Team notes.txt', mimeType: 'text/plain', size: '5' }] : [] });
+  if (u.pathname === '/drive/v3/files/t1') { res.writeHead(200); return res.end('plan'); }
+  if (u.pathname === '/drive/v3/files/t2') { teamAsked++; if (teamFails > 0) { teamFails--; return json(404, { error: { message: 'File not found' } }); } res.writeHead(200); return res.end('notes'); }
   if (u.pathname === '/drive/v3/files') return json(200, u.searchParams.get('q')?.startsWith("'root'") ? { files: [{ id: `f-${me}`, name: `Plan of ${me}.txt`, mimeType: 'text/plain', size: '4' }, ...(extra && me === 'bo@acme.com' ? [{ id: 'x-bo', name: 'Notes of Bo.txt', mimeType: 'text/plain', size: '5' }] : [])] } : { files: [] });
   if (u.pathname === '/drive/v3/files/x-bo') { extraAsked++; if (extraFails > 0) { extraFails--; return json(404, { error: { message: 'File not found' } }); } res.writeHead(200); return res.end('notes'); }
   if (/^\/drive\/v3\/files\/f-/.test(u.pathname)) { res.writeHead(200); return res.end('plan'); }
@@ -186,6 +190,23 @@ await step('a file Google wouldn’t give the first time comes on the run’s ow
   await prog.getByLabel('Verified against Google').getByText(/✓ everything at Google is here \(4 files/).waitFor({ timeout: 30000 });
   await prog.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/restart-second-file.png`, fullPage: true });
+  errors = [];
+});
+await step('a shared drive’s file Google wouldn’t give the first time comes on the run’s own second pass over the drives', async () => {
+  team = true; teamFails = 1; // (a shared drive appears at Google; the first download of one of its files is refused)
+  const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });
+  if (started.status !== 202) throw new Error(`starting: ${JSON.stringify(started).slice(0, 300)}`);
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  const prog = card.getByRole('status', { name: 'Bringing everyone over' });
+  const line = prog.getByRole('group', { name: 'Shared drives from Google' }).locator('li', { hasText: 'Team' });
+  await line.getByText(/1 file couldn’t be downloaded from Google \(Team notes\.txt\).*\(1 more file came on a second try\)/).waitFor({ timeout: 40000 }).catch(async () => { throw new Error(`no second try shown: ${JSON.stringify([(await runNow()).drives, teamAsked, teamFails]).slice(0, 600)}`); });
+  await prog.getByText(/3 of 3 done · finished/).waitFor({ timeout: 30000 });
+  const after = await runNow();
+  if (after.drives[0].second_files !== 1 || after.drives[0].missing !== 0 || teamAsked !== 2) throw new Error(`the run now: ${JSON.stringify([after.drives, teamAsked]).slice(0, 400)}`);
+  await prog.getByLabel('Verified against Google').getByText(/✓ everything at Google is here \(4 files, .*2 files in shared drives\)/).waitFor({ timeout: 30000 });
+  await prog.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/restart-second-drive.png`, fullPage: true });
   errors = [];
 });
 g.close();

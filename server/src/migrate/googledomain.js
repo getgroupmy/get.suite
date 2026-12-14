@@ -200,6 +200,8 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
           changed.left && `${n(changed.left, 'file', 'files')} changed here too (left as here)`, binned && `${n(binned, 'file', 'files')} moved to the bin (gone at Google)`, joined && n(joined, 'new member', 'new members'), noted && n(noted, 'comment', 'comments')].filter(Boolean);
         const lost = [...failed, ...changed.failed, ...changed.tight].map((f) => (f.path || f).split('/').pop());
         if (lost.length) Object.assign(d, { missing: lost.length, missing_names: lost.slice(0, 3) });
+        if (refused.length + changed.failed.length) d.refused = refused.length + changed.failed.length;
+        if (fresh.length - failed.length > 0) d.came = fresh.length - failed.length;
         if (what.length) sendTo([owner.id, ...members.map((m) => here.get(m.email)).filter(Boolean)], { type: 'files-changed' });
         Object.assign(d, what.length ? { status: 'done', summary: what.join(', ') } : { status: 'skipped' });
         onDrive(drives);
@@ -224,6 +226,7 @@ export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = (
       const files = out.drive?.files || 0;
       const tight = failed.filter((f) => f.room), refused = failed.filter((f) => !f.room);
       if (failed.length) Object.assign(d, { missing: failed.length, missing_names: failed.slice(0, 3).map((f) => f.path.split('/').pop()) });
+      if (refused.length) d.refused = refused.length;
       Object.assign(d, { status: 'done', summary: `${files} ${files === 1 ? 'file' : 'files'}, ${people + 1} ${people === 0 ? 'member' : 'members'}${noted ? `, ${noted} ${noted === 1 ? 'comment' : 'comments'}` : ''}${refused.length ? `, ${refused.length} ${refused.length === 1 ? 'file' : 'files'} couldn’t be downloaded from Google (${refused.slice(0, 3).map((f) => f.path.split('/').pop()).join(', ')}${refused.length > 3 ? '…' : ''}): tried again on the next run` : ''}${tight.length ? `, ${noRoom(tight.length, tight.slice(0, 3).map((f) => f.path.split('/').pop()))}` : ''}` });
     } catch (e) { Object.assign(d, { status: 'error', error: String(e.message || e).slice(0, 300) }); }
     onDrive(drives);
@@ -1110,7 +1113,20 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
     }
     // Then the company's shared drives (once everyone's account and own things are in, so their members are here).
     if (!run.error && !run.stop && drives) {
-      try { await drives(req, sa, (list) => { run.drives = list.map((d) => ({ ...d })); tell(); }, () => run.stop, listed.drives); }
+      try {
+        await drives(req, sa, (list) => { run.drives = list.map((d) => ({ ...d })); tell(); }, () => run.stop, listed.drives);
+        // A shared drive with files Google wouldn't give is gone through once more, a little later (as people are):
+        // only what isn't here yet is downloaded, and what comes then is said on the drive's line.
+        if (!run.stop && run.drives?.some((d) => d.refused > 0)) {
+          await pause(retryAfter);
+          const second = run.stop ? [] : await drives(req, sa, () => {}, () => run.stop, listed.drives).catch(() => []);
+          for (const d of run.drives) {
+            const s = (second || []).find((x) => x.id === d.id);
+            if (d.refused > 0 && s?.came) Object.assign(d, { second_files: s.came, missing: s.missing || 0, missing_names: s.missing_names || [] });
+          }
+          tell();
+        }
+      }
       catch (e) { run.drives_error = /Domain-wide delegation/.test(e.message) ? scopesHint(e, [DATA_SCOPES[2]]) : `The shared drives couldn’t be listed: ${String(e.message || e).slice(0, 300)} (the Google administrator needs to be a super admin, with the Drive API turned on for the service account’s project)`; }
     }
     // And everyone's Google Chat history: spaces, group conversations and direct messages, once each.

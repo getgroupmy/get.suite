@@ -1299,13 +1299,18 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   // (a run that finished, with one person who couldn't be read)
   const admin = q('SELECT * FROM users WHERE username = ?').get('ana@acme.com');
   const askedOf = {}, boAsks = [];
-  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true, forms: null, tasks: null, keep: null, groups: null, drives: null, chat: null, rooms: null, photos: null, signatures: null, bring: async (u, _t, o) => { askedOf[u.username] = (askedOf[u.username] || 0) + 1; if (u.username === 'bo@acme.com') { boAsks.push([o.calendar, o.contacts, o.drive]); return boAsks.length === 1 ? { drive: { files: 2, failed: 1, failed_names: ['Odd.txt'] } } : { drive: { files: 1 } }; } if (u.username === 'lou@acme.com') throw new Error('Google refused: Invalid email or User ID'); if (u.username === 'kim@acme.com' && askedOf[u.username] === 1) throw new Error('Google answered 503'); return {}; } });
+  let drivePasses = 0;
+  const twice = async (_r, _s, onDrive) => { drivePasses++; const l = drivePasses === 1 ? [{ id: 'dx', name: 'Sales', status: 'done', summary: '1 file, 2 members, 1 file couldn’t be downloaded from Google (Odd.txt)', refused: 1, missing: 1, missing_names: ['Odd.txt'] }] : [{ id: 'dx', name: 'Sales', status: 'done', summary: '1 new file', came: 1 }]; onDrive(l); return l; };
+  bringEveryone({ user: admin, ip: '127.0.0.1' }, { mail: false, again: true, forms: null, tasks: null, keep: null, groups: null, drives: twice, chat: null, rooms: null, photos: null, signatures: null, bring: async (u, _t, o) => { askedOf[u.username] = (askedOf[u.username] || 0) + 1; if (u.username === 'bo@acme.com') { boAsks.push([o.calendar, o.contacts, o.drive]); return boAsks.length === 1 ? { drive: { files: 2, failed: 1, failed_names: ['Odd.txt'] } } : { drive: { files: 1 } }; } if (u.username === 'lou@acme.com') throw new Error('Google refused: Invalid email or User ID'); if (u.username === 'kim@acme.com' && askedOf[u.username] === 1) throw new Error('Google answered 503'); return {}; } });
   for (let i = 0; i < 200 && googleDomainOf(admin.org_id).run.status === 'running'; i++) await new Promise((x) => setTimeout(x, 50));
   // Whoever couldn't be read is tried a second time by the run itself: Kim, refused once, is done; Lou still can't be.
   const tried2 = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)).people;
   const t2 = (e) => { const p = tried2.find((x) => x.email === e); return [p.status, !!p.second_try, p.first_error || null, p.error || null]; };
   assert.deepEqual([t2('kim@acme.com'), t2('lou@acme.com'), t2('bo@acme.com')], [['done', true, 'Google answered 503', null], ['error', true, 'Google refused: Invalid email or User ID', 'Google refused: Invalid email or User ID'], ['done', false, null, null]]);
   assert.equal(askedOf['kim@acme.com'], 2);
+  // The shared drive with a file Google wouldn't give is gone through a second time, and the file comes then.
+  const dr2 = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)).drives;
+  assert.deepEqual([drivePasses, dr2.length, dr2[0].summary.startsWith('1 file, 2 members'), dr2[0].second_files, dr2[0].missing, dr2[0].missing_names], [2, 1, true, 1, 0, []]);
   // Bo was read, but Google wouldn't give one of his files: just his Drive is asked for again, and it comes.
   const bo2 = tried2.find((x) => x.email === 'bo@acme.com');
   assert.deepEqual([boAsks, bo2.second_files, bo2.missing, bo2.missing_names], [[[true, true, true], [false, false, true]], 1, 0, []]);

@@ -263,7 +263,7 @@ function GoogleWorkspace() {
                   <div className="stack" role="group" aria-label="Shared drives from Google" style={{ gap: 4 }}>
                     <p style={{ margin: 0 }}><strong>Shared drives</strong> <span className="muted small">· {g.run.drives.filter((d) => d.status === 'done' || d.status === 'skipped').length} of {g.run.drives.length} here</span></p>
                     <ul className="gws-people small">
-                      {g.run.drives.map((d) => <li key={d.id}>{d.name} {d.status === 'error' ? <span className="error">· {d.error}</span> : <span className="muted">· {d.status === 'done' ? `✓ ${d.summary}` : d.status === 'skipped' ? 'already brought over' : d.status === 'running' ? 'reading its files…' : 'waiting'}</span>}</li>)}
+                      {g.run.drives.map((d) => <li key={d.id}>{d.name} {d.status === 'error' ? <span className="error">· {d.error}</span> : <span className="muted">· {d.status === 'done' ? `✓ ${d.summary}${d.second_files ? ` (${d.second_files} more ${d.second_files === 1 ? 'file' : 'files'} came on a second try)` : ''}` : d.status === 'skipped' ? 'already brought over' : d.status === 'running' ? 'reading its files…' : 'waiting'}</span>}</li>)}
                     </ul>
                   </div>
                 )}
