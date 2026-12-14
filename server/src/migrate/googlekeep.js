@@ -35,13 +35,26 @@ export function keepFromApi(n) {
  * with an account here owns isn't brought as a copy of theirs (they get it shared, from its owner).
  * → { added, updated, changed_here }
  */
-export async function bringKeep(user, token) {
+const emailOf = (p) => String(p?.email || p?.user?.email || '').toLowerCase();
+const ownerOf = (n) => emailOf((n.permissions || []).find((p) => p?.role === 'OWNER' && !p.deleted));
+/** Of the notes Google's Keep lists for someone, the ones a move brings as theirs: not binned, not a colleague's with an account here. */
+const theirNotes = (user, notes) => {
+  const me = String(user.username).toLowerCase();
+  const colleagues = new Set(q('SELECT username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id).map((u) => u.username.toLowerCase()));
+  return notes.filter((n) => n?.name && !n.trashed).filter((n) => { const o = ownerOf(n); return !(o && o !== me && colleagues.has(o)); });
+};
+/** For counting what is at Google against what is here: { google, here } of someone's Keep notes (read as them). */
+export async function keepCount(user, token, listed = null) {
+  const gids = listed || theirNotes(user, await googleKeepNotes(token)).map((n) => String(n.name));
+  const got = new Set(q('SELECT gid FROM google_notes_brought WHERE user_id = ?').all(user.id).map((r) => r.gid));
+  return { google: gids.length, here: gids.filter((g) => got.has(g)).length };
+}
+export async function bringKeep(user, token, listedFor = null) {
   const had = new Map(q('SELECT gid, note_id, updated, here_at FROM google_notes_brought WHERE user_id = ?').all(user.id).map((r) => [r.gid, r]));
   const me = String(user.username).toLowerCase();
   const colleagues = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(user.org_id).map((u) => [u.username.toLowerCase(), u.id]));
-  const emailOf = (p) => String(p?.email || p?.user?.email || '').toLowerCase();
-  const ownerOf = (n) => emailOf((n.permissions || []).find((p) => p?.role === 'OWNER' && !p.deleted));
-  const all = (await googleKeepNotes(token)).filter((n) => n?.name && !n.trashed).filter((n) => { const o = ownerOf(n); return !(o && o !== me && colleagues.has(o)); });
+  const all = theirNotes(user, await googleKeepNotes(token));
+  if (listedFor) listedFor.notes = all.map((n) => String(n.name)); // (kept for the run's own count afterwards)
   const told = new Set();
   let shared = 0;
   const share = (n, noteId) => {

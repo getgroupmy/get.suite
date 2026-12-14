@@ -1318,7 +1318,7 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const proven = (await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps.find((s) => s.key === 'verified');
   assert.deepEqual([proven.ok, !!proven.skipped], [false, false]);
   assert.match(proven.detail, /^Verified .* UTC: \d (is|are) short \(.*\(No account here yet\).*\)\. Bring what’s new since, then Verify the move again$/);
-  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ events, \d+ of \d+ tasks, \d+ of \d+ files in shared drives, \d+ of \d+ groups \(\d+ of \d+ members\); verified [^"]+",/);
+  assert.match((await ana('GET', '/api/orgs/current/migration/google/report')).body.csv, /\r\nVerified,What is at Google against what is here,,Short,"\d+ of \d+ files, \d+ of \d+ contacts, \d+ of \d+ events, \d+ of \d+ tasks, \d+ of \d+ notes, \d+ of \d+ files in shared drives, \d+ of \d+ groups \(\d+ of \d+ members\); verified [^"]+",/);
   // Google Tasks are counted too: a task of Kim's that is at Google and wasn't brought makes her short, by tasks.
   const { verifyMove } = await import('../src/migrate/googledomain.js');
   const kimId = q("SELECT id FROM users WHERE username = 'kim@acme.com'").get().id;
@@ -1350,6 +1350,15 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const all = await switchChecklist(orgId);
   USERS.push(spare[0]);
   assert.deepEqual([all[0].ok, all[0].detail], [true, 'All 3 at Google']);
+  // Google Keep notes are counted the same way (Kim's two; the one Bo only has shared with him isn't his to bring).
+  assert.deepEqual([tk2.people.find((p) => p.email === 'kim@acme.com').notes, tk2.people.find((p) => p.email === 'bo@acme.com').notes], [{ google: 2, here: 2 }, { google: 0, here: 0 }]);
+  const oneNote = q('SELECT * FROM google_notes_brought WHERE user_id = ? LIMIT 1').get(kimId);
+  q('DELETE FROM google_notes_brought WHERE user_id = ? AND gid = ?').run(kimId, oneNote.gid);
+  const nk = (await verifyMove(admin.org_id)).people.find((p) => p.email === 'kim@acme.com');
+  assert.deepEqual([nk.ok, nk.notes], [false, { google: 2, here: 1 }]);
+  assert.match(lastVerified(admin.org_id).short.join('; '), /Kim Park \(1 of 2 notes\)/);
+  q('INSERT INTO google_notes_brought (user_id, gid, at, note_id, updated, here_at) VALUES (?, ?, ?, ?, ?, ?)').run(kimId, oneNote.gid, oneNote.at, oneNote.note_id, oneNote.updated, oneNote.here_at);
+  assert.deepEqual(lastVerified((await verifyMove(admin.org_id)) && admin.org_id).notes, [2, 2]);
   // Who can open each shared drive too: a member at Google with an account here who doesn't have the drive here is named.
   const droot = q("SELECT b.file_id FROM google_drives_brought b JOIN files f ON f.id = b.file_id WHERE b.org_id = ? AND f.name = 'Marketing'").get(admin.org_id).file_id;
   const dshare = q('SELECT * FROM shares WHERE file_id = ? AND direct_role IS NOT NULL LIMIT 1').get(droot);
