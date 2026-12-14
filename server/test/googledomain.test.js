@@ -1465,6 +1465,12 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const allOf = await dpAll(admin.org_id);
   assert.ok(allOf.length > 3 && allOf.cut === undefined && !('cut' in dplAll(admin.org_id, allOf).counts));
   assert.ok(!(await switchChecklist(admin.org_id, { mx: async () => true })).some((s) => s.key === 'directory'));
+  // Someone whose account was made for them, who hasn't chosen a password yet: a step, with Sign-in links as the way.
+  q("UPDATE users SET must_change_password = 1 WHERE org_id = ? AND username = 'bo@acme.com'").run(admin.org_id);
+  const pw = (await switchChecklist(admin.org_id, { mx: async () => true })).find((s) => s.key === 'passwords');
+  assert.deepEqual([pw?.ok, pw?.label, pw?.detail], [false, 'Everyone has chosen their own password', '1 person hasn’t yet (Bo Lind): Sign-in links gives each a link to choose theirs']);
+  q("UPDATE users SET must_change_password = 0 WHERE org_id = ? AND username = 'bo@acme.com'").run(admin.org_id);
+  assert.ok(!(await switchChecklist(admin.org_id, { mx: async () => true })).some((s) => s.key === 'passwords'));
   assert.ok(!('cut' in (await verifyMove(admin.org_id))) && !('cut' in lastVerified(admin.org_id)));
   { const { checkGoogle: cg2 } = await import('../src/migrate/googledomain.js'); assert.ok(!(await cg2(admin.org_id)).some((c) => c.key === 'everyone')); }
   // A count that is going can be stopped: it ends after the people it is on, and what was verified before stays as it was.

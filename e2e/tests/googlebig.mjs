@@ -74,6 +74,12 @@ await step('more people at Google than are read: the people found say so, and so
   await card.getByText(/Google lists more than 2 people, and only the first 2 \(by address\) are read/).waitFor();
   await card.scrollIntoViewIfNeeded();
   await page.screenshot({ path: `${SP}/shots/big-directory.png`, fullPage: true });
+  // The accounts made from the people found: the box offers sign-in links right there, instead of the passwords.
+  await found.getByRole('button', { name: 'Add 2 people' }).click();
+  const made = card.getByLabel('Accounts made');
+  await made.getByText(/2 accounts made/).waitFor({ timeout: 20000 });
+  await made.getByRole('button', { name: 'Make sign-in links instead' }).click();
+  await card.getByRole('group', { name: 'Sign-in links' }).getByText(/2 people haven’t chosen a password yet/).waitFor({ timeout: 20000 });
   errors = errors.filter((e) => !/40\d|50\d/.test(e));
 });
 await step('the one click says so before anything is moved: “Everyone at Google can be read” needs setting', async () => {
@@ -90,7 +96,7 @@ await step('the one click says so before anything is moved: “Everyone at Googl
 });
 await step('a move of what was read doesn’t say everything is here: its sentence says the rest weren’t read, and what to set', async () => {
   const found = (await api(page, 'GET', '/orgs/current/migration/google/people')).body;
-  const made = await api(page, 'POST', '/users/import', { csv: found.csv });
+  const made = found.counts.to_add ? await api(page, 'POST', '/users/import', { csv: found.csv }) : { status: 200 }; // (made in the browser above)
   if (made.status !== 200) throw new Error(`accounts: ${JSON.stringify(made).slice(0, 300)}`);
   const pagesBefore = dirPages;
   const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });
@@ -154,6 +160,9 @@ await step('sign-in links: each person the move made an account for gets a link 
   await card.getByRole('button', { name: 'Sign-in links' }).click();
   await links.getByText(/^1 person hasn’t chosen a password yet/).waitFor({ timeout: 20000 });
   if (await links.getByText('Bo Lind').count()) throw new Error('Bo, who chose his password, still has a link');
+  // Ready to switch? says who still hasn't, with the way to give them theirs.
+  await card.getByRole('button', { name: 'Ready to switch?' }).click();
+  await card.getByText(/✗ Everyone has chosen their own password · 1 person hasn’t yet \(Cy Moss\): Sign-in links gives each a link to choose theirs/).waitFor({ timeout: 20000 });
   errors = errors.filter((e) => !/40\d|50\d/.test(e));
 });
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }

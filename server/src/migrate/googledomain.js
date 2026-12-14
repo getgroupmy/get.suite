@@ -32,6 +32,7 @@ import { isSharedAddress, delegatesOf, MAX_DELEGATES } from '../mail/shared.js';
 import { broughtIn, noRoom, noRoomNewer } from '../migrationstatus.js';
 import { bringChat, chatCount, CHAT_SCOPES } from './googlechat.js';
 import { moveSummary } from './movesummary.js';
+import { waitingForPassword } from './signinlinks.js';
 import { bringForms, FORMS_SCOPES } from './googleforms.js';
 import { relinkGoogle, attachGoogleFiles, makeGoogleShortcuts, baseOf } from './googlelinks.js';
 
@@ -1467,6 +1468,10 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
     if (gone.length) steps.push({ key: 'suspended', label: 'Suspended accounts at Google aren’t moved', ok: false, skipped: true,
       detail: `${n(gone.length, 'account', 'accounts')} (${gone.slice(0, 5).map((p) => p.email).join(', ')}${gone.length > 5 ? ` and ${gone.length - 5} more` : ''}): Google lets nobody read a suspended account, so ${gone.length === 1 ? 'its' : 'their'} own files, calendar and mail stay at Google. To keep them, transfer the files to someone else at Google or un-suspend the account, then run the move again. What they shared with colleagues has come, as copies` });
   } catch (e) { steps.push({ key: 'accounts', label: 'Everyone at Google has an account here', ok: false, detail: String(e.message || e).slice(0, 300) }); }
+  // Accounts made for people who haven't chosen a password of their own yet: until they do, they can't sign in
+  // without the password the admin was shown (Sign-in links gives each a link to choose theirs).
+  const waiting = waitingForPassword(orgId);
+  if (waiting.length) steps.push({ key: 'passwords', label: 'Everyone has chosen their own password', ok: false, detail: `${n(waiting.length, 'person hasn’t', 'people haven’t')} yet (${waiting.slice(0, 3).map((u) => u.name).join(', ')}${waiting.length > 3 ? '…' : ''}): Sign-in links gives each a link to choose theirs` });
   const run = JSON.parse(JSON.stringify(latestRun(orgId) || null)); // (as it is shown: a run in memory answers through toJSON)
   if (!run || run.status !== 'done') steps.push({ key: 'run', label: 'Everything was brought over', ok: false, detail: !run ? 'Nothing has been brought over yet' : run.status === 'running' ? 'A run is going on now' : 'The last run didn’t finish' });
   else {

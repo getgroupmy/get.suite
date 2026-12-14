@@ -300,7 +300,7 @@ function GoogleWorkspace() {
               <p style={{ margin: 0 }}><strong>{done.created}</strong> {done.created === 1 ? 'account' : 'accounts'} made. The passwords are shown only now:</p>
               {done.created > 0 && <ul className="gws-people small">{done.rows.filter((r) => r.created).slice(0, 50).map((r) => <li key={r.email}>{r.name} <span className="muted">· {r.email} ·</span> <code>{r.password}</code></li>)}</ul>}
               {done.created > 0 && <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={download}>Download sign-in details (CSV)</button>}
-              {done.created > 0 && <p className="muted small" style={{ margin: 0 }}>Or, instead of handing out passwords, give each person a link to choose their own: <strong>Sign-in links</strong>, above.</p>}
+              {done.created > 0 && <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><span className="muted small">Or, instead of handing out passwords, give each person a link to choose their own:</span> <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setLinks(await post('/orgs/current/migration/signin-links', {})); })}>Make sign-in links instead</button></div>}
               {failed.length > 0 && <><p className="error small" style={{ margin: 0 }}>{failed.length} couldn’t be added:</p>
                 <ul className="gws-people small">{failed.slice(0, 50).map((r) => <li key={r.line}>{r.email || r.name} <span className="muted">· {r.error}</span></li>)}</ul></>}
             </div>
