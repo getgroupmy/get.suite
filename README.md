@@ -1523,6 +1523,19 @@ Your business fixed IP is what makes this work. Do these once:
 
 ## Moving here from Google, Microsoft 365, Zoho or Notion
 
+### A whole company from Google Workspace, step by step
+
+What an admin does, in order (everything is under **Admin → Moving here → Everyone from Google Workspace**; the details of each part are further down):
+
+1. **Connect.** Give the company's Google service account key and the Google admin to read the directory as; the card shows the Client ID and the scopes to allow in Google's Admin console (Security → API controls → Domain-wide delegation).
+2. **Check.** **Check what Google allows** says, scope by scope, what Google lets the move read, and what to set first.
+3. **Move.** **Move the whole company here** is the one click: accounts for everyone, then each person's mail, calendars, contacts, Drive, Forms, Tasks and Keep, the shared drives, groups, rooms and Chat, then a count against Google. The card shows it going; you are told when it has finished. **Sign-in links** gives each person a link to choose their own password.
+4. **Keep it fresh.** Tick **Bring what’s new every night** (or press **Bring what’s new since**) until the day you switch.
+5. **Pick the switch-over day.** Under **Ready to switch?**, set **Switch-over day**: the admins are reminded the day before, on the day and two days after, and **Switch-over day plan (.txt)** writes the day out in order.
+6. **On the day.** **Tell everyone** (now, or by itself that morning), change the domains' MX records, and watch **Ready to switch?**: it counts who has signed in since the day began, and reminds or lists those who haven't.
+7. **Two days after.** **Bring what’s new since** once more, untick the nightly run, **Verify the move**, then remove the Client ID at Google and **Disconnect**. **What was done (activity)** shows everything the move did.
+
+
 **Settings → Move here from another service** has the steps for each, and brings the export in. Nothing in the old account is changed or deleted, and what's already here is skipped, so it can be done again later to catch up (each time adds a new Drive folder).
 
 - **Google Workspace or Gmail:** a **Google Takeout** .zip (takeout.google.com, with Calendar, Contacts, Drive, Keep, Mail and Tasks ticked; each part of a split export in turn):

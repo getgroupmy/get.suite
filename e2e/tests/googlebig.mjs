@@ -385,6 +385,21 @@ await step('Ready to switch? stays open across a reload of the tab', async () =>
   if (await other.getByRole('group', { name: 'Before you switch' }).count()) throw new Error('opened in a new tab too');
   await other.close();
 });
+await step('the README’s step-by-step for a whole company names only things that are on the card', async () => {
+  const fs = await import('node:fs');
+  const readme = fs.readFileSync(`${ROOT}/README.md`, 'utf8');
+  const part = readme.split('### A whole company from Google Workspace, step by step')[1].split(/\n\n(?!\d\.)/).slice(0, 3).join('\n\n'); // (the heading's lines and its numbered steps)
+  const names = [...new Set([...part.matchAll(/\*\*([^*]+)\*\*/g)].map((m) => m[1]).filter((x) => !x.endsWith('.') && !x.includes('→')))];
+  if (names.length < 10) throw new Error(`only ${names.length} names: ${names.join(' | ')}`);
+  await page.goto(`${B}/admin?tab=moving&ready=1`);
+  await card.getByRole('group', { name: 'Before you switch' }).waitFor({ timeout: 15000 });
+  const missing = [];
+  for (const name of names) {
+    const there = card.getByRole('button', { name, exact: true }).or(card.getByText(name, { exact: false }));
+    if (!(await there.count())) missing.push(name);
+  }
+  if (missing.length) throw new Error(`named in the README but not on the card: ${missing.join(' | ')}`);
+});
 await step('Admin → Activity, “Moving from Google”: just what was done for the move', async () => {
   // (from Moving here → Ready to switch?: What was done (activity) opens it filtered)
   await page.goto(`${B}/admin`);
