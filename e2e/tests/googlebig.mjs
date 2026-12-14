@@ -283,6 +283,16 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   const plan2 = (await api(page, 'GET', '/orgs/current/migration/google/switch-plan')).body.text;
   if (!/\nThe day: \w+day, \d{1,2} \w+ \d{4}\.\n/.test(plan2)) throw new Error(`the plan's day: ${plan2.slice(0, 200)}`);
   await page.screenshot({ path: `${SP}/shots/big-switch-day.png` });
+  // Tell everyone can now go up by itself that morning (the one up already is said).
+  await card.getByRole('group', { name: 'Before you switch' }).getByRole('button', { name: 'Tell everyone' }).click();
+  const tellDay = card.getByRole('group', { name: 'Tell everyone' });
+  await tellDay.getByText(/^One is already up, from /).waitFor();
+  await tellDay.getByRole('button', { name: /^On the switch-over day \(/ }).click();
+  await tellDay.getByText(/^It goes up on /).waitFor();
+  const morning = new Date(`${tomorrow}T07:00:00`).getTime();
+  const anns = (await api(page, 'GET', '/announcements/all')).body;
+  const list = Array.isArray(anns) ? anns : anns?.items || anns?.announcements || [];
+  if (!list.some((x) => x.starts_at === morning && /^We’ve moved from Google/.test(x.text))) throw new Error(`announcements: ${JSON.stringify(anns).slice(0, 500)}`);
   const users = (await api(page, 'GET', '/users')).body;
   const bo = (users.users || users).find((u) => u.username === 'bo@acme.com');
   if (!bo || !bo.disabled) throw new Error(`Bo here: ${JSON.stringify(bo)}`);

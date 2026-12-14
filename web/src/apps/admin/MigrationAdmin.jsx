@@ -235,12 +235,15 @@ function GoogleWorkspace() {
               </div>
               {tell && (
                 <div className="stack" role="group" aria-label="Tell everyone" style={{ gap: 6 }}>
-                  {tell.done ? <p role="status" style={{ margin: 0 }}><strong>Posted.</strong> Everyone sees it at the top of Workspace until they dismiss it (Admin → Announcements takes it down).</p> : <>
-                    {tell.posted && <p className="muted small" style={{ margin: 0 }}>One is already up, from {new Date(tell.posted.created_at).toLocaleDateString()}: “{tell.posted.text}”</p>}
+                  {tell.done ? <p role="status" style={{ margin: 0 }}>{tell.done === 'day'
+                    ? <><strong>It goes up on {new Date(tell.on_day.starts_at).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</strong>, at {new Date(tell.on_day.starts_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}: everyone sees it at the top of Workspace from then (Admin → Announcements changes or takes it down).</>
+                    : <><strong>Posted.</strong> Everyone sees it at the top of Workspace until they dismiss it (Admin → Announcements takes it down).</>}</p> : <>
+                    {tell.posted && <p className="muted small" style={{ margin: 0 }}>{tell.posted.starts_at > Date.now() ? `One goes up on ${new Date(tell.posted.starts_at).toLocaleDateString()}` : `One is already up, from ${new Date(tell.posted.created_at).toLocaleDateString()}`}: “{tell.posted.text}”</p>}
                     <label className="field"><span>An announcement to everyone in the company</span>
                       <textarea className="input" rows={3} maxLength={300} value={tell.text} onChange={(e) => setTell({ ...tell, text: e.target.value })} /></label>
                     <div className="row" style={{ gap: 8 }}>
-                      <button type="button" className="btn primary" disabled={busy || !tell.text.trim()} onClick={() => run(async () => { await post('/announcements', { text: tell.text.trim(), link: tell.link || null, tone: 'info' }); setTell({ ...tell, done: true }); })}>Post to everyone</button>
+                      <button type="button" className="btn primary" disabled={busy || !tell.text.trim()} onClick={() => run(async () => { await post('/announcements', { text: tell.text.trim(), link: tell.link || null, tone: 'info' }); setTell({ ...tell, done: true }); })}>Post to everyone now</button>
+                      {tell.on_day && <button type="button" className="btn" disabled={busy || !tell.text.trim()} onClick={() => run(async () => { await post('/announcements', { text: tell.text.trim(), link: tell.link || null, tone: 'info', starts_at: tell.on_day.starts_at }); setTell({ ...tell, done: 'day' }); })}>On the switch-over day ({new Date(`${tell.on_day.day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })})</button>}
                       <button type="button" className="btn" disabled={busy} onClick={() => setTell(null)}>Cancel</button>
                     </div>
                   </>}

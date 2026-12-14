@@ -1615,8 +1615,11 @@ export function switchAnnouncement(orgId) {
   const what = ['calendars', 'contacts', 'Drive files', ...((run?.drives || []).length ? ['shared drives'] : []), ...(run?.chat ? ['Chat history'] : [])];
   const list = `${what.slice(0, -1).join(', ')} and ${what.at(-1)}`;
   const text = `We’ve moved from Google: ${people ? `everyone’s ${list} (${n(people, 'person', 'people')})` : `your ${list}`} are here in Workspace. From now on, please use Workspace, not Google. Sign in with your usual address.`;
-  const posted = q("SELECT id, text, created_at FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%' AND (until IS NULL OR until > ?) ORDER BY created_at DESC").get(orgId, Date.now()) || null;
-  return { text: text.slice(0, 300), link: '/', posted };
+  const posted = q("SELECT id, text, created_at, starts_at FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%' AND (until IS NULL OR until > ?) ORDER BY created_at DESC").get(orgId, Date.now()) || null;
+  // (a switch-over day picked, still to come: it can go up by itself that morning, at 7 by the server's clock)
+  const day = q('SELECT g_switch_day FROM orgs WHERE id = ?').get(orgId)?.g_switch_day;
+  const morning = day ? new Date(`${day}T07:00:00`).getTime() : null;
+  return { text: text.slice(0, 300), link: '/', posted, ...(morning > Date.now() && { on_day: { day, starts_at: morning } }) };
 }
 
 /**
@@ -1649,8 +1652,10 @@ export async function switchDayPlan(orgId, { steps, mail = mailEnabled(), now = 
     }
     step('Check: Ready to switch? says “New mail for … arrives here” for each domain (Admin → Email checks the records too).');
   } else if (!mail) step('Mail isn’t set up on this server: leave the MX records as they are, and the company’s mail stays at Google.');
-  const told = q("SELECT 1 FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%' AND (until IS NULL OR until > ?)").get(orgId, now);
-  step(told ? 'Everyone has been told (the announcement is up): send the same words by email if some don’t sign in often.' : 'Ready to switch? → Tell everyone: an announcement everyone sees at the top of Workspace.');
+  const told = q("SELECT starts_at FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%' AND (until IS NULL OR until > ?) ORDER BY created_at DESC").get(orgId, now);
+  step(!told ? 'Ready to switch? → Tell everyone: an announcement everyone sees at the top of Workspace.'
+    : told.starts_at > now ? `The announcement goes up by itself at ${day(told.starts_at)}: check it is there, and send the same words by email if some don’t sign in often.`
+      : 'Everyone has been told (the announcement is up): send the same words by email if some don’t sign in often.');
   out.push('', 'TWO DAYS LATER (once mail sent during the change has arrived)');
   step(`Bring what’s new since once more${mail ? ': mail that still reached Gmail while the change spread comes over too' : ''}.`);
   if (o.g_nightly) step('Untick “Bring what’s new every night”: nothing new arrives at Google any more.');

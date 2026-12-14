@@ -1478,6 +1478,18 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   setSwitchDay(orgId, '2027-04-10', { now: at('2027-04-01') });
   assert.deepEqual(switchDayReminders({ now: at('2027-04-13') }), [[orgId, 'after']]);
   assert.deepEqual(switchDayReminders({ now: at('2027-04-14') }), []);
+  // Tell everyone can go up by itself that morning (7 by the server's clock); the plan says so.
+  const { switchAnnouncement } = await import('../src/migrate/googledomain.js');
+  setSwitchDay(orgId, '2027-03-10');
+  const onDay = switchAnnouncement(orgId);
+  assert.deepEqual(onDay.on_day, { day: '2027-03-10', starts_at: new Date('2027-03-10T07:00:00').getTime() });
+  const up = await ana('POST', '/api/announcements', { text: onDay.text, link: '/', tone: 'info', starts_at: onDay.on_day.starts_at });
+  assert.equal(up.status, 201, JSON.stringify(up.body));
+  assert.equal(switchAnnouncement(orgId).posted.starts_at, onDay.on_day.starts_at);
+  assert.match(await switchDayPlan(orgId, { steps: later, mail: false }), /The announcement goes up by itself at 2027-03-10 \d\d:\d\d UTC: check it is there/);
+  q("DELETE FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%'").run(orgId);
+  setSwitchDay(orgId, '2026-01-01', { now: Date.parse('2025-12-01T12:00:00') }); // (a day gone by: no morning to post on)
+  assert.equal(switchAnnouncement(orgId).on_day, undefined);
   // Through the API: cleared with null; nothing is said for no day.
   assert.equal((await ana('PUT', '/api/orgs/current/migration/google/switch-day', { day: 'nope' })).status, 400);
   assert.deepEqual((await ana('PUT', '/api/orgs/current/migration/google/switch-day', { day: null })).body, { switch_day: null });
