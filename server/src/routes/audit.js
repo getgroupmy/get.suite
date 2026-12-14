@@ -15,12 +15,15 @@ export default function auditRoutes() {
   const r = Router();
   r.use(requireAdmin);
 
+  // Named sets of actions: "google-move" is everything done for the move from Google Workspace (connecting, the runs,
+  // the switch-over day and its reminders, sign-in links, and a leaver's work handed over).
+  const SETS = { 'google-move': () => [...Object.keys(ACTIONS).filter((k) => k === 'migration.google' || k.startsWith('migration.google_')), 'user.signin_links', 'user.give_files', 'user.left_mail_off'] };
   const query = (req) => {
     const org = req.query.org_id && req.user.is_super ? String(req.query.org_id) : req.user.org_id;
     const where = ['org_id = ?'];
     const args = [org];
     if (req.query.action) {
-      const acts = String(req.query.action).split(',').filter((a) => ACTIONS[a] || Object.keys(ACTIONS).some((k) => k.startsWith(`${a}.`) || k === a));
+      const acts = String(req.query.action).split(',').flatMap((a) => (SETS[a] ? SETS[a]() : [a])).filter((a) => ACTIONS[a] || Object.keys(ACTIONS).some((k) => k.startsWith(`${a}.`) || k === a));
       if (!acts.length) throw bad('Unknown kind of activity');
       // "user" means every user.* action; "sign-in" includes failed ones.
       where.push(`(${acts.map(() => '(action = ? OR action LIKE ?)').join(' OR ')})`);

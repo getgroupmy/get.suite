@@ -12,6 +12,7 @@ const KINDS = [
   ['user', 'People'],
   ['company,domain,alias', 'Company and mail settings'],
   ['file,link,trash', 'Files and sharing'],
+  ['google-move', 'Moving from Google'],
 ];
 const when = (ms) => new Date(ms).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 const dayStart = (s) => (s ? new Date(`${s}T00:00`).getTime() : '');

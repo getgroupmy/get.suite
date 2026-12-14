@@ -353,6 +353,17 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   await bob.context().close();
   errors = errors.filter((e) => !/40\d|50\d/.test(e));
 });
+await step('Admin → Activity, “Moving from Google”: just what was done for the move', async () => {
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Activity' }).or(page.getByRole('button', { name: 'Activity' })).first().click();
+  await page.getByLabel('Kind of activity').selectOption({ label: 'Moving from Google' });
+  const rows = page.locator('table.activity tbody tr');
+  await rows.filter({ hasText: 'Picked the day to switch over from Google' }).first().waitFor({ timeout: 10000 });
+  await rows.filter({ hasText: 'Noted asking people directly to sign in' }).first().waitFor();
+  const texts = await rows.allInnerTexts();
+  if (texts.some((t) => /Signed in|Posted an announcement/.test(t))) throw new Error(`other activity shown: ${texts.filter((t) => /Signed in|Posted an announcement/.test(t)).slice(0, 3).join(' | ')}`);
+  await page.screenshot({ path: `${SP}/shots/big-activity.png` });
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();

@@ -1606,6 +1606,12 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const mailed = await ana('POST', '/api/users/gone-here/give-files', { mail_to: anaId });
   assert.deepEqual([mailed.status, mailed.body.mail_to], [200, 'ana@acme.com']);
   assert.match(buildMailConfig()['sieve/gone@acme.com.sieve'] || '', /redirect :copy "ana@acme\.com";/);
+  // Admin → Activity's "Moving from Google": just what was done for the move, the handing over included.
+  const moveLog = (await ana('GET', '/api/audit?action=google-move')).body.entries;
+  const kinds = new Set(moveLog.map((e) => e.action));
+  assert.ok(['migration.google_switch_day', 'migration.google_signin_asked', 'user.give_files'].every((k) => kinds.has(k)), [...kinds].join(' '));
+  assert.ok([...kinds].every((k) => /^migration\.google(_|$)/.test(k) || ['user.signin_links', 'user.give_files', 'user.left_mail_off'].includes(k)), [...kinds].join(' '));
+  assert.equal((await ana('GET', '/api/audit?action=google-move,announcement')).status, 200);
   // (not while Ana's own account is off)
   q('UPDATE users SET disabled = 1 WHERE id = ?').run(anaId);
   assert.equal(buildMailConfig()['sieve/gone@acme.com.sieve'], undefined);
