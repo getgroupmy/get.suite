@@ -28,6 +28,7 @@ function GoogleWorkspace() {
   const [checking, setChecking] = useState(false); // the one click is looking at what Google allows
   const [hold, setHold] = useState(false); // the move waits: the check found things to set first
   const [tallying, setTallying] = useState(false); // a count against Google, asked for here, is going
+  const [links, setLinks] = useState(null); // one-time sign-in links for those who haven't chosen a password yet, when made
   const [proof, setProof] = useState(null); // what is at Google against what arrived here, when asked
   const [ready, setReady] = useState(null); // what is left before switching over, when asked
   useEffect(() => { get('/orgs/current/migration/google').then(setG).catch(() => setG({ configured: false })); }, []);
@@ -154,11 +155,24 @@ function GoogleWorkspace() {
           <div className="row wrap">
             <button type="button" className="btn" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setChecks(null); setChecks((await get('/orgs/current/migration/google/check')).checks); setG(await get('/orgs/current/migration/google')); })}>Check what Google allows</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setLinks(await post('/orgs/current/migration/signin-links', {})); })}>Sign-in links</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setReady(null); setReady((await get('/orgs/current/migration/google/switch')).steps); })}>Ready to switch?</button>
             {g.run && <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { setProof(null); setTallying(true); try { setProof(await get('/orgs/current/migration/google/verify')); } finally { setTallying(false); get('/orgs/current/migration/google').then(setG).catch(() => {}); } })}>Verify the move</button>}
             {canRetry && <button type="button" className="btn" disabled={busy} title="Brings again only the people and shared drives found short of files, not everyone" onClick={retryShort}>Retry what’s missing</button>}
             <button type="button" className="link-btn small" disabled={busy} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { clear: true })); setPlan(null); setDone(null); toast('Disconnected: the key is forgotten'); })}>Disconnect</button>
           </div>
+          {links && (
+            <div className="stack" role="group" aria-label="Sign-in links" style={{ gap: 4 }}>
+              {links.people.length === 0 ? <p style={{ margin: 0 }}><strong>Everyone has chosen their own password.</strong> No links needed.</p> : <>
+                <p style={{ margin: 0 }}><strong>{links.people.length}</strong> {links.people.length === 1 ? 'person hasn’t' : 'people haven’t'} chosen a password yet. Each link below lets one person choose theirs: it works once, until {new Date(links.expires_at).toLocaleDateString()}. Making links again stops these.</p>
+                <ul className="gws-people small" style={{ maxHeight: 'none' }}>
+                  {links.people.slice(0, 200).map((p) => <li key={p.username}>{p.name} <span className="muted">· {p.username}</span> <input readOnly className="input small" style={{ width: '100%' }} aria-label={`Sign-in link for ${p.name}`} value={p.link} onFocus={(e) => e.target.select()} />
+                    {p.sent ? <span className="muted"> · emailed to {p.sent}</span> : p.send_error ? <span className="error"> · couldn’t be emailed: {p.send_error}</span> : p.no_address ? <span className="muted"> · no home address known: hand this one out</span> : null}</li>)}
+                </ul>
+                {links.can_email && !links.people.some((p) => p.sent) && <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => run(async () => { setLinks(await post('/orgs/current/migration/signin-links', { send: true })); })}>Email each their link at home ({links.people.filter((p) => !p.no_address).length})</button>}
+              </>}
+            </div>
+          )}
           {proof && (() => {
             const seen = proof.people.filter((p) => !p.error), short = proof.people.filter((p) => !p.ok);
             const drives = proof.drives || [], readDrives = drives.filter((d) => !d.error), shortDrives = drives.filter((d) => !d.ok);
@@ -286,6 +300,7 @@ function GoogleWorkspace() {
               <p style={{ margin: 0 }}><strong>{done.created}</strong> {done.created === 1 ? 'account' : 'accounts'} made. The passwords are shown only now:</p>
               {done.created > 0 && <ul className="gws-people small">{done.rows.filter((r) => r.created).slice(0, 50).map((r) => <li key={r.email}>{r.name} <span className="muted">· {r.email} ·</span> <code>{r.password}</code></li>)}</ul>}
               {done.created > 0 && <button type="button" className="btn" style={{ alignSelf: 'flex-start' }} onClick={download}>Download sign-in details (CSV)</button>}
+              {done.created > 0 && <p className="muted small" style={{ margin: 0 }}>Or, instead of handing out passwords, give each person a link to choose their own: <strong>Sign-in links</strong>, above.</p>}
               {failed.length > 0 && <><p className="error small" style={{ margin: 0 }}>{failed.length} couldn’t be added:</p>
                 <ul className="gws-people small">{failed.slice(0, 50).map((r) => <li key={r.line}>{r.email || r.name} <span className="muted">· {r.error}</span></li>)}</ul></>}
             </div>

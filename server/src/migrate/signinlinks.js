@@ -1,0 +1,64 @@
+// Sign-in links for people whose accounts were made for them (Move the whole company here makes everyone's at once):
+// instead of the admin handing out the passwords shown once, each person gets a one-time link to choose their own,
+// which the admin can copy, or have emailed to the person's home address (the recovery address Google had for them).
+import crypto from 'node:crypto';
+import { q, tx } from '../db.js';
+import { smtpFor } from '../mail/imap.js';
+import { mailEnabled } from '../mail/config.js';
+
+export const LINK_DAYS = 7;
+const hash = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
+let ready = false;
+const ensure = () => {
+  if (ready) return;
+  // (the table is made with "Forgot password?"; a link made here is marked as a welcome, for the page it opens)
+  q(`CREATE TABLE IF NOT EXISTS password_resets (token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER)`).run();
+  if (!q('PRAGMA table_info(password_resets)').all().some((c) => c.name === 'welcome')) q('ALTER TABLE password_resets ADD COLUMN welcome INTEGER').run();
+  ready = true;
+};
+
+/** How a link is emailed (replaceable in tests): from the person's own new address, to their home address. */
+let welcomeMailer = async (user, to, link, company) => {
+  await smtpFor(user).sendMail({
+    from: { name: company || 'Workspace', address: user.username }, to, subject: `Your new ${company || 'Workspace'} account is ready`,
+    text: [`${company || 'Your company'} has moved to Workspace, and your account ${user.username} is ready.`, '',
+      `Choose your password here (the link works once, for ${LINK_DAYS} days):`, link, '',
+      'Your calendars, contacts, files and Chat are already there.'].join('\n'),
+  });
+};
+export const setWelcomeMailer = (fn) => { welcomeMailer = fn; };
+
+/** Those who haven't chosen a password of their own yet (the accounts made for them), other than `exceptId`. */
+export const waitingForPassword = (orgId, exceptId) => q('SELECT id, username, name, recovery_email FROM users WHERE org_id = ? AND disabled = 0 AND must_change_password = 1 AND id != ? ORDER BY name')
+  .all(orgId, exceptId || '');
+
+/**
+ * A fresh one-time link for each of them (any earlier link of theirs stops working), and with `send` (when this
+ * server sends mail) each one emailed to their home address. → { people: [{ name, username, link, sent?, send_error?,
+ * no_address? }], expires_at, can_email }. The links are only ever in this answer: what is kept is their hash.
+ */
+export async function makeSignInLinks(orgId, { base, exceptId, send = false, company = null, mail = mailEnabled() } = {}) {
+  ensure();
+  const t = Date.now(), expires = t + LINK_DAYS * 864e5;
+  const people = waitingForPassword(orgId, exceptId).map((u) => ({ ...u, token: crypto.randomBytes(32).toString('base64url') }));
+  tx(() => {
+    for (const p of people) {
+      q('UPDATE password_resets SET used_at = ? WHERE user_id = ? AND used_at IS NULL').run(t, p.id); // (only the newest works)
+      q('INSERT INTO password_resets (token_hash, user_id, created_at, expires_at, welcome) VALUES (?, ?, ?, ?, 1)').run(hash(p.token), p.id, t, expires);
+    }
+  });
+  const out = [];
+  for (const p of people) {
+    const link = `${base}/reset/${p.token}`;
+    const row = { name: p.name, username: p.username, link, ...(!p.recovery_email && { no_address: true }) };
+    if (send && mail && p.recovery_email) {
+      try { await welcomeMailer(p, p.recovery_email, link, company); row.sent = p.recovery_email; }
+      catch (e) { row.send_error = String(e.message || e).slice(0, 200); }
+    }
+    out.push(row);
+  }
+  return { people: out, expires_at: expires, can_email: !!mail && out.some((p) => !p.no_address) };
+}
+/** Is this reset link one made as a welcome? (the page then says "choose your password") */
+export const isWelcome = (tokenHash) => { ensure(); return !!q('SELECT welcome FROM password_resets WHERE token_hash = ?').get(tokenHash)?.welcome; };

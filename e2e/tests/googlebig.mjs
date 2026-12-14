@@ -124,6 +124,38 @@ await step('one click lists Google’s people once: the check reads the list, an
   if (dirPages - before !== 2) throw new Error(`the list of people was asked for ${dirPages - before} times in one click`);
   errors = errors.filter((e) => !/40\d|50\d/.test(e));
 });
+await step('sign-in links: each person the move made an account for gets a link to choose their own password', async () => {
+  await card.getByRole('button', { name: 'Sign-in links' }).click();
+  const links = card.getByRole('group', { name: 'Sign-in links' });
+  await links.getByText(/2 people haven’t chosen a password yet/).waitFor({ timeout: 20000 });
+  await links.locator('li', { hasText: 'Bo Lind' }).getByText(/no home address known: hand this one out/).waitFor();
+  if (await links.getByText('Olivia Owner').count()) throw new Error('the admin has a link');
+  if (await links.getByRole('button', { name: /Email each their link/ }).count()) throw new Error('offered to email without mail set up');
+  const link = await links.getByLabel('Sign-in link for Bo Lind').inputValue();
+  if (!/\/reset\/[A-Za-z0-9_-]{43}$/.test(link)) throw new Error(`the link: ${link}`);
+  await page.screenshot({ path: `${SP}/shots/big-links.png`, fullPage: true });
+  // Bo opens it (no account session), chooses his password, and signs in with it.
+  const bo = await (await browser.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+  bo.on('pageerror', (e) => errors.push(`bo: ${e.message}`));
+  await bo.goto(link);
+  await bo.getByRole('heading', { name: 'Choose your password' }).waitFor({ timeout: 20000 }).catch(async (e) => { throw new Error(`Bo's page: ${(await bo.locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 400)} ${e.message}`); });
+  await bo.getByText("Your account bo@acme.com is ready: choose the password you'll sign in with.").waitFor();
+  await bo.getByLabel('New password', { exact: true }).fill('bos own choice 42');
+  await bo.getByLabel('Confirm new password').fill('bos own choice 42');
+  await bo.getByRole('button', { name: 'Change password' }).click();
+  await bo.getByRole('status').getByText(/Sign in with the new one/).waitFor({ timeout: 20000 });
+  await bo.screenshot({ path: `${SP}/shots/big-bo-chose.png` });
+  const signed = await bo.evaluate(async () => (await fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: 'bo@acme.com', password: 'bos own choice 42' }) })).status);
+  if (signed !== 200) throw new Error(`Bo signing in: ${signed}`);
+  // Used: it doesn't work again; and the next links leave Bo out.
+  await bo.goto(link);
+  await bo.getByText(/This link has expired or been used/).waitFor({ timeout: 20000 });
+  await bo.context().close();
+  await card.getByRole('button', { name: 'Sign-in links' }).click();
+  await links.getByText(/^1 person hasn’t chosen a password yet/).waitFor({ timeout: 20000 });
+  if (await links.getByText('Bo Lind').count()) throw new Error('Bo, who chose his password, still has a link');
+  errors = errors.filter((e) => !/40\d|50\d/.test(e));
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();

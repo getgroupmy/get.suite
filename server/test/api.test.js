@@ -9864,6 +9864,57 @@ test('forgot password: a one-hour, one-use link to the recovery address; the sam
   assert.ok(actions.includes('password.reset') && actions.includes('password.reset_requested'));
 });
 
+test('sign-in links: each person whose account was made for them gets a one-time link to choose their own password', async () => {
+  const { q: db } = await import('../src/db.js');
+  const { makeSignInLinks, setWelcomeMailer } = await import('../src/migrate/signinlinks.js');
+  for (const [local, name] of [['newbie1', 'Nia Newbie'], ['newbie2', 'Ned Newbie']]) {
+    assert.equal((await owner('POST', '/api/users', { local, domain: 'acme.com', name, password: 'made up 12345', must_change_password: true })).status, 201);
+  }
+  db("UPDATE users SET recovery_email = 'nia@home.example' WHERE username = 'newbie1@acme.com'").run();
+  const plain = (method, url, body) => fetch(`${base}/api/auth${url}`, { method, headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: body && JSON.stringify(body) });
+  // Only an admin; the answer has a link for each who hasn't chosen a password (never the admin), none for someone who has.
+  const u = client(); await login(u, 'forgetful@acme.com', 'a new secret 42');
+  assert.equal((await u('POST', '/api/orgs/current/migration/signin-links', {})).status, 403);
+  const made = (await owner('POST', '/api/orgs/current/migration/signin-links', {})).body;
+  const nia = made.people.find((p) => p.username === 'newbie1@acme.com'), ned = made.people.find((p) => p.username === 'newbie2@acme.com');
+  assert.ok(nia && ned && !made.people.some((p) => p.username === 'forgetful@acme.com'));
+  assert.ok(!nia.no_address && ned.no_address && !nia.sent, JSON.stringify([nia, ned]));
+  assert.equal(made.can_email, false); // (this server doesn't send mail)
+  assert.ok(made.expires_at > Date.now() + 6.9 * 864e5 && made.expires_at < Date.now() + 7.1 * 864e5);
+  const tokenOf = (l) => l.split('/reset/')[1];
+  assert.match(tokenOf(nia.link), /^[A-Za-z0-9_-]{43}$/);
+  // The page it opens says it is a welcome; making links again stops the earlier one.
+  assert.deepEqual(await (await plain('GET', `/reset/${tokenOf(nia.link)}`)).json(), { username: 'newbie1@acme.com', welcome: true });
+  const again = (await owner('POST', '/api/orgs/current/migration/signin-links', {})).body;
+  const nia2 = again.people.find((p) => p.username === 'newbie1@acme.com');
+  assert.equal((await plain('GET', `/reset/${tokenOf(nia.link)}`)).status, 410);
+  // Ned chooses his password with his: he can sign in with it, his link is spent, and the next links leave him out.
+  const ned2 = again.people.find((p) => p.username === 'newbie2@acme.com');
+  assert.equal((await plain('POST', `/reset/${tokenOf(ned2.link)}`, { password: 'neds own choice 9' })).status, 200);
+  const n = client(); await login(n, 'newbie2@acme.com', 'neds own choice 9');
+  assert.equal((await n('GET', '/api/auth/me')).body.user.must_change_password, false);
+  const third = (await owner('POST', '/api/orgs/current/migration/signin-links', {})).body;
+  assert.ok(!third.people.some((p) => p.username === 'newbie2@acme.com') && third.people.some((p) => p.username === 'newbie1@acme.com'));
+  assert.equal((await plain('GET', `/reset/${tokenOf(nia2.link)}`)).status, 410);
+  // Emailed (where the server sends mail): to the home address, from their new one; a failure is said for that person.
+  const sent = [];
+  let failNext = false;
+  setWelcomeMailer(async (user, to, link, company) => { if (failNext) throw new Error('relay said no'); sent.push({ from: user.username, to, link, company }); });
+  const org = db("SELECT org_id FROM users WHERE username = 'newbie1@acme.com'").get().org_id;
+  const mailed = await makeSignInLinks(org, { base: 'https://ws.example', send: true, mail: true, company: 'Acme' });
+  const m = mailed.people.find((p) => p.username === 'newbie1@acme.com');
+  assert.equal(m.sent, 'nia@home.example');
+  assert.deepEqual(sent.find((x) => x.to === 'nia@home.example'), { from: 'newbie1@acme.com', to: 'nia@home.example', link: m.link, company: 'Acme' });
+  assert.ok(mailed.can_email && m.link.startsWith('https://ws.example/reset/'));
+  failNext = true;
+  const failed = await makeSignInLinks(org, { base: 'https://ws.example', send: true, mail: true });
+  assert.equal(failed.people.find((p) => p.username === 'newbie1@acme.com').send_error, 'relay said no');
+  // The activity log has the count, never a link.
+  const log = (await owner('GET', '/api/audit?limit=50')).body;
+  const e = (log.entries || log).find((x) => x.action === 'user.signin_links');
+  assert.ok(e && !JSON.stringify(e).includes('/reset/'), JSON.stringify(e));
+});
+
 test('a published spreadsheet carries each sheet\'s named ranges and the named functions its formulas use', async () => {
   const pub = (path) => fetch(`${base}/api/public/pub${path}`).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
   const sheet = (await owner('POST', '/api/files/new', { kind: 'sheet', name: 'Price list' })).body;

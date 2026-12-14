@@ -180,7 +180,7 @@ export function ResetPassword({ token }) {
   useEffect(() => {
     fetch(`/api/auth/reset/${encodeURIComponent(token)}`).then(async (r) => {
       const d = await r.json().catch(() => ({}));
-      setState(r.ok ? { username: d.username } : { error: d.error || 'This link has expired or been used.' });
+      setState(r.ok ? { username: d.username, welcome: !!d.welcome } : { error: d.error || 'This link has expired or been used.' });
     }).catch(() => setState({ error: 'The server could not be reached.' }));
   }, [token]);
   const submit = async (e) => {
@@ -196,12 +196,12 @@ export function ResetPassword({ token }) {
     <div className="auth-page">
       <form className="auth-card stack" onSubmit={submit} aria-label="Choose a new password">
         <div className="brand big"><BrandMark name="Workspace" /><span className="brand-text">Workspace</span></div>
-        <h1>Choose a new password</h1>
+        <h1>{state.welcome ? 'Choose your password' : 'Choose a new password'}</h1>
         {state.loading ? <p className="muted">Checking the link…</p>
           : state.error ? <><p className="error" role="alert">{state.error}</p><a className="btn" href="/">Back to sign in</a></>
           : state.done ? <><p role="status">Your password is changed, and you've been signed out everywhere. Sign in with the new one.</p><a className="btn primary" href="/">Sign in</a></>
           : <>
-            <p className="muted small" style={{ margin: 0 }}>For {state.username}. You'll be signed out on every device.</p>
+            <p className="muted small" style={{ margin: 0 }}>{state.welcome ? <>Your account {state.username} is ready: choose the password you'll sign in with.</> : <>For {state.username}. You'll be signed out on every device.</>}</p>
             <label className="field"><span>New password</span><input type="password" autoComplete="new-password" minLength={8} value={pw.password} onChange={(e) => setPw({ ...pw, password: e.target.value })} required autoFocus /></label>
             <label className="field"><span>Confirm new password</span><input type="password" autoComplete="new-password" value={pw.confirm} onChange={(e) => setPw({ ...pw, confirm: e.target.value })} required /></label>
             {error && <p className="error" role="alert">{error}</p>}

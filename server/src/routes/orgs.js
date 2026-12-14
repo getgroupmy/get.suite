@@ -4,6 +4,8 @@ import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock 
 import { migrationOf } from '../migrationstatus.js';
 import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
+import { makeSignInLinks } from '../migrate/signinlinks.js';
+import { baseUrl } from './calendar.js';
 import { cleanGoogleApp } from '../mail/googleimport.js';
 import { sweepInboxes } from '../mail/sweep.js';
 import { checkup, remind } from '../checkup.js';
@@ -410,6 +412,15 @@ export default function orgRoutes() {
   r.post('/current/migration/google/verify/stop', requireAdmin, (req, res) => {
     if (!stopCounting(req.user.org_id)) throw new HttpError(409, 'No count is going');
     res.json({ stopping: true });
+  });
+  // Sign-in links for those whose accounts were made for them and who haven't chosen a password yet: a one-time link
+  // each (7 days), to hand out, or ({ send: true }, when this server sends mail) emailed to their home address.
+  // Making them again stops the earlier ones. The links are only in this answer; the activity log has the count.
+  r.post('/current/migration/signin-links', requireAdmin, async (req, res) => {
+    const company = q('SELECT name FROM orgs WHERE id = ?').get(req.user.org_id)?.name || null;
+    const out = await makeSignInLinks(req.user.org_id, { base: baseUrl(req), exceptId: req.user.id, send: req.body?.send === true, company });
+    audit(req, 'user.signin_links', { details: { people: out.people.length, emailed: out.people.filter((p) => p.sent).length } });
+    res.json(out);
   });
   // The latest run as a CSV (a row a person, then groups, shared drives, Chat, and what couldn't be done).
   r.get('/current/migration/google/report', requireAdmin, (req, res) => {

@@ -25,6 +25,7 @@ import { newDeviceSignIn, passkeyChanged, accountChanged } from '../alerts.js';
 import { smtpFor } from '../mail/imap.js';
 import { ssoOf, orgForEmail, discover, newAttempt, takeAttempt, verifyIdToken, emailOf, ssoRequiredFor, ssoRequiredMessage, nameOf } from '../sso.js';
 import { baseUrl } from './calendar.js';
+import { isWelcome } from '../migrate/signinlinks.js';
 
 // "Forgot password?": a link (valid for an hour, once) sent to the personal recovery address someone
 // added in Settings. The reply never says whether the account exists or has an address.
@@ -279,7 +280,7 @@ export default function authRoutes({ secureCookies }) {
   r.get('/reset/:token', (req, res) => {
     const row = q('SELECT r.*, u.username FROM password_resets r JOIN users u ON u.id = r.user_id WHERE r.token_hash = ?').get(resetHash(req.params.token));
     if (!row || row.used_at || row.expires_at < Date.now()) throw new HttpError(410, 'This link has expired or been used. Ask for a new one from the sign-in page.');
-    res.json({ username: row.username });
+    res.json({ username: row.username, ...(isWelcome(row.token_hash) && { welcome: true }) });
   });
   r.post('/reset/:token', async (req, res) => {
     const row = q('SELECT * FROM password_resets WHERE token_hash = ?').get(resetHash(req.params.token));
