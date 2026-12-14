@@ -226,13 +226,22 @@ await step('“Still to look for”: Google Tasks not delegated is named with it
   const before = (await api(page, 'GET', '/audit?limit=500')).body;
   const rowsOf = (log) => (log.entries || log).filter((e) => e.action === 'takeout.restore' && e.target === 'bo@acme.com').map((e) => (typeof e.details === 'string' ? JSON.parse(e.details) : e.details) || {});
   const had = rowsOf(before).length;
+  // Ready to switch? says so too: who, and the scope to add.
+  await card.getByRole('button', { name: 'Ready to switch?' }).click();
+  await card.getByText(/✗ Everyone’s Forms, Tasks and Keep notes were looked for · Not yet: Google Tasks for \d+ (person|people) \(Bo Lind.*; scope https:\/\/www\.googleapis\.com\/auth\/tasks\.readonly\)/).waitFor({ timeout: 20000 })
+    .catch(async (e) => { throw new Error(`${e.message.split('\n')[0]}: ${(await card.innerText()).slice(0, 1500)}`); });
   tasksFor = true; // (the admin adds the scope at Google)
   const clicked = Date.now();
   await still.getByRole('button', { name: 'Look again' }).click();
   await until(async () => { const run = (await api(page, 'GET', '/orgs/current/migration/google')).body.run; return run?.status === 'done' && run.started_at >= clicked - 5000 && run.retry; }, 30000);
   await page.reload();
-  await card.getByRole('button', { name: 'Bring them over' }).waitFor({ timeout: 20000 }).catch(() => {});
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByRole('button', { name: 'Bring them over' }).waitFor({ timeout: 20000 });
+  await card.getByRole('group', { name: 'Calendars, contacts and Drive' }).getByText(/\d+ of \d+ done/).waitFor({ timeout: 20000 });
   if (await still.count()) throw new Error(`still listed after Look again: ${await still.innerText()}`);
+  await card.getByRole('button', { name: 'Ready to switch?' }).click();
+  await card.getByText(/✓ Everyone has an account here|Everyone at Google was read/).first().waitFor({ timeout: 20000 });
+  if (await card.getByText(/Forms, Tasks and Keep notes were looked for/).count()) throw new Error('Ready to switch? still says Forms, Tasks and Keep weren’t looked for');
   const after = rowsOf((await api(page, 'GET', '/audit?limit=500')).body);
   const fresh = after.slice(0, after.length - had); // (newest first)
   if (fresh.length !== 1 || !fresh[0].tasks_checked || !fresh[0].carried) throw new Error(`Bo’s new rows: ${JSON.stringify(fresh).slice(0, 600)}`);

@@ -1511,6 +1511,12 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
     if (miss.n) steps.push({ key: 'missing', label: 'Every file came from Google', ok: false, at: run.finished_at, detail: `${n(miss.n, 'file', 'files')} didn’t come from Google in the last run (${miss.names.slice(0, 5).join(', ')}${miss.n > Math.min(5, miss.names.length) ? '…' : ''}): Bring what’s new since tries ${miss.n === 1 ? 'it' : 'them'} again (the report says why ${miss.n === 1 ? 'it' : 'each'} didn’t come)` });
     // Chat conversations Google wouldn't give, even on the run's own second try.
     if (run.chat?.refused > 0) steps.push({ key: 'chat', label: 'Every Chat conversation came from Google', ok: false, at: run.finished_at, detail: `${n(run.chat.refused, 'conversation', 'conversations')} in Google Chat couldn’t be read in the last run, even on its second try: Bring what’s new since tries ${run.chat.refused === 1 ? 'it' : 'them'} again` });
+    // Forms, Tasks or Keep notes no run could look for yet (their scope wasn't delegated): who, and the scope to add.
+    const look = stillToLook(orgId);
+    if (look) {
+      const kinds = [['forms', 'Google Forms'], ['tasks', 'Google Tasks'], ['keep', 'Google Keep notes']].filter(([k]) => look[k]).map(([k, label]) => { const x = look[k]; return `${label} for ${n(x.count, 'person', 'people')} (${x.names.slice(0, 3).join(', ')}${x.count > 3 ? '…' : ''}; scope ${x.scope})`; });
+      steps.push({ key: 'looked', label: 'Everyone’s Forms, Tasks and Keep notes were looked for', ok: false, detail: `Not yet: ${kinds.join('; ')}. Add ${kinds.length === 1 && !look.forms ? 'the scope' : 'the scopes'} to the service account’s domain-wide delegation in Google’s Admin console, then Still to look for → Look again` });
+    }
     const fresh = now - (run.finished_at || 0) < 24 * 3600e3;
     // The last Verify the move: proof that it arrived, if it was made after the last run.
     const v = lastVerified(orgId), day = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ');

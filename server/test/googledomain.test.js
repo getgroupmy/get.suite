@@ -1044,6 +1044,10 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   const look = googleDomainOf(admin.org_id).to_look;
   assert.deepEqual(Object.keys(look), ['tasks'], JSON.stringify(look));
   assert.equal(look.tasks.scope, 'https://www.googleapis.com/auth/tasks.readonly');
+  // Ready to switch? says so too, with who and the scope (and not once they have been looked for).
+  const sw = (await ana('GET', '/api/orgs/current/migration/google/switch')).body;
+  const step = (sw.steps || []).find((x) => x.key === 'looked');
+  assert.ok(step && !step.ok && /^Not yet: Google Tasks for \d+ (person|people) \(.*Kim.*; scope https:\/\/www\.googleapis\.com\/auth\/tasks\.readonly\)\. Add the scope /.test(step.detail), JSON.stringify(step));
   assert.ok(look.tasks.names.some((n) => /^Kim/.test(n)) && look.tasks.count >= 1 && !look.tasks.emails, JSON.stringify(look));
   const { stillToLook } = await import('../src/migrate/googledomain.js');
   const visited = [];
@@ -1054,6 +1058,7 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   assert.ok(visited.includes('kim@acme.com') && visited.length === look.tasks.count, JSON.stringify(visited));
   assert.ok(lookRun.people.filter((p) => p.status === 'done').every((p) => visited.includes(p.email)), JSON.stringify(lookRun.people.map((p) => [p.email, p.status, p.error])));
   assert.equal(googleDomainOf(admin.org_id).to_look, undefined);
+  assert.equal(((await ana('GET', '/api/orgs/current/migration/google/switch')).body.steps || []).find((x) => x.key === 'looked'), undefined);
   q("DELETE FROM audit_log WHERE action = 'takeout.restore' AND rowid > (SELECT MAX(rowid) FROM audit_log WHERE action = 'takeout.restore') - ?").run(restores() - r0);
   for (const m of marked) q('UPDATE audit_log SET details = ? WHERE rowid = ?').run(m.details, m.id);
   assert.equal(r.status, 200);
