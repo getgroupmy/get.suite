@@ -209,6 +209,7 @@ function GoogleWorkspace() {
           {plan && (
             <div className="stack" role="status" aria-label="People at Google">
               <p style={{ margin: 0 }}><strong>{plan.counts.at_google}</strong> {plan.counts.at_google === 1 ? 'person' : 'people'} at Google · <strong>{plan.counts.here}</strong> already here{plan.counts.suspended > 0 && <> · <strong>{plan.counts.suspended}</strong> suspended there (left out)</>}</p>
+              {plan.counts.cut > 0 && <p className="error small" role="alert" style={{ margin: 0 }}>Google lists more than {plan.counts.cut} people, and only the first {plan.counts.cut} (by address) were read: the rest are not shown here and would not be moved. Set GOOGLE_MAX_PEOPLE higher on the server, start it again, and look again.</p>}
               {/* Addresses at a domain this company doesn't have here can't be made: said, with the way to bring them. */}
               {plan.counts.elsewhere > 0 && <p className="muted small gws-elsewhere" style={{ margin: 0 }}><strong>{plan.counts.elsewhere}</strong> at {plan.counts.elsewhere_domains.join(', ')}, which {plan.counts.elsewhere_domains.length === 1 ? 'isn’t a domain' : 'aren’t domains'} of this company here (left out). Once that domain is added to this company, look again to bring them.</p>}
               {plan.counts.to_add > 0 ? (

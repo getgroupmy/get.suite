@@ -1,0 +1,81 @@
+// e2e-env: GOOGLE_TOKEN_URL=http://127.0.0.1:8194/token GOOGLE_ADMIN_URL=http://127.0.0.1:8194 GOOGLE_API_URL=http://127.0.0.1:8194 GOOGLE_PEOPLE_URL=http://127.0.0.1:8194 GOOGLE_MAX_PEOPLE=2
+// A Google directory with more people than the server reads: the card says so, rather than leaving people out quietly.
+import { chromium } from 'playwright';
+const ROOT = new URL('../..', import.meta.url).pathname.replace(/\/$/, ''); // the repository
+const SP = process.argv[2];
+const B = process.env.BASE || 'http://localhost:8080';
+const browser = await chromium.launch();
+let errors = [];
+let failed = 0;
+const mk = async (who) => {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const p = await ctx.newPage();
+  p.on('pageerror', (e) => errors.push(`${who}: ${e.message}`));
+  p.on('console', (m) => m.type() === 'error' && !/40[0-4]|50[0-9]|Failed to fetch|ERR_CONNECTION|WebSocket|Content Security|sandboxed/.test(m.text()) && errors.push(`${who}: ${m.text()}`));
+  return p;
+};
+const page = await mk('olivia');
+const step = async (name, fn, p = page) => {
+  try { await fn(); console.log('PASS', name); }
+  catch (e) { failed++; console.log('FAIL', name, e.message.split('\n')[0], (String(e.stack).match(/e2e[\w-]*\.mjs:\d+/g) || []).slice(0, 2).join(' ')); await p.screenshot({ path: `${SP}/shots/fail-${name.replace(/\W+/g, '_')}.png` }); }
+};
+const api = (p, method, url, body) => p.evaluate(async ([m, u, b]) => {
+  const r = await fetch('/api' + u, { method: m, headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: b ? JSON.stringify(b) : undefined });
+  return { status: r.status, body: await r.json().catch(() => null) };
+}, [method, url, body]);
+const signIn = async (p, email) => { await p.goto(B); await p.evaluate(async (e) => fetch('/api/auth/login', { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json' }, body: JSON.stringify({ username: e, password: 'password123' }) }), email); };
+const until = async (fn, ms = 8000) => { const end = Date.now() + ms; let v; for (;;) { v = await fn(); if (v) return v; if (Date.now() > end) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 150)); } };
+await step('setup', async () => {
+  await page.goto(B);
+  await page.getByLabel('Your company name').fill('Acme Trading');
+  await page.getByLabel('Company domain').fill('acme.com');
+  await page.getByLabel('Your full name').fill('Olivia Owner');
+  await page.getByLabel('Address before @').fill('olivia');
+  await page.getByLabel('Password', { exact: true }).fill('password123');
+  await page.getByLabel('Confirm password').fill('password123');
+  await page.getByRole('button', { name: 'Create workspace' }).click();
+  await page.getByRole('link', { name: 'Drive', exact: true }).first().waitFor();
+});
+const http = await import('node:http');
+const crypto = await import('node:crypto');
+const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
+const key = JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
+// A stand-in for Google: three people, given two at a time.
+const g = http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  const json = (code, o) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(o)); };
+  if (u.pathname === '/token') {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => json(200, { access_token: 'tok', expires_in: 3600 }));
+    return undefined;
+  }
+  if (u.pathname === '/admin/directory/v1/users') return json(200, u.searchParams.get('pageToken') === 'p2'
+    ? { users: [{ id: '3', primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' } }] }
+    : { users: [{ id: '2', primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' } }, { id: '4', primaryEmail: 'cy@acme.com', name: { fullName: 'Cy Moss' } }], nextPageToken: 'p2' });
+  return json(200, {});
+});
+await new Promise((r) => g.listen(8194, '127.0.0.1', r));
+const card = page.getByRole('region', { name: 'Everyone from Google Workspace' });
+await step('more people at Google than are read: the people found say so, and so does “Ready to switch?”', async () => {
+  const saved = await api(page, 'PUT', '/orgs/current/migration/google', { key, admin: 'olivia@acme.com' });
+  if (saved.status !== 200) throw new Error(`connecting: ${JSON.stringify(saved).slice(0, 300)}`);
+  await page.goto(`${B}/admin`);
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click();
+  await card.getByRole('button', { name: 'Find people at Google' }).click();
+  const found = card.getByRole('status', { name: 'People at Google' });
+  await found.getByText(/2 people at Google/).waitFor({ timeout: 20000 });
+  await found.getByRole('alert').getByText(/Google lists more than 2 people, and only the first 2 \(by address\) were read: the rest are not shown here and would not be moved\./).waitFor();
+  if (await found.getByText('Kim Park').count()) throw new Error('Kim, past the limit, is listed');
+  await card.getByRole('button', { name: 'Ready to switch?' }).click();
+  await card.getByText(/✗ Everyone at Google was read/).waitFor({ timeout: 20000 });
+  await card.getByText(/Google lists more than 2 people, and only the first 2 \(by address\) are read/).waitFor();
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: `${SP}/shots/big-directory.png`, fullPage: true });
+  errors = errors.filter((e) => !/40\d|50\d/.test(e));
+});
+if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
+console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
+await browser.close();
+g.close();
+process.exit(failed ? 1 : 0);

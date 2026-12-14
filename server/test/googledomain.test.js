@@ -1417,6 +1417,20 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.equal(lastVerified(admin.org_id).people_counted, bigDone.people.length);
   await verifyMove(admin.org_id);
   const { stopCounting } = await import('../src/migrate/googledomain.js');
+  // More people at Google than the limit read: the list is cut there and says so (the plan and Ready to switch? too).
+  process.env.GOOGLE_MAX_PEOPLE = '3';
+  try {
+    const { directoryPeople: dp, directoryPlan: dpl } = await import('../src/migrate/googledomain.js');
+    const few = await dp(admin.org_id);
+    assert.deepEqual([few.length, few.cut], [3, 3]);
+    assert.equal(dpl(admin.org_id, few).counts.cut, 3);
+    const cutStep = (await switchChecklist(admin.org_id, { mx: async () => true })).find((s) => s.key === 'directory');
+    assert.ok(cutStep && !cutStep.ok && /more than 3 people, and only the first 3/.test(cutStep.detail), JSON.stringify(cutStep));
+  } finally { delete process.env.GOOGLE_MAX_PEOPLE; }
+  const { directoryPeople: dpAll, directoryPlan: dplAll } = await import('../src/migrate/googledomain.js');
+  const allOf = await dpAll(admin.org_id);
+  assert.ok(allOf.length > 3 && allOf.cut === undefined && !('cut' in dplAll(admin.org_id, allOf).counts));
+  assert.ok(!(await switchChecklist(admin.org_id, { mx: async () => true })).some((s) => s.key === 'directory'));
   // A count that is going can be stopped: it ends after the people it is on, and what was verified before stays as it was.
   const keptBefore = JSON.stringify(lastVerified(admin.org_id));
   USERS.push(...crowd);

@@ -60,7 +60,9 @@ export const DATA_SCOPES = ['https://www.googleapis.com/auth/calendar.readonly',
 export const MAIL_SCOPE = 'https://mail.google.com/';
 const IMAP_HOST = () => process.env.GOOGLE_IMAP_HOST || 'imap.gmail.com';
 const MAIL_AT_ONCE = 3;
-const MAX_PEOPLE = 5000;
+// The most people read from Google's directory (a guard against a list without end; GOOGLE_MAX_PEOPLE sets another).
+// A directory with more is cut there, and said to be: the list carries `cut` (the limit), and so does the plan.
+const maxPeople = () => Math.max(1, Number(process.env.GOOGLE_MAX_PEOPLE) || 100000);
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -869,7 +871,7 @@ export async function checkGoogle(orgId) {
 export async function directoryPeople(orgId) {
   const sa = saved(orgId);
   const token = await tokenFor(sa, sa.admin, DIRECTORY_SCOPE);
-  const people = [];
+  const people = [], most = maxPeople();
   let page = '';
   do {
     const url = `${ADMIN()}/admin/directory/v1/users?customer=my_customer&maxResults=500&orderBy=email&projection=full${page ? `&pageToken=${encodeURIComponent(page)}` : ''}`;
@@ -893,8 +895,11 @@ export async function directoryPeople(orgId) {
         ...extraAddresses(u, email) });
     }
     page = j.nextPageToken || '';
-  } while (page && people.length < MAX_PEOPLE);
-  return people.sort((a, b) => a.name.localeCompare(b.name));
+  } while (page && people.length < most);
+  const cut = !!page || people.length > most; // (Google had more to give)
+  const list = people.slice(0, most).sort((a, b) => a.name.localeCompare(b.name));
+  if (cut) list.cut = most;
+  return list;
 }
 
 /**
@@ -911,7 +916,7 @@ export function directoryPlan(orgId, people) {
   const known = new Set([...have, ...add.map((p) => p.email)]);
   const csv = [['Name', 'Email', 'Admin', 'Job title', 'Department', 'Phone', 'Manager'], ...add.map((p) => [p.name, p.email, p.admin ? 'yes' : '', p.job_title || '', p.department || '', p.phone || '', p.manager && known.has(p.manager) ? p.manager : ''])].map((l) => l.map((v) => csvCell(v)).join(',')).join('\r\n');
   return { people: rows, csv, counts: { at_google: rows.length, here: rows.filter((p) => p.here).length, suspended: rows.filter((p) => p.suspended && !p.here).length,
-    elsewhere: rows.filter((p) => p.elsewhere && !p.here && !p.suspended).length, elsewhere_domains: [...new Set(rows.filter((p) => p.elsewhere && !p.here && !p.suspended).map((p) => p.email.split('@')[1]))].sort().slice(0, 10), to_add: add.length } };
+    elsewhere: rows.filter((p) => p.elsewhere && !p.here && !p.suspended).length, elsewhere_domains: [...new Set(rows.filter((p) => p.elsewhere && !p.here && !p.suspended).map((p) => p.email.split('@')[1]))].sort().slice(0, 10), to_add: add.length, ...(people.cut && { cut: people.cut }) } };
 }
 
 /**
@@ -1422,6 +1427,8 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
   const steps = [], n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
   try {
     const plan = directoryPlan(orgId, await directoryPeople(orgId)), c = plan.counts;
+    // More people at Google than are read: nobody past the limit is moved or counted, so the switch isn't ready.
+    if (c.cut) steps.push({ key: 'directory', label: 'Everyone at Google was read', ok: false, detail: `Google lists more than ${c.cut} people, and only the first ${c.cut} (by address) are read: the rest are not moved, and not counted here. Set GOOGLE_MAX_PEOPLE higher on the server and start it again` });
     steps.push({ key: 'accounts', label: 'Everyone at Google has an account here', ok: c.to_add === 0, detail: c.to_add ? `${n(c.to_add, 'person', 'people')} at Google ${c.to_add === 1 ? 'has' : 'have'} no account here yet: Move the whole company here makes them` : `All ${c.here} at Google` });
     // Suspended accounts aren't moved (Google lets nobody read as them): said, so what they hold isn't lost unnoticed.
     const gone = plan.people.filter((p) => p.suspended && !p.here);
