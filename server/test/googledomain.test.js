@@ -1457,6 +1457,32 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const viaApi = await ana('GET', '/api/orgs/current/migration/google/switch-plan');
   assert.deepEqual([viaApi.status, /^switch-over-day-\d{4}-\d\d-\d\d\.txt$/.test(viaApi.body.name), viaApi.body.text.startsWith('Switch-over day: ')], [200, true, true]);
   assert.equal((await kim('GET', '/api/orgs/current/migration/google/switch-plan')).status, 403);
+  // A switch-over day picked: the plan names it, and the admins are reminded the day before, on it and two days after, each once.
+  const { setSwitchDay, switchDayReminders } = await import('../src/migrate/googledomain.js');
+  const at = (d) => Date.parse(`${d}T12:00:00`);
+  assert.throws(() => setSwitchDay(orgId, '2027-02-28', { now: at('2027-03-01') }), /today or a day to come/);
+  assert.throws(() => setSwitchDay(orgId, 'soon', { now: at('2027-03-01') }), /Choose a day/);
+  assert.equal(setSwitchDay(orgId, '2027-03-10', { now: at('2027-03-01') }), '2027-03-10');
+  assert.match(await switchDayPlan(orgId, { steps: later, mail: true }), /\nThe day: Wednesday, 10 March 2027\.\n/);
+  const reminders = () => q("SELECT n.title FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.username = 'ana@acme.com' AND n.title LIKE '%witch-over day%' ORDER BY n.rowid").all().map((n) => n.title);
+  const had = reminders().length;
+  assert.deepEqual(switchDayReminders({ now: at('2027-03-08') }), []);
+  assert.deepEqual(switchDayReminders({ now: at('2027-03-09') }), [[orgId, 'before']]);
+  assert.deepEqual(switchDayReminders({ now: at('2027-03-09') }), []);
+  assert.deepEqual(switchDayReminders({ now: at('2027-03-10') }), [[orgId, 'day']]);
+  assert.deepEqual(switchDayReminders({ now: at('2027-03-11') }), []);
+  assert.deepEqual(switchDayReminders({ now: at('2027-03-12') }), [[orgId, 'after']]);
+  assert.deepEqual(switchDayReminders({ now: at('2027-03-20') }), []);
+  assert.deepEqual(reminders().slice(had), ['Switch-over day is tomorrow', 'Today is switch-over day', 'Two days since switch-over day']);
+  // (picked again: the reminders start again; a server off over the day itself gives the later one only)
+  setSwitchDay(orgId, '2027-04-10', { now: at('2027-04-01') });
+  assert.deepEqual(switchDayReminders({ now: at('2027-04-13') }), [[orgId, 'after']]);
+  assert.deepEqual(switchDayReminders({ now: at('2027-04-14') }), []);
+  // Through the API: cleared with null; nothing is said for no day.
+  assert.equal((await ana('PUT', '/api/orgs/current/migration/google/switch-day', { day: 'nope' })).status, 400);
+  assert.deepEqual((await ana('PUT', '/api/orgs/current/migration/google/switch-day', { day: null })).body, { switch_day: null });
+  assert.equal(googleDomainOf(orgId).switch_day, null);
+  assert.equal((await kim('PUT', '/api/orgs/current/migration/google/switch-day', { day: null })).status, 403);
   // Someone suspended at Google whose account here is still on (they left after it was made): said, with their id,
   // and Suspend them here too (the usual suspend for several) clears it.
   q("INSERT INTO users (id, org_id, username, name, password_hash, created_at) VALUES ('gone-here', ?, 'gone@acme.com', 'Gone Away', 'x', 0)").run(orgId);

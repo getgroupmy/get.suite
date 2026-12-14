@@ -219,6 +219,9 @@ function GoogleWorkspace() {
                   })}>Suspend them here too</button>
                   {Object.keys(c.heirs || {}).length > 0 && <label className="row small" style={{ gap: 6, display: 'inline-flex' }}><input type="checkbox" checked={giveToManager} onChange={(e) => setGiveToManager(e.target.checked)} /> and give their files, the meetings they organise and a copy of their email to their manager ({Object.keys(c.heirs).length === c.ids.length ? 'each has one here' : `${Object.keys(c.heirs).length} of ${c.ids.length} have one here`}), as Google’s transfer of ownership does</label>}</>}</li>)}
               </ul>
+              <label className="row small" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><span>Switch-over day</span>
+                <input type="date" className="input" style={{ width: 'auto' }} value={g.switch_day || ''} disabled={busy} onChange={(e) => { const day = e.target.value || null; run(async () => { await put('/orgs/current/migration/google/switch-day', { day }); setG(await get('/orgs/current/migration/google')); }); }} />
+                <span className="muted">{g.switch_day ? 'The admins are reminded the day before (to lower the MX records’ TTL), on the day and two days after; the plan names the day.' : 'Pick one, and the admins are reminded the day before, on the day and two days after.'}</span></label>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                 {!tell && <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setTell(await get('/orgs/current/migration/google/announcement')); })}>Tell everyone</button>}
                 <button type="button" className="btn" disabled={busy} onClick={() => run(async () => {

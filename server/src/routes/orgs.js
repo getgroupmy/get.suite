@@ -2,7 +2,7 @@ import { signatureHtml } from '../mail/forwardhtml.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
-import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, stillToLook, switchDayPlan, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, switchAnnouncement, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
+import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryForMove, directoryPlan, bringEveryone, stillToLook, switchDayPlan, setSwitchDay, switchDayReminders, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, switchAnnouncement, stopCounting, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
 import { makeSignInLinks } from '../migrate/signinlinks.js';
 import { baseUrl } from './calendar.js';
@@ -399,6 +399,14 @@ export default function orgRoutes() {
     try { run = bringEveryone(req, { only: { emails, extras: true }, onDone: (done) => finishedNote(req.user.id, done) }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
     audit(req, 'migration.google_bring', { target: `${emails.size} ${emails.size === 1 ? 'person' : 'people'}`, details: { look_again: Object.keys(look) } });
     res.status(202).json(run);
+  });
+  // The switch-over day ({ day: 'YYYY-MM-DD' | null }): the admins are reminded the day before, on it and after.
+  r.put('/current/migration/google/switch-day', requireAdmin, (req, res) => {
+    let day;
+    try { day = setSwitchDay(req.user.org_id, req.body?.day ?? null); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+    audit(req, 'migration.google_switch_day', { target: day || 'none' });
+    switchDayReminders({ orgId: req.user.org_id }); // (picked for tomorrow: the first reminder is now)
+    res.json({ switch_day: day });
   });
   // Bring what is new from Google every night ({ on: true | false }), until it is turned off.
   r.put('/current/migration/google/nightly', requireAdmin, (req, res) => {

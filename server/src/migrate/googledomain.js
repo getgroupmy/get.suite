@@ -43,6 +43,9 @@ for (const col of ['g_sa_email', 'g_sa_key', 'g_sa_client_id', 'g_sa_admin']) {
 for (const [col, type] of [['g_nightly', 'INTEGER'], ['g_nightly_by', 'TEXT'], ['g_nightly_at', 'INTEGER']]) {
   if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === col)) q(`ALTER TABLE orgs ADD COLUMN ${col} ${type}`).run();
 }
+// The switch-over day the admin picked: g_switch_day ('YYYY-MM-DD', by the server's calendar), g_switch_told (JSON:
+// the reminders already sent for it: 'before', 'day', 'after').
+for (const col of ['g_switch_day', 'g_switch_told']) if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === col)) q(`ALTER TABLE orgs ADD COLUMN ${col} TEXT`).run();
 // The last "Verify the move": g_verified (JSON: { at, ok, files, contacts, drive_files, short: ['who (what)'] }).
 if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === 'g_verified')) q('ALTER TABLE orgs ADD COLUMN g_verified TEXT').run();
 /** The last verification of the move, as remembered: { at, ok, files, contacts, drive_files, short } or null. */
@@ -80,11 +83,11 @@ export function cleanServiceAccount(text) {
 
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
-  const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin, g_nightly, g_nightly_at FROM orgs WHERE id = ?').get(orgId) || {};
+  const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin, g_nightly, g_nightly_at, g_switch_day FROM orgs WHERE id = ?').get(orgId) || {};
   const c = lastChecked(orgId), failing = c ? c.checks.filter((x) => !x.ok && !x.skipped) : [];
   const look = runs.get(orgId)?.status === 'running' ? null : stillToLook(orgId);
   if (look) for (const k of Object.keys(look)) delete look[k].emails; // (the names are enough here: a big company's list isn't sent each time)
-  return { ...(look && { to_look: look }), ...(countingNow(orgId) && { counting: countingNow(orgId) }), ...(c && { checked: { at: c.at, failing: failing.length, labels: failing.slice(0, 4).map((x) => x.label) } }), nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, other_contacts_scope: OTHER_CONTACTS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
+  return { ...(look && { to_look: look }), ...(countingNow(orgId) && { counting: countingNow(orgId) }), ...(c && { checked: { at: c.at, failing: failing.length, labels: failing.slice(0, 4).map((x) => x.label) } }), nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, switch_day: o.g_switch_day || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, other_contacts_scope: OTHER_CONTACTS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
 }
 /**
  * The people whose calendars, contacts and Drive came from Google, but whose Google Forms, Tasks or Keep notes were
@@ -1594,7 +1597,10 @@ export function resumeInterrupted({ bring = bringEveryone } = {}) {
 }
 export function scheduleGoogleNightly() {
   setTimeout(() => { try { resumeInterrupted(); } catch (e) { console.error('[google move] picking up', e.message); } }, Number(process.env.GOOGLE_RESUME_AFTER_MS) || 20e3).unref(); // (once the server is up)
-  setInterval(() => { try { runNightly(); } catch (e) { console.error('[google nightly]', e.message); } }, 20 * 60e3).unref();
+  setInterval(() => {
+    try { runNightly(); } catch (e) { console.error('[google nightly]', e.message); }
+    try { switchDayReminders(); } catch (e) { console.error('[google switch day]', e.message); }
+  }, 20 * 60e3).unref();
 }
 
 /**
@@ -1623,7 +1629,8 @@ export async function switchDayPlan(orgId, { steps, mail = mailEnabled(), now = 
   const o = q('SELECT name, g_sa_client_id, g_nightly FROM orgs WHERE id = ?').get(orgId) || {};
   const run = JSON.parse(JSON.stringify(latestRun(orgId) || null));
   const day = (t) => new Date(t).toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
-  const out = [`Switch-over day: ${o.name || 'the company'} leaves Google Workspace`, `Written ${day(now)} by Workspace (Admin → Moving here).`, ''];
+  const picked = q('SELECT g_switch_day FROM orgs WHERE id = ?').get(orgId)?.g_switch_day;
+  const out = [`Switch-over day: ${o.name || 'the company'} leaves Google Workspace`, ...(picked ? [`The day: ${longDay(picked)}.`] : []), `Written ${day(now)} by Workspace (Admin → Moving here).`, ''];
   const open = steps.filter((s) => !s.ok && !s.skipped && !s.key.startsWith('mx:') && s.key !== 'signedin');
   out.push('BEFORE THE DAY');
   if (open.length) open.forEach((s, i) => out.push(`  [ ] ${i + 1}. ${s.label}: ${s.detail}`));
@@ -1651,4 +1658,46 @@ export async function switchDayPlan(orgId, { steps, mail = mailEnabled(), now = 
   step(`In Google’s Admin console → Security → API controls → Domain-wide delegation, delete the client${o.g_sa_client_id ? ` with Client ID ${o.g_sa_client_id}` : ''}; then Disconnect here (the key is forgotten).`);
   step('Keep the Google accounts (suspended, not deleted) until nobody has asked for something from there for a while; then end the Google subscription.');
   return out.join('\n') + '\n';
+}
+
+// A calendar day ('YYYY-MM-DD') by the server's clock, a number of days from `now`.
+const dayOf = (now, plus = 0) => { const d = new Date(now); d.setDate(d.getDate() + plus); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const longDay = (day) => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+/** Pick the switch-over day ('YYYY-MM-DD', today or later; null: none). The reminders start again for it. */
+export function setSwitchDay(orgId, day, { now = Date.now() } = {}) {
+  if (day === null || day === '') { q('UPDATE orgs SET g_switch_day = NULL, g_switch_told = NULL WHERE id = ?').run(orgId); return null; }
+  const d = String(day);
+  if (!/^\d{4}-\d\d-\d\d$/.test(d) || Number.isNaN(Date.parse(`${d}T12:00:00Z`))) throw fail('Choose a day');
+  if (d < dayOf(now)) throw fail('Choose today or a day to come');
+  q('UPDATE orgs SET g_switch_day = ?, g_switch_told = NULL WHERE id = ?').run(d, orgId);
+  return d;
+}
+/**
+ * The company's admins are reminded of the switch-over day they picked: the day before (lower the MX records' TTL,
+ * bring what's new that evening), on the day (follow the plan), and two days after (the last run, then end the
+ * connection with Google). Each once. `orgId` limits it to one company (when the day is just picked).
+ * → [[orgId, which]] sent.
+ */
+export function switchDayReminders({ now = Date.now(), orgId = null } = {}) {
+  const sent = [];
+  const rows = q(`SELECT id, g_switch_day, g_switch_told FROM orgs WHERE g_switch_day IS NOT NULL${orgId ? ' AND id = ?' : ''}`).all(...(orgId ? [orgId] : []));
+  for (const o of rows) {
+    let told = [];
+    try { told = JSON.parse(o.g_switch_told || '[]'); } catch { /* none */ }
+    const today = dayOf(now);
+    const which = today >= dayOf(Date.parse(`${o.g_switch_day}T12:00:00`), 2) ? 'after' : today === o.g_switch_day ? 'day' : today === dayOf(Date.parse(`${o.g_switch_day}T12:00:00`), -1) ? 'before' : null;
+    if (!which || told.includes(which)) continue;
+    const note = {
+      before: { title: 'Switch-over day is tomorrow', body: 'Today: lower the TTL of each domain’s MX record (to 300 seconds, say), and this evening Bring what’s new since. Tomorrow’s steps: Ready to switch? → Switch-over day plan.' },
+      day: { title: 'Today is switch-over day', body: 'Bring what’s new since, then change each domain’s mail records and tell everyone, in the order the Switch-over day plan gives (Ready to switch?).' },
+      after: { title: 'Two days since switch-over day', body: 'Bring what’s new since once more (mail that still reached Gmail comes over), untick the nightly run, Verify the move, then remove the Client ID at Google and Disconnect here.' },
+    }[which];
+    const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(o.id).map((u) => u.id);
+    if (admins.length) notify(admins, { kind: 'system', ...note, link: '/admin?tab=moving', actor: null });
+    // (a day passed over, say the server was off: the later reminder stands for it too)
+    const done = which === 'after' ? ['before', 'day', 'after'] : which === 'day' ? ['before', 'day'] : ['before'];
+    q('UPDATE orgs SET g_switch_told = ? WHERE id = ?').run(JSON.stringify([...new Set([...told, ...done])]), o.id);
+    sent.push([o.id, which]);
+  }
+  return sent;
 }

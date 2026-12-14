@@ -274,6 +274,15 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   const plan = fs.readFileSync(await dl.path(), 'utf8');
   for (const want of ['Switch-over day: Acme Trading leaves Google Workspace', '[ ] 1. Everyone at Google was read: Google lists more than 2 people', 'ON THE DAY, IN THIS ORDER', 'Mail isn’t set up on this server: leave the MX records as they are',
     'Everyone has been told (the announcement is up)', 'delete the client with Client ID 1234567890; then Disconnect here']) if (!plan.includes(want)) throw new Error(`the plan has no “${want}”:\n${plan}`);
+  // A switch-over day picked for tomorrow: the admins are reminded straight away (lower the TTL today), and the plan names the day.
+  const t = new Date(Date.now() + 864e5);
+  const tomorrow = `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`;
+  await card.getByLabel(/^Switch-over day/).fill(tomorrow);
+  await card.getByText('The admins are reminded the day before (to lower the MX records’ TTL)').waitFor({ timeout: 10000 });
+  await until(async () => (await api(page, 'GET', '/notifications')).body.items.some((n) => n.title === 'Switch-over day is tomorrow' && /lower the TTL/.test(n.body)), 10000);
+  const plan2 = (await api(page, 'GET', '/orgs/current/migration/google/switch-plan')).body.text;
+  if (!/\nThe day: \w+day, \d{1,2} \w+ \d{4}\.\n/.test(plan2)) throw new Error(`the plan's day: ${plan2.slice(0, 200)}`);
+  await page.screenshot({ path: `${SP}/shots/big-switch-day.png` });
   const users = (await api(page, 'GET', '/users')).body;
   const bo = (users.users || users).find((u) => u.username === 'bo@acme.com');
   if (!bo || !bo.disabled) throw new Error(`Bo here: ${JSON.stringify(bo)}`);
