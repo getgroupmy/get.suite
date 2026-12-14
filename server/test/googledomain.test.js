@@ -1001,7 +1001,8 @@ test('the run’s report: a CSV with a row for each person, the groups, shared d
   assert.match(r.body.name, /^move-from-google-\d{4}-\d\d-\d\d\.csv$/);
   const lines = r.body.csv.trim().split('\r\n');
   assert.equal(lines[0], 'Kind,Name,Email,Result,What came,Problems');
-  assert.equal(lines[1], 'Person,Ana Admin,ana@acme.com,Brought over,no new files,');
+  assert.match(lines[1], /^Summary,How the move went,,Something left to do,"?Not everything is here yet: /); // (the report opens with how it went)
+  assert.equal(lines[2], 'Person,Ana Admin,ana@acme.com,Brought over,no new files,');
   assert.match(lines.find((l) => l.startsWith('Person,Lou')), /^Person,Lou [^,]*,lou@acme\.com,Couldn’t be read,,.+/); // not at Google: why is said
   assert.equal(lines.find((l) => l.startsWith('Groups,')), 'Groups,Google groups,,Brought over,"1 group (0 new), 0 members added",1 address with no account here left out');
   // What was shared outside the company at Google isn’t shared outside here: the report lists it, with whom.
@@ -1490,6 +1491,12 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   let grun = null;
   for (let i = 0; i < 100; i++) { grun = JSON.parse(JSON.stringify(googleDomainOf(admin.org_id).run)); if (grun.status !== 'running') break; await new Promise((r) => setTimeout(r, 50)); }
   assert.deepEqual([grun.status, grun.groups?.groups, grun.verified.groups, lastVerified(admin.org_id).short_groups, lastVerified(admin.org_id).group_members], ['done', 1, [1, 1], false, [3, 3]]); // (Bo is back in the group)
+  // The admin who started it is told how it went, in the words of its card, with the next thing to do; the card has the same.
+  let told = null;
+  for (let i = 0; i < 40 && !told; i++) { told = q("SELECT title, body, link FROM notifications WHERE user_id = ? AND title LIKE 'The move from Google has finished:%' ORDER BY rowid DESC LIMIT 1").get(admin.id); if (!told) await new Promise((r) => setTimeout(r, 50)); }
+  assert.ok(told, 'no notification');
+  assert.deepEqual([told.title, told.body, told.link], [`The move from Google has finished: ${grun.how.text}`, grun.how.next, '/admin?tab=moving']);
+  assert.match(grun.how.text, /^(Everything at Google is here|Not everything is here yet): /);
   // A file Google won't give the second time either stays named as missing, and nothing is said to have come.
   const never = [];
   const nrun = bringEveryone({ user: admin, ip: '127.0.0.1' }, { only: { emails: new Set(['bo@acme.com']) }, forms: null, tasks: null, keep: null, signatures: null, others: null, verify: null, bring: async (u, _t, o) => { never.push(o.calendar); return { drive: { files: 0, failed: 1, failed_names: ['Never.bin'] } }; } });

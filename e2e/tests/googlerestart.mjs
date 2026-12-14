@@ -234,6 +234,11 @@ await step('a Chat conversation Google wouldn’t give the first time comes on t
   // The card opens with how it went, in a sentence, and the one next thing to do.
   const how = await prog.getByLabel('How the move went').textContent();
   if (!/^✓ Everything at Google is here: 3 people, 1 shared drive, 1 Chat conversation\. 1 thing came on the run’s own second try\. Nothing left to do here: Ready to switch\? lists what remains before you stop using Google\.$/.test(how)) throw new Error(`how it went: ${how}`);
+  // The same sentence heads the downloaded report, and went to the admin who started the move as a notification.
+  const csv9 = (await api(page, 'GET', '/orgs/current/migration/google/report')).body.csv;
+  if (!/^Kind,Name,Email,Result,What came,Problems\r\nSummary,How the move went,,Everything is here,"Everything at Google is here: 3 people, 1 shared drive, 1 Chat conversation\. 1 thing came on the run’s own second try\.",\r\n/.test(csv9)) throw new Error(`the report’s first rows: ${csv9.slice(0, 400)}`);
+  const notes9 = JSON.stringify((await api(page, 'GET', '/notifications')).body);
+  if (!/The move from Google has finished: Everything at Google is here: 3 people, 1 shared drive, 1 Chat conversation/.test(notes9)) throw new Error(`the notifications: ${notes9.slice(0, 600)}`);
   // The second try asked only as the two it was refused to: Olivia, who isn't in it, had her conversations listed once.
   const by = (e) => spacesListedBy.filter((x) => x === e).length;
   if (by('olivia@acme.com') !== 1 || by('bo@acme.com') !== 2 || by('kim@acme.com') !== 2) throw new Error(`who was asked: ${JSON.stringify(spacesListedBy)}`);

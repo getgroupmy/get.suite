@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { get, post, put } from '../../api.js';
 import { Empty, Modal, useToast } from '../../components/ui.jsx';
 import { csvCell } from '../../csvcell.js';
-import { needSetting, holdLine, checkedLine, endedLine, moveSummary } from './movecheck.js';
+import { needSetting, holdLine, checkedLine, endedLine } from './movecheck.js';
 
 const when = (t) => (t ? new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
 const SHOW = [['all', 'Everyone'], ['nothing', 'Not started'], ['failed', 'Import stopped'], ['running', 'Importing now'], ['done', 'Mail imported']];
@@ -227,7 +227,7 @@ function GoogleWorkspace() {
             </div>
             {g.run && (
               <div className="stack" role="status" aria-label="Bringing everyone over">
-                {(() => { const how = moveSummary(g.run); return how && <p style={{ margin: 0 }} aria-label="How the move went"><strong>{how.ok ? '✓ ' : ''}{how.text}</strong> <span className="muted small">{how.next}</span></p>; })()}
+                {(() => { const how = g.run.status === 'done' && g.run.how; return how && <p style={{ margin: 0 }} aria-label="How the move went"><strong>{how.ok ? '✓ ' : ''}{how.text}</strong> <span className="muted small">{how.next}</span></p>; })()}
                 <p style={{ margin: 0 }}><strong>{tried.filter((p) => p.status === 'done').length}</strong> of {tried.length} done{tried.some((p) => p.status === 'error') && <> · <strong className="error">{tried.filter((p) => p.status === 'error').length}</strong> couldn’t be read</>}{g.run.people.length > tried.length && <> · {g.run.people.length - tried.length} skipped ({g.run.retry ? 'not short' : 'already brought over'})</>}{running ? (g.run.stopping ? ' · stopping once this one is done…' : '') : endedLine(g.run)}</p>
                 {running && <progress max={tried.length || 1} value={tried.filter((p) => p.status === 'done' || p.status === 'error').length} aria-label="People done" />}
                 {g.run.error && <p className="error small" role="alert" style={{ margin: 0 }}>{g.run.error}</p>}

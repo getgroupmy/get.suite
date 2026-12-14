@@ -31,6 +31,7 @@ import { mailEnabled, scheduleMailConfig } from '../mail/config.js';
 import { isSharedAddress, delegatesOf, MAX_DELEGATES } from '../mail/shared.js';
 import { broughtIn, noRoom, noRoomNewer } from '../migrationstatus.js';
 import { bringChat, chatCount, CHAT_SCOPES } from './googlechat.js';
+import { moveSummary } from './movesummary.js';
 import { bringForms, FORMS_SCOPES } from './googleforms.js';
 import { relinkGoogle, attachGoogleFiles, makeGoogleShortcuts, baseOf } from './googlelinks.js';
 
@@ -701,6 +702,8 @@ export function runReport(orgId) {
   const STATUS = { done: 'Brought over', error: 'Couldn’t be read', skipped: 'Already brought over', waiting: 'Not reached', running: 'Being read' };
   const join = (...parts) => parts.filter(Boolean).join('; ');
   const rows = [['Kind', 'Name', 'Email', 'Result', 'What came', 'Problems']];
+  const how = run.how || moveSummary(run);
+  if (how) rows.push(['Summary', 'How the move went', '', how.ok ? 'Everything is here' : 'Something left to do', how.text, how.ok ? '' : how.next]);
   const more2 = (x) => x.second_files && `${x.second_files} more ${x.second_files === 1 ? 'file' : 'files'} came on a second try`;
   for (const p of run.people || []) {
     rows.push(['Person', p.name, p.email, STATUS[p.status] || p.status, p.status === 'done' ? join(p.summary || 'nothing new', p.mail === 'started' && 'mail importing', p.second_try && 'read on a second try', more2(p)) : '',
@@ -956,7 +959,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
   const run = { status: 'running', started_at: Date.now(), finished_at: null, error: null, mail, mail_error: null, people, drives: null, drives_error: null, chat: null, chat_error: null, forms_error: null, groups: null, groups_error: null, tasks_error: null, keep_error: null, notes: [], stop: false };
   const view = { get status() { return run.status; }, get people() { return run.people.map(({ user: _u, needs: _n, ...p }) => p); },
     stop() { run.stop = true; tell(); },
-    toJSON() { return { ...(only && { retry: true }), by: req.user.id, again: asked, ...(resumed && { resumed }), status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), ...(run.verifying && { verifying: true }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; } };
+    toJSON() { const o = { ...(only && { retry: true }), by: req.user.id, again: asked, ...(resumed && { resumed }), status: run.status, stopping: run.stop && run.status === 'running', started_at: run.started_at, finished_at: run.finished_at, error: run.error, mail: run.mail, mail_error: run.mail_error, people: this.people, drives: run.drives, drives_error: run.drives_error, chat: run.chat, chat_error: run.chat_error, forms_error: run.forms_error, groups: run.groups, groups_error: run.groups_error, ...(run.photos && { photos: run.photos }), ...(run.profiles && { profiles: run.profiles }), ...(run.recovery && { recovery: run.recovery }), ...(run.aliases && { aliases: run.aliases }), ...(run.rooms && { rooms: run.rooms }), ...(run.links && { links: run.links }), ...(run.attached && { attached: run.attached }), ...(run.shortcuts && { shortcuts: run.shortcuts, outside: run.outside }), ...(run.verified && { verified: run.verified }), ...(run.verifying && { verifying: true }), tasks_error: run.tasks_error, keep_error: run.keep_error, ...(run.notes.length && { notes: run.notes }) }; if (run.status === 'done') o.how = moveSummary(o); return o; } };
   runs.set(orgId, view);
   const admins = q('SELECT id FROM users WHERE org_id = ? AND is_admin = 1 AND disabled = 0').all(orgId).map((u) => u.id);
   const tell = () => {
@@ -1213,6 +1216,12 @@ export function runNightly({ now = Date.now(), bring = bringEveryone } = {}) {
  * Google have no account here yet (the nightly run doesn't make accounts), or when files didn't come (no room
  * for them here, or Google wouldn't give them). Nothing is sent when all went well.
  */
+/** When a move an admin started has finished: they are told how it went, in the words of its card, with the next thing to do. */
+export function finishedNote(userId, run) {
+  const how = run?.how || moveSummary(run);
+  if (!how) return; // (stopped, or cut short: the card says so)
+  notify([userId], { kind: 'system', title: `The move from Google has finished: ${how.text}`.slice(0, 300), body: how.next, link: '/admin?tab=moving', actor: null });
+}
 export async function nightlyNote(orgId, run) {
   const problems = (run.people || []).filter((p) => p.status === 'error').length + (run.drives || []).filter((d) => d.status === 'error').length
     + ['error', 'mail_error', 'drives_error', 'chat_error', 'forms_error', 'groups_error', 'tasks_error', 'keep_error'].filter((k) => run[k]).length;

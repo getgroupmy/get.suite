@@ -2,7 +2,7 @@ import { signatureHtml } from '../mail/forwardhtml.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
-import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan, bringEveryone, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
+import { googleDomainOf, saveGoogleDomain, clearGoogleDomain, directoryPeople, directoryPlan, bringEveryone, finishedNote, stopEveryone, checkGoogle, runReport, setNightly, switchChecklist, verifyMove, lastVerified, lastChecked, rememberCheck } from '../migrate/googledomain.js';
 import { cleanMsApp } from '../mail/msimport.js';
 import { cleanGoogleApp } from '../mail/googleimport.js';
 import { sweepInboxes } from '../mail/sweep.js';
@@ -377,12 +377,12 @@ export default function orgRoutes() {
     if (req.body?.retry === true) {
       const v = lastVerified(req.user.org_id);
       if (!v || (!v.short_emails?.length && !v.short_drives && !v.short_groups && !v.short_rooms && !v.short_chat)) throw new HttpError(400, 'Nothing was found short: Verify the move first');
-      try { run = bringEveryone(req, { only: { emails: new Set(v.short_emails || []), drives: !!v.short_drives, groups: !!v.short_groups, rooms: !!v.short_rooms, chat: !!v.short_chat, mail: !!v.short_mail } }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+      try { run = bringEveryone(req, { only: { emails: new Set(v.short_emails || []), drives: !!v.short_drives, groups: !!v.short_groups, rooms: !!v.short_rooms, chat: !!v.short_chat, mail: !!v.short_mail }, onDone: (done) => finishedNote(req.user.id, done) }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
       audit(req, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people`, details: { retry: true } });
       res.status(202).json(run);
       return;
     }
-    try { run = bringEveryone(req, { again: req.body?.again === true }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
+    try { run = bringEveryone(req, { again: req.body?.again === true, onDone: (done) => finishedNote(req.user.id, done) }); } catch (e) { throw new HttpError(e.status || 400, e.message); }
     audit(req, 'migration.google_bring', { target: `${run.people.filter((p) => p.status !== 'skipped').length} people` });
     res.status(202).json(run);
   });
