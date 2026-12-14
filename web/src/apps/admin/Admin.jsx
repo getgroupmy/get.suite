@@ -391,6 +391,7 @@ function Users({ orgId, setOrgId }) {
                     : { label: 'Put on legal hold…', icon: 'shield', onClick: () => setDialog({ type: 'hold', user: u }) }),
                   { label: 'Download their data (.zip)', icon: 'download', onClick: () => { window.location.href = `/api/takeout?user=${encodeURIComponent(u.id)}`; } },
                   { label: 'Bring in their data…', icon: 'upload', onClick: () => { restoreFor.current = u; restoreRef.current?.click(); } },
+                  u.disabled && !u.is_super && { label: 'Give their files to…', icon: 'folder', onClick: () => setDialog({ type: 'givefiles', user: u, to: (users || []).some((x) => x.id === u.manager_id && !x.disabled) ? u.manager_id : '' }) },
                   u.id !== me.id && !u.is_super && '-',
                   u.id !== me.id && !u.is_super && { label: 'Delete user and their files', icon: 'trash', danger: true, onClick: () => setDialog({ type: 'delete', user: u }) },
                 ]} />
@@ -426,6 +427,22 @@ function Users({ orgId, setOrgId }) {
       <ConfirmModal title={`Reset two-step verification for ${dialog.user.name}?`} confirm="Reset" danger={false}
         message={`Use this when ${dialog.user.name} has lost their phone. Their authenticator app and their passkeys stop working, so they can sign in with just their password, and should set two-step verification (or a passkey) up again in Settings. They are signed out everywhere now. Only do this once you're sure it's really them asking.`}
         onClose={() => setDialog(null)} onConfirm={async () => { await patch(`/users/${dialog.user.id}`, { reset_two_factor: true }); toast('Two-step verification reset. They were signed out everywhere.'); load(); }} />
+    )}
+    {dialog?.type === 'givefiles' && (
+      <ConfirmModal title={`Give ${dialog.user.name}’s files to a colleague?`} confirm="Give them" danger={false}
+        message={`Everything in ${dialog.user.name}’s Drive (${formatBytes(dialog.user.storage_used)}) goes into a “Files from ${dialog.user.name}” folder in the colleague’s Drive, as when someone leaves: links and shares keep working, now the colleague’s. ${dialog.user.name} stays suspended.`}
+        onClose={() => setDialog(null)} onConfirm={async () => {
+          if (!dialog.to) throw new Error('Choose who gets them');
+          const r = await post(`/users/${dialog.user.id}/give-files`, { to: dialog.to });
+          toast(`${r.moved} item${r.moved === 1 ? '' : 's'} given to ${users.find((x) => x.id === dialog.to)?.name}`); load();
+        }}>
+        <label className="field"><span>Give them to</span>
+          <select value={dialog.to || ''} onChange={(e) => setDialog({ ...dialog, to: e.target.value })}>
+            <option value="">Choose someone…</option>
+            {(users || []).filter((x) => x.id !== dialog.user.id && !x.disabled).map((x) => <option key={x.id} value={x.id}>{x.name}{x.id === dialog.user.manager_id ? ' (their manager)' : ''}</option>)}
+          </select>
+        </label>
+      </ConfirmModal>
     )}
     {dialog?.type === 'delete' && (
       <ConfirmModal title={`Delete ${dialog.user.name}?`} confirm="Delete user"

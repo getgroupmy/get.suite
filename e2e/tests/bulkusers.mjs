@@ -77,6 +77,38 @@ await step('select everyone shown, then clear the selection', async () => {
   await bar.getByRole('button', { name: 'Clear' }).click();
   if (await bar.count()) throw new Error('still selected');
 });
+await step('someone suspended: Give their files to… hands their Drive to a colleague, their manager offered first', async () => {
+  const bo = await mk('bo');
+  await signIn(bo, 'bo@acme.com');
+  const doc = (await api(bo, 'POST', '/files/new', { kind: 'doc', name: 'Bo’s plan', content: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Q3' }] }] } })).body;
+  if (!doc?.id) throw new Error(`Bo's doc: ${JSON.stringify(doc)}`);
+  await bo.context().close();
+  await api(page, 'PATCH', `/users/${ids.bo}`, { manager_id: ids.ann });
+  await page.reload();
+  // (not offered while they can still sign in)
+  await page.getByRole('button', { name: 'Actions for Bo Chen' }).click();
+  if (await page.getByRole('menuitem', { name: 'Give their files to…' }).count()) throw new Error('offered for someone not suspended');
+  await page.keyboard.press('Escape');
+  await api(page, 'PATCH', `/users/${ids.bo}`, { disabled: true });
+  await page.reload();
+  await page.getByRole('button', { name: 'Actions for Bo Chen' }).click();
+  await page.getByRole('menuitem', { name: 'Give their files to…' }).click();
+  const dlg = page.getByRole('dialog', { name: 'Give Bo Chen’s files to a colleague?' });
+  const to = dlg.getByLabel('Give them to');
+  if (await to.inputValue() !== ids.ann) throw new Error(`chosen first: ${await to.inputValue()}`);
+  await dlg.getByRole('option', { name: 'Ann Lee (their manager)' }).waitFor({ state: 'attached' });
+  await page.screenshot({ path: `${SP}/shots/give-files.png` });
+  await dlg.getByRole('button', { name: 'Give them' }).click();
+  await page.getByText('1 item given to Ann Lee').waitFor();
+  const ann = await mk('ann');
+  await signIn(ann, 'ann@acme.com');
+  const top = (await api(ann, 'GET', '/files')).body;
+  const folder = (Array.isArray(top) ? top : top.files || []).find((f) => f.name === 'Files from Bo Chen');
+  if (!folder) throw new Error(`Ann's Drive: ${JSON.stringify(top).slice(0, 300)}`);
+  const inside = (await api(ann, 'GET', `/files?parent=${folder.id}`)).body;
+  if (!(Array.isArray(inside) ? inside : inside.files || []).some((f) => f.name === 'Bo’s plan')) throw new Error(`in the folder: ${JSON.stringify(inside).slice(0, 300)}`);
+  await ann.context().close();
+});
 if (errors.length) { failed++; console.log('FAIL page errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `${failed} failed` : 'all passed');
 await browser.close();
