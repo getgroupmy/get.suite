@@ -1530,6 +1530,9 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   const onTheDay = (await switchChecklist(orgId, { mail: false, now: at('2027-03-10') })).find((s) => s.key === 'signedin');
   assert.equal(onTheDay.label, 'People have signed in here since the switch-over day began');
   assert.deepEqual([onTheDay.ok, onTheDay.ids], [false, active.slice(1).map((u) => u.id)]);
+  const homes = new Map(q('SELECT id, recovery_email FROM users WHERE org_id = ?').all(orgId).map((u) => [u.id, u.recovery_email]));
+  assert.deepEqual(onTheDay.contacts, active.slice(1).map((u) => `${u.name} <${u.username}>${homes.get(u.id) ? ` (home: ${homes.get(u.id)})` : ''}`));
+  assert.ok(onTheDay.contacts.some((l) => / \(home: [^)]+@[^)]+\)$/.test(l)), 'a home address where Google gave one');
   assert.equal(onTheDay.detail, `1 of ${active.length} people since 2027-03-10; not yet: ${active.slice(1, 6).map((u) => u.name).join(', ')}${active.length > 6 ? '…' : ''}`);
   // Reminded at their home address: a fresh link for someone still to choose a password, where to sign in for the rest.
   const { remindToSignIn, setWelcomeMailer, setReminderMailer } = await import('../src/migrate/signinlinks.js');

@@ -324,6 +324,11 @@ await step('someone suspended at Google after moving is said in “Ready to swit
   await sinceLine.waitFor({ timeout: 15000 });
   const sinceText = await sinceLine.innerText();
   if (!new RegExp(`\\d+ of \\d+ people since ${today}; not yet: `).test(sinceText)) throw new Error(`the line: ${sinceText}`);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await sinceLine.getByRole('button', { name: 'Copy their names and addresses' }).click();
+  await sinceLine.getByText(/Copied \d+ lines?: a name and address each/).waitFor();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  if (!/^Cy Moss <cy@acme\.com>/m.test(copied)) throw new Error(`copied: ${copied}`);
   if (await sinceLine.getByRole('button', { name: /^Remind them at home/ }).count()) throw new Error('Remind them at home is offered though this server doesn’t send mail');
   await page.screenshot({ path: `${SP}/shots/big-since-day.png` });
   // The plan, written on the day, names them too (to ask directly where the server doesn't send mail).

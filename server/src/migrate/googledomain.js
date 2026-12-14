@@ -1570,6 +1570,7 @@ export async function switchChecklist(orgId, { mail = mailEnabled(), mx = mxHere
   if (notYet) {
     const { day, people: not } = notYet;
     steps.push({ key: 'signedin', label: 'People have signed in here since the switch-over day began', ok: !not.length, ids: not.map((p) => p.id),
+      contacts: not.map((p) => `${p.name} <${p.username}>${p.recovery_email ? ` (home: ${p.recovery_email})` : ''}`), // (to ask them directly)
       detail: `${people.length - not.length} of ${n(people.length, 'person', 'people')} since ${day}${not.length ? `; not yet: ${not.slice(0, 5).map((p) => p.name).join(', ')}${not.length > 5 ? '…' : ''}` : ''}` });
   } else {
     const been = people.filter((p) => p.last_active).length;
@@ -1585,7 +1586,7 @@ export function notHereSince(orgId, now = Date.now()) {
   const day = q('SELECT g_switch_day FROM orgs WHERE id = ?').get(orgId)?.g_switch_day;
   const since = day ? Date.parse(`${day}T00:00:00`) : NaN;
   if (!(since <= now)) return null;
-  return { day, people: q('SELECT id, name FROM users WHERE org_id = ? AND disabled = 0 AND (last_active IS NULL OR last_active < ?) ORDER BY name COLLATE NOCASE').all(orgId, since) };
+  return { day, people: q('SELECT id, name, username, recovery_email FROM users WHERE org_id = ? AND disabled = 0 AND (last_active IS NULL OR last_active < ?) ORDER BY name COLLATE NOCASE').all(orgId, since) };
 }
 const someNames = (people, most = 5) => `${people.slice(0, most).map((p) => p.name).join(', ')}${people.length > most ? ` and ${people.length - most} more` : ''}`;
 /**
