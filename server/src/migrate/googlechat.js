@@ -69,7 +69,9 @@ const slug = (s) => String(s || '').toLowerCase().normalize('NFKD').replace(/[^a
  * → { status, spaces, messages, skipped, left_out, updated (conversations already here that got new messages),
  *     joined (people added to conversations already here) }
  */
-export async function bringChat(req, { people, gids, tokenOf, onChange = () => {}, stopped = () => false, onListed = () => {} }) {
+export async function bringChat(req, { people, gids, tokenOf, onChange = () => {}, stopped = () => false, onListed = () => {}, only = null, onRefused = () => {} }) {
+  // (only: a Set of Google's names for conversations — just those are looked at, the rest passed over: a second try)
+  const askers = new Set(); // who a refused conversation was asked for as
   const unread = new Set(); // conversations whose members or messages Google wouldn't give to anyone asked
   const all = new Map(); // every conversation listed for someone: Google's name for it → what to call it
   const orgId = req.user.org_id;
@@ -132,6 +134,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
     try { spaces = await googleChatSpaces(token); listed++; } catch (e) { refused = e; continue; }
     for (const s of spaces) {
       if (stopped()) break;
+      if (only && !only.has(s.name)) continue;
       if (!all.has(s.name)) all.set(s.name, label(s, p.email));
       if (seen.has(s.name)) continue;
       seen.add(s.name);
@@ -179,7 +182,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
         continue;
       }
       let members, messages;
-      try { members = await googleChatMembers(token, s.name); messages = await googleChatMessages(token, s.name, { mention }); } catch { seen.delete(s.name); unread.add(s.name); continue; }
+      try { members = await googleChatMembers(token, s.name); messages = await googleChatMessages(token, s.name, { mention }); } catch { seen.delete(s.name); unread.add(s.name); askers.add(p.email); continue; }
       unread.delete(s.name);
       messages = messages.filter(has);
       if (!messages.length) { leave(orgId, s.name); continue; }
@@ -229,7 +232,7 @@ export async function bringChat(req, { people, gids, tokenOf, onChange = () => {
       onChange({ ...st });
     }
   }
-  if (unread.size) st.refused = unread.size; // (not brought, not left out: the run tries these once more)
+  if (unread.size) { st.refused = unread.size; onRefused(new Set(unread), new Set(askers)); }
   if (listed === people.length && !stopped()) onListed(all); // (everyone's were read: the run's own count needn't list them again)
   if (!listed && refused) throw refused; // nobody's could be read: the Chat API isn't on, most likely
   if (touched.size) sendTo([...touched], { type: 'channels-changed' });

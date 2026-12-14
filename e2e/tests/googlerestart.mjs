@@ -45,6 +45,7 @@ const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }
 const key = JSON.stringify({ type: 'service_account', client_email: 'mover@acme-project.iam.gserviceaccount.com', client_id: '1234567890', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
 // A stand-in for Google. While `hold` is on, Kim's calendars aren't answered: the move waits on her.
 let hold = false, kimAsked = 0, boFails = 0, boAsked = 0, extra = false, extraFails = 0, extraAsked = 0, team = false, teamFails = 0, teamAsked = 0, talk = false, talkFails = 0, talkAsked = 0;
+let spacesListedBy = [];
 const waiting = [];
 const g = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -68,6 +69,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/admin/directory/v1/customer/my_customer/resources/calendars') return json(200, { items: [] });
   if (u.pathname === '/tasks/v1/users/@me/lists') return json(200, { items: [] });
   if (u.pathname === '/v1/notes') return json(200, {});
+  if (u.pathname === '/v1/spaces') spacesListedBy.push(me);
   if (u.pathname === '/v1/spaces') return json(200, { spaces: talk && me !== 'olivia@acme.com' ? [{ name: 'spaces/S9', displayName: 'Team talk', spaceType: 'SPACE' }] : [] });
   if (u.pathname === '/v1/spaces/S9/members') return json(200, { memberships: [{ member: { name: 'users/2', displayName: 'Bo Lind', type: 'HUMAN' } }, { member: { name: 'users/3', displayName: 'Kim Park', type: 'HUMAN' } }] });
   if (u.pathname === '/v1/spaces/S9/messages') { talkAsked++; if (talkFails > 0) { talkFails--; return json(404, { error: { message: 'Space not found' } }); } return json(200, { messages: [{ sender: { name: 'users/2' }, createTime: '2026-11-02T09:00:00Z', text: 'Stand-up moves to ten' }] }); }
@@ -80,7 +82,7 @@ const g = http.createServer((req, res) => {
   if (u.pathname === '/drive/v3/files/x-bo') { extraAsked++; if (extraFails > 0) { extraFails--; return json(404, { error: { message: 'File not found' } }); } res.writeHead(200); return res.end('notes'); }
   if (/^\/drive\/v3\/files\/f-/.test(u.pathname)) { res.writeHead(200); return res.end('plan'); }
   if (u.pathname === '/admin/directory/v1/users') return json(200, { users: [
-    { primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
+    { id: '1', primaryEmail: 'olivia@acme.com', name: { fullName: 'Olivia Owner' }, isAdmin: true },
     { id: '2', primaryEmail: 'bo@acme.com', name: { fullName: 'Bo Lind' } },
     { id: '3', primaryEmail: 'kim@acme.com', name: { fullName: 'Kim Park' } },
   ] });
@@ -217,6 +219,7 @@ await step('a shared drive’s file Google wouldn’t give the first time comes 
   errors = [];
 });
 await step('a Chat conversation Google wouldn’t give the first time comes on the run’s own second try', async () => {
+  spacesListedBy = [];
   talk = true; talkFails = 2; // (a space Bo and Kim are in; its messages are refused to both of them the first time round)
   const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });
   if (started.status !== 202) throw new Error(`starting: ${JSON.stringify(started).slice(0, 300)}`);
@@ -228,6 +231,9 @@ await step('a Chat conversation Google wouldn’t give the first time comes on t
   const after = await runNow();
   if (after.chat.second_spaces !== 1 || after.chat.second_messages !== 1 || after.chat.refused !== 0 || talkAsked !== 3) throw new Error(`the run now: ${JSON.stringify([after.chat, talkAsked]).slice(0, 400)}`);
   if (after.verified?.chat?.join() !== '1,1') throw new Error(`the count: ${JSON.stringify(after.verified)}`);
+  // The second try asked only as the two it was refused to: Olivia, who isn't in it, had her conversations listed once.
+  const by = (e) => spacesListedBy.filter((x) => x === e).length;
+  if (by('olivia@acme.com') !== 1 || by('bo@acme.com') !== 2 || by('kim@acme.com') !== 2) throw new Error(`who was asked: ${JSON.stringify(spacesListedBy)}`);
   const report = (await api(page, 'GET', '/orgs/current/migration/google/report')).body.csv;
   if (!/Chat,Google Chat history,,Brought over,[^\n]*1 more conversation \(1 message\) came on a second try/.test(report)) throw new Error(`the report: ${report.slice(0, 1200)}`);
   await prog.scrollIntoViewIfNeeded();

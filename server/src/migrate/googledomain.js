@@ -107,11 +107,12 @@ q(`CREATE TABLE IF NOT EXISTS google_drives_brought (
  * drive's files are read as one of its members. Here it belongs to its first manager with an account, or else
  * to the admin who runs this. One already brought (and still here) is skipped. Each: { name, status, summary|error }.
  */
-export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = () => false, seen = null) {
+export async function bringSharedDrives(req, sa, onDrive = () => {}, stopped = () => false, seen = null, onlyIds = null) {
+  // (onlyIds: a Set of drive ids — just those drives are gone through: a second try for the ones with refused files)
   // (seen: a Map filled with each drive's files as listed at Google, drive id → [{ gid, name }], for the run's own count)
   const orgId = req.user.org_id;
   const adminToken = await tokenFor(sa, sa.admin, DATA_SCOPES[2]);
-  const drives = (await googleSharedDrives(adminToken)).map((d) => ({ id: d.id, name: d.name, status: 'waiting' }));
+  const drives = (await googleSharedDrives(adminToken)).filter((d) => !onlyIds || onlyIds.has(d.id)).map((d) => ({ id: d.id, name: d.name, status: 'waiting' }));
   onDrive(drives);
   const here = new Map(q('SELECT id, username FROM users WHERE org_id = ? AND disabled = 0').all(orgId).map((u) => [u.username.toLowerCase(), u.id]));
   for (const d of drives) {
@@ -1121,7 +1122,7 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
         // only what isn't here yet is downloaded, and what comes then is said on the drive's line.
         if (!run.stop && run.drives?.some((d) => d.refused > 0)) {
           await pause(retryAfter);
-          const second = run.stop ? [] : await drives(req, sa, () => {}, () => run.stop, listed.drives).catch(() => []);
+          const second = run.stop ? [] : await drives(req, sa, () => {}, () => run.stop, listed.drives, new Set(run.drives.filter((d) => d.refused > 0).map((d) => d.id))).catch(() => []);
           for (const d of run.drives) {
             const s = (second || []).find((x) => x.id === d.id);
             if (d.refused > 0 && s?.came) { Object.assign(d, { second_files: s.came, missing: s.missing || 0, missing_names: s.missing_names || [] }); audit(req, 'migration.google_bring', { target: `Shared drive: ${d.name}`, details: { second_try: true, files: s.came } }); }
@@ -1138,13 +1139,17 @@ export function bringEveryone(req, { again = false, mail = mailEnabled(), bring 
         const atGoogle = new Set(gids.values());
         const chatWith = { people: run.people.filter((x) => atGoogle.has(x.email.toLowerCase())).map((x) => ({ id: x.id, email: x.email })), gids,
           tokenOf: (email) => tokenFor(sa, email, CHAT_SCOPES.join(' ')), stopped: () => run.stop, onListed: (m) => { listed.chat = m; } };
-        await chat(req, { ...chatWith, onChange: (st) => { run.chat = st; tell(); } });
+        let again2 = null; // (the conversations Google wouldn't give, and who they were asked for as)
+        await chat(req, { ...chatWith, onChange: (st) => { run.chat = st; tell(); }, onRefused: (names, emails) => { again2 = { names, emails }; } });
         // Conversations Google wouldn't give this time are tried once more, a little later (as people and drives are).
         if (!run.stop && run.chat?.refused > 0) {
           await pause(retryAfter);
-          const second = run.stop ? null : await chat(req, chatWith).catch(() => null);
+          // (only those conversations, asked for as the people they were refused to — not everyone's Chat again)
+          const { onListed: _l, ...rest } = chatWith;
+          const second = run.stop ? null : await chat(req, again2 ? { ...rest, people: rest.people.filter((x) => again2.emails.has(x.email)), only: again2.names } : rest).catch(() => null);
+          if (second) { run.chat = { ...run.chat, refused: second.refused || 0 }; tell(); } // (one that turned out empty, or left out, isn't refused any more)
           if (second?.spaces) {
-            run.chat = { ...run.chat, second_spaces: second.spaces, second_messages: second.messages, refused: second.refused || 0 };
+            run.chat = { ...run.chat, second_spaces: second.spaces, second_messages: second.messages };
             audit(req, 'migration.google_bring', { target: 'Google Chat', details: { second_try: true, conversations: second.spaces, messages: second.messages } });
             tell();
           }
