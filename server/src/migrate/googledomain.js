@@ -1244,7 +1244,9 @@ export async function nightlyNote(orgId, run) {
  */
 // How far a count against Google has got, while it is going: company → { done, total } people (shown on the card).
 const counting = new Map();
-export const countingNow = (orgId) => counting.get(orgId) || null;
+export const countingNow = (orgId) => { const c = counting.get(orgId); return c ? { done: c.done, total: c.total, ...(c.stop && { stopping: true }) } : null; };
+/** Stop a count that is going: it ends after the people it is on, and saves nothing. False when none is going. */
+export function stopCounting(orgId) { const c = counting.get(orgId); if (c) c.stop = true; return !!c; }
 export async function verifyMove(orgId, opts = {}) {
   try { return await verifyEveryone(orgId, opts); } finally { counting.delete(orgId); }
 }
@@ -1257,10 +1259,11 @@ async function verifyEveryone(orgId, { listed = null, reuse = null } = {}) {
   // so those aren't asked for a second time)
   const sa = saved(orgId);
   const at = (await directoryPeople(orgId)).filter((p) => !p.suspended); // (everyone the directory lists: no cap of its own)
-  let counted = 0;
-  counting.set(orgId, { done: 0, total: at.length });
+  const tally = { done: 0, total: at.length, stop: false };
+  counting.set(orgId, tally);
   const people = [], domains = companyDomains(orgId);
   for (let i = 0; i < at.length; i += 4) {
+    if (tally.stop) throw fail(`The count was stopped after ${tally.done} of ${tally.total} ${tally.total === 1 ? 'person' : 'people'}; nothing of it was kept.`);
     people.push(...(await Promise.all(at.slice(i, i + 4).map(async (p) => {
       const u = q('SELECT id, name FROM users WHERE org_id = ? AND username = ? COLLATE NOCASE AND disabled = 0').get(orgId, p.email);
       if (!u) return domains.size && !domains.has(String(p.email).split('@')[1]?.toLowerCase()) ? null : { name: p.name, email: p.email, error: 'No account here yet' }; // (someone of another domain isn't moved)
@@ -1290,8 +1293,9 @@ async function verifyEveryone(orgId, { listed = null, reuse = null } = {}) {
           contacts: { google: cards.length, here: contactsHere }, events: { google: uids.length, here: eventsGot }, ...(taskIds && { tasks: { google: taskIds.length, here: tasksHere } }),
           ok: !lost.length && contactsHere === cards.length && eventsGot === uids.length && (!taskIds || tasksHere === taskIds.length) && (!notes || notes.here === notes.google) };
       } catch (e) { return { name: u.name, email: p.email, error: String(e.message || e).slice(0, 200) }; }
-    }).map((one) => one.finally(() => { counting.set(orgId, { done: ++counted, total: at.length }); })))).filter(Boolean));
+    }).map((one) => one.finally(() => { tally.done++; })))).filter(Boolean));
   }
+  if (tally.stop) throw fail(`The count was stopped after ${tally.done} of ${tally.total} ${tally.total === 1 ? 'person' : 'people'}; nothing of it was kept.`);
   // Their mail: not counted at Google a second time. Each person's latest import from Gmail recorded how many
   // messages it found there and how many it dealt with (copied, or already here); one that stopped, or dealt with
   // fewer than it found, is short. Left out for someone whose mail wasn't brought, or is being brought right now.

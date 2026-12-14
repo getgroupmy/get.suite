@@ -1416,6 +1416,22 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.equal(googleDomainOf(admin.org_id).counting, undefined); // (over: nothing left saying it is going)
   assert.equal(lastVerified(admin.org_id).people_counted, bigDone.people.length);
   await verifyMove(admin.org_id);
+  const { stopCounting } = await import('../src/migrate/googledomain.js');
+  // A count that is going can be stopped: it ends after the people it is on, and what was verified before stays as it was.
+  const keptBefore = JSON.stringify(lastVerified(admin.org_id));
+  USERS.push(...crowd);
+  assert.equal(stopCounting(admin.org_id), false); // (none going)
+  const halted = verifyMove(admin.org_id).then(() => null, (e) => e);
+  for (let i = 0; i < 20000 && !googleDomainOf(admin.org_id).counting; i++) await new Promise((r) => setImmediate(r));
+  assert.equal(stopCounting(admin.org_id), true);
+  assert.equal(googleDomainOf(admin.org_id).counting.stopping, true);
+  const cutErr = await halted;
+  USERS.splice(USERS.indexOf(crowd[0]), crowd.length);
+  assert.match(String(cutErr?.message), /^The count was stopped after \d+ of 62\d people; nothing of it was kept\.$/);
+  assert.ok(Number(/after (\d+)/.exec(cutErr.message)[1]) < 600, cutErr.message);
+  assert.equal(JSON.stringify(lastVerified(admin.org_id)), keptBefore);
+  assert.equal(googleDomainOf(admin.org_id).counting, undefined);
+  await verifyMove(admin.org_id);
 
   assert.deepEqual([(await verifyMove(admin.org_id)).rooms.here, lastVerified(admin.org_id).short_rooms], [2, false]);
   // Who can open each shared drive too: a member at Google with an account here who doesn't have the drive here is named.

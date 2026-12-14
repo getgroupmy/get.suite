@@ -152,6 +152,24 @@ await step('“Verify the move” says how far the count has got, person by pers
   const now = await api(page, 'GET', '/orgs/current/migration/google');
   if (now.body.counting) throw new Error(`still counting: ${JSON.stringify(now.body.counting)}`);
 });
+await step('A count that is going can be stopped from the card: it says so, and keeps nothing of it', async () => {
+  const before = (await api(page, 'GET', '/orgs/current/migration/google/switch')).body;
+  hold = true;
+  await card.getByRole('button', { name: 'Verify the move' }).click();
+  const line = card.getByRole('status', { name: 'Counting against Google' });
+  await line.getByText(/2 of 3 people so far/).waitFor({ timeout: 30000 });
+  await line.getByRole('button', { name: 'Stop counting' }).click();
+  await line.getByText(/Stopping after the people it is on\./).waitFor({ timeout: 10000 });
+  hold = false; waiting.splice(0).forEach((answer) => answer());
+  await card.getByText(/The count was stopped after 3 of 3 people; nothing of it was kept\./).waitFor({ timeout: 30000 });
+  await line.waitFor({ state: 'detached', timeout: 10000 });
+  await page.screenshot({ path: `${SP}/shots/restart-stopped-count.png`, fullPage: true });
+  const stopAgain = await api(page, 'POST', '/orgs/current/migration/google/verify/stop');
+  if (stopAgain.status !== 409) throw new Error(`stopping when none is going: ${stopAgain.status}`);
+  const after = (await api(page, 'GET', '/orgs/current/migration/google/switch')).body;
+  if (JSON.stringify(after.steps) !== JSON.stringify(before.steps)) throw new Error(`the verification changed: ${JSON.stringify(after.steps).slice(0, 600)}`);
+  errors = []; // (the stopped count answers 400)
+});
 await step('“Bring what’s new since” cut short the same way: who was finished stays finished, and isn’t read again', async () => {
   hold = true;
   const started = await api(page, 'POST', '/orgs/current/migration/google/bring', { again: true, anyway: true });
