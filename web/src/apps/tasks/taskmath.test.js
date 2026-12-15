@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { dueLabel, between } from './taskmath.js';
+import { dueLabel, between, snoozedNow, snoozeChoices } from './taskmath.js';
 
 test('due dates in words, with a tone', () => {
   const now = new Date(2026, 10, 6, 15, 0); // Fri 6 Nov 2026, afternoon
@@ -60,4 +60,15 @@ test('a shared list for one person, or the tasks nobody has', async () => {
   assert.deepEqual(ts.filter(assignedTo('kim')).map((t) => t.id), [1]);
   assert.deepEqual(ts.filter(assignedTo('none')).map((t) => t.id), [3, 4]);
   assert.deepEqual(ts.filter(assignedTo(null)).map((t) => t.id), [1, 2, 3, 4]);
+});
+
+test('snoozed: out of sight until its day; one-click days', () => {
+  assert.equal(snoozedNow({ snoozed_until: '2026-12-16' }, '2026-12-15'), true);
+  assert.equal(snoozedNow({ snoozed_until: '2026-12-15' }, '2026-12-15'), false, 'its day: back');
+  assert.equal(snoozedNow({ snoozed_until: '2026-12-16', done: true }, '2026-12-15'), false);
+  assert.equal(snoozedNow({}, '2026-12-15'), false);
+  assert.deepEqual(snoozeChoices(new Date(2026, 11, 15, 9)), { tomorrow: '2026-12-16', nextWeek: '2026-12-21' }, 'a Tuesday');
+  assert.deepEqual(snoozeChoices(new Date(2026, 11, 14, 9)), { tomorrow: '2026-12-15', nextWeek: '2026-12-21' }, 'a Monday: the next one');
+  assert.deepEqual(snoozeChoices(new Date(2026, 11, 20, 9)), { tomorrow: '2026-12-21', nextWeek: '2026-12-21' }, 'a Sunday');
+  assert.deepEqual(snoozeChoices(new Date(2026, 11, 31, 9)).tomorrow, '2027-01-01');
 });

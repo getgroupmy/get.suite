@@ -69,7 +69,7 @@ q(`CREATE TABLE IF NOT EXISTS task_list_order (
   PRIMARY KEY (user_id, list_id)
 )`).run();
 // Repeating tasks: how it repeats, and (once ticked off) the task that came next.
-for (const [col, type] of [['repeat', 'TEXT'], ['next_id', 'TEXT'], ['steps', 'TEXT'], ['important', 'INTEGER NOT NULL DEFAULT 0'], ['link_url', 'TEXT'], ['link_label', 'TEXT'], ['due_time', 'TEXT'], ['started', 'INTEGER NOT NULL DEFAULT 0'], ['done_by', 'TEXT'], ['attachments', 'TEXT'], ['blocked_by', 'TEXT'], ['tags', 'TEXT'], ['start', 'TEXT'], ['repeat_until', 'TEXT'], ['section_id', 'TEXT'], ['estimate', 'INTEGER'], ['priority', 'INTEGER'], ['nonbillable', 'INTEGER NOT NULL DEFAULT 0']]) { // priority: 1 low, 2 medium, 3 high, or null; // estimate: minutes you expect it to take; // section_id: a heading on its list the task sits under, or null; // repeat_until: the last day a repeating task may come due (YYYY-MM-DD), or null for always; // start: the day work begins (YYYY-MM-DD), for the timeline; // tags: JSON ["client", …]; // blocked_by: tasks on the same list this one waits on, JSON [ids]; // attachments: Drive files, JSON [{ id, name, kind, mime }]; // steps: a checklist, JSON [{ id, title, done }]
+for (const [col, type] of [['repeat', 'TEXT'], ['next_id', 'TEXT'], ['steps', 'TEXT'], ['important', 'INTEGER NOT NULL DEFAULT 0'], ['link_url', 'TEXT'], ['link_label', 'TEXT'], ['due_time', 'TEXT'], ['started', 'INTEGER NOT NULL DEFAULT 0'], ['done_by', 'TEXT'], ['attachments', 'TEXT'], ['blocked_by', 'TEXT'], ['tags', 'TEXT'], ['start', 'TEXT'], ['repeat_until', 'TEXT'], ['section_id', 'TEXT'], ['estimate', 'INTEGER'], ['priority', 'INTEGER'], ['nonbillable', 'INTEGER NOT NULL DEFAULT 0'], ['snoozed_until', 'TEXT']]) { // snoozed_until: put out of sight until this day (YYYY-MM-DD), or null; // priority: 1 low, 2 medium, 3 high, or null; // estimate: minutes you expect it to take; // section_id: a heading on its list the task sits under, or null; // repeat_until: the last day a repeating task may come due (YYYY-MM-DD), or null for always; // start: the day work begins (YYYY-MM-DD), for the timeline; // tags: JSON ["client", …]; // blocked_by: tasks on the same list this one waits on, JSON [ids]; // attachments: Drive files, JSON [{ id, name, kind, mime }]; // steps: a checklist, JSON [{ id, title, done }]
   if (!q('PRAGMA table_info(tasks)').all().some((c) => c.name === col)) q(`ALTER TABLE tasks ADD COLUMN ${col} ${type}`).run();
 }
 q('CREATE INDEX IF NOT EXISTS tasks_assignee ON tasks(assignee_id, done_at)').run();
@@ -1390,6 +1390,11 @@ export default function taskRoutes() {
     if (b.due !== undefined) set.due = dueOf(b.due);
     if (b.due_time !== undefined) set.due_time = dueTimeOf(b.due_time);
     if (b.start !== undefined) set.start = b.start === null || b.start === '' ? null : startOf(b.start);
+    if (b.snoozed_until !== undefined) { // out of sight until that day (it comes back on its own); null wakes it now
+      const v = b.snoozed_until === null || b.snoozed_until === '' ? null : String(b.snoozed_until);
+      if (v !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(`${v}T00:00:00Z`)))) throw bad('Snooze until a day, like 2026-03-01');
+      set.snoozed_until = v;
+    }
     if (set.due === null) { set.due_time = null; set.start = null; } // no date, no time and no start
     else if (set.due_time && !(set.due !== undefined ? set.due : task.due)) throw bad('Set a due date first');
     { const st = set.start !== undefined ? set.start : task.start, du = set.due !== undefined ? set.due : task.due;
@@ -1397,6 +1402,7 @@ export default function taskRoutes() {
       if (st && du && st > du) throw bad('The start can’t be after the due date'); }
     if (b.assignee_id !== undefined) set.assignee_id = assigneeOf(b.assignee_id, target);
     if (b.done !== undefined) { set.done_at = b.done ? task.done_at || now() : null; set.done_by = b.done ? task.done_by || req.user.id : null; }
+    if (b.done) set.snoozed_until = null; // (done: nothing to come back to)
     if (b.repeat !== undefined) set.repeat = repeatOf(b.repeat);
     if (b.important !== undefined) set.important = b.important ? 1 : 0;
     if (b.priority !== undefined) set.priority = priorityOf(b.priority);

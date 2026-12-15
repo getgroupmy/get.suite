@@ -20,7 +20,7 @@ import RecentlyDeleted from '../../components/RecentlyDeleted.jsx';
 import { groupPlanned, groupCompleted } from './planned.js';
 import { Avatar, ConfirmModal, Empty, Menu, Modal, NotSent, PromptModal, useToast } from '../../components/ui.jsx';
 import { useAuth } from '../../App.jsx';
-import { dueLabel, between, localToday, REPEATS, repeatText, readCustom, customRepeat, readMonthWeek, monthWeekRepeat, WEEKDAYS, SORTS, sortTasks, PRIORITIES, assignedTo } from './taskmath.js';
+import { dueLabel, between, localToday, REPEATS, repeatText, readCustom, customRepeat, readMonthWeek, monthWeekRepeat, WEEKDAYS, SORTS, sortTasks, PRIORITIES, assignedTo, snoozedNow, snoozeChoices } from './taskmath.js';
 import { parseQuickAdd } from './quickadd.js';
 import { historyText } from './taskhistory.js';
 import { taskKey, stepTask, afterLeaving } from './taskkeys.js';
@@ -74,6 +74,7 @@ export default function Tasks() {
     try { setFound({ q: qs, list: await get(`/tasks/search?q=${encodeURIComponent(qs)}`) }); } catch (e) { toast(e.message, 'error'); }
   };
   const [showDone, setShowDone] = useState(false);
+  const [showSnoozed, setShowSnoozed] = useState(false);
   // The Completed view: the last 7 or 30 days (kept on this device).
   const [doneDays, setDoneDaysState] = useState(() => { try { return localStorage.getItem('nw.tasksDoneDays') === '7' ? 7 : 30; } catch { return 30; } });
   const setDoneDays = (d) => { setDoneDaysState(d); try { localStorage.setItem('nw.tasksDoneDays', String(d)); } catch { /* private window */ } };
@@ -193,7 +194,9 @@ export default function Tasks() {
   const who = list?.members.length ? params.get('who') : null;
   const whoName = who === 'none' ? 'Not assigned' : people.find((p) => p.id === who)?.name;
   const setWho = (id) => setParams((p) => { const n = new URLSearchParams(p); if (id) n.set('who', id); else n.delete('who'); return n; });
-  const sorted = sortTasks((tasks || []).filter((t) => !t.done).filter(assignedTo(who)), sortBy);
+  const today = localToday();
+  const sorted = sortTasks((tasks || []).filter((t) => !t.done && !snoozedNow(t, today)).filter(assignedTo(who)), sortBy);
+  const snoozed = (tasks || []).filter((t) => snoozedNow(t, today)).filter(assignedTo(who)).sort((a, b) => a.snoozed_until.localeCompare(b.snoozed_until)); // out of sight until their day
   // With sections, tasks under none come first, then each section's in turn (each in the list's order).
   const secIndex = (t) => { const k = sections.findIndex((x) => x.id === t.section_id); return k; };
   const open = !virtual && sections.length ? sorted.map((t, k) => [t, k]).sort((x, y) => secIndex(x[0]) - secIndex(y[0]) || x[1] - y[1]).map(([t]) => t) : sorted;
@@ -779,6 +782,12 @@ export default function Tasks() {
             </>}
             {list && view === 'list' && <button type="button" className="link-btn small task-add-section" onClick={() => setSectionEdit({ add: true })}>+ Add section</button>}
             {open.length === 0 && <p className="muted tasks-alldone">All done 🎉</p>}
+            {snoozed.length > 0 && (
+              <>
+                <button type="button" className="link-btn tasks-done-toggle" aria-expanded={showSnoozed} onClick={() => setShowSnoozed(!showSnoozed)}>{showSnoozed ? '▾' : '▸'} Snoozed ({snoozed.length})</button>
+                {showSnoozed && <ul className="task-list" aria-label="Snoozed tasks">{snoozed.map(row)}</ul>}
+              </>
+            )}
             {done.length > 0 && (
               <>
                 <button type="button" className="link-btn tasks-done-toggle" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>{showDone ? '▾' : '▸'} Completed ({done.length})</button>
@@ -1437,6 +1446,7 @@ function TaskDetails({ task, tasks, lists, sections = [], people, onChange, onCl
             <button type="button" className="link-btn small" onClick={() => onChange({ link: null })}>Remove</button></span>
         </div>
       )}
+      <SnoozeField task={task} onChange={onChange} />
       <Steps task={task} onReplaced={onReplaced} />
       <TaskFiles task={task} onReplaced={onReplaced} />
       <WaitingOn task={task} tasks={tasks} onReplaced={onReplaced} />
@@ -1990,5 +2000,28 @@ function Availability({ userId, name }) {
       {a.away && <span><span aria-hidden="true">🌴</span> {first} is away{a.away.until ? ` until ${day(a.away.until)}` : ''}. </span>}
       {a.after && <span><span aria-hidden="true">🌙</span> It's {a.after.local} for {first}, outside their working hours.</span>}
     </p>
+  );
+}
+
+/** Snooze: out of sight until a day (tomorrow, next week or one picked), when it comes back by itself. */
+function SnoozeField({ task, onChange }) {
+  const toast = useToast();
+  const on = snoozedNow(task);
+  const { tomorrow, nextWeek } = snoozeChoices();
+  const snooze = (day) => { onChange({ snoozed_until: day }); toast(`Snoozed until ${new Date(`${day}T12:00:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}: it comes back then`); };
+  if (task.done) return null;
+  return (
+    <div className="field"><span>Snooze</span>
+      {on ? (
+        <span className="row"><span className="grow">💤 Until {new Date(`${task.snoozed_until}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+          <button type="button" className="btn small" onClick={() => onChange({ snoozed_until: null })}>Wake it now</button></span>
+      ) : (
+        <span className="row">
+          <button type="button" className="btn small" onClick={() => snooze(tomorrow)}>Tomorrow</button>
+          {nextWeek !== tomorrow && <button type="button" className="btn small" onClick={() => snooze(nextWeek)}>Next week</button>}
+          <input type="date" aria-label="Snooze until" min={tomorrow} value="" onChange={(e) => { if (e.target.value) snooze(e.target.value); }} />
+        </span>
+      )}
+    </div>
   );
 }

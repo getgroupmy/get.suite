@@ -95,3 +95,13 @@ export function sortTasks(tasks, sort) {
 
 /** A shared list shown for one person (?who=<user id>) or for tasks nobody has been given (?who=none); null: everyone. */
 export const assignedTo = (who) => (t) => !who || (who === 'none' ? !t.assignee_id : t.assignee_id === who);
+
+/** Snoozed: out of sight until its day (a task snoozed until today is back). */
+export const snoozedNow = (t, today = localToday()) => !t.done && !!t.snoozed_until && t.snoozed_until > today;
+
+/** The days a task can be snoozed to with one click: tomorrow, and next Monday (a week on from a Monday). */
+export function snoozeChoices(now = new Date()) {
+  const at = (days) => localToday(new Date(now.getFullYear(), now.getMonth(), now.getDate() + days));
+  const toMonday = ((8 - now.getDay()) % 7) || 7;
+  return { tomorrow: at(1), nextWeek: at(toMonday) };
+}
