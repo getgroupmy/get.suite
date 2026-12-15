@@ -1978,6 +1978,11 @@ button.usage:hover .muted { color: var(--text); }
 .timeline-view .stl-grid { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--border); pointer-events: none; }
 .timeline-view .stl-card { position: absolute; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: var(--tl-colour); color: #fff; font-size: 12px; text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap; box-sizing: border-box; }
 .timeline-view .stl-card span { overflow: hidden; text-overflow: ellipsis; display: block; line-height: 28px; }
+.timeline-view .stl-card.movable { cursor: grab; touch-action: none; }
+.timeline-view .stl-card.movable::before, .timeline-view .stl-card.movable::after { content: ''; position: absolute; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.timeline-view .stl-card.movable::before { left: 0; }
+.timeline-view .stl-card.movable::after { right: 0; }
+.timeline-view .stl-card.dragging { cursor: grabbing; opacity: .85; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
 .timeline-view .stl-card.on, .timeline-view .stl-card:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
 .timeline-view .stl-today { position: absolute; top: 0; bottom: 0; width: 2px; background: #d93025; pointer-events: none; z-index: 1; }
 .timeline-view .stl-undated { padding: 6px 12px; margin: 0; border-top: 1px solid var(--border); }

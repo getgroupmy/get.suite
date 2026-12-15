@@ -5,6 +5,7 @@ import { adjustHide } from './hide.js';
 import { adjustGroups } from './groups.js';
 import { adjustBands } from './bands.js';
 import { adjustRowHeights } from './rowheights.js';
+import { adjustTimeline } from './timeline.js';
 import { movePictures } from './pictures.js';
 
 /**
@@ -89,7 +90,9 @@ export function adjustOtherSheets(sheets, index, change) {
     // Dropdowns on this sheet taking their choices from the changed one.
     const validations = s.validations?.map((v) => (v.source?.includes('!') ? { ...v, source: moveSource(v.source, change, { here: s.name, changed }) } : v));
     const moved = validations?.some((v, j) => v !== s.validations[j] && v.source !== s.validations[j].source);
-    return touched || moved ? { ...s, cells, ...(moved && { validations }) } : s;
+    // A timeline of the changed sheet's table: its columns follow (its whole table gone: no start column left).
+    const timeline = s.timeline?.source === changed ? adjustTimeline(s.timeline, change) ?? { ...s.timeline, start: null } : s.timeline;
+    return touched || moved || timeline !== s.timeline ? { ...s, cells, ...(moved && { validations }), ...(timeline !== s.timeline && { timeline }) } : s;
   });
 }
 

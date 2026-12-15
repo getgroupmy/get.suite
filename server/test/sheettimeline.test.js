@@ -48,3 +48,13 @@ test('CSV and Excel downloads of a timeline sheet', async () => {
   assert.equal(tl.cells.D3, 'Ben');
   assert.ok(tl.cells.B3, 'a start date is written');
 });
+
+test('a timeline whose end column was deleted downloads one-day cards; its columns follow inserted ones', async () => {
+  const { adjustTimeline } = await import('../src/sheetcalc/timeline.js');
+  const moved = adjustTimeline({ ...timeline, c2: 4 }, { axis: 'col', at: 3, count: -1 }); // (Due deleted)
+  assert.deepEqual([moved.start, moved.end, moved.c2], [2, null, 3]);
+  const out = withTimelineTables({ sheets: [plan, { name: 'Timeline 1', cells: {}, timeline: { ...timeline, end: null } }] });
+  assert.equal(out.sheets[1].cells.C1, 'End');
+  assert.equal(out.sheets[1].cells.B3, '2027-03-03');
+  assert.equal(out.sheets[1].cells.C3, '2027-03-03');
+});

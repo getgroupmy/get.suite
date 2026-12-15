@@ -65,3 +65,26 @@ test('timeline: the table read down to its last row, and the next name', () => {
   assert.equal(t.rows.length, 2);
   assert.equal(nextTimelineName(['Sheet1', 'Timeline 1']), 'Timeline 2');
 });
+
+test('timeline: its columns follow columns inserted or deleted on its sheet', async () => {
+  const { adjustTimeline } = await import('./timeline.js');
+  const spec = { source: 'Plan', c1: 1, c2: 5, r1: 2, title: 1, start: 3, end: 4, group: 5, scale: 'week' };
+  assert.equal(adjustTimeline(spec, { axis: 'col', at: 7, count: 2 }), spec); // (after it: the same)
+  assert.deepEqual(adjustTimeline(spec, { axis: 'col', at: 0, count: 1 }), { ...spec, c1: 2, c2: 6, title: 2, start: 4, end: 5, group: 6 });
+  assert.deepEqual(adjustTimeline(spec, { axis: 'col', at: 2, count: 1 }), { ...spec, c2: 6, start: 4, end: 5, group: 6 }); // (inside it)
+  assert.deepEqual(adjustTimeline(spec, { axis: 'col', at: 4, count: -1 }), { ...spec, c2: 4, end: null, group: 4 }); // (its end column deleted)
+  assert.deepEqual(adjustTimeline(spec, { axis: 'col', at: 0, count: -2 }), { ...spec, c1: 0, c2: 3, title: null, start: 1, end: 2, group: 3 });
+  assert.equal(adjustTimeline(spec, { axis: 'col', at: 1, count: -5 }), null); // (all of it)
+  assert.deepEqual(adjustTimeline(spec, { axis: 'row', at: 0, count: 3 }), { ...spec, r1: 5 });
+  assert.deepEqual(adjustTimeline(spec, { axis: 'row', at: 1, count: -1 }), { ...spec, r1: 1 });
+  assert.equal(adjustTimeline(spec, { axis: 'row', at: 4, count: 2 }), spec); // (rows below its headings)
+});
+
+test('timeline: a card dragged along, or by one end', async () => {
+  const { shiftCard } = await import('./timeline.js');
+  const c = { start: 10, end: 14 };
+  assert.deepEqual(shiftCard(c, 'move', 3), { start: 13, end: 17 });
+  assert.deepEqual(shiftCard(c, 'start', 2), { start: 12, end: 14 });
+  assert.deepEqual(shiftCard(c, 'start', 9), { start: 14, end: 14 });
+  assert.deepEqual(shiftCard(c, 'end', -9), { start: 10, end: 10 });
+});

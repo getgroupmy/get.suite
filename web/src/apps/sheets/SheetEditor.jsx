@@ -78,7 +78,7 @@ import { GoalSeekDialog } from './SheetGoalSeek.jsx';
 import { CompareSheets } from './SheetCompare.jsx';
 import { SheetTimeline } from './SheetTimeline.jsx';
 import { guessTimeline, timelineTable, timelineCards, nextTimelineName } from './timeline.js';
-import { createEvaluator, bookEvaluator, display, colName, cellKey, parseRef, shiftFormula, colIndex } from './formula.js';
+import { createEvaluator, bookEvaluator, display, colName, cellKey, parseRef, shiftFormula, colIndex, serialDate } from './formula.js';
 import { NUMBER_FORMATS, CURRENCIES, DATE_STYLES, BORDERS, borderFor, decimals, formatNumber, cellStyle, mergeFormat, VALIGNS, ROTATIONS, codeColour, typedNumber, typedDate, typedCells } from './cellformat.js';
 import { parseCsv, csvSeparator } from './csvread.js';
 import { csvCell } from '../../csvcell.js'; // (the same reader as the server's: semicolon files, a byte-order mark)
@@ -796,6 +796,25 @@ export default function SheetEditor() {
     let last = spec.r1;
     for (const k of Object.keys(src.cells || {})) { const p = parseRef(k); if (p && p.c >= spec.c1 && p.c <= spec.c2) last = Math.max(last, p.r); }
     return sourceTable(spec, (k) => { const v = ev(k); return v && typeof v === 'object' ? '' : v ?? ''; }, last);
+  }
+  /** A timeline card moved: its start (and end) date written into its row of the table, as dates (or day numbers where the cell had one). */
+  function moveTimelineCard(card, { start, end }) {
+    const t = sheet?.timeline;
+    if (!t || timelineSrc < 0 || readOnly) return;
+    const src = dataRef.current.sheets[timelineSrc];
+    const want = { [cellKey(t.start, card.row)]: start, ...(t.end !== null && t.end !== undefined && { [cellKey(t.end, card.row)]: end }) };
+    const writes = {};
+    for (const [k, day] of Object.entries(want)) {
+      const raw = src.cells?.[k];
+      if (typeof raw === 'string' && raw.startsWith('=')) { toast(`${src.name}!${k} is worked out by a formula: change it on that sheet`, 'error'); return; }
+      if (protectionsAt(src, k).some((p) => !p.warn && !mayEdit(p, user.id, file.owner_id))) { toast(`${src.name}!${k} is protected`, 'error'); return; }
+      const asNumber = raw !== undefined && raw !== '' && !Number.isNaN(Number(raw));
+      const next = asNumber ? String(day) : serialDate(day);
+      if (next !== raw) writes[k] = next;
+    }
+    if (!Object.keys(writes).length) return;
+    const cur = dataRef.current;
+    commitData({ ...cur, sheets: cur.sheets.map((s, i) => (i === timelineSrc ? { ...s, cells: { ...s.cells, ...writes } } : s)) });
   }
   /** A timeline sheet of the table around the cursor: its columns guessed (title, start, end, group), its zoom from how long it spans. */
   function newTimeline() {
@@ -1610,6 +1629,7 @@ export default function SheetEditor() {
       {sheet?.timeline && (
         <SheetTimeline spec={sheet.timeline} table={timelineData?.table || null} isDate={timelineData?.isDate || (() => false)} readOnly={readOnly}
           onChange={(patch) => { if (!readOnly) writeSheet((s) => ({ timeline: { ...s.timeline, ...patch } })); }}
+          onMoveCard={readOnly ? null : moveTimelineCard}
           onOpenRow={(row) => { if (timelineSrc < 0) return; setActive(timelineSrc); setSel({ c: sheet.timeline.c1, r: row }); setAnchor(null); }} />
       )}
       <div className={`grid-wrap ${painter ? 'painting' : ''} ${fv && viewFilter ? 'fv-on' : ''}`} ref={gridRef} onContextMenu={(e) => { if (e.target === e.currentTarget) openMenu(e, 'cell'); }} tabIndex={0} onScroll={onGridScroll} onKeyDown={onGridKey} onCopy={onCopy} onCut={onCut} onPaste={onPaste}

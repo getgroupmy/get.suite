@@ -128,6 +128,52 @@ await step('downloads give the timeline as a table of its cards', async () => {
   if (lines[0] !== 'Task,Start,Due,Owner') throw new Error(lines[0]);
   if (!/^Plan,/.test(lines[1]) || !/^Build,.*Ben$/.test(lines[2]) || !/^Launch,,,Ben$/.test(lines.at(-1))) throw new Error(lines.join(' | '));
 });
+await step('arrow keys and dragging change a card’s dates in its row', async () => {
+  await page.locator('.sheet-tab button', { hasText: /^Timeline 1$/ }).click();
+  const cellOf = async (k) => (await content()).sheets[0].cells[k];
+  await card('Test').focus();
+  await page.keyboard.press('ArrowRight');
+  await until(async () => (await cellOf('C4')) === '2027-03-05' && (await cellOf('D4')) === '2027-03-11');
+  await page.keyboard.press('Shift+ArrowRight');
+  await until(async () => (await cellOf('D4')) === '2027-03-12');
+  await page.keyboard.press('Alt+ArrowLeft');
+  await until(async () => (await cellOf('C4')) === '2027-03-04');
+  await card('Test').and(page.getByRole('button', { name: /Thu 4 Mar 2027 to Fri 12 Mar 2027/ })).waitFor();
+  // dragged along a week (10 pixels a day), then its end three days on
+  let box = await card('Test').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + 35, box.y + 14, { steps: 4 });
+  await page.mouse.move(box.x + box.width / 2 + 70, box.y + 14, { steps: 4 });
+  await page.mouse.up();
+  await until(async () => (await cellOf('C4')) === '2027-03-11' && (await cellOf('D4')) === '2027-03-19');
+  box = await card('Test').boundingBox();
+  await page.mouse.move(box.x + box.width - 2, box.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width + 30, box.y + 14, { steps: 5 });
+  await page.mouse.up();
+  await until(async () => (await cellOf('C4')) === '2027-03-11' && (await cellOf('D4')) === '2027-03-22');
+  if (await tl.getByRole('dialog').count()) throw new Error('a drag opened the card');
+  // a date from a formula isn't overwritten
+  await card('Plan').focus();
+  await page.keyboard.press('Shift+ArrowRight');
+  await page.getByText('Roadmap!D3 is worked out by a formula').waitFor();
+  if ((await cellOf('D3')) !== '=C3+4') throw new Error('formula replaced');
+});
+await step('columns inserted and deleted in the table: the timeline keeps its columns', async () => {
+  await page.locator('.sheet-tab button', { hasText: /^Roadmap$/ }).click();
+  await cell('A2').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Insert 1 column left' }).click();
+  await until(async () => { const t = (await content()).sheets[1].timeline; return t.c1 === 1 && t.c2 === 5 && t.title === 1 && t.start === 3 && t.end === 4 && t.group === 2; });
+  await page.locator('.sheet-tab button', { hasText: /^Timeline 1$/ }).click();
+  await tl.getByRole('group', { name: 'Ben' }).getByRole('button', { name: /^Build, / }).waitFor();
+  await page.locator('.sheet-tab button', { hasText: /^Roadmap$/ }).click();
+  await cell('E2').click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete column E' }).click();
+  await until(async () => { const t = (await content()).sheets[1].timeline; return t.c2 === 4 && t.end === null && t.start === 3; });
+  await page.locator('.sheet-tab button', { hasText: /^Timeline 1$/ }).click();
+  await card('Build').and(page.getByRole('button', { name: /^Build, Wed 3 Mar 2027$/ })).waitFor(); // (no end column now: a day)
+});
 await step('a table without dates is refused', async () => {
   await page.locator('.sheet-tab button', { hasText: /^Roadmap$/ }).click();
   await cell('H1').click();

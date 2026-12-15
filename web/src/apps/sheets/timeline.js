@@ -159,3 +159,32 @@ export function nextTimelineName(names) {
   while (taken.has(`timeline ${n}`)) n++;
   return `Timeline ${n}`;
 }
+
+/**
+ * A timeline's table after rows or columns were inserted or deleted on its sheet ({ axis, at, count }, count < 0
+ * deletes): its columns and heading row follow their cells; a column it used that was deleted becomes none.
+ * The same spec when nothing it uses moved; null when its whole table was deleted.
+ */
+export function adjustTimeline(spec, change) {
+  const { axis, at, count } = change;
+  const gone = count < 0 ? at - count : at; // (deleted: at … gone - 1)
+  const mv = (i) => (i === null || i === undefined ? i : i < at ? i : count > 0 ? i + count : i < gone ? null : i + count);
+  const lo = (i) => (i < at ? i : count > 0 ? i + count : i < gone ? at : i + count); // (a first column or row deleted: the next one)
+  const hi = (i) => (i < at ? i : count > 0 ? i + count : i < gone ? at - 1 : i + count);
+  if (axis === 'row') {
+    if (count < 0 && spec.r1 >= at && spec.r1 < gone) return { ...spec, r1: at };
+    const r1 = lo(spec.r1);
+    return r1 === spec.r1 ? spec : { ...spec, r1 };
+  }
+  const c1 = lo(spec.c1), c2 = hi(spec.c2);
+  if (c2 < c1) return null;
+  const next = { ...spec, c1, c2, title: mv(spec.title), start: mv(spec.start), end: mv(spec.end), group: mv(spec.group) };
+  return ['c1', 'c2', 'title', 'start', 'end', 'group'].every((k) => next[k] === spec[k]) ? spec : next;
+}
+
+/** A card's dates after it was dragged `days` along: all of it ('move'), or its start or its end (never past the other). */
+export function shiftCard(card, how, days) {
+  if (how === 'start') return { start: Math.min(card.start + days, card.end), end: card.end };
+  if (how === 'end') return { start: card.start, end: Math.max(card.end + days, card.start) };
+  return { start: card.start + days, end: card.end + days };
+}
