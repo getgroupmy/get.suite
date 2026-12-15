@@ -288,3 +288,29 @@ test('a form on a page: one of the site’s people’s forms, filled in right th
   const after = (await val('GET', '/api/public/sites/canteen')).body.page.blocks;
   assert.equal(after[1].token, theirs.token);
 });
+
+test('a copy of a site: its draft and colour, unpublished, its people still on it', async () => {
+  const olivia = await login('olivia@acme.com');
+  const val = await login('val@acme.com');
+  const s = (await olivia('POST', '/api/sites', { name: 'Spring fair' })).body;
+  await olivia('PUT', `/api/sites/${s.id}`, { theme: 'orange', draft: { pages: [{ title: 'Home', blocks: [{ type: 'text', text: 'Come along' }] }, { title: 'Stalls', sub: false, blocks: [] }] } });
+  await olivia('PUT', `/api/sites/${s.id}/editors`, { addresses: ['val@acme.com'] });
+  await olivia('POST', `/api/sites/${s.id}/publish`, { audience: 'org' });
+  const c = await val('POST', `/api/sites/${s.id}/copy`);
+  assert.equal(c.status, 201);
+  assert.equal(c.body.name, 'Copy of Spring fair');
+  assert.equal(c.body.slug, 'copy-of-spring-fair');
+  assert.equal(c.body.theme, 'orange');
+  assert.equal(c.body.published, false);
+  assert.deepEqual(c.body.draft.pages.map((p) => p.title), ['Home', 'Stalls']);
+  assert.equal(c.body.draft.pages[0].blocks[0].text, 'Come along');
+  assert.equal(c.body.owner, true, 'Val owns the copy');
+  assert.deepEqual(c.body.editors.map((e) => e.name), ['Olivia Owner'], 'Olivia, who owned the original, edits it');
+  // the copy goes its own way
+  await val('PUT', `/api/sites/${c.body.id}`, { name: 'Autumn fair' });
+  assert.equal((await olivia('GET', `/api/sites/${s.id}`)).body.name, 'Spring fair');
+  assert.equal((await val('POST', `/api/sites/${s.id}/copy`, { name: 'Winter fair' })).body.name, 'Winter fair');
+  // only its people may copy it
+  const ed = await login('ed@acme.com');
+  assert.equal((await ed('POST', `/api/sites/${s.id}/copy`)).status, 404);
+});

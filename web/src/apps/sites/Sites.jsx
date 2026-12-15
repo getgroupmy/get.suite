@@ -131,6 +131,10 @@ function SiteEditor({ id }) {
         </label>
         <button type="button" className={`btn small ${preview ? 'primary' : ''}`} aria-pressed={preview} onClick={() => setPreview((p) => !p)}>Preview</button>
         <button type="button" className="btn small" onClick={() => setDialog('history')}>History</button>
+        <button type="button" className="btn small" onClick={async () => {
+          await flush();
+          try { const c = await post(`/sites/${id}/copy`); navigate(`/sites/${c.id}`); toast(`Made “${c.name}”: a copy to change, not published yet`); } catch (e) { toast(e.message, 'error'); }
+        }}>Make a copy</button>
         {site.owner && <button type="button" className="btn small" onClick={() => setDialog('share')}>Editors{site.editors.length ? ` (${site.editors.length})` : ''}</button>}
         <button type="button" className="btn small primary" onClick={() => setDialog('publish')}>{site.published ? (site.changed ? 'Publish changes' : 'Published') : 'Publish'}</button>
       </div>

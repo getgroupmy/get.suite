@@ -275,6 +275,22 @@ await step('a form on a page: chosen from your forms, filled in right on the sit
   await page.getByRole('link', { name: 'Edit this site' }).click();
   await page.getByLabel('Site name').waitFor();
 });
+await step('Make a copy: a new, unpublished site with the same pages', async () => {
+  await page.getByRole('button', { name: 'Make a copy' }).click();
+  await page.getByText('Made “Copy of Team handbook”: a copy to change, not published yet').waitFor();
+  await until(async () => (await page.getByLabel('Site name').inputValue()) === 'Copy of Team handbook');
+  if (page.url().endsWith(siteId)) throw new Error('still on the original');
+  const nav = page.getByRole('navigation', { name: 'Pages of the site' });
+  for (const t of ['Who we are', 'Our history']) await nav.getByRole('button', { name: t, exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Publish', exact: true }).waitFor(); // (not published)
+  await page.screenshot({ path: `${SP}/shots/site-copy.png` });
+  await page.getByRole('button', { name: 'Editors', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Editors' }).getByRole('button', { name: 'Delete site' }).click();
+  await page.getByRole('dialog', { name: 'Delete site?' }).getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('link', { name: /^Team handbook/ }).click();
+  await page.getByLabel('Site name').waitFor();
+  if (!page.url().endsWith(siteId)) throw new Error(page.url());
+});
 await step('the list, then unpublished and deleted', async () => {
   await page.getByRole('button', { name: 'All sites' }).click();
   await page.getByText('Published for anyone with the link').waitFor();

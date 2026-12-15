@@ -2,7 +2,7 @@
 // the company (signed in) or anyone with the link; /api/public/sites shows what's published. See ../sites.js.
 import { Router } from 'express';
 import path from 'node:path';
-import { q, FILES_DIR, fold } from '../db.js';
+import { q, tx, FILES_DIR, fold } from '../db.js';
 import { uid, now, str, bad, notFound, forbidden, HttpError } from '../util.js';
 import { userFromToken, tokenFromReq } from '../auth.js';
 import { audit } from '../audit.js';
@@ -113,6 +113,22 @@ export default function siteRoutes() {
     const id = uid(), t = now();
     q('INSERT INTO sites (id, org_id, owner_id, name, slug, draft, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, req.user.org_id, req.user.id, name, slug, JSON.stringify(draft), t, t);
     audit(req, 'site.create', { target: name });
+    res.status(201).json(full(q('SELECT * FROM sites WHERE id = ?').get(id), req.user));
+  });
+
+  // A copy of a site (its draft, colour and the same people): a new, unpublished site owned by whoever made it.
+  // Its old owner and editors edit the copy too, so the pictures and forms on it (theirs) keep showing.
+  r.post('/:id/copy', (req, res) => {
+    const src = editable(req.params.id, req.user);
+    const name = str(req.body?.name, { max: 100, name: 'name' }) || `Copy of ${src.name}`.slice(0, 100);
+    const slug = siteSlug(name, (s) => !!q('SELECT 1 FROM sites WHERE slug = ?').get(s));
+    const id = uid(), t = now();
+    tx(() => {
+      q('INSERT INTO sites (id, org_id, owner_id, name, slug, theme, draft, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, src.org_id, req.user.id, name, slug, src.theme, JSON.stringify(cleanSiteContent(JSON.parse(src.draft))), t, t);
+      for (const u of new Set(teamOf(src))) if (u !== req.user.id) q('INSERT INTO site_editors (site_id, user_id) VALUES (?, ?)').run(id, u);
+    });
+    audit(req, 'site.copy', { target: name, details: `from ${src.name}` });
     res.status(201).json(full(q('SELECT * FROM sites WHERE id = ?').get(id), req.user));
   });
 
