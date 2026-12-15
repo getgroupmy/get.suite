@@ -3685,3 +3685,9 @@ span.kudos-clap { cursor: default; border-color: transparent; }
 .site-versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .site-versions li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .site-versions .badge { margin-left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #e6f4ea; color: #137333; }
+.home-site { grid-column: 1 / -1; border-left: 6px solid var(--site-colour); }
+.home-site h2 { margin: 0; }
+.home-site h2 a { color: inherit; text-decoration: none; }
+.home-site h2 a:hover { text-decoration: underline; }
+.home-site-pages { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px 16px; flex-wrap: wrap; }
+.home-site-pages a { color: var(--site-colour); }

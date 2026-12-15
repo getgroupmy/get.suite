@@ -46,7 +46,9 @@ await step('Customize: hide a card and move another to the front; kept after rel
   await page.getByRole('button', { name: 'Customize' }).click();
   const d = page.getByRole('dialog', { name: 'Customize Home' });
   await d.getByRole('checkbox', { name: 'Tasks for today' }).uncheck();
-  for (let i = 0; i < 7; i++) await d.getByRole('button', { name: 'Move Recent files up' }).click();
+  const up = d.getByRole('button', { name: 'Move Recent files up' });
+  for (let i = 0; i < 40 && await up.isEnabled(); i++) await up.click();
+  if (await up.isEnabled()) throw new Error('Recent files never reached the top');
   await page.screenshot({ path: `${SP}/shots/homecustom.png` });
   await d.getByRole('button', { name: 'Done' }).click();
   await until(async () => { const o = await order(); return o[0] === 'recent' && !o.includes('tasks'); });

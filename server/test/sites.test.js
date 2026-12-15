@@ -194,3 +194,32 @@ test('each publish is kept: who and when, and one brought back as the draft', as
   assert.equal((await val('GET', '/api/public/sites/versions')).body.page.blocks[0].text, 'First');
   assert.equal((await olivia('GET', `/api/sites/${s.id}/versions`)).body.length, 3);
 });
+
+test('the company’s home site: an admin picks a published one, and everyone’s Home links to it', async () => {
+  const olivia = await login('olivia@acme.com');
+  const ed = await login('ed@acme.com');
+  const val = await login('val@acme.com');
+  const s = (await ed('POST', '/api/sites', { name: 'Intranet home' })).body;
+  await ed('PUT', `/api/sites/${s.id}`, { draft: { pages: [{ title: 'Home', blocks: [] }, { title: 'People', blocks: [] }] } });
+  assert.equal(s.can_make_home, false);
+  assert.equal((await ed('PUT', `/api/sites/${s.id}/home`, { on: true })).status, 403, 'only an admin');
+  assert.equal((await olivia('PUT', `/api/sites/${s.id}/home`, { on: true })).status, 400, 'published first');
+  await ed('POST', `/api/sites/${s.id}/publish`, { audience: 'org' });
+  const made = await olivia('PUT', `/api/sites/${s.id}/home`, { on: true });
+  assert.equal(made.status, 200);
+  assert.equal(made.body.home, true);
+  assert.deepEqual((await val('GET', '/api/sites/home')).body, { id: s.id, name: 'Intranet home', theme: 'blue', url: '/site/intranet-home',
+    pages: [{ title: 'Home', url: '/site/intranet-home' }, { title: 'People', url: '/site/intranet-home/people' }] });
+  // unpublished: not linked; published again: back
+  await ed('POST', `/api/sites/${s.id}/unpublish`);
+  assert.equal((await val('GET', '/api/sites/home')).body, null);
+  await ed('POST', `/api/sites/${s.id}/publish`, { audience: 'org' });
+  assert.equal((await val('GET', '/api/sites/home')).body.name, 'Intranet home');
+  await olivia('PUT', `/api/sites/${s.id}/home`, { on: false });
+  assert.equal((await val('GET', '/api/sites/home')).body, null);
+  await olivia('PUT', `/api/sites/${s.id}/home`, { on: true });
+  await ed('DELETE', `/api/sites/${s.id}`);
+  assert.equal((await val('GET', '/api/sites/home')).body, null, 'deleted');
+  const actions = ((await olivia('GET', '/api/audit?limit=100')).body.entries || []).map((e) => e.action);
+  assert.ok(actions.includes('site.home') && actions.includes('site.home_off'));
+});

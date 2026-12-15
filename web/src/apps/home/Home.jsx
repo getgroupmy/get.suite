@@ -4,12 +4,13 @@ import { linkIcon } from '../tasks/listprint.js';
 // Home: the day at a glance. Today's events, tasks due (and overdue), unread mail and chat, files you
 // worked on lately and your pinned notes, each linking to where it lives. It updates as things change.
 import { newNoteComments } from './notecomments.js';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { get, post, put, patch, del, onLive, formatDate } from '../../api.js';
 import { savedText } from './savedtext.js';
 import { whenText as remindWhen } from '../../components/schedule.jsx';
 import Icon from '../../components/Icon.jsx';
+import { SITE_COLOURS } from '../sites/sitetext.js';
 import { Avatar, Menu, Modal, useToast } from '../../components/ui.jsx';
 import { useAuth } from '../../App.jsx';
 import { NeededBy } from '../drive/Approvals.jsx';
@@ -53,15 +54,31 @@ export default function Home() {
   const [customizing, setCustomizing] = useState(false);
   // Each card takes its place in your order (CSS order in the grid), or stays out when hidden.
   const cardProps = (key) => ({ style: { order: Math.max(0, layout.order.indexOf(key)) }, hidden: layout.hidden.includes(key), 'data-card': key });
+  // Quick clicks make several changes: one save is sent at a time, always the latest, so an older one can't undo a newer move.
+  const layoutSave = useRef({ busy: false, next: null });
   const saveLayout = async (next) => {
     setLayout(next);
-    try { const saved = await put('/users/me/home-layout', next.reset ? { reset: true } : { order: next.order, hidden: next.hidden }); setLayout(saved); setUser?.({ ...user, home_layout: saved }); } catch { /* kept here */ }
+    const q = layoutSave.current;
+    q.next = next;
+    if (q.busy) return;
+    q.busy = true;
+    while (q.next) {
+      const send = q.next;
+      q.next = null;
+      try {
+        const saved = await put('/users/me/home-layout', send.reset ? { reset: true } : { order: send.order, hidden: send.hidden });
+        if (!q.next) { setLayout(saved); setUser?.({ ...user, home_layout: saved }); }
+      } catch { /* kept here */ }
+    }
+    q.busy = false;
   };
   const navigate = useNavigate();
   const toast = useToast();
   const mail = useMailStatus();
   const [data, setData] = useState(null);
   const [fromGoogle, setFromGoogle] = useState(null); // what came over from Google for them, until they dismiss it
+  const [homeSite, setHomeSite] = useState(null); // the company's home site (Sites), when an admin has picked one
+  useEffect(() => { get('/sites/home').then(setHomeSite).catch(() => {}); }, []);
   useEffect(() => { get('/users/me/from-google').then((r) => setFromGoogle(r?.welcome || null)).catch(() => {}); }, []);
   const [slow, setSlow] = useState(false); // some part didn't answer in time and was left out
   const [failed, setFailed] = useState(false); // the first load went wrong: say so and offer to try again, rather than “Loading…” for good
@@ -188,6 +205,12 @@ export default function Home() {
       {data && slow && <div className="banner home-slow" role="status" style={{ margin: 0 }}><span className="grow">Some of Home took too long to load and is left out for now.</span><button type="button" className="btn small" onClick={load}>Try again</button></div>}
       {!data ? (failed ? <div className="banner" role="alert" style={{ margin: 0 }}><span className="grow">Home couldn’t load just now.</span><button type="button" className="btn small" onClick={load}>Try again</button></div> : <p className="muted">Loading…</p>) : (
         <div className="home-grid">
+          {homeSite && (
+            <section className="card home-card home-site" aria-label="The company’s site" style={{ '--site-colour': SITE_COLOURS[homeSite.theme] || SITE_COLOURS.blue }}>
+              <h2><a href={homeSite.url}>{homeSite.name}</a></h2>
+              {homeSite.pages.length > 1 && <ul className="home-site-pages">{homeSite.pages.slice(1).map((p) => <li key={p.url}><a href={p.url}>{p.title}</a></li>)}</ul>}
+            </section>
+          )}
           {fromGoogle && (() => {
             const n = (x, one, many) => `${x} ${x === 1 ? one : many}`;
             const items = [

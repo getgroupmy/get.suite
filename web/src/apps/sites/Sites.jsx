@@ -212,7 +212,8 @@ function SiteEditor({ id }) {
         }} />
       )}
       {dialog === 'publish' && (
-        <PublishDialog site={site} link={link} onPublish={publish} onUnpublish={unpublish} onClose={() => setDialog(null)} />
+        <PublishDialog site={site} link={link} onPublish={publish} onUnpublish={unpublish} onClose={() => setDialog(null)}
+          onHome={async (on) => { try { setSite(await put(`/sites/${id}/home`, { on })); toast(on ? 'It’s the company’s home site now: everyone’s Home links to it' : 'It’s no longer the company’s home site'); } catch (e) { toast(e.message, 'error'); } }} />
       )}
       {dialog === 'share' && <EditorsDialog site={site} onSaved={(s) => { setSite(s); setDialog(null); }} onDelete={() => setDialog('delete')} onClose={() => setDialog(null)} />}
       {dialog === 'delete' && (
@@ -225,7 +226,7 @@ function SiteEditor({ id }) {
 
 const BLOCK_NAMES = { heading: 'Heading', text: 'Text', image: 'Picture', button: 'Button', file: 'Drive file', divider: 'Line' };
 
-function PublishDialog({ site, link, onPublish, onUnpublish, onClose }) {
+function PublishDialog({ site, link, onPublish, onUnpublish, onHome, onClose }) {
   const [audience, setAudience] = useState(site.audience || 'org');
   return (
     <Modal title={site.published ? 'Published site' : 'Publish site'} onClose={onClose} footer={<>
@@ -240,6 +241,9 @@ function PublishDialog({ site, link, onPublish, onUnpublish, onClose }) {
         <label className="radio"><input type="radio" name="site-audience" checked={audience === 'public'} onChange={() => setAudience('public')} /> Anyone with the link</label>
       </fieldset>
       <p className="small">Its address: <a href={link} target="_blank" rel="noreferrer">{link}</a></p>
+      {site.published && site.can_make_home && (
+        <label className="checkbox small"><input type="checkbox" checked={!!site.home} onChange={(e) => onHome(e.target.checked)} /> The company’s home site: linked at the top of everyone’s Home</label>
+      )}
       {site.published && site.published_at && <p className="small">Last published {when(site.published_at)}{site.published_by ? ` by ${site.published_by}` : ''}.</p>}
       {site.published && <p className="small muted">{site.changed ? 'You’ve made changes since it was published: publish them for people to see them.' : 'Everything you see here is published.'}</p>}
     </Modal>

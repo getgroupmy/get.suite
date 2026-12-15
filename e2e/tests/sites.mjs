@@ -131,6 +131,21 @@ await step('a colleague finds its pages in search, and opens one', async () => {
   await anon.setViewportSize({ width: 390, height: 800 });
   await anon.goto(`${B}/site/team-handbook`);
 });
+await step('an admin makes it the company’s home site: everyone’s Home links to it', async () => {
+  await page.getByRole('button', { name: 'Published', exact: true }).click();
+  const d = page.getByRole('dialog', { name: 'Published site' });
+  const box = d.getByLabel('The company’s home site: linked at the top of everyone’s Home');
+  await box.click();
+  await page.getByText('It’s the company’s home site now').waitFor();
+  if (!(await box.isChecked())) throw new Error('not ticked');
+  await d.getByRole('button', { name: 'Cancel' }).click();
+  await anon.goto(`${B}/home`);
+  const card = anon.getByRole('region', { name: 'The company’s site' });
+  await card.getByRole('link', { name: 'Team handbook' }).waitFor();
+  await card.getByRole('link', { name: 'Who we are' }).click();
+  await anon.getByText('Founded in 2020.').waitFor();
+  await anon.goto(`${B}/site/team-handbook`);
+});
 await step('changes go up only when published again, here for anyone with the link', async () => {
   await page.getByRole('navigation', { name: 'Pages of the site' }).getByRole('button', { name: /Home/ }).click();
   await page.getByRole('group', { name: 'Block 1: Heading' }).getByLabel('Heading', { exact: true }).fill('Welcome to Acme Trading');

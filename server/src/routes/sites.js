@@ -43,6 +43,10 @@ q(`CREATE TABLE IF NOT EXISTS site_versions (
 )`).run();
 q('CREATE INDEX IF NOT EXISTS site_versions_site ON site_versions(site_id, at)').run();
 const KEEP_VERSIONS = 50;
+// The company's home site (its intranet), as an admin picked it: linked from everyone's Home while it's published.
+if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === 'home_site_id')) q('ALTER TABLE orgs ADD COLUMN home_site_id TEXT').run();
+const homeSiteOf = (orgId) => q('SELECT home_site_id FROM orgs WHERE id = ?').get(orgId)?.home_site_id || null;
+const isAdmin = (user) => !!(user.is_admin || user.is_super);
 
 const PICTURE_TYPES = /^image\/(png|jpeg|gif|webp)$/;
 const teamOf = (site) => [site.owner_id, ...q('SELECT user_id FROM site_editors WHERE site_id = ?').all(site.id).map((r) => r.user_id)];
@@ -62,6 +66,7 @@ function full(s, user) {
     published_by: s.published_by ? q('SELECT name FROM users WHERE id = ?').get(s.published_by)?.name || null : null,
     changed: !!s.published && s.published !== s.draft, // edits not yet published
     owner: s.owner_id === user.id, editors, updated_at: s.updated_at,
+    home: homeSiteOf(s.org_id) === s.id, can_make_home: isAdmin(user),
   };
 }
 
@@ -108,6 +113,29 @@ export default function siteRoutes() {
 
   // Search: the pages of published sites this person may see (the company's own, and those for anyone), and of the
   // drafts of sites they edit, whose words (and site name) hold every word searched for. One result a page.
+  // The company's home site, for Home: its name, colour and address, while it's published (null otherwise).
+  r.get('/home', (req, res) => {
+    const id = homeSiteOf(req.user.org_id);
+    const s = id && q('SELECT * FROM sites WHERE id = ? AND org_id = ? AND published IS NOT NULL').get(id, req.user.org_id);
+    res.json(s ? { id: s.id, name: s.name, theme: s.theme, url: `/site/${s.slug}`, pages: JSON.parse(s.published).pages.map((p) => ({ title: p.title, url: `/site/${s.slug}${p.slug ? `/${p.slug}` : ''}` })).slice(0, 6) } : null);
+  });
+
+  // An admin makes a site the company's home site (or stops it being one). It must be published to be one.
+  r.put('/:id/home', (req, res) => {
+    if (!isAdmin(req.user)) throw forbidden('Only an admin can choose the company’s home site');
+    const s = q('SELECT * FROM sites WHERE id = ? AND org_id = ?').get(String(req.params.id), req.user.org_id);
+    if (!s) throw notFound('Site not found');
+    if (req.body.on) {
+      if (!s.published) throw bad('Publish the site first');
+      q('UPDATE orgs SET home_site_id = ? WHERE id = ?').run(s.id, s.org_id);
+      audit(req, 'site.home', { target: s.name });
+    } else if (homeSiteOf(s.org_id) === s.id) {
+      q('UPDATE orgs SET home_site_id = NULL WHERE id = ?').run(s.org_id);
+      audit(req, 'site.home_off', { target: s.name });
+    }
+    res.json(full(q('SELECT * FROM sites WHERE id = ?').get(s.id), req.user));
+  });
+
   r.get('/search', (req, res) => {
     const words = fold(String(req.query.q || '')).split(/\s+/).filter(Boolean).slice(0, 8);
     if (!words.length) return res.json([]);
@@ -204,6 +232,7 @@ export default function siteRoutes() {
     const s = editable(req.params.id, req.user);
     if (s.owner_id !== req.user.id) throw forbidden('Only its owner can delete it');
     q('DELETE FROM sites WHERE id = ?').run(s.id);
+    q('UPDATE orgs SET home_site_id = NULL WHERE home_site_id = ?').run(s.id); // (no longer the company's home site)
     audit(req, 'site.delete', { target: s.name });
     res.json({ ok: true });
   });
