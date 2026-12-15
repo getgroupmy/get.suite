@@ -1,4 +1,5 @@
 import { has } from '../../fold.js';
+import { noteLength } from './wordcount.js';
 import PeopleTicks from '../../components/PeopleTicks.jsx';
 import { unreachable, keepChange, changeAdd, appendKept, offlineId, keepDelete } from '../offlinedocs.js';
 // Notes: quick notes and checklists on coloured cards. "Take a note…" at the top, pinned ones first,
@@ -779,7 +780,7 @@ function NoteEditor({ note, onClose }) {
   const edit = (patchF) => { dirty.current = true; setF({ ...f, ...patchF }); };
   const close = async () => { await save(); onClose(); };
   return (
-    <Modal title={note.title || 'Note'} onClose={close} footer={<><span className="muted small grow">Edited {new Date(note.updated_at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</span><button type="button" className="btn" onClick={close}>Close</button></>}>
+    <Modal title={note.title || 'Note'} onClose={close} footer={<><span className="muted small grow">Edited {new Date(note.updated_at).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}{noteLength(f) && <span className="note-length"> · {noteLength(f)}</span>}</span><button type="button" className="btn" onClick={close}>Close</button></>}>
       <div className="stack note-editor" style={note.color ? { background: note.color, color: '#202124', padding: 12, borderRadius: 8 } : undefined}>
         {note.pictures?.length > 0 && (
           <ul className="note-editor-pictures" aria-label="Pictures">

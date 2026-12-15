@@ -65,6 +65,16 @@ await step('Hide tick boxes turns it back into text, ticked ones marked ✓', as
   const n = (await api(page, 'GET', '/notes')).body.find((x) => x.title === 'Trip');
   if (n.items !== null || n.body !== 'Passport\n✓ Tickets\n  ✓ Visa copy') throw new Error(JSON.stringify(n.body));
 });
+await step('a note’s length at the bottom of its window, as you type', async () => {
+  await api(page, 'POST', '/notes', { title: 'Plan', body: 'Book the venue' });
+  await page.goto(`${B}/notes`);
+  await page.locator('article.note-card', { hasText: 'Plan' }).getByText('Book the venue').click();
+  const d = page.getByRole('dialog', { name: 'Plan' });
+  await d.getByText('· 4 words · 1 min read').waitFor();
+  await d.getByRole('textbox').last().fill('Book the venue and send the invitations');
+  await d.getByText('· 8 words · 1 min read').waitFor();
+  await page.screenshot({ path: `${SP}/shots/note-length.png` });
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();
