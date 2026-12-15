@@ -9,6 +9,7 @@ test('keys: letters (either case), # for delete; not while typing or with Ctrl',
   assert.equal(taskKey(ev('x')), 'done');
   assert.equal(taskKey(ev('#', { shiftKey: true })), 'delete');
   assert.equal(taskKey(ev('n')), 'new');
+  assert.equal(taskKey(ev('Z')), 'snooze');
   assert.equal(taskKey(ev('j', { shiftKey: true })), null);
   assert.equal(taskKey(ev('j', { ctrlKey: true })), null);
   assert.equal(taskKey(ev('j', { target: { tagName: 'INPUT', closest: () => null } })), null);

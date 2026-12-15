@@ -74,6 +74,19 @@ await step('a day picked; and back by itself on its day', async () => {
   await page.reload();
   await until(async () => (await titles()).sort().join('|') === 'Buy stamps|Renew passport');
 });
+await step('Z snoozes the task in focus until tomorrow, and wakes a snoozed one', async () => {
+  await page.locator('li.task', { hasText: 'Buy stamps' }).locator('.task-main').focus();
+  await page.keyboard.press('z');
+  await page.getByText('Snoozed “Buy stamps” until tomorrow').waitFor();
+  await until(async () => (await titles()).join('|') === 'Renew passport');
+  const saved = (await api(page, 'GET', `/tasks/lists/${list}/tasks`)).body.find((x) => x.title === 'Buy stamps');
+  if (saved.snoozed_until !== day(1)) throw new Error(saved.snoozed_until);
+  await page.getByRole('button', { name: 'Snoozed (1)' }).click();
+  await page.getByRole('list', { name: 'Snoozed tasks' }).locator('li.task', { hasText: 'Buy stamps' }).locator('.task-main').focus();
+  await page.keyboard.press('z');
+  await page.getByText('“Buy stamps” is back').waitFor();
+  await until(async () => (await titles()).sort().join('|') === 'Buy stamps|Renew passport');
+});
 if (errors.length) { failed++; console.log('FAIL console errors', errors.slice(0, 5).join(' | ')); }
 console.log(failed ? `FAILED ${failed}` : 'ALL PASSED');
 await browser.close();

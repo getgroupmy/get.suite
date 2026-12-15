@@ -282,7 +282,7 @@ export default function Tasks() {
       loadTasks();
     } catch (e) { toast(e.message, 'error'); }
   };
-  keyState.current = { on: user?.keys !== false, view, tasks, toggle, update, deleteTask, addBox, toggleTimer, openId };
+  keyState.current = { on: user?.keys !== false, view, tasks, toggle, update, deleteTask, addBox, toggleTimer, openId, toast };
   useEffect(() => {
     const focusTask = (id) => {
       const b = id && document.querySelector(`li.task[data-task="${CSS.escape(id)}"] .task-main`);
@@ -310,6 +310,14 @@ export default function Tasks() {
       }
       else if (action === 'star') { if (!t.done) st.update(t, { important: !t.important }); }
       else if (action === 'timer') st.toggleTimer(t);
+      else if (action === 'snooze') {
+        if (t.done) return;
+        if (snoozedNow(t)) { st.update(t, { snoozed_until: null }); st.toast(`“${t.title}” is back`); return; }
+        const next = afterLeaving(ids, t.id);
+        st.update(t, { snoozed_until: snoozeChoices().tomorrow });
+        st.toast(`Snoozed “${t.title}” until tomorrow`);
+        setTimeout(() => focusTask(next), 50);
+      }
       else if (action === 'done' || action === 'delete') {
         const next = t.done ? null : afterLeaving(ids, t.id);
         if (action === 'done') st.toggle(t); else st.deleteTask(t);
