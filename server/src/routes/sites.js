@@ -45,6 +45,21 @@ q('CREATE INDEX IF NOT EXISTS site_versions_site ON site_versions(site_id, at)')
 const KEEP_VERSIONS = 50;
 // The company's home site (its intranet), as an admin picked it: linked from everyone's Home while it's published.
 if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === 'home_site_id')) q('ALTER TABLE orgs ADD COLUMN home_site_id TEXT').run();
+// Visits: how many times each published page was opened, a count a day (no one's name: only numbers), kept 90 days.
+// The site's own people opening it aren't counted.
+q(`CREATE TABLE IF NOT EXISTS site_views (
+  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  page TEXT NOT NULL,
+  day TEXT NOT NULL,
+  views INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (site_id, page, day)
+)`).run();
+const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+function countView(s, page) {
+  q('INSERT INTO site_views (site_id, page, day, views) VALUES (?, ?, ?, 1) ON CONFLICT (site_id, page, day) DO UPDATE SET views = views + 1').run(s.id, page, dayKey(Date.now()));
+  if (Math.random() < 0.02) q('DELETE FROM site_views WHERE day < ?').run(dayKey(Date.now() - 90 * 864e5));
+}
+
 // A banner across the top of the site (live at once, without publishing), shown until its end, if it has one.
 for (const [c, type] of [['banner_text', 'TEXT'], ['banner_until', 'INTEGER']]) if (!q('PRAGMA table_info(sites)').all().some((x) => x.name === c)) q(`ALTER TABLE sites ADD COLUMN ${c} ${type}`).run();
 const bannerOf = (s, at = Date.now()) => (s.banner_text && (!s.banner_until || at < s.banner_until) ? { text: s.banner_text, until: s.banner_until || null } : null);
@@ -148,6 +163,18 @@ export default function siteRoutes() {
   });
 
   // An admin makes a site the company's home site (or stops it being one). It must be published to be one.
+  // Visits in the last 30 days, for its people: each published page's count, and the total a day.
+  r.get('/:id/views', (req, res) => {
+    const s = editable(req.params.id, req.user);
+    const from = dayKey(Date.now() - 29 * 864e5);
+    const rows = q('SELECT page, day, views FROM site_views WHERE site_id = ? AND day >= ?').all(s.id, from);
+    const byPage = new Map(), byDay = new Map();
+    for (const r of rows) { byPage.set(r.page, (byPage.get(r.page) || 0) + r.views); byDay.set(r.day, (byDay.get(r.day) || 0) + r.views); }
+    const pages = s.published ? JSON.parse(s.published).pages : [];
+    const days = Array.from({ length: 30 }, (_, i) => { const day = dayKey(Date.now() - (29 - i) * 864e5); return { day, views: byDay.get(day) || 0 }; });
+    res.json({ total: rows.reduce((n, r) => n + r.views, 0), days,
+      pages: pages.map((p) => ({ title: p.title, slug: p.slug, views: byPage.get(p.slug) || 0 })).sort((a, b) => b.views - a.views) });
+  });
   // The banner: { text, until } (until: when it stops showing, a time in ms, or null for until it's taken down).
   r.put('/:id/banner', (req, res) => {
     const s = editable(req.params.id, req.user);
@@ -302,6 +329,7 @@ export function publicSiteRoutes() {
     const { s, user, content } = openSite(req);
     const found = content.pages.find((p) => p.slug === String(req.query.page || ''));
     const page = found ? withFiles({ pages: [found] }, user, teamOf(s)).pages[0] : null;
+    if (found && !(user && teamOf(s).includes(user.id))) countView(s, found.slug);
     res.json({ name: s.name, slug: s.slug, theme: s.theme, org_name: s.org_name, published_at: s.published_at,
       pages: content.pages.map((p) => ({ title: p.title, slug: p.slug, ...(p.sub && { sub: true }) })), page, banner: bannerOf(s),
       can_edit: !!user && user.org_id === s.org_id && teamOf(s).includes(user.id) ? s.id : null });

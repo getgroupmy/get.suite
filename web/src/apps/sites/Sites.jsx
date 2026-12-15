@@ -135,6 +135,7 @@ function SiteEditor({ id }) {
         </label>
         <button type="button" className={`btn small ${preview ? 'primary' : ''}`} aria-pressed={preview} onClick={() => setPreview((p) => !p)}>Preview</button>
         <button type="button" className="btn small" onClick={() => setDialog('banner')}>{site.banner ? 'Banner (showing)' : 'Banner'}</button>
+        {site.published && <button type="button" className="btn small" onClick={() => setDialog('visits')}>Visits</button>}
         <button type="button" className="btn small" onClick={() => setDialog('history')}>History</button>
         <button type="button" className="btn small" onClick={async () => {
           await flush();
@@ -223,6 +224,7 @@ function SiteEditor({ id }) {
           } catch (e) { toast(e.message, 'error'); }
         }} />
       )}
+      {dialog === 'visits' && <VisitsDialog id={id} onClose={() => setDialog(null)} />}
       {dialog === 'history' && (
         <HistoryDialog id={id} onClose={() => setDialog(null)} onRestore={async (v) => {
           await flush();
@@ -247,6 +249,34 @@ function SiteEditor({ id }) {
 }
 
 const BLOCK_NAMES = { heading: 'Heading', text: 'Text', image: 'Picture', button: 'Button', file: 'Drive file', form: 'Form', divider: 'Line' };
+
+const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
+
+/** How many times the published pages were opened in the last 30 days (by people other than the site's own). */
+function VisitsDialog({ id, onClose }) {
+  const [v, setV] = useState(null);
+  const toast = useToast();
+  const close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => { get(`/sites/${id}/views`).then(setV).catch((e) => { toast(e.message, 'error'); close.current(); }); }, [id, toast]);
+  const top = v ? Math.max(1, ...v.pages.map((p) => p.views)) : 1;
+  const peak = v ? Math.max(1, ...v.days.map((d) => d.views)) : 1;
+  return (
+    <Modal title="Visits" onClose={onClose}>
+      {!v ? <p className="muted">Loading…</p> : <>
+        <p role="status" style={{ marginTop: 0 }}><strong>{plural(v.total, 'visit')}</strong> in the last 30 days <span className="muted small">(not counting the site’s owner and editors)</span></p>
+        <div className="site-visits-days" aria-hidden="true">{v.days.map((d) => <span key={d.day} title={`${d.day}: ${plural(d.views, 'visit')}`} style={{ height: `${Math.max(2, (d.views / peak) * 100)}%` }} />)}</div>
+        <ul className="site-visits-pages" aria-label="Visits by page">
+          {v.pages.map((p) => (
+            <li key={p.slug || 'home'} aria-label={`${p.title}: ${plural(p.views, 'visit')}`}>
+              <span className="grow">{p.title}</span><span className="site-visits-bar"><span style={{ width: `${(p.views / top) * 100}%` }} /></span><span className="small">{p.views}</span>
+            </li>
+          ))}
+        </ul>
+      </>}
+    </Modal>
+  );
+}
 
 const dayOf = (ms) => { const d = new Date(ms - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 

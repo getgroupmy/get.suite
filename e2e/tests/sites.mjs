@@ -298,6 +298,19 @@ await step('a banner across the site: up at once, then taken down', async () => 
   await reader.getByRole('heading', { name: 'Welcome to Acme', exact: true }).waitFor();
   if (await reader.getByRole('note', { name: 'Announcement' }).count()) throw new Error('banner still up');
 });
+await step('Visits: how often each page was opened by others', async () => {
+  await page.getByRole('button', { name: 'Visits', exact: true }).click();
+  const d = page.getByRole('dialog', { name: 'Visits' });
+  const pages = d.getByRole('list', { name: 'Visits by page' });
+  const home = pages.getByRole('listitem', { name: /^Home: \d+ visits?$/ });
+  const n = Number((await home.getAttribute('aria-label')).match(/(\d+)/)[1]);
+  if (n < 2) throw new Error(`home: ${n}`); // (Val and the outsiders opened it; Olivia's own visits don't count)
+  await pages.getByRole('listitem', { name: /^Who we are: \d+ visits?$/ }).waitFor();
+  await d.getByRole('status').getByText(/^\d+ visits$/).waitFor();
+  await page.screenshot({ path: `${SP}/shots/site-visits.png` });
+  await page.keyboard.press('Escape');
+  await d.waitFor({ state: 'detached' });
+});
 await step('Make a copy: a new, unpublished site with the same pages', async () => {
   await page.getByRole('button', { name: 'Make a copy' }).click();
   await page.getByText('Made “Copy of Team handbook”: a copy to change, not published yet').waitFor();

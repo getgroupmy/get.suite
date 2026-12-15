@@ -355,3 +355,23 @@ test('a banner across the site: live at once, until its end, taken down', async 
   assert.equal(await seen(), null);
   assert.equal((await olivia('GET', `/api/sites/${s.id}`)).body.banner, null);
 });
+
+test('visits: each published page’s count over 30 days, for the site’s people, not counting them', async () => {
+  const olivia = await login('olivia@acme.com');
+  const val = await login('val@acme.com');
+  const s = (await olivia('POST', '/api/sites', { name: 'Visited' })).body;
+  await olivia('PUT', `/api/sites/${s.id}`, { draft: { pages: [{ title: 'Home', blocks: [] }, { title: 'Menu', blocks: [] }] } });
+  await olivia('POST', `/api/sites/${s.id}/publish`, { audience: 'public' });
+  await val('GET', '/api/public/sites/visited');
+  await anon()('GET', '/api/public/sites/visited');
+  await val('GET', '/api/public/sites/visited?page=menu');
+  await val('GET', '/api/public/sites/visited?page=nope'); // (no such page: not counted)
+  await olivia('GET', '/api/public/sites/visited'); // (its owner: not counted)
+  const v = (await olivia('GET', `/api/sites/${s.id}/views`)).body;
+  assert.equal(v.total, 3);
+  assert.deepEqual(v.pages, [{ title: 'Home', slug: '', views: 2 }, { title: 'Menu', slug: 'menu', views: 1 }]);
+  assert.equal(v.days.length, 30);
+  assert.equal(v.days[29].views, 3);
+  assert.equal(v.days[29].day, new Date().toISOString().slice(0, 10));
+  assert.equal((await val('GET', `/api/sites/${s.id}/views`)).status, 404, 'only its people');
+});
