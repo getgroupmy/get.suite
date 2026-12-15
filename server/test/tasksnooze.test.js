@@ -42,3 +42,23 @@ test('snoozed until a day: kept on the task, woken early, cleared when done', as
   await olivia('PATCH', `/api/tasks/tasks/${t.id}`, { snoozed_until: '2027-01-04' });
   assert.equal((await olivia('PATCH', `/api/tasks/tasks/${t.id}`, { done: true })).body.snoozed_until, null, 'done: no longer snoozed');
 });
+
+test('snoozed tasks: not in the counts, My Day or Home’s tasks until their day', async () => {
+  const olivia = client();
+  assert.equal((await olivia('POST', '/api/auth/login', { username: 'olivia@acme.com', password: 'password123' })).status, 200);
+  const list = (await olivia('POST', '/api/tasks/lists', { name: 'Week' })).body.id;
+  const a = (await olivia('POST', `/api/tasks/lists/${list}/tasks`, { title: 'Call the bank', due: '2026-12-15', important: true })).body;
+  await olivia('POST', `/api/tasks/lists/${list}/tasks`, { title: 'Pay rent', due: '2026-12-15' });
+  await olivia('POST', `/api/tasks/tasks/${a.id}/myday`, { today: '2026-12-15', on: true });
+  const counts = async (today) => { const r = (await olivia('GET', `/api/tasks/lists?today=${today}`)).body; return [r.lists.find((l) => l.id === list).open, r.important, r.planned]; };
+  const home = async (today) => (await olivia('GET', `/api/tasks/today?today=${today}`)).body.map((t) => t.title).sort();
+  const myday = async (today) => (await olivia('GET', `/api/tasks/myday?today=${today}`)).body.map((t) => t.title);
+  assert.deepEqual(await counts('2026-12-15'), [2, 1, 2]);
+  assert.deepEqual(await home('2026-12-15'), ['Call the bank', 'Pay rent']);
+  await olivia('PATCH', `/api/tasks/tasks/${a.id}`, { snoozed_until: '2026-12-17' });
+  assert.deepEqual(await counts('2026-12-15'), [1, 0, 1], 'snoozed: not counted');
+  assert.deepEqual(await home('2026-12-15'), ['Pay rent']);
+  assert.deepEqual(await myday('2026-12-15'), []);
+  assert.deepEqual(await counts('2026-12-17'), [2, 1, 2], 'its day: back');
+  assert.deepEqual(await home('2026-12-17'), ['Call the bank', 'Pay rent']);
+});

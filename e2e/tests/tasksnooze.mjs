@@ -53,6 +53,9 @@ await step('Snooze until tomorrow: out of the list, under Snoozed', async () => 
   await details.getByRole('button', { name: 'Wake it now' }).waitFor();
   const saved = (await api(page, 'GET', `/tasks/lists/${list}/tasks`)).body.find((x) => x.id === t.id);
   if (saved.snoozed_until !== day(1)) throw new Error(saved.snoozed_until);
+  await page.reload();
+  const count = page.locator('nav, aside').getByText('Errands', { exact: true }).locator('..').locator('.count');
+  await until(async () => (await count.innerText()) === '1'); // (the snoozed one isn't counted)
   await page.getByRole('button', { name: 'Snoozed (1)' }).click();
   await page.getByRole('list', { name: 'Snoozed tasks' }).getByText('Renew passport').waitFor();
   await page.screenshot({ path: `${SP}/shots/task-snoozed.png` });

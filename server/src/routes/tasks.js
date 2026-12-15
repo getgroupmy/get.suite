@@ -88,6 +88,9 @@ const PLANNED = `t.done_at IS NULL AND t.due IS NOT NULL AND (l.owner_id = ? OR 
                  AND (t.assignee_id IS NULL OR t.assignee_id = ?) AND l.id NOT IN (SELECT list_id FROM task_list_hidden WHERE user_id = ?)`;
 /** Not on a list the person has hidden from the left (with their id once). */
 const NOT_HIDDEN = 'l.id NOT IN (SELECT list_id FROM task_list_hidden WHERE user_id = ?)';
+// Snoozed: out of sight until its day (`day`, today as the browser sees it): not counted, not in My Day or Home's tasks.
+const AWAKE = '(t.snoozed_until IS NULL OR t.snoozed_until <= ?)';
+const awake = (day) => (t) => !t.snoozed_until || t.snoozed_until <= day;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 // A list's colour and emoji: shown beside its name, and with its tasks in Planned, My Day and the Calendar.
 for (const col of ['color', 'emoji']) if (!q('PRAGMA table_info(task_lists)').all().some((c) => c.name === col)) q(`ALTER TABLE task_lists ADD COLUMN ${col} TEXT`).run();
@@ -596,10 +599,12 @@ export default function taskRoutes() {
   });
   r.get('/lists', (req, res) => {
     const me = req.user.id;
+    // (today as the browser sees it, ?today=YYYY-MM-DD: for what's due, and what's snoozed)
+    const today = dueOf(String(req.query.today || '')) || new Date().toISOString().slice(0, 10);
     // Everyone starts with a list of their own.
     if (!q('SELECT 1 FROM task_lists WHERE owner_id = ?').get(me)) q('INSERT INTO task_lists (id, owner_id, name, created_at) VALUES (?, ?, ?, ?)').run(uid(), me, 'My tasks', now());
     const lists = q(`SELECT l.id, l.name, l.owner_id, l.created_at, l.color, l.emoji, l.rate, u.name AS owner_name, u.username AS owner_email,
-                       (SELECT COUNT(*) FROM tasks t WHERE t.list_id = l.id AND t.done_at IS NULL) AS open,
+                       (SELECT COUNT(*) FROM tasks t WHERE t.list_id = l.id AND t.done_at IS NULL AND ${AWAKE}) AS open,
                        -- tasks with comments new to you (others' since you last read the task's)
                        (SELECT COUNT(DISTINCT k.task_id) FROM task_comments k JOIN tasks t ON t.id = k.task_id WHERE t.list_id = l.id
                           AND (k.author_id IS NULL OR k.author_id != ?)
@@ -607,16 +612,15 @@ export default function taskRoutes() {
                      FROM task_lists l JOIN users u ON u.id = l.owner_id
                      WHERE l.owner_id = ? OR l.id IN (SELECT list_id FROM task_list_members WHERE user_id = ?)
                      ORDER BY (SELECT o.position FROM task_list_order o WHERE o.user_id = ? AND o.list_id = l.id) IS NULL,
-                              (SELECT o.position FROM task_list_order o WHERE o.user_id = ? AND o.list_id = l.id), l.owner_id != ?, l.created_at`).all(me, me, me, me, me, me, me);
+                              (SELECT o.position FROM task_list_order o WHERE o.user_id = ? AND o.list_id = l.id), l.owner_id != ?, l.created_at`).all(today, me, me, me, me, me, me, me);
     const members = q(`SELECT m.list_id, u.id, u.name, u.username FROM task_list_members m JOIN users u ON u.id = m.user_id
                        WHERE m.list_id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(lists.map((l) => l.id)));
-    const assigned = q('SELECT COUNT(*) AS n FROM tasks WHERE assignee_id = ? AND done_at IS NULL').get(me).n;
+    const assigned = q(`SELECT COUNT(*) AS n FROM tasks t WHERE t.assignee_id = ? AND t.done_at IS NULL AND ${AWAKE}`).get(me, today).n;
     const important = q(`SELECT COUNT(*) AS n FROM tasks t JOIN task_lists l ON l.id = t.list_id WHERE t.important = 1 AND t.done_at IS NULL
-                         AND (l.owner_id = ? OR l.id IN (SELECT list_id FROM task_list_members WHERE user_id = ?)) AND ${NOT_HIDDEN}`).get(me, me, me).n;
+                         AND (l.owner_id = ? OR l.id IN (SELECT list_id FROM task_list_members WHERE user_id = ?)) AND ${NOT_HIDDEN} AND ${AWAKE}`).get(me, me, me, today).n;
     const sorts = new Map(q('SELECT list_id, sort FROM task_list_views WHERE user_id = ?').all(me).map((v) => [v.list_id, v.sort]));
-    // Due today or overdue in Planned (today as the browser sees it, ?today=YYYY-MM-DD).
-    const today = dueOf(String(req.query.today || '')) || new Date().toISOString().slice(0, 10);
-    const planned = q(`SELECT COUNT(*) AS n FROM tasks t JOIN task_lists l ON l.id = t.list_id WHERE ${PLANNED} AND t.due <= ?`).get(me, me, me, me, today).n;
+    // Due today or overdue in Planned.
+    const planned = q(`SELECT COUNT(*) AS n FROM tasks t JOIN task_lists l ON l.id = t.list_id WHERE ${PLANNED} AND t.due <= ? AND ${AWAKE}`).get(me, me, me, me, today, today).n;
     const inbox = myFirstList(me).id; // where Add to Tasks puts things
     const hidden = new Set(q('SELECT list_id FROM task_list_hidden WHERE user_id = ?').all(me).map((x) => x.list_id));
     res.json({ lists: lists.map((l) => ({ ...l, sort: sorts.get(l.id) || 'mine', mine: l.owner_id === me, inbox: l.id === inbox, hidden: hidden.has(l.id), members: members.filter((m) => m.list_id === l.id).map(({ list_id, ...p }) => p) })), assigned, important, planned });
@@ -1220,13 +1224,13 @@ export default function taskRoutes() {
     const me = req.user.id, day = todayOf(req.query.today);
     q('DELETE FROM task_myday WHERE user_id = ? AND day != ?').run(me, day);
     res.json(q(`${TASK} JOIN task_myday m ON m.task_id = t.id AND m.user_id = ? AND m.day = ? WHERE ${ON_MY_LISTS}
-                ORDER BY t.done_at IS NOT NULL, m.added_at`).all(me, day, me, me).map((t) => ({ ...shapeFor(me)(t), my_day: true })));
+                ORDER BY t.done_at IS NOT NULL, m.added_at`).all(me, day, me, me).filter(awake(day)).map((t) => ({ ...shapeFor(me)(t), my_day: true })));
   });
   // Suggestions for My Day: open tasks for you that are due today or overdue, and not picked yet.
   r.get('/myday/suggestions', (req, res) => {
     const me = req.user.id, day = todayOf(req.query.today);
     res.json(q(`${TASK} WHERE ${PLANNED} AND t.due <= ? AND t.id NOT IN (SELECT task_id FROM task_myday WHERE user_id = ? AND day = ?)
-                ORDER BY t.due, t.due_time IS NULL, t.due_time, t.position LIMIT 20`).all(me, me, me, me, day, me, day).map(shapeFor(me)));
+                ORDER BY t.due, t.due_time IS NULL, t.due_time, t.position LIMIT 40`).all(me, me, me, me, day, me, day).filter(awake(day)).slice(0, 20).map(shapeFor(me)));
   });
   // Add a task to My Day ({ on: false } takes it off), for today.
   r.post('/tasks/:id/myday', (req, res) => {
@@ -1293,11 +1297,11 @@ export default function taskRoutes() {
   r.get('/today', (req, res) => {
     const me = req.user.id, day = todayOf(req.query.today);
     const picked = q(`${TASK} JOIN task_myday m ON m.task_id = t.id AND m.user_id = ? AND m.day = ? WHERE t.done_at IS NULL AND ${ON_MY_LISTS}
-                      ORDER BY m.added_at`).all(me, day, me, me).map((t) => ({ ...shapeFor(me)(t), my_day: true }));
+                      ORDER BY m.added_at`).all(me, day, me, me).filter(awake(day)).map((t) => ({ ...shapeFor(me)(t), my_day: true }));
     const ids = new Set(picked.map((t) => t.id));
     // (Not lists you've hidden from the left; ones you put in My Day yourself stay above.)
     const due = q(`${TASK} WHERE t.done_at IS NULL AND t.due <= ? AND (t.assignee_id = ? OR (t.assignee_id IS NULL AND l.owner_id = ?)) AND ${NOT_HIDDEN}
-                   ORDER BY t.due, t.due_time IS NULL, t.due_time, t.position LIMIT 500`).all(day, me, me, me).map(shapeFor(me)).filter((t) => !ids.has(t.id));
+                   ORDER BY t.due, t.due_time IS NULL, t.due_time, t.position LIMIT 500`).all(day, me, me, me).filter(awake(day)).map(shapeFor(me)).filter((t) => !ids.has(t.id));
     res.json([...picked, ...due]);
   });
 
