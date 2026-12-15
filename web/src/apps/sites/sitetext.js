@@ -27,6 +27,7 @@ export function newBlock(type) {
   if (type === 'text') return { id, type, text: '' };
   if (type === 'image') return { id, type, file: null, alt: '' };
   if (type === 'button') return { id, type, label: '', url: '' };
+  if (type === 'file') return { id, type, file: null };
   return { id, type: 'divider' };
 }
 

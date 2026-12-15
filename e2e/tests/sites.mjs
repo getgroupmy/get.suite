@@ -37,6 +37,7 @@ await step('setup', async () => {
   await page.getByRole('link', { name: 'Drive', exact: true }).first().waitFor();
   const r = await api(page, 'POST', '/users', { local: 'val', domain: 'acme.com', name: 'Val Viewer', password: 'password123' });
   if (r.status !== 201) throw new Error(JSON.stringify(r.body));
+  await api(page, 'POST', '/files/new', { kind: 'doc', name: 'Holiday policy' });
 });
 const savedSite = () => page.getByRole('status').filter({ hasText: 'All changes saved' }).waitFor();
 await step('a new site from Sites, named, with a heading, text, a picture and a button', async () => {
@@ -56,11 +57,17 @@ await step('a new site from Sites, named, with a heading, text, a picture and a 
   const btn = page.getByRole('group', { name: 'Block 4: Button' });
   await btn.getByLabel('Button text').fill('About us');
   await btn.getByLabel('Opens').fill('#who-we-are');
+  await page.getByRole('group', { name: 'Add to the page' }).getByRole('button', { name: '+ Drive file' }).click();
+  await page.getByRole('group', { name: 'Block 5: Drive file' }).getByRole('button', { name: 'Choose from Drive' }).click();
+  const pick = page.getByRole('dialog', { name: 'A file or folder for the page' });
+  await pick.getByLabel('Search your files').fill('Holiday');
+  await pick.getByRole('button', { name: /Holiday policy/ }).click();
+  await page.getByRole('group', { name: 'Block 5: Drive file' }).getByText('Holiday policy').waitFor();
   await page.getByLabel('Colour').selectOption('green');
   await savedSite();
   siteId = page.url().split('/sites/')[1];
   const s = (await api(page, 'GET', `/sites/${siteId}`)).body;
-  if (s.name !== 'Team handbook' || s.slug !== 'team-handbook' || s.theme !== 'green' || s.draft.pages[0].blocks.length !== 4) throw new Error(JSON.stringify(s).slice(0, 300));
+  if (s.name !== 'Team handbook' || s.slug !== 'team-handbook' || s.theme !== 'green' || s.draft.pages[0].blocks.length !== 5 || s.draft.pages[0].blocks[4].name !== 'Holiday policy') throw new Error(JSON.stringify(s).slice(0, 300));
 });
 await step('a second page, moved and previewed', async () => {
   await page.getByRole('button', { name: 'Page', exact: true }).click();
@@ -77,6 +84,7 @@ await step('a second page, moved and previewed', async () => {
   await pv.getByRole('heading', { name: 'Welcome to Acme' }).waitFor();
   await pv.getByRole('img', { name: 'Our office' }).waitFor();
   await pv.getByRole('link', { name: 'https://example.com/shop' }).waitFor();
+  await pv.getByRole('link', { name: /Holiday policy Document in Drive/ }).waitFor();
   await pv.getByRole('link', { name: 'About us' }).click();
   await pv.getByText('Founded in 2020.').waitFor();
   await page.screenshot({ path: `${SP}/shots/preview.png` });
@@ -100,6 +108,8 @@ await step('published for the company: colleagues sign in to see it', async () =
   await anon.getByRole('heading', { name: 'Welcome to Acme' }).waitFor();
   if (anon.url() !== `${B}/site/team-handbook`) throw new Error(anon.url());
   await until(async () => anon.getByRole('img', { name: 'Our office' }).evaluate((i) => i.complete && i.naturalWidth === 8));
+  await anon.getByText('A file in Drive you don’t have access to').waitFor(); // (not shared with Val: no name)
+  if (await anon.getByText('Holiday policy').count()) throw new Error('its name shown');
   await anon.getByRole('link', { name: 'About us' }).click();
   await anon.getByText('Founded in 2020.').waitFor();
   if (!anon.url().endsWith('/site/team-handbook/who-we-are')) throw new Error(anon.url());
@@ -127,6 +137,8 @@ await step('changes go up only when published again, here for anyone with the li
   await outsider.getByText('Acme Trading · Made with Workspace').waitFor();
   // the owner sees a way back to editing
   await page.goto(`${B}/site/team-handbook`);
+  const doc = page.getByRole('link', { name: /Holiday policy Document in Drive/ });
+  if (!/\/docs\/[\w-]+$/.test(await doc.getAttribute('href'))) throw new Error(await doc.getAttribute('href'));
   await page.getByRole('link', { name: 'Edit this site' }).click();
   await page.getByLabel('Site name').waitFor();
 });

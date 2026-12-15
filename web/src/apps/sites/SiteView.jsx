@@ -3,6 +3,10 @@
 import { useEffect, useState } from 'react';
 import { get } from '../../api.js';
 import { SITE_COLOURS, textParts } from './sitetext.js';
+import { openUrl } from '../../components/DrivePicker.jsx';
+import Icon from '../../components/Icon.jsx';
+
+const FILE_KINDS = { doc: ['doc', 'Document'], sheet: ['sheet', 'Spreadsheet'], slides: ['slides', 'Presentation'], folder: ['folder', 'Folder'], file: ['file', 'File'] };
 
 export function SiteFrame({ site, pages, page, pictureUrl, pageHref, onPage, footer }) {
   const colour = SITE_COLOURS[site.theme] || SITE_COLOURS.blue;
@@ -30,6 +34,12 @@ export function SiteFrame({ site, pages, page, pictureUrl, pageHref, onPage, foo
 function SiteBlock({ block: b, pictureUrl, pageHref, go }) {
   if (b.type === 'heading') return b.level === 1 ? <h1>{b.text}</h1> : <h2>{b.text}</h2>;
   if (b.type === 'divider') return <hr />;
+  if (b.type === 'file') {
+    if (!b.file) return null;
+    if (!b.open) return <p className="site-file locked small">{b.gone ? 'A file that has been deleted' : 'A file in Drive you don’t have access to'}</p>;
+    const [icon, kind] = FILE_KINDS[b.kind] || FILE_KINDS.file;
+    return <p><a className="site-file" href={openUrl({ id: b.file, kind: b.kind })} target="_blank" rel="noopener noreferrer"><Icon name={icon} size={22} /><span><strong>{b.name}</strong><span className="small muted">{kind} in Drive</span></span></a></p>;
+  }
   if (b.type === 'image') return b.file ? <figure className="site-picture"><img src={pictureUrl(b.file)} alt={b.alt || ''} /></figure> : null;
   if (b.type === 'button') {
     if (!b.url) return null;

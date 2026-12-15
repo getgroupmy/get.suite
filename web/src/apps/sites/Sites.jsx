@@ -7,6 +7,7 @@ import { get, post, put, del, uploadFile } from '../../api.js';
 import { Modal, ConfirmModal, Empty, useToast } from '../../components/ui.jsx';
 import Icon from '../../components/Icon.jsx';
 import { SiteFrame } from './SiteView.jsx';
+import DrivePicker from '../../components/DrivePicker.jsx';
 import { SITE_COLOURS, SITE_COLOUR_NAMES, newBlock, moved } from './sitetext.js';
 
 export default function Sites() {
@@ -54,7 +55,7 @@ function SiteEditor({ id }) {
   const [at, setAt] = useState(0); // the page being edited
   const [status, setStatus] = useState('');
   const [preview, setPreview] = useState(false);
-  const [dialog, setDialog] = useState(null); // 'publish' | 'share' | 'delete'
+  const [dialog, setDialog] = useState(null); // 'publish' | 'share' | 'delete' | { pick: block index }
   const toast = useToast();
   const navigate = useNavigate();
   const timer = useRef(null);
@@ -180,6 +181,10 @@ function SiteEditor({ id }) {
                   <input aria-label="Opens" placeholder="Web address, email (mailto:…) or #page" value={b.url || ''} onChange={(e) => setBlock(bi, { url: e.target.value })} list={`site-pages-${id}`} />
                 </div>}
                 {b.type === 'divider' && <hr />}
+                {b.type === 'file' && <div className="site-file-edit">
+                  {b.file ? <span>{b.open ? <><strong>{b.name}</strong> <span className="small muted">(people who can’t open it see that there’s a file, not its name)</span></> : b.gone ? 'A deleted file' : 'A file you can’t open'}</span> : <span className="muted small">No file yet</span>}
+                  <button type="button" className="btn small" onClick={() => setDialog({ pick: bi })}>{b.file ? 'Change file' : 'Choose from Drive'}</button>
+                </div>}
               </div>
             ))}
             <datalist id={`site-pages-${id}`}>{draft.pages.slice(1).map((p) => p.slug && <option key={p.id} value={`#${p.slug}`}>{p.title}</option>)}</datalist>
@@ -189,6 +194,10 @@ function SiteEditor({ id }) {
           </div>
         )}
       </div>
+      {dialog?.pick !== undefined && (
+        <DrivePicker title="A file or folder for the page" accept={(x) => !x.trashed} empty="Nothing found." onClose={() => setDialog(null)}
+          onPick={(f) => { setBlock(dialog.pick, { file: f.id, name: f.name, kind: f.kind, open: true, gone: false }); setDialog(null); }} />
+      )}
       {dialog === 'publish' && (
         <PublishDialog site={site} link={link} onPublish={publish} onUnpublish={unpublish} onClose={() => setDialog(null)} />
       )}
@@ -201,7 +210,7 @@ function SiteEditor({ id }) {
   );
 }
 
-const BLOCK_NAMES = { heading: 'Heading', text: 'Text', image: 'Picture', button: 'Button', divider: 'Line' };
+const BLOCK_NAMES = { heading: 'Heading', text: 'Text', image: 'Picture', button: 'Button', file: 'Drive file', divider: 'Line' };
 
 function PublishDialog({ site, link, onPublish, onUnpublish, onClose }) {
   const [audience, setAudience] = useState(site.audience || 'org');

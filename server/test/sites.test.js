@@ -122,3 +122,22 @@ test('a published site’s pictures: only those it shows, owned by its people', 
   const other = await up(olivia, 'other.png');
   assert.equal((await get(other.id)).status, 404, 'one it doesn’t show');
 });
+
+test('a Drive file on a page: its name only for those who may open it', async () => {
+  const olivia = await login('olivia@acme.com');
+  const val = await login('val@acme.com');
+  const doc = (await olivia('POST', '/api/files/new', { kind: 'doc', name: 'Holiday policy' })).body;
+  const secret = (await olivia('POST', '/api/files/new', { kind: 'sheet', name: 'Salaries' })).body;
+  const site = (await olivia('POST', '/api/sites', { name: 'Intranet' })).body;
+  const saved = await olivia('PUT', `/api/sites/${site.id}`, { draft: { pages: [{ title: 'Home', blocks: [{ type: 'file', file: doc.id, name: 'Made up' }, { type: 'file', file: secret.id }, { type: 'file', file: 'bad id!' }] }] } });
+  // the editor sees what they may open; nothing but the id is kept
+  assert.deepEqual(saved.body.draft.pages[0].blocks.map((b) => [b.name, b.kind, b.open]), [['Holiday policy', 'doc', true], ['Salaries', 'sheet', true], [undefined, undefined, undefined]]);
+  await olivia('POST', `/api/sites/${site.id}/publish`, { audience: 'public' });
+  const seen = async (who) => (await who('GET', '/api/public/sites/intranet')).body.page.blocks.map((b) => [b.name ?? null, b.open]);
+  assert.deepEqual(await seen(val), [[null, false], [null, false], [null, undefined]], 'not shared with Val: no names');
+  assert.equal((await olivia('PUT', `/api/files/${doc.id}/shares`, { shares: [{ user_id: val.user.id, role: 'viewer' }] })).status, 200);
+  assert.deepEqual((await seen(val)).slice(0, 2), [['Holiday policy', true], [null, false]]);
+  assert.deepEqual((await seen(client())).slice(0, 2), [[null, false], [null, false]], 'not signed in');
+  await olivia('DELETE', `/api/files/${doc.id}`);
+  assert.equal((await olivia('GET', '/api/public/sites/intranet')).body.page.blocks[0].gone, true, 'in the bin');
+});

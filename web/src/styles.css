@@ -3676,3 +3676,9 @@ span.kudos-clap { cursor: default; border-color: transparent; }
 .site-foot { text-align: center; color: var(--muted); padding: 16px; border-top: 1px solid var(--border); }
 .site-missing, .site-loading, .site-error { padding: 32px 16px; text-align: center; color: var(--muted); }
 .site-error { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.site-file { display: inline-flex; align-items: center; gap: 12px; padding: 10px 16px; border: 1px solid var(--border); border-radius: 10px; text-decoration: none; color: var(--text) !important; max-width: 100%; }
+.site-file:hover { border-color: var(--site-colour); }
+.site-file > span { display: flex; flex-direction: column; min-width: 0; }
+.site-file strong { overflow-wrap: anywhere; }
+.site-file.locked { color: var(--muted); border-style: dashed; display: block; }
+.site-file-edit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
