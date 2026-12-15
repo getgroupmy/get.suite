@@ -7,7 +7,7 @@ import { uid, now, str, bad, notFound, forbidden, HttpError } from '../util.js';
 import { userFromToken, tokenFromReq } from '../auth.js';
 import { audit } from '../audit.js';
 import { roleFor } from '../access.js';
-import { SITE_THEMES, cleanSiteContent, picturesOf, siteSlug, pageText, snippetOf } from '../sites.js';
+import { SITE_THEMES, SITE_TEMPLATES, cleanSiteContent, picturesOf, siteSlug, pageText, snippetOf } from '../sites.js';
 
 q(`CREATE TABLE IF NOT EXISTS sites (
   id TEXT PRIMARY KEY,
@@ -106,13 +106,16 @@ export default function siteRoutes() {
       pages: JSON.parse(s.draft).pages.length, owner: s.owner_id === req.user.id, updated_at: s.updated_at, url: `/site/${s.slug}` })));
   });
 
+  r.get('/templates', (req, res) => res.json(Object.entries(SITE_TEMPLATES).map(([key, t]) => ({ key, label: t.label, theme: t.theme, pages: t.pages('').map((p) => p.title) }))));
   r.post('/', (req, res) => {
-    const name = str(req.body.name, { max: 100, name: 'name' }) || 'Untitled site';
+    const tpl = req.body.template == null ? null : SITE_TEMPLATES[String(req.body.template)];
+    if (req.body.template != null && !tpl) throw bad('There’s no such template');
+    const name = str(req.body.name, { max: 100, name: 'name' }) || tpl?.label || 'Untitled site';
     const slug = siteSlug(name, (s) => !!q('SELECT 1 FROM sites WHERE slug = ?').get(s));
-    const draft = cleanSiteContent({ pages: [{ title: 'Home', blocks: [{ type: 'heading', text: name, level: 1 }, { type: 'text', text: '' }] }] });
+    const draft = cleanSiteContent({ pages: tpl ? tpl.pages(name) : [{ title: 'Home', blocks: [{ type: 'heading', text: name, level: 1 }, { type: 'text', text: '' }] }] });
     const id = uid(), t = now();
-    q('INSERT INTO sites (id, org_id, owner_id, name, slug, draft, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, req.user.org_id, req.user.id, name, slug, JSON.stringify(draft), t, t);
-    audit(req, 'site.create', { target: name });
+    q('INSERT INTO sites (id, org_id, owner_id, name, slug, theme, draft, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').run(id, req.user.org_id, req.user.id, name, slug, tpl?.theme || 'blue', JSON.stringify(draft), t, t);
+    audit(req, 'site.create', { target: name, ...(tpl && { details: `from the ${tpl.label} template` }) });
     res.status(201).json(full(q('SELECT * FROM sites WHERE id = ?').get(id), req.user));
   });
 

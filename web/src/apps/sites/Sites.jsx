@@ -22,15 +22,19 @@ function SiteList() {
   const navigate = useNavigate();
   const toast = useToast();
   useEffect(() => { get('/sites').then(setSites).catch((e) => toast(e.message, 'error')); }, [toast]);
-  const make = async () => {
-    try { const s = await post('/sites', { name: 'Untitled site' }); navigate(`/sites/${s.id}`); } catch (e) { toast(e.message, 'error'); }
+  const [picking, setPicking] = useState(false);
+  const make = async (body = { name: 'Untitled site' }) => {
+    try { const s = await post('/sites', body); navigate(`/sites/${s.id}`); } catch (e) { toast(e.message, 'error'); }
   };
   return (
     <div className="page sites-page">
       <div className="page-head">
         <h1>Sites</h1>
-        <button type="button" className="btn primary" onClick={make}><Icon name="plus" size={18} /> New site</button>
+        <span className="grow" />
+        <button type="button" className="btn" onClick={() => setPicking(true)}>From a template</button>
+        <button type="button" className="btn primary" onClick={() => make()}><Icon name="plus" size={18} /> New site</button>
       </div>
+      {picking && <TemplateDialog onPick={(template, name) => make({ template, ...(name && { name }) })} onClose={() => setPicking(false)} />}
       {sites === null ? <p className="muted">Loading…</p> : !sites.length ? (
         <Empty icon="apps" title="No sites yet">Make a site for a team, a project or the whole company: a few pages of text, pictures and links, published for people at the company or anyone with the link.</Empty>
       ) : (
@@ -232,6 +236,33 @@ function SiteEditor({ id }) {
 }
 
 const BLOCK_NAMES = { heading: 'Heading', text: 'Text', image: 'Picture', button: 'Button', file: 'Drive file', form: 'Form', divider: 'Line' };
+
+/** Start a site from a ready-made one: a team intranet, a project or an event, with its pages to fill in. */
+function TemplateDialog({ onPick, onClose }) {
+  const [list, setList] = useState(null);
+  const [name, setName] = useState('');
+  useEffect(() => { get('/sites/templates').then(setList).catch(() => setList([])); }, []);
+  return (
+    <Modal title="Start from a template" onClose={onClose}>
+      <label className="field"><span>Site name (optional)</span>
+        <input aria-label="Name for the new site" value={name} maxLength={100} placeholder="The template’s name" onChange={(e) => setName(e.target.value)} />
+      </label>
+      {!list ? <p className="muted">Loading…</p> : (
+        <ul className="site-templates">
+          {list.map((t) => (
+            <li key={t.key}>
+              <button type="button" className="site-template" style={{ '--site-colour': SITE_COLOURS[t.theme] }} onClick={() => onPick(t.key, name.trim())}>
+                <span className="site-card-band" aria-hidden="true" />
+                <strong>{t.label}</strong>
+                <span className="small muted">{t.pages.join(' · ')}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Modal>
+  );
+}
 
 /** Choose which of your forms a Form block shows (it's filled in right on the page). */
 function FormPick({ block: b, onPick }) {

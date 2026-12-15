@@ -83,3 +83,25 @@ export function siteSlug(name, isTaken) {
   while (isTaken(s)) s = `${base}-${n++}`;
   return s;
 }
+
+/** Ready-made sites to start from: their pages and blocks, with the site's name in them (cleaned like any draft). */
+export const SITE_TEMPLATES = {
+  team: { label: 'Team intranet', theme: 'blue', pages: (n) => [
+    { title: 'Home', blocks: [{ type: 'heading', level: 1, text: n }, { type: 'text', text: 'Welcome! This is where our team keeps what everyone needs to know.' }, { type: 'button', label: 'Meet the team', url: '#the-team' }] },
+    { title: 'The team', blocks: [{ type: 'heading', level: 1, text: 'Who we are' }, { type: 'text', text: 'Write a line about each person: their name, what they look after and how to reach them.' }] },
+    { title: 'How we work', blocks: [{ type: 'heading', level: 1, text: 'How we work' }, { type: 'heading', level: 2, text: 'Meetings' }, { type: 'text', text: 'When the team meets, and where.' }, { type: 'heading', level: 2, text: 'Asking for help' }, { type: 'text', text: 'Where to ask, and what to include.' }] },
+    { title: 'Useful links', blocks: [{ type: 'heading', level: 1, text: 'Useful links' }, { type: 'text', text: 'Add the documents, sheets and pages people use most: + Drive file puts one here.' }] },
+  ] },
+  project: { label: 'Project', theme: 'teal', pages: (n) => [
+    { title: 'Overview', blocks: [{ type: 'heading', level: 1, text: n }, { type: 'text', text: 'What this project is for, in a sentence or two.' }, { type: 'heading', level: 2, text: 'Goals' }, { type: 'text', text: 'What success looks like.' }, { type: 'button', label: 'See the timeline', url: '#timeline' }] },
+    { title: 'Timeline', blocks: [{ type: 'heading', level: 1, text: 'Timeline' }, { type: 'text', text: 'The main steps and when they’re due.' }] },
+    { title: 'People', blocks: [{ type: 'heading', level: 1, text: 'People' }, { type: 'text', text: 'Who’s working on it, and who to ask about what.' }] },
+    { title: 'Documents', blocks: [{ type: 'heading', level: 1, text: 'Documents' }, { type: 'text', text: 'Plans, notes and files for the project.' }] },
+  ] },
+  event: { label: 'Event', theme: 'orange', pages: (n) => [
+    { title: 'Home', blocks: [{ type: 'heading', level: 1, text: n }, { type: 'text', text: 'When: add the date and time.\nWhere: add the place.' }, { type: 'button', label: 'Sign up', url: '#sign-up' }] },
+    { title: 'Schedule', blocks: [{ type: 'heading', level: 1, text: 'Schedule' }, { type: 'text', text: 'What happens when.' }] },
+    { title: 'Getting there', blocks: [{ type: 'heading', level: 1, text: 'Getting there' }, { type: 'text', text: 'Directions, parking and anything people should bring.' }] },
+    { title: 'Sign up', blocks: [{ type: 'heading', level: 1, text: 'Sign up' }, { type: 'text', text: 'Put a form here with + Form so people can say they’re coming.' }] },
+  ] },
+};

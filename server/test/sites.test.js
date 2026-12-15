@@ -314,3 +314,21 @@ test('a copy of a site: its draft and colour, unpublished, its people still on i
   const ed = await login('ed@acme.com');
   assert.equal((await ed('POST', `/api/sites/${s.id}/copy`)).status, 404);
 });
+
+test('a new site from a template: its pages, colour and the name in it', async () => {
+  const olivia = await login('olivia@acme.com');
+  const list = (await olivia('GET', '/api/sites/templates')).body;
+  assert.deepEqual(list.map((t) => t.key), ['team', 'project', 'event']);
+  assert.deepEqual(list[2].pages, ['Home', 'Schedule', 'Getting there', 'Sign up']);
+  const s = (await olivia('POST', '/api/sites', { template: 'event', name: 'Summer party' })).body;
+  assert.equal(s.theme, 'orange');
+  assert.deepEqual(s.draft.pages.map((p) => [p.title, p.slug]), [['Home', ''], ['Schedule', 'schedule'], ['Getting there', 'getting-there'], ['Sign up', 'sign-up']]);
+  assert.equal(s.draft.pages[0].blocks[0].text, 'Summer party');
+  assert.equal(s.draft.pages[0].blocks[2].url, '#sign-up', 'its buttons open its own pages');
+  const named = (await olivia('POST', '/api/sites', { template: 'project' })).body;
+  assert.equal(named.name, 'Project', 'named after the template when not given a name');
+  assert.equal((await olivia('POST', '/api/sites', { template: 'nope' })).status, 400);
+  const blank = (await olivia('POST', '/api/sites', { name: 'Plain' })).body;
+  assert.equal(blank.draft.pages.length, 1);
+  assert.equal(blank.theme, 'blue');
+});

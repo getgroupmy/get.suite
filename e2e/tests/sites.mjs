@@ -305,6 +305,18 @@ await step('the list, then unpublished and deleted', async () => {
   await page.getByRole('dialog', { name: 'Delete site?' }).getByRole('button', { name: 'Delete' }).click();
   await page.getByText('No sites yet').waitFor();
 });
+await step('a new site from a template: the Event one, named, with its pages', async () => {
+  await page.getByRole('button', { name: 'From a template' }).click();
+  const d = page.getByRole('dialog', { name: 'Start from a template' });
+  await d.getByLabel('Name for the new site').fill('Summer party');
+  await page.screenshot({ path: `${SP}/shots/site-templates.png` });
+  await d.getByRole('button', { name: /^Event/ }).click();
+  await until(async () => (await page.getByLabel('Site name').inputValue()) === 'Summer party');
+  const nav = page.getByRole('navigation', { name: 'Pages of the site' });
+  for (const t of ['Schedule', 'Getting there', 'Sign up']) await nav.getByRole('button', { name: t, exact: true }).waitFor();
+  if ((await page.getByLabel('Colour').inputValue()) !== 'orange') throw new Error('colour');
+  if ((await page.getByRole('group', { name: 'Block 1: Heading' }).getByLabel('Heading', { exact: true }).inputValue()) !== 'Summer party') throw new Error('heading');
+});
 await step('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
 await browser.close();
 console.log(failed ? `${failed} failed` : 'all passed');
