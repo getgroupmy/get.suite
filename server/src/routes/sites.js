@@ -58,7 +58,7 @@ function editable(id, user) {
 }
 
 function full(s, user) {
-  const draft = withFiles(JSON.parse(s.draft), user);
+  const draft = withFiles(JSON.parse(s.draft), user, teamOf(s));
   const editors = q('SELECT u.id, u.name, u.username FROM site_editors e JOIN users u ON u.id = e.user_id WHERE e.site_id = ? ORDER BY u.name').all(s.id);
   return {
     id: s.id, name: s.name, slug: s.slug, theme: s.theme, draft, audience: s.audience,
@@ -74,8 +74,13 @@ function full(s, user) {
  * A page's Drive file blocks as `user` sees them: the file's name and kind when they may open it, or only that
  * there's one they can't (its name isn't given out); a file in the bin or gone shows as that.
  */
-export function withFiles(content, user) {
+export function withFiles(content, user, team = []) {
   return { ...content, pages: content.pages.map((p) => ({ ...p, blocks: p.blocks.map((b) => {
+    if (b.type === 'form') {
+      // A form shows only while one of the site's people owns it (so its link can't be lifted from someone else's form).
+      const f = b.form && q('SELECT title, token, owner_id FROM forms WHERE id = ?').get(b.form);
+      return f && team.includes(f.owner_id) ? { ...b, title: f.title, token: f.token } : { ...b, ...(b.form && { gone: true }) };
+    }
     if (b.type !== 'file' || !b.file) return b;
     const f = q('SELECT id, name, kind, trashed FROM files WHERE id = ?').get(b.file);
     if (!f || f.trashed) return { ...b, open: false, gone: true };
@@ -262,7 +267,7 @@ export function publicSiteRoutes() {
   r.get('/:slug', (req, res) => {
     const { s, user, content } = openSite(req);
     const found = content.pages.find((p) => p.slug === String(req.query.page || ''));
-    const page = found ? withFiles({ pages: [found] }, user).pages[0] : null;
+    const page = found ? withFiles({ pages: [found] }, user, teamOf(s)).pages[0] : null;
     res.json({ name: s.name, slug: s.slug, theme: s.theme, org_name: s.org_name, published_at: s.published_at,
       pages: content.pages.map((p) => ({ title: p.title, slug: p.slug, ...(p.sub && { sub: true }) })), page,
       can_edit: !!user && user.org_id === s.org_id && teamOf(s).includes(user.id) ? s.id : null });

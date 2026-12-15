@@ -253,6 +253,28 @@ await step('a sub-page: under Who we are, in a drop-down in the site’s menu', 
   await nav.getByRole('link', { name: 'Our history' }).waitFor();
   if (await nav.getByRole('button', { name: 'Pages under Who we are' }).count()) throw new Error('still a drop-down');
 });
+await step('a form on a page: chosen from your forms, filled in right on the site', async () => {
+  const f = (await api(page, 'POST', '/forms', { title: 'Tea order' })).body;
+  await page.getByRole('navigation', { name: 'Pages of the site' }).getByRole('button', { name: 'Who we are', exact: true }).click();
+  await page.getByRole('group', { name: 'Add to the page' }).getByRole('button', { name: '+ Form' }).click();
+  const blk = page.getByRole('group', { name: 'Block 3: Form' });
+  await blk.getByLabel('Which form').selectOption({ label: 'Tea order' });
+  await savedSite();
+  const s = (await api(page, 'GET', `/sites/${siteId}`)).body;
+  if (s.draft.pages[1].blocks[2].token !== f.token) throw new Error(JSON.stringify(s.draft.pages[1].blocks[2]));
+  await page.getByRole('button', { name: 'Publish changes' }).click();
+  await page.getByRole('dialog', { name: 'Published site' }).getByRole('button', { name: 'Publish changes' }).click();
+  await page.getByRole('button', { name: 'Published', exact: true }).waitFor();
+  await page.goto(`${B}/site/team-handbook/who-we-are`);
+  const frame = page.frameLocator('iframe[title="Form: Tea order"]');
+  await frame.getByRole('heading', { name: 'Tea order' }).waitFor();
+  if (await frame.locator('.link-head').isVisible()) throw new Error('form page header shown in the site');
+  const own = page.getByRole('link', { name: 'Open “Tea order” in its own tab' });
+  if ((await own.getAttribute('href')) !== `/f/${f.token}`) throw new Error(await own.getAttribute('href'));
+  await page.screenshot({ path: `${SP}/shots/site-form.png`, fullPage: true });
+  await page.getByRole('link', { name: 'Edit this site' }).click();
+  await page.getByLabel('Site name').waitFor();
+});
 await step('the list, then unpublished and deleted', async () => {
   await page.getByRole('button', { name: 'All sites' }).click();
   await page.getByText('Published for anyone with the link').waitFor();

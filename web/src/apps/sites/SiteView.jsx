@@ -59,6 +59,16 @@ function SiteBlock({ block: b, pictureUrl, pageHref, go }) {
     const [icon, kind] = FILE_KINDS[b.kind] || FILE_KINDS.file;
     return <p><a className="site-file" href={openUrl({ id: b.file, kind: b.kind })} target="_blank" rel="noopener noreferrer"><Icon name={icon} size={22} /><span><strong>{b.name}</strong><span className="small muted">{kind} in Drive</span></span></a></p>;
   }
+  if (b.type === 'form') {
+    if (!b.form) return null;
+    if (!b.token) return <p className="site-file locked small">A form that isn’t here any more</p>;
+    return (
+      <figure className="site-form">
+        <iframe src={`/f/${encodeURIComponent(b.token)}?embed=1`} title={`Form: ${b.title}`} loading="lazy" />
+        <figcaption className="small"><a href={`/f/${encodeURIComponent(b.token)}`} target="_blank" rel="noopener noreferrer">Open “{b.title}” in its own tab</a></figcaption>
+      </figure>
+    );
+  }
   if (b.type === 'image') return b.file ? <figure className="site-picture"><img src={pictureUrl(b.file)} alt={b.alt || ''} /></figure> : null;
   if (b.type === 'button') {
     if (!b.url) return null;

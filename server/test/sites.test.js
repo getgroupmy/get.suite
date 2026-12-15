@@ -267,3 +267,24 @@ test('sub-pages: kept under a top page, shown to readers, left out of Home’s l
   await olivia('PUT', `/api/sites/${s.id}/home`, { on: true });
   assert.deepEqual((await olivia('GET', '/api/sites/home')).body.pages.map((p) => p.title), ['Home', 'Policies'], 'Home lists the top pages');
 });
+
+test('a form on a page: one of the site’s people’s forms, filled in right there', async () => {
+  const olivia = await login('olivia@acme.com');
+  const val = await login('val@acme.com');
+  const mine = (await olivia('POST', '/api/forms', { title: 'Lunch order' })).body;
+  const theirs = (await val('POST', '/api/forms', { title: 'Val’s private survey' })).body;
+  const s = (await olivia('POST', '/api/sites', { name: 'Canteen' })).body;
+  const r = await olivia('PUT', `/api/sites/${s.id}`, { draft: { pages: [{ title: 'Home', blocks: [
+    { type: 'form', form: mine.id, token: 'made-up', title: 'Spoofed' }, { type: 'form', form: theirs.id }, { type: 'form', form: '../x' },
+  ] }] } });
+  const blocks = r.body.draft.pages[0].blocks;
+  assert.deepEqual(blocks.map((b) => [b.form, b.title ?? null, b.token ?? null, !!b.gone]), [
+    [mine.id, 'Lunch order', mine.token, false], [theirs.id, null, null, true], [null, null, null, false]], 'only its people’s forms; the rest saved as given only by id');
+  await olivia('POST', `/api/sites/${s.id}/publish`, { audience: 'org' });
+  const seen = (await val('GET', '/api/public/sites/canteen')).body.page.blocks;
+  assert.deepEqual(seen.map((b) => b.token ?? null), [mine.token, null, null], 'Val’s own form isn’t shown on Olivia’s site');
+  // once Val edits the site, their form can be on it
+  await olivia('PUT', `/api/sites/${s.id}/editors`, { addresses: ['val@acme.com'] });
+  const after = (await val('GET', '/api/public/sites/canteen')).body.page.blocks;
+  assert.equal(after[1].token, theirs.token);
+});

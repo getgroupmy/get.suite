@@ -5,7 +5,7 @@
 import crypto from 'node:crypto';
 
 export const SITE_THEMES = { blue: '#1a73e8', green: '#188038', purple: '#7b1fa2', orange: '#e8710a', grey: '#5f6368', teal: '#00796b' };
-export const BLOCK_TYPES = ['heading', 'text', 'image', 'button', 'divider', 'file'];
+export const BLOCK_TYPES = ['heading', 'text', 'image', 'button', 'divider', 'file', 'form'];
 const MAX_PAGES = 50, MAX_BLOCKS = 200;
 
 const line = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -27,6 +27,7 @@ function cleanBlock(b) {
   if (b.type === 'text') out.text = text(b.text, 20000);
   if (b.type === 'image') { out.file = /^[A-Za-z0-9_-]{1,64}$/.test(String(b.file ?? '')) ? String(b.file) : null; out.alt = line(b.alt, 300); }
   if (b.type === 'file') out.file = /^[A-Za-z0-9_-]{1,64}$/.test(String(b.file ?? '')) ? String(b.file) : null; // a Drive file or folder, by id (its name is looked up for whoever sees it)
+  if (b.type === 'form') out.form = /^[A-Za-z0-9_-]{1,64}$/.test(String(b.form ?? '')) ? String(b.form) : null; // one of the site's people's forms, by id: filled in on the page
   if (b.type === 'button') { out.label = line(b.label, 80) || 'Open'; out.url = cleanLink(b.url); }
   return out;
 }

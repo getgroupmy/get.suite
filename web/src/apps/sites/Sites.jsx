@@ -186,6 +186,7 @@ function SiteEditor({ id }) {
                   <input aria-label="Opens" placeholder="Web address, email (mailto:…) or #page" value={b.url || ''} onChange={(e) => setBlock(bi, { url: e.target.value })} list={`site-pages-${id}`} />
                 </div>}
                 {b.type === 'divider' && <hr />}
+                {b.type === 'form' && <FormPick block={b} onPick={(f) => setBlock(bi, f ? { form: f.id, title: f.title, token: f.token, gone: false } : { form: null, token: null })} />}
                 {b.type === 'file' && <div className="site-file-edit">
                   {b.file ? <span>{b.open ? <><strong>{b.name}</strong> <span className="small muted">(people who can’t open it see that there’s a file, not its name)</span></> : b.gone ? 'A deleted file' : 'A file you can’t open'}</span> : <span className="muted small">No file yet</span>}
                   <button type="button" className="btn small" onClick={() => setDialog({ pick: bi })}>{b.file ? 'Change file' : 'Choose from Drive'}</button>
@@ -226,7 +227,24 @@ function SiteEditor({ id }) {
   );
 }
 
-const BLOCK_NAMES = { heading: 'Heading', text: 'Text', image: 'Picture', button: 'Button', file: 'Drive file', divider: 'Line' };
+const BLOCK_NAMES = { heading: 'Heading', text: 'Text', image: 'Picture', button: 'Button', file: 'Drive file', form: 'Form', divider: 'Line' };
+
+/** Choose which of your forms a Form block shows (it's filled in right on the page). */
+function FormPick({ block: b, onPick }) {
+  const [forms, setForms] = useState(null);
+  useEffect(() => { get('/forms').then((all) => setForms(all.filter((f) => !f.owner_name && !f.archived_at))).catch(() => setForms([])); }, []);
+  const known = forms?.some((f) => f.id === b.form);
+  return (
+    <div className="site-file-edit">
+      <select aria-label="Which form" value={b.form || ''} onChange={(e) => onPick(forms.find((f) => f.id === e.target.value) || null)} disabled={!forms}>
+        <option value="">{forms && !forms.length ? 'You have no forms yet' : 'Choose one of your forms…'}</option>
+        {b.form && !known && <option value={b.form}>{b.title || (b.gone ? 'A form that isn’t here any more' : 'Another editor’s form')}</option>}
+        {(forms || []).map((f) => <option key={f.id} value={f.id}>{f.title || 'Untitled form'}</option>)}
+      </select>
+      <span className="small muted">People fill it in right on the page; answers go to the form’s responses as usual.</span>
+    </div>
+  );
+}
 
 function PublishDialog({ site, link, onPublish, onUnpublish, onHome, onClose }) {
   const [audience, setAudience] = useState(site.audience || 'org');
