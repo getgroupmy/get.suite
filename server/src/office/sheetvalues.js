@@ -65,6 +65,7 @@ export function publishedBook(data) {
 
 /** One sheet's cells as CSV (or TSV with sep '\t'): the values the page shows (number formats too), row by row. */
 export async function delimitedFromSheet(data, index = 0, sep = ',') {
+  data = (await import('./timelinesheet.js')).withTimelineTables(data); // (a timeline sheet as the table of its cards)
   const { bookEvaluator: be, display, parseRef } = await import('../sheetcalc/formula.js');
   const { formatNumber } = await import('../sheetcalc/cellformat.js');
   const s = data?.sheets?.[index] || { cells: {} };

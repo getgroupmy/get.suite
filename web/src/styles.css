@@ -1960,6 +1960,32 @@ button.usage:hover .muted { color: var(--text); }
 .sugg-what { font-size: 14px; }
 @media print { .paper ins.sugg-ins { display: none; } .paper del.sugg-del { color: inherit; text-decoration: none; background: none; } }
 .pivot-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.formula-bar[hidden] { display: none; }
+.sheet-body.has-timeline > .grid-wrap { display: none; }
+/* Timeline view (Sheets): cards on a strip of dates, a band per group */
+.timeline-view { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; background: var(--bg); }
+.timeline-view .stl-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.timeline-view .stl-bar .seg { display: inline-flex; gap: 2px; }
+.timeline-view .stl-settings { display: flex; gap: 12px; flex-wrap: wrap; align-items: flex-end; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.timeline-view .stl-settings .field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.timeline-view .empty-note { padding: 24px 16px; color: var(--muted); }
+.timeline-view .stl-scroll { flex: 1; overflow: auto; min-height: 0; }
+.timeline-view .stl-canvas { position: relative; min-height: 100%; }
+.timeline-view .stl-axis { position: sticky; top: 0; z-index: 2; height: 28px; background: var(--bg); border-bottom: 1px solid var(--border); }
+.timeline-view .stl-tick { position: absolute; top: 6px; padding-left: 4px; font-size: 12px; color: var(--muted); white-space: nowrap; border-left: 1px solid var(--border); }
+.timeline-view .stl-band { position: relative; border-bottom: 1px solid var(--border); }
+.timeline-view .stl-label { position: sticky; left: 0; z-index: 1; width: 140px; height: 100%; padding: 8px 10px; font-size: 13px; font-weight: 600; background: var(--bg); border-right: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; box-sizing: border-box; }
+.timeline-view .stl-grid { position: absolute; top: 0; bottom: 0; border-left: 1px dashed var(--border); pointer-events: none; }
+.timeline-view .stl-card { position: absolute; height: 28px; padding: 0 6px; border: 0; border-radius: 6px; background: var(--tl-colour); color: #fff; font-size: 12px; text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap; box-sizing: border-box; }
+.timeline-view .stl-card span { overflow: hidden; text-overflow: ellipsis; display: block; line-height: 28px; }
+.timeline-view .stl-card.on, .timeline-view .stl-card:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.timeline-view .stl-today { position: absolute; top: 0; bottom: 0; width: 2px; background: #d93025; pointer-events: none; z-index: 1; }
+.timeline-view .stl-undated { padding: 6px 12px; margin: 0; border-top: 1px solid var(--border); }
+.timeline-view .stl-details { position: absolute; right: 12px; top: 56px; width: min(320px, calc(100% - 24px)); max-height: calc(100% - 70px); overflow: auto; z-index: 3; padding: 12px; background: var(--bg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+.timeline-view .stl-details dl { margin: 8px 0; display: grid; gap: 4px; }
+.timeline-view .stl-details dl div { display: grid; grid-template-columns: 40% 1fr; gap: 6px; font-size: 13px; }
+.timeline-view .stl-details dt { color: var(--muted); }
+.timeline-view .stl-details dd { margin: 0; overflow-wrap: anywhere; }
 .group-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .group-people { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 4px 12px; max-height: 320px; overflow: auto; }
 .group-edit input { max-width: 520px; }

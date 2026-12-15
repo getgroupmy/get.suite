@@ -76,6 +76,8 @@ const colorFor = (id) => SEL_COLORS[[...String(id)].reduce((a, ch) => (a * 31 + 
 import { importBook, importWeb, onImports, refreshImports, refreshWeb } from './imports.js';
 import { GoalSeekDialog } from './SheetGoalSeek.jsx';
 import { CompareSheets } from './SheetCompare.jsx';
+import { SheetTimeline } from './SheetTimeline.jsx';
+import { guessTimeline, timelineTable, timelineCards, nextTimelineName } from './timeline.js';
 import { createEvaluator, bookEvaluator, display, colName, cellKey, parseRef, shiftFormula, colIndex } from './formula.js';
 import { NUMBER_FORMATS, CURRENCIES, DATE_STYLES, BORDERS, borderFor, decimals, formatNumber, cellStyle, mergeFormat, VALIGNS, ROTATIONS, codeColour, typedNumber, typedDate, typedCells } from './cellformat.js';
 import { parseCsv, csvSeparator } from './csvread.js';
@@ -270,6 +272,16 @@ export default function SheetEditor() {
   const hide = sheet?.hide || null; // rows and columns hidden by hand
   const groups = sheet?.groups || null; // grouped rows and columns (collapsed ones are hidden too)
   const slicers = sheet?.slicers || {};
+  // A timeline sheet: its source table's values, worked out as on that sheet.
+  const timelineSrc = sheet?.timeline ? data.sheets.findIndex((x) => x.name === sheet.timeline.source && !x.timeline) : -1;
+  const timelineData = useMemo(() => {
+    if (!sheet?.timeline || timelineSrc < 0) return null;
+    const src = data.sheets[timelineSrc];
+    const ev = bookEvaluator(data.sheets, timelineSrc, { book: importBook, web: importWeb, depth: 0 }, data.functions, formulaHiddenRows);
+    const plain = (k) => { let v; try { v = ev(k); } catch { v = ''; } return Array.isArray(v) ? (v[0]?.[0] ?? v[0]) : v; };
+    const t = sheet.timeline, fm = src.formats || {};
+    return { table: timelineTable(t, src.cells, plain, cellKey), isDate: (i) => fm[cellKey(t.c1 + i, t.r1 + 1)]?.num === 'date' };
+  }, [data?.sheets, data?.functions, sheet?.timeline, timelineSrc, importsAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const hidden = useMemo(() => sheetHiddenRows({ cells, filter, slicers, hide, groups }, evaluate), [filter, slicers, cells, evaluate, hide, groups]);
   const tops = useMemo(() => (windowed ? rowTops(rows, (r) => heightOf(sheet?.rowHeights, r), hidden) : null), [windowed, rows, sheet?.rowHeights, hidden]);
   const rowList = useMemo(() => {
@@ -353,6 +365,7 @@ export default function SheetEditor() {
 
   function writeCells(updates) {
     if (readOnly) return;
+    if (dataRef.current.sheets[active]?.timeline) return; // (a timeline has no cells of its own)
     if (dataRef.current.sheets[active]?.pivot) { toast('This sheet is a pivot table: change it with Edit pivot table above', 'error'); return; }
     const cur = dataRef.current;
     const sheets = cur.sheets.map((s, i) => {
@@ -783,6 +796,26 @@ export default function SheetEditor() {
     let last = spec.r1;
     for (const k of Object.keys(src.cells || {})) { const p = parseRef(k); if (p && p.c >= spec.c1 && p.c <= spec.c2) last = Math.max(last, p.r); }
     return sourceTable(spec, (k) => { const v = ev(k); return v && typeof v === 'object' ? '' : v ?? ''; }, last);
+  }
+  /** A timeline sheet of the table around the cursor: its columns guessed (title, start, end, group), its zoom from how long it spans. */
+  function newTimeline() {
+    if (sheet.pivot || sheet.timeline) { toast('Pick a table on another sheet first', 'error'); return; }
+    const g = sortTarget();
+    if (g.r2 <= g.r1) { toast('Select a table with headings and at least one row with a date first', 'error'); return; }
+    const spec0 = { source: sheet.name, c1: g.c1, c2: g.c2, r1: g.r1 };
+    const plain = (k) => { const v = evaluate(k); return v && typeof v === 'object' && !Array.isArray(v) ? '' : Array.isArray(v) ? (v[0]?.[0] ?? '') : v; };
+    const table = timelineTable(spec0, cells, plain, cellKey);
+    const isDate = (i) => formats[cellKey(g.c1 + i, g.r1 + 1)]?.num === 'date';
+    const guess = guessTimeline(table.headings, table.rows.map((x) => x.values), isDate);
+    if (guess.start === null) { toast('This table has no column of dates to put on a timeline', 'error'); return; }
+    const { cards } = timelineCards(table, guess, isDate);
+    const span = cards.length ? Math.max(...cards.map((c) => c.end)) - Math.min(...cards.map((c) => c.start)) : 0;
+    const abs = (i) => (i === null ? null : g.c1 + i);
+    const spec = { ...spec0, title: abs(guess.title), start: abs(guess.start), end: abs(guess.end), group: abs(guess.group), scale: span <= 20 ? 'day' : span <= 120 ? 'week' : span <= 730 ? 'month' : 'quarter' };
+    const cur = dataRef.current;
+    const next = { ...cur, sheets: [...cur.sheets, { name: nextTimelineName(cur.sheets.map((s) => s.name)), cells: {}, colWidths: {}, timeline: spec }] };
+    commitData(next);
+    setActive(next.sheets.length - 1); setSel({ c: 0, r: 0 }); setAnchor(null);
   }
   function editPivot() {
     const src = data.sheets.find((x) => x.name === sheet.pivot.source);
@@ -1373,6 +1406,7 @@ export default function SheetEditor() {
     { label: 'Split text to columns…', onClick: () => setDialog({ type: 'split' }) },
     { label: 'Smart fill…', onClick: smartFill },
     { label: 'Pivot table…', onClick: newPivot },
+    { label: 'Timeline view…', onClick: newTimeline },
     { label: 'Name this range…', onClick: () => setDialog({ type: 'names', initial: selText }) },
   ];
   const freezeRows = [
@@ -1527,9 +1561,9 @@ export default function SheetEditor() {
           {!readOnly && <button type="button" className="btn small" onClick={editPivot}>Edit pivot table</button>}
         </div>
       )}
-      {!readOnly && <FormatBar sample={evaluate(selKey)} painter={painter} onPaint={(sticky) => (painter && !sticky ? setPainter(null) : startPaint(sticky))} fmt={formats[selKey] || {}} onChange={(change) => { writeFormats(change); gridRef.current?.focus(); }}
+      {!readOnly && !sheet?.timeline && <FormatBar sample={evaluate(selKey)} painter={painter} onPaint={(sticky) => (painter && !sticky ? setPainter(null) : startPaint(sticky))} fmt={formats[selKey] || {}} onChange={(change) => { writeFormats(change); gridRef.current?.focus(); }}
         onMerge={() => { toggleMerge(); gridRef.current?.focus(); }} merged={!!mergeAt(merges, sel.c, sel.r)}
-        onBorders={(kind) => { writeFormats((k, c, r, f) => ({ bd: borderFor(kind, range, c, r, f?.bd) })); gridRef.current?.focus(); }} onComment={startComment} onChart={newChart} onPicture={insertPicture} onSort={() => setDialog({ type: 'sort' })} onRules={() => setDialog({ type: 'rules' })} onValidation={() => setDialog({ type: 'validation' })} onPivot={newPivot} filterOn={!!sheetFilter} onFilter={toggleFilter} onSlicer={newSlicer} history={history} />}
+        onBorders={(kind) => { writeFormats((k, c, r, f) => ({ bd: borderFor(kind, range, c, r, f?.bd) })); gridRef.current?.focus(); }} onComment={startComment} onChart={newChart} onPicture={insertPicture} onSort={() => setDialog({ type: 'sort' })} onRules={() => setDialog({ type: 'rules' })} onValidation={() => setDialog({ type: 'validation' })} onPivot={newPivot} onTimeline={newTimeline} filterOn={!!sheetFilter} onFilter={toggleFilter} onSlicer={newSlicer} history={history} />}
       {finding && sheet && (
         <SheetFind key={`${active}-${finding.n}`} cells={cells} shown={shown} hidden={hidden} replacing={finding.replace} canEdit={!readOnly} initial={finding.term} initialOpts={finding.opts}
           sheets={data.sheets} active={active} onSheet={(to, term, opts) => { setActive(to); setSel({ c: 0, r: 0 }); setAnchor(null); setFinding((f) => ({ ...f, term, opts, replace: f?.replace || !!opts.replace, n: (f?.n || 0) + 1 })); }}
@@ -1552,7 +1586,7 @@ export default function SheetEditor() {
           </span>
         </div>
       )}
-      <div className="formula-bar">
+      <div className="formula-bar" hidden={!!sheet?.timeline}>
         <input className="cell-name" aria-label="Name box" value={nameBox ?? selName ?? selText} onFocus={(e) => { setNameBox(selName ?? selText); requestAnimationFrame(() => e.target.select()); }}
           onChange={(e) => setNameBox(e.target.value)} onBlur={() => setNameBox(null)}
           onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (goTo(nameBox || '')) setNameBox(null); } if (e.key === 'Escape') { setNameBox(null); gridRef.current?.focus(); } }} />
@@ -1572,7 +1606,12 @@ export default function SheetEditor() {
         {selValue && typeof selValue === 'object' && selValue.error && <span className="error small">{selValue.why || describeError(selValue.error)}</span>}
         {editing === 'bar' && assist.popup}
       </div>
-      <div className="sheet-body">
+      <div className={`sheet-body ${sheet?.timeline ? 'has-timeline' : ''}`}>
+      {sheet?.timeline && (
+        <SheetTimeline spec={sheet.timeline} table={timelineData?.table || null} isDate={timelineData?.isDate || (() => false)} readOnly={readOnly}
+          onChange={(patch) => { if (!readOnly) writeSheet((s) => ({ timeline: { ...s.timeline, ...patch } })); }}
+          onOpenRow={(row) => { if (timelineSrc < 0) return; setActive(timelineSrc); setSel({ c: sheet.timeline.c1, r: row }); setAnchor(null); }} />
+      )}
       <div className={`grid-wrap ${painter ? 'painting' : ''} ${fv && viewFilter ? 'fv-on' : ''}`} ref={gridRef} onContextMenu={(e) => { if (e.target === e.currentTarget) openMenu(e, 'cell'); }} tabIndex={0} onScroll={onGridScroll} onKeyDown={onGridKey} onCopy={onCopy} onCut={onCut} onPaste={onPaste}
         onDragOver={(e) => { if (!readOnly && [...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } }}
         onDrop={(e) => { const files = [...(e.dataTransfer?.files || [])].filter((f) => /^image\//.test(f.type)); if (readOnly || !files.length) return; e.preventDefault(); files.slice(0, 10).forEach((f, i) => insertPicture(f, { clientX: e.clientX + i * 16, clientY: e.clientY + i * 16 })); }}>
@@ -1965,7 +2004,7 @@ export default function SheetEditor() {
               const validations = s.validations?.map((v) => (v.source ? { ...v, source: renameSource(v.source, old, fresh) } : v)); // dropdowns follow too
               return { ...s, ...(n && { cells }), ...(validations && { validations }) };
             };
-            commitData({ ...cur, sheets: cur.sheets.map((s0, i) => { const s = renamed(s0); return i === dialog.index ? { ...s, name: fresh } : s.pivot?.source === old ? { ...s, pivot: { ...s.pivot, source: fresh } } : s; }) });
+            commitData({ ...cur, sheets: cur.sheets.map((s0, i) => { const s = renamed(s0); return i === dialog.index ? { ...s, name: fresh } : s.pivot?.source === old ? { ...s, pivot: { ...s.pivot, source: fresh } } : s.timeline?.source === old ? { ...s, timeline: { ...s.timeline, source: fresh } } : s; }) }); // (timelines too)
           }} />
       )}
       {dialog?.type === 'delete-sheet' && (
@@ -2003,7 +2042,7 @@ function NoteEditor({ at, onSave, onClose }) {
   );
 }
 
-function FormatBar({ sample, painter, onPaint, fmt, onChange, onBorders, onMerge, merged, onComment, onChart, onPicture, onSort, onRules, onValidation, onPivot, filterOn, onFilter, onSlicer, history }) {
+function FormatBar({ sample, painter, onPaint, fmt, onChange, onBorders, onMerge, merged, onComment, onChart, onPicture, onSort, onRules, onValidation, onPivot, onTimeline, filterOn, onFilter, onSlicer, history }) {
   const pictureInput = useRef(null);
   const keep = (e) => e.preventDefault(); // buttons don't take focus from the grid
   const Toggle = ({ k, label, title, children }) => (
@@ -2086,6 +2125,7 @@ function FormatBar({ sample, painter, onPaint, fmt, onChange, onBorders, onMerge
       <button type="button" className="tb labelled" aria-label="Insert picture" title="A picture from your computer, over the cells at the cursor" onMouseDown={keep} onClick={() => pictureInput.current?.click()}><Icon name="image" size={18} /> Picture</button>
       <input ref={pictureInput} type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden data-testid="sheet-picture-input" onChange={(e) => { onPicture(e.target.files[0]); e.target.value = ''; }} />
       <button type="button" className="tb labelled" aria-label="Pivot table" title="Summarise the table around the cursor on a new sheet" onMouseDown={keep} onClick={onPivot}>⊞ Pivot</button>
+      <button type="button" className="tb labelled" aria-label="Timeline view" title="The table around the cursor as cards on a strip of dates, on a new sheet" onMouseDown={keep} onClick={onTimeline}>▭ Timeline</button>
       <button type="button" className="tb labelled" aria-label="Add comment" title="Comment on this cell (Ctrl+Alt+M)" onMouseDown={keep} onClick={onComment}><Icon name="chat" size={18} /> Comment</button>
     </div>
   );

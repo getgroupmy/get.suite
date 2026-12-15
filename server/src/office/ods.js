@@ -2,6 +2,7 @@
 // formulas (OpenFormula: [.A1:.B2], [$Other.C3], ";" between arguments), bold/italic/underline/strike,
 // text and fill colour, alignment, wrapping, borders, number formats (number, percent, currency, date),
 // column widths and row heights, merged cells, hidden rows and columns, notes and frozen rows/columns.
+import { withTimelineTables } from './timelinesheet.js';
 import { tidyBook } from './formulatidy.js';
 import JSZip from 'jszip';
 import { parseDocument } from 'htmlparser2';
@@ -281,6 +282,7 @@ function threadAnnotation(t) {
   return `<office:annotation><dc:creator>${x(t.author || 'Workspace')}</dc:creator><dc:date>${new Date(Number.isFinite(t.at) ? t.at : Date.now()).toISOString().slice(0, 19)}</dc:date>${lines.map((l) => `<text:p>${x(l)}</text:p>`).join('')}</office:annotation>`;
 }
 export async function odsFromSheet(data, { comments = [], pictureData } = {}) {
+  data = withTimelineTables(data); // (a timeline sheet as the table of its cards)
   const sheets = data?.sheets?.length ? data.sheets : [{ name: 'Sheet1', cells: {} }];
   // Pictures over the cells: each file read once, kept in Pictures/ (as LibreOffice keeps them).
   const pictureFiles = new Map(); // file id → { path, data, mime }

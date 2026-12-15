@@ -558,6 +558,16 @@ Right-click a cell → **Show edit history** lists how it has changed, newest fi
 - It **updates by itself** when the data changes, including rows added below the table, for everyone with the spreadsheet open. **Edit pivot table** at the top of its sheet changes what it shows.
 - Its cells can't be typed in (they come from the data). Renaming the data sheet keeps it working. Excel downloads have its values.
 
+## Timeline view (Sheets)
+
+**▭ Timeline** in the toolbar (or right-click → **Timeline view…**) shows the table around the cursor as cards on a strip of dates, on a new sheet, **Timeline 1**: a project plan, a content calendar, who's away when.
+
+- **Its columns are guessed:** the first column of dates is the start (one headed *Start*, *Begins* or *From* first), the next the end (*Due*, *End*, *Finish*…), the first column of words the card's title, and a column of words that repeat (*Owner*, *Team*, *Status*…) puts the cards in a band per value. **Timeline settings** changes any of them (**Card title**, **Start date**, **End date**, **Card group**; **None** for no end or no groups); a table without a column of dates isn't made into one.
+- **Each card runs** from its row's start to its end (a single day without an end, or with one before the start). Cards that overlap go one above the other; today is a red line. Rows without a start date are listed underneath.
+- **Days, Weeks, Months, Quarters** zoom the strip (it starts at the scale that fits the dates); everyone sees the same.
+- **Click a card** for all of its row, and **Go to row N** to edit it. The timeline **follows the table**: change a date, add a row below it, and the cards move, for everyone with the spreadsheet open; renaming the table's sheet keeps it working. Dates are written as dates (*2027-03-01*) or numbers formatted as dates, and can come from formulas.
+- **Downloads** (Excel, OpenDocument, PDF, CSV), which have no timeline view, give a timeline sheet as the table of its cards: title, start, end and group, earliest first, rows without a start date last.
+
 ## Formulas that fill several cells (Sheets)
 
 A formula that gives back several values **spills** them into the empty cells beside and below it: `=SEQUENCE(10)` fills the numbers 1 to 10 down the column, `=B2:B20*1.06` puts each price with tax next to it, `=B2:B20>100` a TRUE or FALSE for each. Hovering over a filled cell says which formula it comes from; only the formula's own cell is saved, so changing the data changes what's filled at once.

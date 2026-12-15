@@ -3,6 +3,7 @@
 // bold, italic, underline, strike, text colour, fill, alignment and borders, column widths and hidden rows and
 // columns as in the sheet, gridlines; landscape A4 pages, the sheet's frozen rows repeated at the top of each page,
 // columns that don't fit on further pages; the pictures and charts over the cells. Characters the standard fonts lack show as "?".
+import { withTimelineTables } from './timelinesheet.js';
 import { asDrawn, withFallbackFonts } from './pdffonts.js';
 import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
 import { bookEvaluator, display, colName, parseRef } from '../sheetcalc/formula.js';
@@ -14,6 +15,7 @@ const PW = 841.89, PH = 595.28, M = 28; // A4 landscape
 const hexRgb = (hex) => { const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '')); if (!m) return null; const n = parseInt(m[1], 16); return rgb(((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255); };
 
 export async function pdfFromSheet(data, title = 'Spreadsheet', { author = '', lang = 'en', pictureData } = {}) {
+  data = withTimelineTables(data); // (a timeline sheet as the table of its cards)
   const pdf = await PDFDocument.create();
   pdf.setTitle(title);
   pdf.setCreator('Workspace');

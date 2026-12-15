@@ -1,5 +1,6 @@
 // Excel files <-> Sheets: every worksheet, with values and formulas, bold/italic/underline, text and
 // fill colours, alignment, number formats (number, currency, percent, decimals) and column widths.
+import { withTimelineTables } from './timelinesheet.js';
 import { tidyBook } from './formulatidy.js';
 import ExcelJS from 'exceljs';
 import { formulaResults } from './sheetvalues.js';
@@ -535,6 +536,7 @@ export function dateFormulaFormat(raw, cells = {}) {
  * writes beside it for older versions and other programs.
  */
 export async function excelFromSheet(data, { comments = [], pictureData } = {}) {
+  data = withTimelineTables(data); // (a timeline sheet as the table of its cards)
   const wb = new ExcelJS.Workbook();
   wb.creator = 'Workspace';
   const tables = tablesOf(data.sheets); // structured references (Sales[Amount]) go to Excel as plain ranges
