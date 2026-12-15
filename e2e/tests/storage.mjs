@@ -50,6 +50,10 @@ await step('the Storage window shows where space goes and the largest items', as
   const list = d.getByRole('list', { name: 'Largest items' });
   await list.locator('li').first().getByText('video.bin').waitFor();
   await list.locator('li').first().getByText(/in 1 older version/).waitFor();
+  const types = d.getByRole('list', { name: 'Storage by type' });
+  const labels = await types.getByRole('listitem').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+  if (labels[0] !== 'Other files: 390.6 KB in 1 file' || !labels.some((l) => /^Text and office files: 10 B in 1 file$/.test(l))) throw new Error(labels.join(' | '));
+  await page.screenshot({ path: `${SP}/shots/storage-types.png` });
 });
 await step('delete older versions and move to trash from there', async () => {
   const d = page.getByRole('dialog', { name: 'Storage' });

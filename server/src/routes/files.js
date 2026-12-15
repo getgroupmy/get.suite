@@ -1,4 +1,5 @@
 import { keepApproved } from '../approvalkeep.js';
+import { storageByType } from '../drivetypes.js';
 import { jsonFromDoc, jsonFromSheetDoc, jsonFromDeckDoc } from '../collabdoc.js';
 import { placeOfMatch, lineOfMatch } from '../matchplace.js';
 import { movedAnchors } from '../lineanchors.js';
@@ -1420,6 +1421,7 @@ export default function fileRoutes({ maxUploadBytes }) {
       company: { used: orgStorageUsed(req.user.org_id), quota: org?.quota_mb ? org.quota_mb * 1024 * 1024 : null },
       mine: (() => { const mb = q('SELECT drive_quota_mb FROM users WHERE id = ?').get(me)?.drive_quota_mb; return { used: userStorageUsed(me), quota: mb ? mb * 1024 * 1024 : null }; })(),
       largest,
+      by_type: storageByType(q("SELECT kind, mime, name, size FROM files WHERE owner_id = ? AND trashed = 0 AND kind != 'folder'").all(me)), // (what's in the trash isn't counted here)
     });
   });
 

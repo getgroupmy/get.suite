@@ -2163,6 +2163,18 @@ function StorageDialog({ onClose, onChanged }) {
         </table>
         {s.mine?.quota && <div className="bar" aria-label="Your storage used"><div style={{ width: `${Math.min(100, (s.mine.used / s.mine.quota) * 100)}%` }} /></div>}
         {s.company.quota && <div className="bar" aria-label="Company storage used"><div style={{ width: `${Math.min(100, (s.company.used / s.company.quota) * 100)}%` }} /></div>}
+        {s.by_type?.length > 0 && <>
+          <strong>By type</strong>
+          <ul className="storage-types" aria-label="Storage by type">
+            {s.by_type.map((t) => (
+              <li key={t.type} aria-label={`${t.label}: ${formatBytes(t.size)} in ${t.count} file${t.count === 1 ? '' : 's'}`}>
+                <span className="grow">{t.label}</span>
+                <span className="storage-type-bar" aria-hidden="true"><span style={{ width: `${s.files ? Math.max(t.size ? 2 : 0, (t.size / s.files) * 100) : 0}%` }} /></span>
+                <span className="muted small">{formatBytes(t.size)} · {t.count} file{t.count === 1 ? '' : 's'}</span>
+              </li>
+            ))}
+          </ul>
+        </>}
         <strong>Largest items</strong>
         {!s.largest.length ? <p className="muted">Nothing stored yet.</p> : (
           <ul className="storage-list" aria-label="Largest items">
