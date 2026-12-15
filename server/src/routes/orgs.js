@@ -1,4 +1,5 @@
 import { signatureHtml } from '../mail/forwardhtml.js';
+import { storageByType } from '../drivetypes.js';
 import { TEMPLATES, sendPractice, practiceFor, setAutoPractice, autoPracticeOf } from '../phishpractice.js';
 import { phishingFor, setHandled, blockValue, blockedFor, addBlock, removeBlock } from '../phishing.js';
 import { migrationOf } from '../migrationstatus.js';
@@ -505,7 +506,8 @@ export default function orgRoutes() {
         COALESCE((SELECT SUM(v.size) FROM file_versions v WHERE v.file_id = f.id), 0) AS versions_size
       FROM files f JOIN users u ON u.id = f.owner_id WHERE u.org_id = ? AND f.kind != 'folder' ORDER BY f.size + versions_size DESC LIMIT 25`).all(orgId)
       .map((f) => ({ ...f, trashed: !!f.trashed }));
-    res.json({ used: orgStorageUsed(orgId), quota_mb: org.quota_mb || null, people, largest });
+    const byType = storageByType(q("SELECT f.kind, f.mime, f.name, f.size FROM files f JOIN users u ON u.id = f.owner_id WHERE u.org_id = ? AND f.trashed = 0 AND f.kind != 'folder'").all(orgId)); // (everyone's files, trash and versions aside)
+    res.json({ used: orgStorageUsed(orgId), quota_mb: org.quota_mb || null, people, largest, by_type: byType });
   });
 
   // The storage report in a new spreadsheet of the admin's: a row per person, sizes in MB as numbers (biggest first),

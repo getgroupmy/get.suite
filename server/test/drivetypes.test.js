@@ -64,4 +64,7 @@ test('Storage shows your files by type, not what’s in the trash', async () => 
   assert.equal(countOf(after, 'pictures') - countOf(before, 'pictures'), 1);
   assert.equal(sizeOf(after, 'pdf') - sizeOf(before, 'pdf'), 2000);
   assert.ok(after.every((t, i) => i === 0 || after[i - 1].size >= t.size), 'largest first');
+  // and for the whole company, in Admin → Storage (admins only)
+  const company = (await call('GET', '/api/orgs/current/storage')).body.by_type;
+  assert.deepEqual([sizeOf(company, 'pictures'), sizeOf(company, 'pdf')], [sizeOf(after, 'pictures'), sizeOf(after, 'pdf')], 'Olivia is the only one with files');
 });

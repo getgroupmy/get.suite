@@ -67,6 +67,14 @@ await step('delete older versions and move to trash from there', async () => {
   await page.waitForTimeout(500);
   if (await d.getByText('note.txt').count()) throw new Error('still listed');
 });
+await step('Admin → Storage: the company’s files by type', async () => {
+  await upload('photo.png', 2048, 4);
+  await page.goto(`${B}/admin?tab=storage`);
+  const types = page.getByRole('list', { name: 'Company storage by type' });
+  await types.getByRole('listitem', { name: 'Other files: 390.6 KB in 1 file' }).waitFor();
+  await types.getByRole('listitem', { name: 'Pictures: 2.0 KB in 1 file' }).waitFor();
+  await page.screenshot({ path: `${SP}/shots/admin-storage-types.png`, fullPage: true });
+});
 if (errors.length) { failed++; console.log('FAIL errors', errors.join(' | ').slice(0, 400)); }
 await browser.close();
 process.exit(failed ? 1 : 0);

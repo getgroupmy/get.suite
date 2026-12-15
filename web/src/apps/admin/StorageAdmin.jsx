@@ -42,6 +42,24 @@ export default function StorageAdmin({ orgId, orgPicker }) {
         </p>
         <div className="row"><button type="button" className="btn" onClick={toSheet}><Icon name="sheet" size={16} /> Open in Sheets</button></div>
       </div>
+      {data.by_type?.length > 0 && (
+        <div className="card stack">
+          <h3 style={{ margin: 0 }}>By type</h3>
+          <ul className="storage-types" aria-label="Company storage by type">
+            {data.by_type.map((t) => {
+              const all = data.by_type.reduce((n, x) => n + x.size, 0);
+              return (
+                <li key={t.type} aria-label={`${t.label}: ${formatBytes(t.size)} in ${t.count} file${t.count === 1 ? '' : 's'}`}>
+                  <span className="grow">{t.label}</span>
+                  <span className="storage-type-bar" aria-hidden="true"><span style={{ width: `${all ? Math.max(t.size ? 2 : 0, (t.size / all) * 100) : 0}%` }} /></span>
+                  <span className="muted small">{formatBytes(t.size)} · {t.count} file{t.count === 1 ? '' : 's'}</span>
+                </li>
+              );
+            })}
+          </ul>
+          <p className="muted small" style={{ margin: 0 }}>Everyone’s files in Drive (not the trash or earlier versions).</p>
+        </div>
+      )}
       {data.people.length > 8 && <input type="search" aria-label="Find a person" placeholder="Find a person" value={find} onChange={(e) => setFind(e.target.value)} />}
       <div className="card" style={{ padding: 0 }}>
         <table className="files storage-table">
