@@ -1,0 +1,67 @@
+// Sites: a few pages of headings, text, pictures, buttons and lines, made in Workspace and published for the
+// company (signed in) or anyone with the link, at /site/<name>/<page>. What's published is a copy of the draft
+// at that moment: editing goes on in the draft until it's published again. These are the checks on what a
+// site holds, and the addresses of it and its pages.
+import crypto from 'node:crypto';
+
+export const SITE_THEMES = { blue: '#1a73e8', green: '#188038', purple: '#7b1fa2', orange: '#e8710a', grey: '#5f6368', teal: '#00796b' };
+export const BLOCK_TYPES = ['heading', 'text', 'image', 'button', 'divider'];
+const MAX_PAGES = 50, MAX_BLOCKS = 200;
+
+const line = (v, max) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+const text = (v, max) => String(v ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').slice(0, max);
+const id = (v) => (/^[A-Za-z0-9_-]{1,40}$/.test(String(v ?? '')) ? String(v) : crypto.randomBytes(6).toString('base64url'));
+
+/** A button's link: a web page (http/https), an email address (mailto:), or another page of the site (#page-address). */
+export function cleanLink(v) {
+  const s = String(v ?? '').trim();
+  if (/^#[a-z0-9-]{1,60}$/.test(s)) return s;
+  if (/^mailto:[^\s<>"]+@[^\s<>"]+$/i.test(s)) return s.slice(0, 300);
+  try { const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(s) ? s : `https://${s}`); return /^https?:$/.test(u.protocol) && u.hostname.includes('.') ? u.href.slice(0, 1000) : null; } catch { return null; }
+}
+
+function cleanBlock(b) {
+  if (!b || typeof b !== 'object' || !BLOCK_TYPES.includes(b.type)) return null;
+  const out = { id: id(b.id), type: b.type };
+  if (b.type === 'heading') { out.text = line(b.text, 200); out.level = b.level === 2 ? 2 : 1; }
+  if (b.type === 'text') out.text = text(b.text, 20000);
+  if (b.type === 'image') { out.file = /^[A-Za-z0-9_-]{1,64}$/.test(String(b.file ?? '')) ? String(b.file) : null; out.alt = line(b.alt, 300); }
+  if (b.type === 'button') { out.label = line(b.label, 80) || 'Open'; out.url = cleanLink(b.url); }
+  return out;
+}
+
+/** A page's address from its title: "Who we are" → "who-we-are"; the first page is the site's home (''). */
+export function slugOf(title, fallback = 'page') {
+  const s = String(title || '').normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  return s || fallback;
+}
+
+/** The draft as it may be kept: at least one page, each with a title, an address of its own and its blocks checked. */
+export function cleanSiteContent(content) {
+  const pages = (Array.isArray(content?.pages) ? content.pages : []).slice(0, MAX_PAGES).map((p, i) => ({
+    id: id(p?.id),
+    title: line(p?.title, 100) || (i === 0 ? 'Home' : `Page ${i + 1}`),
+    blocks: (Array.isArray(p?.blocks) ? p.blocks : []).slice(0, MAX_BLOCKS).map(cleanBlock).filter(Boolean),
+  }));
+  if (!pages.length) pages.push({ id: id(), title: 'Home', blocks: [] });
+  const taken = new Set();
+  pages.forEach((p, i) => {
+    if (i === 0) { p.slug = ''; return; }
+    let s = slugOf(p.title), n = 2;
+    while (taken.has(s)) s = `${slugOf(p.title)}-${n++}`;
+    taken.add(s);
+    p.slug = s;
+  });
+  return { pages };
+}
+
+/** The pictures a site's content shows (by Drive file id). */
+export const picturesOf = (content) => new Set((content?.pages || []).flatMap((p) => p.blocks.filter((b) => b.type === 'image' && b.file).map((b) => b.file)));
+
+/** A site's own address from its name: unique among `taken` ("Team handbook" → "team-handbook", then "team-handbook-2"). */
+export function siteSlug(name, isTaken) {
+  const base = slugOf(name, 'site').slice(0, 40);
+  let s = base, n = 2;
+  while (isTaken(s)) s = `${base}-${n++}`;
+  return s;
+}

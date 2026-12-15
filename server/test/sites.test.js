@@ -1,0 +1,124 @@
+// Sites: made, edited by its people, published for the company or anyone, unpublished and deleted.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nw-sites-'));
+process.env.DATA_DIR = dir;
+let server, base;
+before(async () => {
+  const { createApp } = await import('../src/app.js');
+  server = http.createServer(createApp());
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}`;
+});
+after(() => { server.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+function client() {
+  let cookie = '';
+  const c = async (method, url, body) => {
+    const res = await fetch(base + url, { method, headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'application/json', ...(cookie && { cookie }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const set = res.headers.get('set-cookie'); if (set) { cookie = set.split(';')[0]; c.cookie = cookie; }
+    return { status: res.status, body: await res.json().catch(() => null) };
+  };
+  return c;
+}
+const login = async (username) => { const c = client(); const r = await c('POST', '/api/auth/login', { username, password: 'password123' }); assert.equal(r.status, 200, JSON.stringify(r.body)); c.user = r.body.user || r.body; return c; };
+
+const anon = () => client();
+
+test('a site: made with a home page, edited, published for the company, then for anyone, unpublished and deleted', async () => {
+  assert.equal((await client()('POST', '/api/auth/setup', { org_name: 'Acme', domain: 'acme.com', name: 'Olivia Owner', local: 'olivia', password: 'password123' })).status, 200);
+  const olivia = await login('olivia@acme.com');
+  assert.equal((await olivia('POST', '/api/users', { local: 'ed', domain: 'acme.com', name: 'Ed Editor', password: 'password123' })).status, 201);
+  assert.equal((await olivia('POST', '/api/users', { local: 'val', domain: 'acme.com', name: 'Val Viewer', password: 'password123' })).status, 201);
+  const ed = await login('ed@acme.com'), val = await login('val@acme.com');
+
+  const made = await olivia('POST', '/api/sites', { name: 'Team handbook' });
+  assert.equal(made.status, 201);
+  assert.equal(made.body.slug, 'team-handbook');
+  assert.deepEqual(made.body.draft.pages.map((p) => [p.title, p.slug, p.blocks[0].text]), [['Home', '', 'Team handbook']]);
+  assert.equal((await olivia('POST', '/api/sites', { name: 'Team Handbook!' })).body.slug, 'team-handbook-2', 'its own address');
+  const id = made.body.id;
+
+  // the draft kept as it may be: pages with addresses of their own, blocks checked
+  const saved = await olivia('PUT', `/api/sites/${id}`, { theme: 'green', draft: { pages: [
+    { title: 'Home', blocks: [{ type: 'heading', text: 'Welcome', level: 1 }, { type: 'text', text: 'Hello\n\nSee https://example.com' }, { type: 'script', text: 'x' }] },
+    { title: 'Who we are', blocks: [{ type: 'button', label: 'Email us', url: 'mailto:hi@acme.com' }, { type: 'button', label: 'Bad', url: 'javascript:alert(1)' }, { type: 'button', label: 'Site', url: 'example.org/x' }] },
+    { title: 'Who we are', blocks: [{ type: 'divider' }] },
+  ] } });
+  assert.equal(saved.status, 200);
+  const pages = saved.body.draft.pages;
+  assert.deepEqual(pages.map((p) => p.slug), ['', 'who-we-are', 'who-we-are-2']);
+  assert.deepEqual(pages[0].blocks.map((b) => b.type), ['heading', 'text'], 'unknown blocks left out');
+  assert.deepEqual(pages[1].blocks.map((b) => b.url), ['mailto:hi@acme.com', null, 'https://example.org/x']);
+  assert.equal(saved.body.theme, 'green');
+  assert.equal((await olivia('PUT', `/api/sites/${id}`, { theme: 'pink' })).status, 400);
+
+  // only its people edit it
+  assert.equal((await ed('GET', `/api/sites/${id}`)).status, 404);
+  assert.equal((await olivia('PUT', `/api/sites/${id}/editors`, { addresses: ['ed@acme.com'] })).status, 200);
+  assert.equal((await olivia('PUT', `/api/sites/${id}/editors`, { addresses: ['nobody@acme.com'] })).status, 400);
+  const renamed = (await ed('PUT', `/api/sites/${id}`, { name: 'Acme handbook' })).body;
+  assert.deepEqual([renamed.name, renamed.slug], ['Acme handbook', 'acme-handbook'], 'not published: its address follows its name');
+  await ed('PUT', `/api/sites/${id}`, { name: 'Team handbook' });
+  assert.deepEqual((await ed('GET', '/api/sites')).body.map((s) => [s.name, s.owner, s.published]), [['Team handbook', false, false]]);
+  assert.equal((await ed('DELETE', `/api/sites/${id}`)).status, 403, 'only its owner deletes it');
+
+  // not published: no one sees it
+  assert.equal((await val('GET', '/api/public/sites/team-handbook')).status, 404);
+  const pub = await ed('POST', `/api/sites/${id}/publish`, { audience: 'org' });
+  assert.equal(pub.body.published, true);
+  assert.equal((await anon()('GET', '/api/public/sites/team-handbook')).status, 401, 'company only: signed in');
+  const seen = await val('GET', '/api/public/sites/team-handbook');
+  assert.equal(seen.status, 200);
+  assert.deepEqual(seen.body.pages, [{ title: 'Home', slug: '' }, { title: 'Who we are', slug: 'who-we-are' }, { title: 'Who we are', slug: 'who-we-are-2' }]);
+  assert.equal(seen.body.page.blocks[0].text, 'Welcome');
+  assert.equal(seen.body.can_edit, null);
+  assert.equal((await val('GET', '/api/public/sites/team-handbook?page=who-we-are')).body.page.blocks[0].label, 'Email us');
+  assert.equal((await val('GET', '/api/public/sites/team-handbook?page=nope')).body.page, null);
+  assert.equal((await olivia('GET', '/api/public/sites/team-handbook')).body.can_edit, id);
+  assert.equal((await olivia('PUT', `/api/sites/${id}`, { name: 'Renamed' })).body.slug, 'team-handbook', 'published: its link stays');
+  await olivia('PUT', `/api/sites/${id}`, { name: 'Acme handbook' });
+
+  // edits stay in the draft until it's published again
+  const page0 = pages[0];
+  await olivia('PUT', `/api/sites/${id}`, { draft: { pages: [{ ...page0, blocks: [{ type: 'heading', text: 'Welcome back' }] }, ...pages.slice(1)] } });
+  assert.equal((await olivia('GET', `/api/sites/${id}`)).body.changed, true);
+  assert.equal((await val('GET', '/api/public/sites/team-handbook')).body.page.blocks[0].text, 'Welcome');
+  await olivia('POST', `/api/sites/${id}/publish`, { audience: 'public' });
+  const open = await anon()('GET', '/api/public/sites/team-handbook');
+  assert.equal(open.status, 200, 'anyone with the link');
+  assert.equal(open.body.page.blocks[0].text, 'Welcome back');
+
+  // unpublished: gone; the log has it
+  await olivia('POST', `/api/sites/${id}/unpublish`);
+  assert.equal((await anon()('GET', '/api/public/sites/team-handbook')).status, 404);
+  const log = (await olivia('GET', '/api/audit?limit=50')).body;
+  const actions = (log.entries || log.events || log).map((e) => e.action);
+  for (const a of ['site.create', 'site.publish', 'site.unpublish']) assert.ok(actions.includes(a), a);
+  assert.equal((await olivia('DELETE', `/api/sites/${id}`)).status, 200);
+  assert.equal((await olivia('GET', `/api/sites/${id}`)).status, 404);
+});
+
+test('a published site’s pictures: only those it shows, owned by its people', async () => {
+  const olivia = await login('olivia@acme.com');
+  const val = await login('val@acme.com');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const up = async (who, name) => {
+    const res = await fetch(`${base}/api/files/upload?name=${name}`, { method: 'POST', headers: { 'x-requested-with': 'nas-workspace', 'content-type': 'image/png', cookie: who.cookie }, body: png });
+    return res.json();
+  };
+  const mine = await up(olivia, 'logo.png'), theirs = await up(val, 'val.png');
+  assert.ok(mine.id && theirs.id, JSON.stringify(mine));
+  const site = (await olivia('POST', '/api/sites', { name: 'Pictures' })).body;
+  await olivia('PUT', `/api/sites/${site.id}`, { draft: { pages: [{ title: 'Home', blocks: [{ type: 'image', file: mine.id, alt: 'Logo' }, { type: 'image', file: theirs.id, alt: 'Not ours' }] }] } });
+  await olivia('POST', `/api/sites/${site.id}/publish`, { audience: 'public' });
+  const get = (pic) => fetch(`${base}/api/public/sites/pictures/pictures/${pic}`);
+  assert.equal((await get(mine.id)).status, 200);
+  assert.equal((await get(theirs.id)).status, 404, 'a picture none of its people own');
+  const other = await up(olivia, 'other.png');
+  assert.equal((await get(other.id)).status, 404, 'one it doesn’t show');
+});

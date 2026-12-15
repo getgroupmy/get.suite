@@ -1,0 +1,244 @@
+// Sites: your sites (and those you edit), and the editor for one: its pages down the side, the page's blocks
+// (headings, text, pictures, buttons, lines) to write in place, a preview, and Publish for the company or
+// anyone with the link. Changes are saved as you go; what's published changes only when you publish again.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate, useParams } from 'react-router';
+import { get, post, put, del, uploadFile } from '../../api.js';
+import { Modal, ConfirmModal, Empty, useToast } from '../../components/ui.jsx';
+import Icon from '../../components/Icon.jsx';
+import { SiteFrame } from './SiteView.jsx';
+import { SITE_COLOURS, SITE_COLOUR_NAMES, newBlock, moved } from './sitetext.js';
+
+export default function Sites() {
+  const { id } = useParams();
+  return id ? <SiteEditor key={id} id={id} /> : <SiteList />;
+}
+
+function SiteList() {
+  const [sites, setSites] = useState(null);
+  const navigate = useNavigate();
+  const toast = useToast();
+  useEffect(() => { get('/sites').then(setSites).catch((e) => toast(e.message, 'error')); }, [toast]);
+  const make = async () => {
+    try { const s = await post('/sites', { name: 'Untitled site' }); navigate(`/sites/${s.id}`); } catch (e) { toast(e.message, 'error'); }
+  };
+  return (
+    <div className="page sites-page">
+      <div className="page-head">
+        <h1>Sites</h1>
+        <button type="button" className="btn primary" onClick={make}><Icon name="plus" size={18} /> New site</button>
+      </div>
+      {sites === null ? <p className="muted">Loading…</p> : !sites.length ? (
+        <Empty icon="apps" title="No sites yet">Make a site for a team, a project or the whole company: a few pages of text, pictures and links, published for people at the company or anyone with the link.</Empty>
+      ) : (
+        <ul className="sites-list">
+          {sites.map((s) => (
+            <li key={s.id} className="site-card" style={{ '--site-colour': SITE_COLOURS[s.theme] }}>
+              <a href={`/sites/${s.id}`} onClick={(e) => { e.preventDefault(); navigate(`/sites/${s.id}`); }}>
+                <span className="site-card-band" aria-hidden="true" />
+                <strong>{s.name}</strong>
+                <span className="small muted">{s.pages} page{s.pages === 1 ? '' : 's'} · {s.published ? `Published${s.audience === 'public' ? ' for anyone with the link' : ' for the company'}${s.changed ? ' · changes not yet published' : ''}` : 'Not published'}{s.owner ? '' : ' · shared with you'}</span>
+              </a>
+              {s.published && <a className="small" href={s.url} target="_blank" rel="noreferrer">View site</a>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function SiteEditor({ id }) {
+  const [site, setSite] = useState(null);
+  const [draft, setDraft] = useState(null);
+  const [at, setAt] = useState(0); // the page being edited
+  const [status, setStatus] = useState('');
+  const [preview, setPreview] = useState(false);
+  const [dialog, setDialog] = useState(null); // 'publish' | 'share' | 'delete'
+  const toast = useToast();
+  const navigate = useNavigate();
+  const timer = useRef(null);
+  const pending = useRef(null);
+
+  useEffect(() => {
+    get(`/sites/${id}`).then((s) => { setSite(s); setDraft(s.draft); }).catch((e) => { toast(e.message, 'error'); navigate('/sites'); });
+  }, [id, toast, navigate]);
+
+  const flush = useCallback(async () => {
+    clearTimeout(timer.current);
+    const body = pending.current;
+    if (!body) return;
+    pending.current = null;
+    try {
+      const s = await put(`/sites/${id}`, body);
+      setSite(s);
+      if (body.draft) setDraft((d) => ({ pages: d.pages.map((p, i) => ({ ...p, slug: s.draft.pages[i]?.slug ?? p.slug })) })); // (its pages' addresses, as the server gives them)
+      setStatus('All changes saved');
+    } catch (e) { setStatus('Not saved'); toast(e.message, 'error'); }
+  }, [id, toast]);
+  useEffect(() => () => { flush(); }, [flush]);
+  const save = (body) => {
+    pending.current = { ...pending.current, ...body };
+    setStatus('Saving…');
+    clearTimeout(timer.current);
+    timer.current = setTimeout(flush, 600);
+  };
+  const changeDraft = (pages) => { const next = { pages }; setDraft(next); save({ draft: next }); };
+
+  if (!site || !draft) return <div className="page"><p className="muted">Loading…</p></div>;
+  const page = draft.pages[Math.min(at, draft.pages.length - 1)];
+  const pi = draft.pages.indexOf(page);
+  const setPage = (patch) => changeDraft(draft.pages.map((p, i) => (i === pi ? { ...p, ...patch } : p)));
+  const setBlock = (bi, patch) => setPage({ blocks: page.blocks.map((b, i) => (i === bi ? { ...b, ...patch } : b)) });
+  const addBlock = (type) => setPage({ blocks: [...page.blocks, newBlock(type)] });
+  const addPage = () => {
+    const n = draft.pages.length + 1;
+    changeDraft([...draft.pages, { id: Math.random().toString(36).slice(2, 10), title: `Page ${n}`, blocks: [newBlock('heading')] }]);
+    setAt(draft.pages.length);
+  };
+  const publish = async (audience) => {
+    await flush();
+    try {
+      const s = await post(`/sites/${id}/publish`, { audience });
+      setSite(s);
+      setDialog(null);
+      toast(<>Published. <a href={s.url} target="_blank" rel="noreferrer">View site</a></>);
+    } catch (e) { toast(e.message, 'error'); }
+  };
+  const unpublish = async () => {
+    try { setSite(await post(`/sites/${id}/unpublish`)); setDialog(null); toast('Unpublished: the site no longer opens'); } catch (e) { toast(e.message, 'error'); }
+  };
+  const picture = async (bi, file) => {
+    if (!file) return;
+    try { const up = await uploadFile(file, null); setBlock(bi, { file: up.id, alt: page.blocks[bi].alt || file.name.replace(/\.[a-z0-9]+$/i, '') }); } catch (e) { toast(e.message, 'error'); }
+  };
+  const link = `${window.location.origin}${site.url}`;
+
+  return (
+    <div className="site-editor">
+      <div className="site-bar">
+        <button type="button" className="icon-btn" aria-label="All sites" onClick={async () => { await flush(); navigate('/sites'); }}><Icon name="back" /></button>
+        <input className="site-title-input" aria-label="Site name" defaultValue={site.name} maxLength={100} onChange={(e) => save({ name: e.target.value })} />
+        <span className="small muted" role="status">{status}</span>
+        <span className="grow" />
+        <label className="small">Colour{' '}
+          <select aria-label="Colour" value={site.theme} onChange={(e) => { setSite({ ...site, theme: e.target.value }); save({ theme: e.target.value }); }}>
+            {Object.keys(SITE_COLOURS).map((k) => <option key={k} value={k}>{SITE_COLOUR_NAMES[k]}</option>)}
+          </select>
+        </label>
+        <button type="button" className={`btn small ${preview ? 'primary' : ''}`} aria-pressed={preview} onClick={() => setPreview((p) => !p)}>Preview</button>
+        {site.owner && <button type="button" className="btn small" onClick={() => setDialog('share')}>Editors{site.editors.length ? ` (${site.editors.length})` : ''}</button>}
+        <button type="button" className="btn small primary" onClick={() => setDialog('publish')}>{site.published ? (site.changed ? 'Publish changes' : 'Published') : 'Publish'}</button>
+      </div>
+      <div className="site-work">
+        <nav className="site-pages" aria-label="Pages of the site">
+          <ol>
+            {draft.pages.map((p, i) => (
+              <li key={p.id} className={i === pi ? 'on' : ''}>
+                <button type="button" className="site-page-pick" aria-current={i === pi ? 'page' : undefined} onClick={() => setAt(i)}>{i === 0 ? <Icon name="home" size={16} /> : null} {p.title}</button>
+                {i === pi && draft.pages.length > 1 && (
+                  <span className="site-page-tools">
+                    {i > 1 && <button type="button" className="icon-btn" aria-label={`Move ${p.title} up`} onClick={() => { changeDraft(moved(draft.pages, i, -1)); setAt(i - 1); }}>↑</button>}
+                    {i > 0 && i < draft.pages.length - 1 && <button type="button" className="icon-btn" aria-label={`Move ${p.title} down`} onClick={() => { changeDraft(moved(draft.pages, i, 1)); setAt(i + 1); }}>↓</button>}
+                    {i > 0 && <button type="button" className="icon-btn" aria-label={`Delete page ${p.title}`} onClick={() => { changeDraft(draft.pages.filter((_, j) => j !== i)); setAt(i - 1); }}><Icon name="trash" size={16} /></button>}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ol>
+          <button type="button" className="btn small" onClick={addPage}><Icon name="plus" size={16} /> Page</button>
+          <p className="small muted">The first page is the site’s home page.</p>
+        </nav>
+        {preview ? (
+          <div className="site-preview" role="region" aria-label="Preview">
+            <SiteFrame site={site} pages={draft.pages} page={page} pageHref={() => '#'} onPage={(slug) => setAt(Math.max(0, draft.pages.findIndex((p) => (p.slug ?? '') === slug)))}
+              pictureUrl={(file) => `/api/sites/${id}/pictures/${encodeURIComponent(file)}`} />
+          </div>
+        ) : (
+          <div className="site-canvas" role="region" aria-label={`Page: ${page.title}`}>
+            <input className="site-page-title" aria-label="Page title" value={page.title} maxLength={100} onChange={(e) => setPage({ title: e.target.value })} />
+            {page.blocks.map((b, bi) => (
+              <div key={b.id} className={`site-block site-block-${b.type}`} role="group" aria-label={`Block ${bi + 1}: ${BLOCK_NAMES[b.type]}`}>
+                <div className="site-block-tools">
+                  <span className="small muted">{BLOCK_NAMES[b.type]}</span>
+                  <button type="button" className="icon-btn" aria-label="Move up" disabled={bi === 0} onClick={() => setPage({ blocks: moved(page.blocks, bi, -1) })}>↑</button>
+                  <button type="button" className="icon-btn" aria-label="Move down" disabled={bi === page.blocks.length - 1} onClick={() => setPage({ blocks: moved(page.blocks, bi, 1) })}>↓</button>
+                  <button type="button" className="icon-btn" aria-label="Remove" onClick={() => setPage({ blocks: page.blocks.filter((_, j) => j !== bi) })}><Icon name="trash" size={16} /></button>
+                </div>
+                {b.type === 'heading' && <>
+                  <input className={`site-h${b.level}`} aria-label="Heading" placeholder="Heading" value={b.text} onChange={(e) => setBlock(bi, { text: e.target.value })} />
+                  <select aria-label="Heading size" value={b.level} onChange={(e) => setBlock(bi, { level: Number(e.target.value) })}><option value={1}>Large</option><option value={2}>Medium</option></select>
+                </>}
+                {b.type === 'text' && <textarea aria-label="Text" rows={Math.max(3, b.text.split('\n').length + 1)} placeholder="Write here. A blank line starts a new paragraph; web addresses become links." value={b.text} onChange={(e) => setBlock(bi, { text: e.target.value })} />}
+                {b.type === 'image' && <div className="site-image-edit">
+                  {b.file ? <img src={`/api/sites/${id}/pictures/${encodeURIComponent(b.file)}`} alt={b.alt || ''} /> : <span className="muted small">No picture yet</span>}
+                  <label className="btn small">{b.file ? 'Change picture' : 'Choose a picture'}<input type="file" hidden accept="image/png,image/jpeg,image/gif,image/webp" aria-label="Picture file" onChange={(e) => { picture(bi, e.target.files[0]); e.target.value = ''; }} /></label>
+                  <input aria-label="Description (for people who can’t see it)" placeholder="Description" value={b.alt} onChange={(e) => setBlock(bi, { alt: e.target.value })} />
+                </div>}
+                {b.type === 'button' && <div className="site-button-edit">
+                  <input aria-label="Button text" placeholder="Button text" value={b.label} onChange={(e) => setBlock(bi, { label: e.target.value })} />
+                  <input aria-label="Opens" placeholder="Web address, email (mailto:…) or #page" value={b.url || ''} onChange={(e) => setBlock(bi, { url: e.target.value })} list={`site-pages-${id}`} />
+                </div>}
+                {b.type === 'divider' && <hr />}
+              </div>
+            ))}
+            <datalist id={`site-pages-${id}`}>{draft.pages.slice(1).map((p) => p.slug && <option key={p.id} value={`#${p.slug}`}>{p.title}</option>)}</datalist>
+            <div className="site-add" role="group" aria-label="Add to the page">
+              {Object.entries(BLOCK_NAMES).map(([t, n]) => <button key={t} type="button" className="btn small" onClick={() => addBlock(t)}>+ {n}</button>)}
+            </div>
+          </div>
+        )}
+      </div>
+      {dialog === 'publish' && (
+        <PublishDialog site={site} link={link} onPublish={publish} onUnpublish={unpublish} onClose={() => setDialog(null)} />
+      )}
+      {dialog === 'share' && <EditorsDialog site={site} onSaved={(s) => { setSite(s); setDialog(null); }} onDelete={() => setDialog('delete')} onClose={() => setDialog(null)} />}
+      {dialog === 'delete' && (
+        <ConfirmModal title="Delete site?" message={`“${site.name}” will be deleted${site.published ? ', and it will no longer open for anyone' : ''}.`} onClose={() => setDialog(null)}
+          onConfirm={async () => { try { await del(`/sites/${id}`); navigate('/sites'); } catch (e) { toast(e.message, 'error'); } }} />
+      )}
+    </div>
+  );
+}
+
+const BLOCK_NAMES = { heading: 'Heading', text: 'Text', image: 'Picture', button: 'Button', divider: 'Line' };
+
+function PublishDialog({ site, link, onPublish, onUnpublish, onClose }) {
+  const [audience, setAudience] = useState(site.audience || 'org');
+  return (
+    <Modal title={site.published ? 'Published site' : 'Publish site'} onClose={onClose} footer={<>
+      {site.published && <button type="button" className="btn" onClick={onUnpublish}>Unpublish</button>}
+      <span className="grow" />
+      <button type="button" className="btn" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn primary" onClick={() => onPublish(audience)}>{site.published ? 'Publish changes' : 'Publish'}</button>
+    </>}>
+      <fieldset className="plain">
+        <legend>Who can see it</legend>
+        <label className="radio"><input type="radio" name="site-audience" checked={audience === 'org'} onChange={() => setAudience('org')} /> People at the company (signed in)</label>
+        <label className="radio"><input type="radio" name="site-audience" checked={audience === 'public'} onChange={() => setAudience('public')} /> Anyone with the link</label>
+      </fieldset>
+      <p className="small">Its address: <a href={link} target="_blank" rel="noreferrer">{link}</a></p>
+      {site.published && <p className="small muted">{site.changed ? 'You’ve made changes since it was published: publish them for people to see them.' : 'Everything you see here is published.'}</p>}
+    </Modal>
+  );
+}
+
+function EditorsDialog({ site, onSaved, onDelete, onClose }) {
+  const [text, setText] = useState(site.editors.map((e) => e.username).join(', '));
+  const toast = useToast();
+  const saveEditors = async () => {
+    try { onSaved(await put(`/sites/${site.id}/editors`, { addresses: text.split(/[\s,;]+/).filter(Boolean) })); } catch (e) { toast(e.message, 'error'); }
+  };
+  return (
+    <Modal title="Editors" onClose={onClose} footer={<>
+      <button type="button" className="btn danger" onClick={onDelete}>Delete site</button>
+      <span className="grow" />
+      <button type="button" className="btn" onClick={onClose}>Cancel</button>
+      <button type="button" className="btn primary" onClick={saveEditors}>Save</button>
+    </>}>
+      <label className="field"><span>Colleagues who can edit it and publish it (their addresses)</span>
+        <textarea rows={3} aria-label="Editors’ addresses" value={text} onChange={(e) => setText(e.target.value)} placeholder="kim@company.com, ana@company.com" />
+      </label>
+    </Modal>
+  );
+}

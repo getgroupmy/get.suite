@@ -46,6 +46,8 @@ const Contacts = lazy(() => import('./apps/contacts/Contacts.jsx'));
 const Tasks = lazy(() => import('./apps/tasks/Tasks.jsx'));
 const Forms = lazy(() => import('./apps/forms/Forms.jsx'));
 const Notes = lazy(() => import('./apps/notes/Notes.jsx'));
+const Sites = lazy(() => import('./apps/sites/Sites.jsx'));
+const SiteView = lazy(() => import('./apps/sites/SiteView.jsx'));
 const Home = lazy(() => import('./apps/home/Home.jsx'));
 const Meet = lazy(() => import('./apps/meet/Meet.jsx'));
 const MeetRoom = lazy(() => import('./apps/meet/MeetRoom.jsx'));
@@ -87,6 +89,9 @@ export default function App() {
   // Filling in a form (company forms ask you to sign in first).
   const form = window.location.pathname.match(/^\/f\/([A-Za-z0-9_-]+)\/?$/);
   if (form) return <FormGate token={form[1]} />;
+  // A published site (company sites ask you to sign in first).
+  const site = window.location.pathname.match(/^\/site\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?\/?$/);
+  if (site) return <SiteGate slug={site[1]} page={site[2] || ''} />;
   // Signing a document from a private link (no account needed).
   // A published document, spreadsheet or presentation (no account needed).
   const pub = window.location.pathname.match(/^\/pub\/([A-Za-z0-9_-]+)\/?$/);
@@ -103,6 +108,16 @@ export default function App() {
 function ConfidentialGate({ token }) {
   const [signIn, setSignIn] = useState(false);
   if (!signIn) return <ConfidentialPage token={token} onSignIn={() => setSignIn(true)} />;
+  return (
+    <AuthCtx.Provider value={{ user: null, setUser: () => window.location.reload() }}>
+      <ToastProvider><Login /></ToastProvider>
+    </AuthCtx.Provider>
+  );
+}
+
+function SiteGate({ slug, page }) {
+  const [signIn, setSignIn] = useState(false);
+  if (!signIn) return <Suspense fallback={<Loading />}><SiteView slug={slug} page={page} onSignIn={() => setSignIn(true)} /></Suspense>;
   return (
     <AuthCtx.Provider value={{ user: null, setUser: () => window.location.reload() }}>
       <ToastProvider><Login /></ToastProvider>
@@ -307,6 +322,7 @@ const APPS = [
   { to: '/notes', icon: 'note', label: 'Notes' },
   { to: '/meet', icon: 'video', label: 'Meet' },
   { to: '/forms', icon: 'form', label: 'Forms' },
+  { to: '/sites', icon: 'apps', label: 'Sites' },
 ];
 
 function Shell() {
@@ -401,6 +417,7 @@ function Shell() {
           <Route path="/sign/:token" element={<SignRoute />} />
           <Route path="/meet" element={<Meet />} />
           <Route path="/notes" element={<Notes />} />
+          <Route path="/sites/:id?" element={<Sites />} />
           <Route path="/home" element={<Home />} />
           <Route path="/settings" element={<Settings />} />
           {user.is_admin && <Route path="/admin" element={<Admin />} />}

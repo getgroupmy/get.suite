@@ -1,0 +1,83 @@
+// A site as people see it: its name in a band of its colour, its pages along the top, and the page's blocks.
+// SiteFrame draws it (the editor's preview uses it too); SiteView loads a published one at /site/<slug>/<page>.
+import { useEffect, useState } from 'react';
+import { get } from '../../api.js';
+import { SITE_COLOURS, textParts } from './sitetext.js';
+
+export function SiteFrame({ site, pages, page, pictureUrl, pageHref, onPage, footer }) {
+  const colour = SITE_COLOURS[site.theme] || SITE_COLOURS.blue;
+  const go = (e, slug) => { if (!onPage) return; e.preventDefault(); onPage(slug); };
+  return (
+    <div className="site-frame" style={{ '--site-colour': colour }}>
+      <header className="site-head">
+        <a className="site-name" href={pageHref('')} onClick={(e) => go(e, '')}>{site.name}</a>
+        {pages.length > 1 && (
+          <nav className="site-nav" aria-label="Pages">
+            {pages.map((p) => (
+              <a key={p.slug || 'home'} href={pageHref(p.slug)} onClick={(e) => go(e, p.slug)} aria-current={page && p.slug === page.slug ? 'page' : undefined}>{p.title}</a>
+            ))}
+          </nav>
+        )}
+      </header>
+      <main className="site-page">
+        {!page ? <p className="site-missing" role="status">There’s no such page on this site.</p> : page.blocks.map((b) => <SiteBlock key={b.id} block={b} pictureUrl={pictureUrl} pageHref={pageHref} go={go} />)}
+      </main>
+      {footer && <footer className="site-foot small">{footer}</footer>}
+    </div>
+  );
+}
+
+function SiteBlock({ block: b, pictureUrl, pageHref, go }) {
+  if (b.type === 'heading') return b.level === 1 ? <h1>{b.text}</h1> : <h2>{b.text}</h2>;
+  if (b.type === 'divider') return <hr />;
+  if (b.type === 'image') return b.file ? <figure className="site-picture"><img src={pictureUrl(b.file)} alt={b.alt || ''} /></figure> : null;
+  if (b.type === 'button') {
+    if (!b.url) return null;
+    const inSite = b.url.startsWith('#');
+    return <p><a className="site-button" href={inSite ? pageHref(b.url.slice(1)) : b.url} {...(!inSite && !b.url.startsWith('mailto:') && { target: '_blank', rel: 'noopener noreferrer' })}
+      onClick={inSite ? (e) => go(e, b.url.slice(1)) : undefined}>{b.label}</a></p>;
+  }
+  return textParts(b.text).map((para, i) => (
+    <p key={i}>{para.map((ln, j) => <span key={j}>{j > 0 && <br />}{ln.map((x, k) => (x.link ? <a key={k} href={x.link} target="_blank" rel="noopener noreferrer">{x.link}</a> : <span key={k}>{x.text}</span>))}</span>)}</p>
+  ));
+}
+
+/** A published site, at /site/<slug>(/<page>). Company sites ask you to sign in first (onSignIn). */
+export default function SiteView({ slug, page: pageSlug, onSignIn }) {
+  const [state, setState] = useState({ loading: true });
+  const [at, setAt] = useState(pageSlug || '');
+  useEffect(() => {
+    let gone = false;
+    get(`/public/sites/${encodeURIComponent(slug)}?page=${encodeURIComponent(at)}`).then((site) => {
+      if (gone) return;
+      setState({ site });
+      document.title = site.page && site.page.slug ? `${site.page.title} · ${site.name}` : site.name;
+    }).catch((e) => !gone && setState({ error: e }));
+    return () => { gone = true; };
+  }, [slug, at]);
+  useEffect(() => {
+    const back = () => setAt(window.location.pathname.split('/')[3] || '');
+    window.addEventListener('popstate', back);
+    return () => window.removeEventListener('popstate', back);
+  }, []);
+  const href = (p) => `/site/${slug}${p ? `/${p}` : ''}`;
+  if (state.loading) return <div className="site-loading" role="status">Loading…</div>;
+  if (state.error) {
+    return (
+      <div className="site-error" role="alert">
+        <p>{state.error.message}</p>
+        {state.error.status === 401 && <button type="button" className="btn primary" onClick={onSignIn}>Sign in</button>}
+      </div>
+    );
+  }
+  const { site } = state;
+  return (
+    <div className="site-view">
+      {site.can_edit && <a className="btn small site-edit" href={`/sites/${site.can_edit}`}>Edit this site</a>}
+      <SiteFrame site={site} pages={site.pages} page={site.page} pageHref={href}
+        pictureUrl={(file) => `/api/public/sites/${encodeURIComponent(slug)}/pictures/${encodeURIComponent(file)}`}
+        onPage={(p) => { window.history.pushState(null, '', href(p)); setAt(p); window.scrollTo(0, 0); }}
+        footer={<>{site.org_name} · Made with Workspace</>} />
+    </div>
+  );
+}

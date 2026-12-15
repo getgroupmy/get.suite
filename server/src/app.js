@@ -24,6 +24,7 @@ import { publicUnsubscribeRoutes, oneClickRoute } from './mail/mergeunsub.js';
 import brandRoutes from './routes/brand.js';
 import announcementRoutes from './routes/announcements.js';
 import formRoutes, { publicFormRoutes } from './routes/forms.js';
+import siteRoutes, { publicSiteRoutes } from './routes/sites.js';
 import { meetRoutes, publicMeetRoutes } from './meet.js';
 import { groupRoutes } from './groups.js';
 import noteRoutes from './routes/notes.js';
@@ -124,6 +125,7 @@ export function createApp({
   app.use('/api/public/unsubscribe', publicUnsubscribeRoutes());
   app.use('/api/public/brand', brandRoutes());
   app.use('/api/public/forms', publicFormRoutes());
+  app.use('/api/public/sites', publicSiteRoutes());
   app.use('/api/public/sign', publicSignRoutes());
   app.use('/api/public/pub', publicPublishRoutes());
   app.use('/api/public/meet', publicMeetRoutes());
@@ -163,6 +165,7 @@ export function createApp({
   app.use('/api/push', requireAuth, pushRoutes());
   app.use('/api/announcements', requireAuth, announcementRoutes());
   app.use('/api/forms', requireAuth, formRoutes());
+  app.use('/api/sites', requireAuth, siteRoutes());
   app.use('/api/meet', requireAuth, meetRoutes());
   app.use('/api/groups', requireAuth, groupRoutes());
   app.use('/api/notes', requireAuth, noteRoutes());
@@ -177,7 +180,7 @@ export function createApp({
   app.use('/api/kudos', requireAuth, kudosRoutes());
   app.use('/api', (req, res, next) => next(new HttpError(404, 'Not found')));
   // Share-link pages: keep them out of search engines.
-  app.use(['/s/', '/i/', '/f/', '/c/', '/u/'], (req, res, next) => { res.setHeader('X-Robots-Tag', 'noindex, nofollow'); next(); });
+  app.use(['/s/', '/i/', '/f/', '/c/', '/u/', '/site/'], (req, res, next) => { res.setHeader('X-Robots-Tag', 'noindex, nofollow'); next(); });
   app.post('/u/:token', ...oneClickRoute()); // mail apps' one-click unsubscribe (mail merge)
 
   // Shared to Workspace from another app, before its service worker is running (it normally takes
