@@ -405,6 +405,16 @@ await step('the seven steps at the top of the card, ticked from what has been do
   for (const done of ['1. Connect: done', '2. Check: done', '3. Move: done', '4. Keep it fresh: done', '5. Pick the day: done', '6. On the day: done']) await strip.getByRole('listitem', { name: done }).waitFor({ timeout: 10000 });
   await strip.getByRole('listitem', { name: '7. Two days after: not yet' }).waitFor();
   await page.screenshot({ path: `${SP}/shots/big-steps.png` });
+  // Each step goes to its part of the card: Pick the day opens Ready to switch? on the date.
+  await page.goto(`${B}/admin?tab=moving`);
+  try { await page.evaluate(() => sessionStorage.removeItem('gws-ready-open')); } catch { /* none */ }
+  await page.reload();
+  await page.getByRole('tab', { name: 'Moving here' }).or(page.getByRole('button', { name: 'Moving here' })).first().click().catch(() => {});
+  await strip.getByRole('button', { name: /Pick the day$/ }).click();
+  await card.getByLabel(/^Switch-over day/).waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-step') === 'day', null, { timeout: 5000 });
+  await strip.getByRole('button', { name: /Check$/ }).click();
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-step') === 'check', null, { timeout: 5000 });
 });
 await step('Admin → Activity, “Moving from Google”: just what was done for the move', async () => {
   // (from Moving here → Ready to switch?: What was done (activity) opens it filtered)

@@ -1525,7 +1525,7 @@ Your business fixed IP is what makes this work. Do these once:
 
 ### A whole company from Google Workspace, step by step
 
-What an admin does, in order (everything is under **Admin → Moving here → Everyone from Google Workspace**, whose top shows these seven steps, each ticked once it is done; the details of each part are further down):
+What an admin does, in order (everything is under **Admin → Moving here → Everyone from Google Workspace**, whose top shows these seven steps, each ticked once it is done and each taking you to its part of the card; the details of each part are further down):
 
 1. **Connect.** Give the company's Google service account key and the Google admin to read the directory as; the card shows the Client ID and the scopes to allow in Google's Admin console (Security → API controls → Domain-wide delegation).
 2. **Check.** **Check what Google allows** says, scope by scope, what Google lets the move read, and what to set first.

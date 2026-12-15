@@ -134,12 +134,26 @@ function GoogleWorkspace({ onActivity }) {
     URL.revokeObjectURL(a.href);
   });
   const failed = done?.rows.filter((r) => r.error) || [];
+  // A step of the strip: to the part of the card for it (Ready to switch? opened first for the day's steps).
+  const goStep = async (key) => {
+    if (['day', 'told'].includes(key) && !ready) {
+      try { setReady((await get('/orgs/current/migration/google/switch')).steps); } catch (e) { setError(e.message); return; }
+    }
+    setTimeout(() => {
+      const el = key === 'connect' ? document.getElementById('gws-h') : document.querySelector(`.gws-card [data-step="${key}"]`);
+      if (!el) return;
+      el.scrollIntoView({ block: 'center' });
+      if (el.focus) el.focus();
+    }, 50);
+  };
   return (
     <section className="card stack gws-card" aria-labelledby="gws-h">
       <h2 id="gws-h">Everyone from Google Workspace</h2>
       {g.steps && (
         <ol className="row wrap small" aria-label="The move, step by step" style={{ gap: 6, listStyle: 'none', padding: 0, margin: 0 }}>
-          {g.steps.map((s, i) => <li key={s.key} className={s.done ? 'pill' : 'pill muted'} aria-label={`${i + 1}. ${s.label}: ${s.done ? 'done' : 'not yet'}`}>{s.done ? '✓' : `${i + 1}.`} {s.label}</li>)}
+          {g.steps.map((s, i) => <li key={s.key} aria-label={`${i + 1}. ${s.label}: ${s.done ? 'done' : 'not yet'}`}>
+            {s.key === 'connect' ? <span className={s.done ? 'pill' : 'pill muted'}>{s.done ? '✓' : `${i + 1}.`} {s.label}</span> /* (nothing to go to: the card is it) */
+              : <button type="button" className={s.done ? 'pill' : 'pill muted'} style={{ border: 0, cursor: 'pointer' }} title={`Go to: ${s.label}`} onClick={() => goStep(s.key)}>{s.done ? '✓' : `${i + 1}.`} {s.label}</button>}</li>)}
         </ol>
       )}
       {!g.configured ? (
@@ -159,7 +173,7 @@ function GoogleWorkspace({ onActivity }) {
           <p className="small" style={{ margin: 0 }}>Connected as <strong>{g.client_email}</strong>, reading the list of people as <strong>{g.admin}</strong>.{g.client_id && <span className="muted"> Client ID for domain-wide delegation: <code>{g.client_id}</code>, scopes <code>{scopes}</code>.</span>}</p>
           <div className="stack gws-all">
             <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <button type="button" className="btn primary" disabled={busy || running} onClick={() => moveAll(again, true)}>{checking ? 'Checking what Google allows…' : 'Move the whole company here'}</button>
+              <button type="button" className="btn primary" data-step="move" disabled={busy || running} onClick={() => moveAll(again, true)}>{checking ? 'Checking what Google allows…' : 'Move the whole company here'}</button>
               {checking && <span className="muted small" role="status">Looking at what Google allows and whether everyone’s Drive fits here, before anything is moved. With many people this takes a minute or two.</span>}
               {g.run && !running && <button type="button" className="btn" disabled={busy} onClick={() => moveAll(true)}>Bring what’s new since</button>}
             </div>
@@ -175,7 +189,7 @@ function GoogleWorkspace({ onActivity }) {
             )}
             {(g.run || g.nightly) && (
               <label className="row small" style={{ gap: 6, alignItems: 'baseline' }}>
-                <input type="checkbox" checked={!!g.nightly} disabled={busy} onChange={(e) => { const on = e.target.checked; run(async () => { setG(await put('/orgs/current/migration/google/nightly', { on })); toast(on ? 'What’s new at Google will be brought over every night' : 'Not every night any more'); }); }} />
+                <input type="checkbox" data-step="fresh" checked={!!g.nightly} disabled={busy} onChange={(e) => { const on = e.target.checked; run(async () => { setG(await put('/orgs/current/migration/google/nightly', { on })); toast(on ? 'What’s new at Google will be brought over every night' : 'Not every night any more'); }); }} />
                 <span>Bring what’s new every night, until this is unticked <span className="muted">(between 1 and 5 in the morning by the server’s clock; people new at Google still need Move the whole company here, which shows their passwords{g.nightly_at ? `; last ran ${new Date(g.nightly_at).toLocaleString()}` : ''})</span></span>
               </label>
             )}
@@ -183,13 +197,13 @@ function GoogleWorkspace({ onActivity }) {
           </div>
           <div className="row wrap">
             <button type="button" className="btn" disabled={busy} onClick={find}>{plan ? 'Look again' : 'Find people at Google'}</button>
-            <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setChecks(null); setChecks((await get('/orgs/current/migration/google/check')).checks); setG(await get('/orgs/current/migration/google')); })}>Check what Google allows</button>
+            <button type="button" className="btn" data-step="check" disabled={busy} onClick={() => run(async () => { setChecks(null); setChecks((await get('/orgs/current/migration/google/check')).checks); setG(await get('/orgs/current/migration/google')); })}>Check what Google allows</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { setLinks(await post('/orgs/current/migration/signin-links', {})); })}>Sign-in links</button>
             <button type="button" className="btn" disabled={busy} onClick={() => run(async () => {
               setReady(null); setReady((await get('/orgs/current/migration/google/switch')).steps);
               try { sessionStorage.setItem('gws-ready-open', '1'); } catch { /* not remembered */ }
             })}>Ready to switch?</button>
-            {g.run && <button type="button" className="btn" disabled={busy || running} onClick={() => run(async () => { setProof(null); setTallying(true); try { setProof(await get('/orgs/current/migration/google/verify')); } finally { setTallying(false); get('/orgs/current/migration/google').then(setG).catch(() => {}); } })}>Verify the move</button>}
+            {g.run && <button type="button" className="btn" data-step="after" disabled={busy || running} onClick={() => run(async () => { setProof(null); setTallying(true); try { setProof(await get('/orgs/current/migration/google/verify')); } finally { setTallying(false); get('/orgs/current/migration/google').then(setG).catch(() => {}); } })}>Verify the move</button>}
             {canRetry && <button type="button" className="btn" disabled={busy} title="Brings again only the people and shared drives found short of files, not everyone" onClick={retryShort}>Retry what’s missing</button>}
             <button type="button" className="link-btn small" disabled={busy} onClick={() => run(async () => { setG(await put('/orgs/current/migration/google', { clear: true })); setPlan(null); setDone(null); toast('Disconnected: the key is forgotten'); })}>Disconnect</button>
           </div>
@@ -264,7 +278,7 @@ function GoogleWorkspace({ onActivity }) {
                   {Object.keys(c.heirs || {}).length > 0 && <label className="row small" style={{ gap: 6, display: 'inline-flex' }}><input type="checkbox" checked={giveToManager} onChange={(e) => setGiveToManager(e.target.checked)} /> and give their files, the meetings they organise and a copy of their email to their manager ({Object.keys(c.heirs).length === c.ids.length ? 'each has one here' : `${Object.keys(c.heirs).length} of ${c.ids.length} have one here`}), as Google’s transfer of ownership does</label>}</>}</li>)}
               </ul>
               <label className="row small" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}><span>Switch-over day</span>
-                <input type="date" className="input" style={{ width: 'auto' }} value={g.switch_day || ''} disabled={busy} onChange={(e) => { const day = e.target.value || null; run(async () => {
+                <input type="date" className="input" data-step="day" style={{ width: 'auto' }} value={g.switch_day || ''} disabled={busy} onChange={(e) => { const day = e.target.value || null; run(async () => {
                   const r = await put('/orgs/current/migration/google/switch-day', { day });
                   setMovedTo(r.announcement_at || null);
                   if (tell) { const fresh = await get('/orgs/current/migration/google/announcement'); setTell({ ...fresh, ...(!tell.done && { text: tell.text }) }); }
@@ -273,7 +287,7 @@ function GoogleWorkspace({ onActivity }) {
                 {movedTo && <span role="status"><strong>The announcement moved with it: it goes up on {new Date(movedTo).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</strong>, at {new Date(movedTo).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.</span>}
                 <span className="muted">{g.switch_day ? 'The admins are reminded the day before (to lower the MX records’ TTL), on the day and two days after; the plan names the day.' : 'Pick one, and the admins are reminded the day before, on the day and two days after.'}</span></label>
               <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                {!tell && <button type="button" className="btn" disabled={busy} onClick={() => run(async () => { const t = await get('/orgs/current/migration/google/announcement'); setTell(t.posted ? { ...t, text: t.posted.text } : t); })}>Tell everyone</button>}
+                {!tell && <button type="button" className="btn" data-step="told" disabled={busy} onClick={() => run(async () => { const t = await get('/orgs/current/migration/google/announcement'); setTell(t.posted ? { ...t, text: t.posted.text } : t); })}>Tell everyone</button>}
                 <button type="button" className="btn" disabled={busy} onClick={() => run(async () => {
                   const r = await get('/orgs/current/migration/google/switch-plan');
                   const a = document.createElement('a');
