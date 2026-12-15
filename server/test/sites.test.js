@@ -332,3 +332,26 @@ test('a new site from a template: its pages, colour and the name in it', async (
   assert.equal(blank.draft.pages.length, 1);
   assert.equal(blank.theme, 'blue');
 });
+
+test('a banner across the site: live at once, until its end, taken down', async () => {
+  const olivia = await login('olivia@acme.com');
+  const val = await login('val@acme.com');
+  const s = (await olivia('POST', '/api/sites', { name: 'Office news' })).body;
+  await olivia('POST', `/api/sites/${s.id}/publish`, { audience: 'org' });
+  const seen = async () => (await val('GET', '/api/public/sites/office-news')).body.banner;
+  assert.equal(await seen(), null);
+  const until = Date.now() + 2 * 864e5;
+  const r = await olivia('PUT', `/api/sites/${s.id}/banner`, { text: '  The office is closed on Friday.\n ', until });
+  assert.deepEqual(r.body.banner, { text: 'The office is closed on Friday.', until });
+  assert.equal(r.body.changed, false, 'no publishing needed');
+  assert.deepEqual(await seen(), { text: 'The office is closed on Friday.', until });
+  assert.equal((await val('PUT', `/api/sites/${s.id}/banner`, { text: 'Hi' })).status, 404, 'only its people');
+  assert.equal((await olivia('PUT', `/api/sites/${s.id}/banner`, { text: 'Old', until: Date.now() - 1000 })).status, 400);
+  assert.equal((await olivia('PUT', `/api/sites/${s.id}/banner`, { text: 'Far', until: Date.now() + 400 * 864e5 })).status, 400);
+  // with no end: until taken down
+  await olivia('PUT', `/api/sites/${s.id}/banner`, { text: 'Welcome back', until: null });
+  assert.deepEqual(await seen(), { text: 'Welcome back', until: null });
+  await olivia('PUT', `/api/sites/${s.id}/banner`, { text: '' });
+  assert.equal(await seen(), null);
+  assert.equal((await olivia('GET', `/api/sites/${s.id}`)).body.banner, null);
+});

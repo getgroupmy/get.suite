@@ -275,6 +275,29 @@ await step('a form on a page: chosen from your forms, filled in right on the sit
   await page.getByRole('link', { name: 'Edit this site' }).click();
   await page.getByLabel('Site name').waitFor();
 });
+await step('a banner across the site: up at once, then taken down', async () => {
+  await page.getByRole('button', { name: 'Banner', exact: true }).click();
+  const d = page.getByRole('dialog', { name: 'Site banner' });
+  await d.getByLabel('Banner text').fill('The office is closed on Friday');
+  const t = new Date(Date.now() + 864e5);
+  await d.getByLabel('Show until').fill(`${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`);
+  await d.getByText('It comes down by itself at the end of that day.').waitFor();
+  await d.getByRole('button', { name: 'Put it up' }).click();
+  await page.getByText('The banner is up').waitFor();
+  await page.getByRole('button', { name: 'Banner (showing)' }).waitFor();
+  const s = (await api(page, 'GET', `/sites/${siteId}`)).body;
+  if (s.changed || !s.banner || new Date(s.banner.until - 1).getDate() !== t.getDate()) throw new Error(JSON.stringify(s.banner));
+  const reader = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage();
+  await reader.goto(`${B}/site/team-handbook`);
+  await reader.getByRole('note', { name: 'Announcement' }).getByText('The office is closed on Friday').waitFor();
+  await reader.screenshot({ path: `${SP}/shots/site-banner.png` });
+  await page.getByRole('button', { name: 'Banner (showing)' }).click();
+  await page.getByRole('dialog', { name: 'Site banner' }).getByRole('button', { name: 'Take it down' }).click();
+  await page.getByText('The banner is down').waitFor();
+  await reader.reload();
+  await reader.getByRole('heading', { name: 'Welcome to Acme', exact: true }).waitFor();
+  if (await reader.getByRole('note', { name: 'Announcement' }).count()) throw new Error('banner still up');
+});
 await step('Make a copy: a new, unpublished site with the same pages', async () => {
   await page.getByRole('button', { name: 'Make a copy' }).click();
   await page.getByText('Made “Copy of Team handbook”: a copy to change, not published yet').waitFor();

@@ -8,7 +8,7 @@ import Icon from '../../components/Icon.jsx';
 
 const FILE_KINDS = { doc: ['doc', 'Document'], sheet: ['sheet', 'Spreadsheet'], slides: ['slides', 'Presentation'], folder: ['folder', 'Folder'], file: ['file', 'File'] };
 
-export function SiteFrame({ site, pages, page, pictureUrl, pageHref, onPage, footer, search, body }) {
+export function SiteFrame({ site, pages, page, pictureUrl, pageHref, onPage, footer, search, body, banner }) {
   const colour = SITE_COLOURS[site.theme] || SITE_COLOURS.blue;
   const [open, setOpen] = useState(null); // the menu page whose sub-pages are showing
   const go = (e, slug) => { setOpen(null); if (!onPage) return; e.preventDefault(); onPage(slug); };
@@ -17,6 +17,7 @@ export function SiteFrame({ site, pages, page, pictureUrl, pageHref, onPage, foo
   const parent = page?.sub ? parentOf(pages, page) : null;
   return (
     <div className="site-frame" style={{ '--site-colour': colour }}>
+      {banner && <div className="site-banner" role="note" aria-label="Announcement"><Icon name="bell" size={18} /><span>{banner.text}</span></div>}
       <header className="site-head">
         <div className="site-head-top">
           <a className="site-name" href={pageHref('')} onClick={(e) => go(e, '')}>{site.name}</a>
@@ -148,7 +149,7 @@ export default function SiteView({ slug, page: pageSlug, onSignIn }) {
   return (
     <div className="site-view">
       {site.can_edit && <a className="btn small site-edit" href={`/sites/${site.can_edit}`}>Edit this site</a>}
-      <SiteFrame site={site} pages={site.pages} page={site.page} pageHref={href}
+      <SiteFrame site={site} banner={site.banner} pages={site.pages} page={site.page} pageHref={href}
         pictureUrl={(file) => `/api/public/sites/${encodeURIComponent(slug)}/pictures/${encodeURIComponent(file)}`}
         onPage={goTo} search={searchBox} body={results}
         footer={<>{site.org_name} · Made with Workspace</>} />

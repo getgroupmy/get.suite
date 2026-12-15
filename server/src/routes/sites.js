@@ -45,6 +45,9 @@ q('CREATE INDEX IF NOT EXISTS site_versions_site ON site_versions(site_id, at)')
 const KEEP_VERSIONS = 50;
 // The company's home site (its intranet), as an admin picked it: linked from everyone's Home while it's published.
 if (!q('PRAGMA table_info(orgs)').all().some((c) => c.name === 'home_site_id')) q('ALTER TABLE orgs ADD COLUMN home_site_id TEXT').run();
+// A banner across the top of the site (live at once, without publishing), shown until its end, if it has one.
+for (const [c, type] of [['banner_text', 'TEXT'], ['banner_until', 'INTEGER']]) if (!q('PRAGMA table_info(sites)').all().some((x) => x.name === c)) q(`ALTER TABLE sites ADD COLUMN ${c} ${type}`).run();
+const bannerOf = (s, at = Date.now()) => (s.banner_text && (!s.banner_until || at < s.banner_until) ? { text: s.banner_text, until: s.banner_until || null } : null);
 const homeSiteOf = (orgId) => q('SELECT home_site_id FROM orgs WHERE id = ?').get(orgId)?.home_site_id || null;
 const isAdmin = (user) => !!(user.is_admin || user.is_super);
 
@@ -66,7 +69,7 @@ function full(s, user) {
     published_by: s.published_by ? q('SELECT name FROM users WHERE id = ?').get(s.published_by)?.name || null : null,
     changed: !!s.published && s.published !== s.draft, // edits not yet published
     owner: s.owner_id === user.id, editors, updated_at: s.updated_at,
-    home: homeSiteOf(s.org_id) === s.id, can_make_home: isAdmin(user),
+    home: homeSiteOf(s.org_id) === s.id, can_make_home: isAdmin(user), banner: bannerOf(s),
   };
 }
 
@@ -145,6 +148,18 @@ export default function siteRoutes() {
   });
 
   // An admin makes a site the company's home site (or stops it being one). It must be published to be one.
+  // The banner: { text, until } (until: when it stops showing, a time in ms, or null for until it's taken down).
+  r.put('/:id/banner', (req, res) => {
+    const s = editable(req.params.id, req.user);
+    const text = String(req.body?.text ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 300);
+    let until = req.body?.until == null || req.body.until === '' ? null : Number(req.body.until);
+    if (until !== null && (!Number.isFinite(until) || until <= Date.now())) throw bad('Pick an end that’s still to come');
+    if (until !== null && until > Date.now() + 366 * 864e5) throw bad('A banner can be set for up to a year');
+    if (!text) until = null;
+    q('UPDATE sites SET banner_text = ?, banner_until = ?, updated_at = ? WHERE id = ?').run(text || null, until, now(), s.id);
+    audit(req, text ? 'site.banner' : 'site.banner_off', { target: s.name, ...(text && { details: text }) });
+    res.json(full(q('SELECT * FROM sites WHERE id = ?').get(s.id), req.user));
+  });
   r.put('/:id/home', (req, res) => {
     if (!isAdmin(req.user)) throw forbidden('Only an admin can choose the company’s home site');
     const s = q('SELECT * FROM sites WHERE id = ? AND org_id = ?').get(String(req.params.id), req.user.org_id);
@@ -288,7 +303,7 @@ export function publicSiteRoutes() {
     const found = content.pages.find((p) => p.slug === String(req.query.page || ''));
     const page = found ? withFiles({ pages: [found] }, user, teamOf(s)).pages[0] : null;
     res.json({ name: s.name, slug: s.slug, theme: s.theme, org_name: s.org_name, published_at: s.published_at,
-      pages: content.pages.map((p) => ({ title: p.title, slug: p.slug, ...(p.sub && { sub: true }) })), page,
+      pages: content.pages.map((p) => ({ title: p.title, slug: p.slug, ...(p.sub && { sub: true }) })), page, banner: bannerOf(s),
       can_edit: !!user && user.org_id === s.org_id && teamOf(s).includes(user.id) ? s.id : null });
   });
   // Search one published site's pages: for its readers, so only what's published and only where they may open it.

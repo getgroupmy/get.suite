@@ -3668,6 +3668,8 @@ span.kudos-clap { cursor: default; border-color: transparent; }
 .site-head { background: var(--site-colour); color: #fff; padding: 28px clamp(16px, 5vw, 64px) 0; display: flex; flex-direction: column; gap: 18px; }
 .site-name { color: #fff; text-decoration: none; font-size: clamp(24px, 4vw, 36px); font-weight: 600; padding-bottom: 6px; }
 .site-head:not(:has(.site-nav)) { padding-bottom: 24px; }
+.site-banner { display: flex; align-items: center; gap: 8px; justify-content: center; padding: 10px clamp(16px, 5vw, 64px); background: #fef7e0; color: #3c2a00; border-bottom: 1px solid #f9e3a0; font-weight: 500; text-align: center; }
+.site-banner svg { flex-shrink: 0; }
 .site-head-top { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: space-between; }
 .site-search { display: flex; align-items: center; gap: 6px; background: rgba(255,255,255,.18); border-radius: 20px; padding: 4px 12px; color: #fff; width: min(280px, 100%); }
 .site-search input { flex: 1; min-width: 0; border: 0; background: transparent; color: #fff; font: inherit; padding: 4px 0; outline: none; }

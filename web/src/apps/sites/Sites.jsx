@@ -134,6 +134,7 @@ function SiteEditor({ id }) {
           </select>
         </label>
         <button type="button" className={`btn small ${preview ? 'primary' : ''}`} aria-pressed={preview} onClick={() => setPreview((p) => !p)}>Preview</button>
+        <button type="button" className="btn small" onClick={() => setDialog('banner')}>{site.banner ? 'Banner (showing)' : 'Banner'}</button>
         <button type="button" className="btn small" onClick={() => setDialog('history')}>History</button>
         <button type="button" className="btn small" onClick={async () => {
           await flush();
@@ -165,7 +166,7 @@ function SiteEditor({ id }) {
         </nav>
         {preview ? (
           <div className="site-preview" role="region" aria-label="Preview">
-            <SiteFrame site={site} pages={draft.pages} page={page} pageHref={() => '#'} onPage={(slug) => setAt(Math.max(0, draft.pages.findIndex((p) => (p.slug ?? '') === slug)))}
+            <SiteFrame site={site} banner={site.banner} pages={draft.pages} page={page} pageHref={() => '#'} onPage={(slug) => setAt(Math.max(0, draft.pages.findIndex((p) => (p.slug ?? '') === slug)))}
               pictureUrl={(file) => `/api/sites/${id}/pictures/${encodeURIComponent(file)}`} />
           </div>
         ) : (
@@ -212,6 +213,16 @@ function SiteEditor({ id }) {
         <DrivePicker title="A file or folder for the page" accept={(x) => !x.trashed} empty="Nothing found." onClose={() => setDialog(null)}
           onPick={(f) => { setBlock(dialog.pick, { file: f.id, name: f.name, kind: f.kind, open: true, gone: false }); setDialog(null); }} />
       )}
+      {dialog === 'banner' && (
+        <BannerDialog banner={site.banner} published={site.published} onClose={() => setDialog(null)} onSave={async (body) => {
+          try {
+            const s = await put(`/sites/${id}/banner`, body);
+            setSite((cur) => ({ ...cur, banner: s.banner, updated_at: s.updated_at }));
+            setDialog(null);
+            toast(s.banner ? 'The banner is up' : 'The banner is down');
+          } catch (e) { toast(e.message, 'error'); }
+        }} />
+      )}
       {dialog === 'history' && (
         <HistoryDialog id={id} onClose={() => setDialog(null)} onRestore={async (v) => {
           await flush();
@@ -236,6 +247,30 @@ function SiteEditor({ id }) {
 }
 
 const BLOCK_NAMES = { heading: 'Heading', text: 'Text', image: 'Picture', button: 'Button', file: 'Drive file', form: 'Form', divider: 'Line' };
+
+const dayOf = (ms) => { const d = new Date(ms - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
+/** A line across the top of the site for news that can't wait: up as soon as it's saved, until the day picked. */
+function BannerDialog({ banner, published, onSave, onClose }) {
+  const [text, setText] = useState(banner?.text || '');
+  const [day, setDay] = useState(banner?.until ? dayOf(banner.until) : '');
+  const save = (e) => {
+    e.preventDefault();
+    const [y, m, d] = day.split('-').map(Number);
+    onSave({ text, until: day ? new Date(y, m - 1, d + 1).getTime() : null }); // (to the end of that day)
+  };
+  return (
+    <Modal title="Site banner" onClose={onClose}
+      footer={<>{banner && <button type="button" className="btn" onClick={() => onSave({ text: '' })}>Take it down</button>}<span className="grow" /><button type="button" className="btn" onClick={onClose}>Cancel</button><button type="submit" form="site-banner-form" className="btn primary" disabled={!text.trim()}>{banner ? 'Save' : 'Put it up'}</button></>}>
+      <form id="site-banner-form" onSubmit={save}>
+        <p className="muted small" style={{ marginTop: 0 }}>A line across the top of every page, for news that can’t wait. It shows as soon as you save it, without publishing{published ? '' : ' (once the site is published)'}.</p>
+        <label className="field"><span>Banner</span><input aria-label="Banner text" value={text} maxLength={300} placeholder="The office is closed on Friday" onChange={(e) => setText(e.target.value)} /></label>
+        <label className="field"><span>Show until (optional)</span><input type="date" aria-label="Show until" value={day} min={dayOf(Date.now() + 1)} onChange={(e) => setDay(e.target.value)} /></label>
+        <p className="muted small">{day ? 'It comes down by itself at the end of that day.' : 'With no date, it stays up until you take it down.'}</p>
+      </form>
+    </Modal>
+  );
+}
 
 /** Start a site from a ready-made one: a team intranet, a project or an event, with its pages to fill in. */
 function TemplateDialog({ onPick, onClose }) {
