@@ -153,6 +153,29 @@ await step('changes go up only when published again, here for anyone with the li
   await page.getByRole('link', { name: 'Edit this site' }).click();
   await page.getByLabel('Site name').waitFor();
 });
+await step('History: each publish, and an earlier one brought back to the draft', async () => {
+  await page.getByRole('button', { name: 'History' }).click();
+  const d = page.getByRole('dialog', { name: 'Published versions' });
+  const items = d.getByRole('listitem');
+  await until(async () => (await items.count()) === 2);
+  await items.nth(0).getByText('Published now').waitFor();
+  await items.nth(0).getByText('Olivia Owner · anyone with the link · Home, Who we are').waitFor();
+  await items.nth(0).getByText('The draft now').waitFor();
+  await items.nth(1).getByText('people at the company').waitFor();
+  await items.nth(1).getByRole('button', { name: 'Restore to draft' }).click();
+  await page.getByText('is the draft again: publish it to put it back up').waitFor();
+  if ((await page.getByRole('group', { name: 'Block 1: Heading' }).getByLabel('Heading', { exact: true }).inputValue()) !== 'Welcome to Acme') throw new Error('not restored');
+  await page.getByRole('button', { name: 'Publish changes' }).waitFor();
+  const outsider = await (await browser.newContext()).newPage();
+  await outsider.goto(`${B}/site/team-handbook`);
+  await outsider.getByRole('heading', { name: 'Welcome to Acme Trading' }).waitFor(); // (what's published stays until it's published again)
+  await page.getByRole('button', { name: 'Publish changes' }).click();
+  const p = page.getByRole('dialog', { name: 'Published site' });
+  await p.getByText(/Last published .* by Olivia Owner\./).waitFor();
+  await p.getByRole('button', { name: 'Publish changes' }).click();
+  await outsider.reload();
+  await outsider.getByRole('heading', { name: 'Welcome to Acme', exact: true }).waitFor();
+});
 await step('the list, then unpublished and deleted', async () => {
   await page.getByRole('button', { name: 'All sites' }).click();
   await page.getByText('Published for anyone with the link').waitFor();

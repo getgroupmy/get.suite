@@ -30,6 +30,20 @@ q(`CREATE TABLE IF NOT EXISTS site_editors (
   PRIMARY KEY (site_id, user_id)
 )`).run();
 
+// Each publish, kept: what went up, when, by whom and for whom (the last 50 a site), to see and bring back.
+q(`CREATE TABLE IF NOT EXISTS site_versions (
+  id TEXT PRIMARY KEY,
+  site_id TEXT NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  content TEXT NOT NULL,
+  audience TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  by_id TEXT,
+  by_name TEXT
+)`).run();
+q('CREATE INDEX IF NOT EXISTS site_versions_site ON site_versions(site_id, at)').run();
+const KEEP_VERSIONS = 50;
+
 const PICTURE_TYPES = /^image\/(png|jpeg|gif|webp)$/;
 const teamOf = (site) => [site.owner_id, ...q('SELECT user_id FROM site_editors WHERE site_id = ?').all(site.id).map((r) => r.user_id)];
 
@@ -45,6 +59,7 @@ function full(s, user) {
   return {
     id: s.id, name: s.name, slug: s.slug, theme: s.theme, draft, audience: s.audience,
     published: !!s.published, published_at: s.published_at, url: `/site/${s.slug}`,
+    published_by: s.published_by ? q('SELECT name FROM users WHERE id = ?').get(s.published_by)?.name || null : null,
     changed: !!s.published && s.published !== s.draft, // edits not yet published
     owner: s.owner_id === user.id, editors, updated_at: s.updated_at,
   };
@@ -136,7 +151,10 @@ export default function siteRoutes() {
     const s = editable(req.params.id, req.user);
     const audience = req.body.audience === 'public' ? 'public' : 'org';
     if (audience === 'public' && !q('SELECT allow_links FROM orgs WHERE id = ?').get(s.org_id)?.allow_links) throw forbidden('Your company doesn’t allow sharing with people outside it');
-    q('UPDATE sites SET published = draft, audience = ?, published_at = ?, published_by = ? WHERE id = ?').run(audience, now(), req.user.id, s.id);
+    const t = now();
+    q('UPDATE sites SET published = draft, audience = ?, published_at = ?, published_by = ? WHERE id = ?').run(audience, t, req.user.id, s.id);
+    q('INSERT INTO site_versions (id, site_id, name, content, audience, at, by_id, by_name) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(uid(), s.id, s.name, s.draft, audience, t, req.user.id, req.user.name);
+    q(`DELETE FROM site_versions WHERE site_id = ? AND id NOT IN (SELECT id FROM site_versions WHERE site_id = ? ORDER BY at DESC, rowid DESC LIMIT ${KEEP_VERSIONS})`).run(s.id, s.id);
     audit(req, 'site.publish', { target: s.name, details: audience === 'public' ? 'anyone with the link' : 'people at the company' });
     res.json(full(q('SELECT * FROM sites WHERE id = ?').get(s.id), req.user));
   });
@@ -145,6 +163,25 @@ export default function siteRoutes() {
     const s = editable(req.params.id, req.user);
     q('UPDATE sites SET published = NULL, published_at = NULL, published_by = NULL WHERE id = ?').run(s.id);
     audit(req, 'site.unpublish', { target: s.name });
+    res.json(full(q('SELECT * FROM sites WHERE id = ?').get(s.id), req.user));
+  });
+
+  // What was published, newest first: when, by whom, for whom, and its pages' titles.
+  r.get('/:id/versions', (req, res) => {
+    const s = editable(req.params.id, req.user);
+    res.json(q('SELECT * FROM site_versions WHERE site_id = ? ORDER BY at DESC, rowid DESC').all(s.id).map((v, i) => ({
+      id: v.id, at: v.at, by: v.by_name, audience: v.audience, name: v.name, live: i === 0 && !!s.published,
+      pages: JSON.parse(v.content).pages.map((p) => p.title), same_as_draft: v.content === s.draft,
+    })));
+  });
+
+  // A version back as the draft (to look over, then publish): what's published stays until it is.
+  r.post('/:id/versions/:vid/restore', (req, res) => {
+    const s = editable(req.params.id, req.user);
+    const v = q('SELECT * FROM site_versions WHERE id = ? AND site_id = ?').get(String(req.params.vid), s.id);
+    if (!v) throw notFound('That version isn’t kept');
+    q('UPDATE sites SET draft = ?, updated_at = ? WHERE id = ?').run(v.content, now(), s.id);
+    audit(req, 'site.restore', { target: s.name, details: new Date(v.at).toISOString().slice(0, 16).replace('T', ' ') });
     res.json(full(q('SELECT * FROM sites WHERE id = ?').get(s.id), req.user));
   });
 

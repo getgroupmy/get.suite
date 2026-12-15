@@ -165,3 +165,32 @@ test('search finds the pages of published sites, and of drafts for their editors
   assert.deepEqual(await find(val, 'winter'), []);
   assert.equal((await find(olivia, 'winter'))[0].url, '/site/cafe-handbook', 'its editors: the draft');
 });
+
+test('each publish is kept: who and when, and one brought back as the draft', async () => {
+  const olivia = await login('olivia@acme.com');
+  const ed = await login('ed@acme.com');
+  const val = await login('val@acme.com');
+  const s = (await olivia('POST', '/api/sites', { name: 'Versions' })).body;
+  await olivia('PUT', `/api/sites/${s.id}/editors`, { addresses: ['ed@acme.com'] });
+  const page = (text) => ({ pages: [{ title: 'Home', blocks: [{ type: 'text', text }] }] });
+  await olivia('PUT', `/api/sites/${s.id}`, { draft: page('First') });
+  await olivia('POST', `/api/sites/${s.id}/publish`, { audience: 'org' });
+  await ed('PUT', `/api/sites/${s.id}`, { draft: { pages: [...page('Second').pages, { title: 'News', blocks: [] }] } });
+  await ed('POST', `/api/sites/${s.id}/publish`, { audience: 'public' });
+  const list = (await olivia('GET', `/api/sites/${s.id}/versions`)).body;
+  assert.deepEqual(list.map((v) => [v.by, v.audience, v.pages, v.live, v.same_as_draft]), [
+    ['Ed Editor', 'public', ['Home', 'News'], true, true],
+    ['Olivia Owner', 'org', ['Home'], false, false],
+  ]);
+  assert.equal((await olivia('GET', `/api/sites/${s.id}`)).body.published_by, 'Ed Editor');
+  assert.equal((await val('GET', `/api/sites/${s.id}/versions`)).status, 404, 'not for people who don’t edit it');
+  // brought back: the draft only, until it's published
+  const back = await olivia('POST', `/api/sites/${s.id}/versions/${list[1].id}/restore`);
+  assert.equal(back.body.draft.pages[0].blocks[0].text, 'First');
+  assert.equal(back.body.changed, true);
+  assert.equal((await val('GET', '/api/public/sites/versions')).body.page.blocks[0].text, 'Second');
+  assert.equal((await olivia('POST', `/api/sites/${s.id}/versions/nope/restore`)).status, 404);
+  await olivia('POST', `/api/sites/${s.id}/publish`, { audience: 'org' });
+  assert.equal((await val('GET', '/api/public/sites/versions')).body.page.blocks[0].text, 'First');
+  assert.equal((await olivia('GET', `/api/sites/${s.id}/versions`)).body.length, 3);
+});

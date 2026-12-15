@@ -4,6 +4,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router';
 import { get, post, put, del, uploadFile } from '../../api.js';
+
+const when = (ms) => new Date(ms).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 import { Modal, ConfirmModal, Empty, useToast } from '../../components/ui.jsx';
 import Icon from '../../components/Icon.jsx';
 import { SiteFrame } from './SiteView.jsx';
@@ -128,6 +130,7 @@ function SiteEditor({ id }) {
           </select>
         </label>
         <button type="button" className={`btn small ${preview ? 'primary' : ''}`} aria-pressed={preview} onClick={() => setPreview((p) => !p)}>Preview</button>
+        <button type="button" className="btn small" onClick={() => setDialog('history')}>History</button>
         {site.owner && <button type="button" className="btn small" onClick={() => setDialog('share')}>Editors{site.editors.length ? ` (${site.editors.length})` : ''}</button>}
         <button type="button" className="btn small primary" onClick={() => setDialog('publish')}>{site.published ? (site.changed ? 'Publish changes' : 'Published') : 'Publish'}</button>
       </div>
@@ -198,6 +201,16 @@ function SiteEditor({ id }) {
         <DrivePicker title="A file or folder for the page" accept={(x) => !x.trashed} empty="Nothing found." onClose={() => setDialog(null)}
           onPick={(f) => { setBlock(dialog.pick, { file: f.id, name: f.name, kind: f.kind, open: true, gone: false }); setDialog(null); }} />
       )}
+      {dialog === 'history' && (
+        <HistoryDialog id={id} onClose={() => setDialog(null)} onRestore={async (v) => {
+          await flush();
+          try {
+            const s = await post(`/sites/${id}/versions/${v.id}/restore`);
+            setSite(s); setDraft(s.draft); setAt(0); setDialog(null); setPreview(false);
+            toast(`The version published ${when(v.at)} is the draft again: publish it to put it back up`);
+          } catch (e) { toast(e.message, 'error'); }
+        }} />
+      )}
       {dialog === 'publish' && (
         <PublishDialog site={site} link={link} onPublish={publish} onUnpublish={unpublish} onClose={() => setDialog(null)} />
       )}
@@ -227,7 +240,32 @@ function PublishDialog({ site, link, onPublish, onUnpublish, onClose }) {
         <label className="radio"><input type="radio" name="site-audience" checked={audience === 'public'} onChange={() => setAudience('public')} /> Anyone with the link</label>
       </fieldset>
       <p className="small">Its address: <a href={link} target="_blank" rel="noreferrer">{link}</a></p>
+      {site.published && site.published_at && <p className="small">Last published {when(site.published_at)}{site.published_by ? ` by ${site.published_by}` : ''}.</p>}
       {site.published && <p className="small muted">{site.changed ? 'You’ve made changes since it was published: publish them for people to see them.' : 'Everything you see here is published.'}</p>}
+    </Modal>
+  );
+}
+
+function HistoryDialog({ id, onRestore, onClose }) {
+  const [list, setList] = useState(null);
+  const toast = useToast();
+  useEffect(() => { get(`/sites/${id}/versions`).then(setList).catch((e) => { toast(e.message, 'error'); setList([]); }); }, [id, toast]);
+  return (
+    <Modal title="Published versions" onClose={onClose}>
+      {list === null ? <p className="muted">Loading…</p> : !list.length ? <p className="muted">Nothing published yet. Each time it’s published, what went up is kept here.</p> : (
+        <ol className="site-versions">
+          {list.map((v) => (
+            <li key={v.id} aria-label={`Published ${when(v.at)}`}>
+              <div className="grow">
+                <strong>{when(v.at)}</strong>{v.live && <span className="badge">Published now</span>}
+                <div className="small muted">{v.by || 'Someone'} · {v.audience === 'public' ? 'anyone with the link' : 'people at the company'} · {v.pages.join(', ')}</div>
+              </div>
+              {v.same_as_draft ? <span className="small muted">The draft now</span> : <button type="button" className="btn small" onClick={() => onRestore(v)}>Restore to draft</button>}
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="small muted">Restoring puts that version in the draft to look over; people see it once it’s published again.</p>
     </Modal>
   );
 }

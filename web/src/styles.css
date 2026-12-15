@@ -3682,3 +3682,6 @@ span.kudos-clap { cursor: default; border-color: transparent; }
 .site-file strong { overflow-wrap: anywhere; }
 .site-file.locked { color: var(--muted); border-style: dashed; display: block; }
 .site-file-edit { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.site-versions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.site-versions li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.site-versions .badge { margin-left: 8px; font-size: 11px; padding: 1px 6px; border-radius: 8px; background: #e6f4ea; color: #137333; }
