@@ -141,3 +141,27 @@ test('a Drive file on a page: its name only for those who may open it', async ()
   await olivia('DELETE', `/api/files/${doc.id}`);
   assert.equal((await olivia('GET', '/api/public/sites/intranet')).body.page.blocks[0].gone, true, 'in the bin');
 });
+
+test('search finds the pages of published sites, and of drafts for their editors', async () => {
+  const olivia = await login('olivia@acme.com');
+  const val = await login('val@acme.com');
+  const s = (await olivia('POST', '/api/sites', { name: 'Café handbook' })).body;
+  await olivia('PUT', `/api/sites/${s.id}`, { draft: { pages: [
+    { title: 'Home', blocks: [{ type: 'text', text: 'Welcome. Our opening hours are on the next page.' }] },
+    { title: 'Opening hours', blocks: [{ type: 'text', text: 'We open at eight every weekday, and at ten on Saturdays.' }] },
+  ] } });
+  const find = async (who, text) => (await who('GET', `/api/sites/search?q=${encodeURIComponent(text)}`)).body;
+  // not published: only its editors find it, and it opens in the editor
+  assert.deepEqual((await find(olivia, 'saturdays')).map((r) => [r.name, r.page, r.url]), [['Café handbook', 'Opening hours', `/sites/${s.id}`]]);
+  assert.deepEqual(await find(val, 'saturdays'), []);
+  await olivia('POST', `/api/sites/${s.id}/publish`, { audience: 'org' });
+  const hit = await find(val, 'cafe SATURDAYS'); // (accents and case don't matter; every word, the site's name too)
+  assert.deepEqual(hit.map((r) => [r.page, r.url, r.editing]), [['Opening hours', '/site/cafe-handbook/opening-hours', false]]);
+  assert.match(hit[0].snippet, /at ten on Saturdays/);
+  assert.deepEqual((await find(val, 'opening')).map((r) => r.page), ['Home', 'Opening hours']);
+  assert.deepEqual(await find(val, 'saturdays sundays'), []);
+  // an edit not yet published: others find what's published
+  await olivia('PUT', `/api/sites/${s.id}`, { draft: { pages: [{ title: 'Home', blocks: [{ type: 'text', text: 'Closed for winter.' }] }] } });
+  assert.deepEqual(await find(val, 'winter'), []);
+  assert.equal((await find(olivia, 'winter'))[0].url, '/site/cafe-handbook', 'its editors: the draft');
+});

@@ -1961,6 +1961,7 @@ Each entry shows who did it, what it was done to, the details and the IP address
 - **Preview** shows the site as people will see it, its pages' links and buttons working.
 - **Publish** puts it up at `/site/<its name>`, for **people at the company** (they sign in first) or **anyone with the link** (when the company allows sharing outside it). What's published is the site as it was then: later edits wait in the draft, and the button says **Publish changes** until they go up too. **Unpublish** takes it down. Until it's first published, its address follows its name.
 - **Editors** (its owner) lets colleagues edit and publish it too, by their addresses; **Delete site** is there as well. Sites you edit are listed with your own, marked *shared with you*.
+- **Search:** the search box at the top finds the pages of sites by their words (titles, headings, text, buttons, picture descriptions) and the site's name, accents and case aside, under **Sites**: published sites you may see, as they're published, and the drafts of sites you edit (marked *not published: you edit it*, opening in the editor). Picking one opens that page of the site.
 - A published site fits a phone; its owner and editors see **Edit this site** on it. Pictures show only on the site that uses them. Making, publishing, unpublishing and deleting a site are in Admin → Activity.
 
 ## Notes

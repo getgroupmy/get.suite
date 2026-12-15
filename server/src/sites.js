@@ -56,6 +56,18 @@ export function cleanSiteContent(content) {
   return { pages };
 }
 
+/** A page's words, for search: its title, headings, text, button and picture descriptions. */
+export const pageText = (p) => [p.title, ...p.blocks.map((b) => [b.text, b.label, b.alt].filter(Boolean).join(' '))].join('\n');
+
+/** A few words around the first place `word` is in `text`, for a search result. */
+export function snippetOf(text, word, fold) {
+  const flat = String(text).replace(/\s+/g, ' ').trim();
+  const at = fold(flat).indexOf(fold(word));
+  if (at < 0) return flat.slice(0, 120);
+  const from = Math.max(0, at - 40);
+  return `${from ? '…' : ''}${flat.slice(from, from + 140)}${from + 140 < flat.length ? '…' : ''}`;
+}
+
 /** The pictures a site's content shows (by Drive file id). */
 export const picturesOf = (content) => new Set((content?.pages || []).flatMap((p) => p.blocks.filter((b) => b.type === 'image' && b.file).map((b) => b.file)));
 

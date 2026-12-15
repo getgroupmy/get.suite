@@ -50,10 +50,11 @@ export async function searchAll(text, me = null) { // me: your user id (whose a 
   const mailOn = await mailEnabled();
   // Mail in every folder but Trash, Junk and Drafts (filed away by hand or by a filter too), newest first.
   const mailAll = mailOn ? safe(get(`/mail/search-all?q=${qs}`).then((r) => r.messages)) : Promise.resolve([]);
-  const [files, chat, tasks, notes, events, contacts, people, mail, forms, convs, comments, meetChat] = await Promise.all([
+  const [files, chat, tasks, notes, events, contacts, people, mail, forms, convs, comments, meetChat, sites] = await Promise.all([
     safe(get(`/files?view=search&q=${qs}`)), safe(get(`/chat/search?q=${qs}`)), safe(get(`/tasks/search?q=${qs}`)), safe(get(`/notes?q=${qs}`)),
     safe(get(`/events/search?q=${qs}`)), safe(get('/contacts')), safe(get('/users/directory')), mailAll,
     safe(get(`/forms/search?q=${qs}`)), safe(get(`/chat/conversations/search?q=${qs}`)), safe(get(`/comments/search?q=${qs}`)), safe(get(`/meet/chat/search?q=${qs}`)),
+    safe(get(`/sites/search?q=${qs}`)),
   ]);
   return [
     ['Files', (Array.isArray(files) ? files : files.files || []).map((f) => ({ key: `f${f.id}`, icon: FILE_ICON[f.kind] || 'file', title: f.name,
@@ -74,6 +75,7 @@ export async function searchAll(text, me = null) { // me: your user id (whose a 
     ['Tasks', tasks.map((t) => ({ key: `t${t.id}`, icon: 'check', title: `${t.done ? '✓ ' : ''}${t.title}`, sub: taskSub(t, localToday()), to: `/tasks/${t.list_id}?task=${t.id}` }))],
     ['Notes', notes.map((n) => ({ key: `n${n.id}`, icon: 'note', title: n.title || (n.body || (n.items || []).map((i) => i.text).join(', ')).slice(0, 80), sub: noteSub(n, me), to: '/notes', state: { openNote: n.id } }))],
     ['Events', events.map((e) => ({ key: `e${e.id}:${e.start}`, icon: 'calendar', title: e.title, sub: eventSub(e), to: '/calendar', state: { openEvent: e } }))],
+    ['Sites', sites.map((s) => ({ key: `w${s.id}:${s.page}`, icon: 'apps', title: s.home ? s.name : `${s.page} · ${s.name}`, sub: [s.snippet, s.editing ? (s.published ? 'you edit it' : 'not published: you edit it') : null].filter(Boolean).join(' · '), to: s.url }))],
     ['Forms', forms.map((f) => ({ key: `o${f.id}`, icon: 'form', title: f.title, sub: [`${f.responses} response${f.responses === 1 ? '' : 's'}`, f.closed ? 'not taking answers' : null, f.owner_name].filter(Boolean).join(' · '), to: `/forms/${f.id}` }))],
     ['Contacts', contacts.filter((c) => matchesFilter({ name: c.name, email: c.email, company: c.company, title: c.title, phone: c.phone, more_phones: c.more_phones, more_emails: typeof c.more_emails === 'string' ? c.more_emails : JSON.stringify(c.more_emails || '') }, text)).map((c) => ({ key: `k${c.id}`, icon: 'person', title: c.name || c.email, sub: contactSub(c), to: `/contacts?q=${encodeURIComponent(c.name || c.email)}` }))],
     ['People', people.filter((p) => matchesFilter(personFields(p), text)).map((p) => ({ key: `p${p.id}`, icon: 'people', title: p.name, sub: personSub(p), to: `/contacts?q=${encodeURIComponent(p.name)}` }))],
@@ -179,6 +181,7 @@ export default function GlobalSearch() {
       return;
     }
     if (!r.action) remember(typed);
+    if (r.to?.startsWith('/site/')) { window.location.assign(r.to); return; } // (a published site is a page of its own, outside the app)
     navigate(r.to, r.state ? { state: r.state } : undefined);
   };
   const submit = (e) => {

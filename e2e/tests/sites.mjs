@@ -120,6 +120,17 @@ await step('published for the company: colleagues sign in to see it', async () =
   if (await anon.getByRole('link', { name: 'Edit this site' }).count()) throw new Error('a viewer may edit');
   if (await anon.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error('wider than a phone');
 });
+await step('a colleague finds its pages in search, and opens one', async () => {
+  await anon.setViewportSize({ width: 1280, height: 900 });
+  await anon.goto(`${B}/drive`);
+  await anon.getByLabel('Search everything').fill('founded 2020');
+  const res = anon.getByRole('listbox', { name: 'Search results' });
+  await res.getByText('Who we are · Team handbook').click();
+  await anon.getByText('Founded in 2020.').waitFor();
+  if (!anon.url().endsWith('/site/team-handbook/who-we-are')) throw new Error(anon.url());
+  await anon.setViewportSize({ width: 390, height: 800 });
+  await anon.goto(`${B}/site/team-handbook`);
+});
 await step('changes go up only when published again, here for anyone with the link', async () => {
   await page.getByRole('navigation', { name: 'Pages of the site' }).getByRole('button', { name: /Home/ }).click();
   await page.getByRole('group', { name: 'Block 1: Heading' }).getByLabel('Heading', { exact: true }).fill('Welcome to Acme Trading');

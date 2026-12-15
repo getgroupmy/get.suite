@@ -2,12 +2,12 @@
 // the company (signed in) or anyone with the link; /api/public/sites shows what's published. See ../sites.js.
 import { Router } from 'express';
 import path from 'node:path';
-import { q, FILES_DIR } from '../db.js';
+import { q, FILES_DIR, fold } from '../db.js';
 import { uid, now, str, bad, notFound, forbidden, HttpError } from '../util.js';
 import { userFromToken, tokenFromReq } from '../auth.js';
 import { audit } from '../audit.js';
 import { roleFor } from '../access.js';
-import { SITE_THEMES, cleanSiteContent, picturesOf, siteSlug } from '../sites.js';
+import { SITE_THEMES, cleanSiteContent, picturesOf, siteSlug, pageText, snippetOf } from '../sites.js';
 
 q(`CREATE TABLE IF NOT EXISTS sites (
   id TEXT PRIMARY KEY,
@@ -89,6 +89,31 @@ export default function siteRoutes() {
     q('INSERT INTO sites (id, org_id, owner_id, name, slug, draft, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, req.user.org_id, req.user.id, name, slug, JSON.stringify(draft), t, t);
     audit(req, 'site.create', { target: name });
     res.status(201).json(full(q('SELECT * FROM sites WHERE id = ?').get(id), req.user));
+  });
+
+  // Search: the pages of published sites this person may see (the company's own, and those for anyone), and of the
+  // drafts of sites they edit, whose words (and site name) hold every word searched for. One result a page.
+  r.get('/search', (req, res) => {
+    const words = fold(String(req.query.q || '')).split(/\s+/).filter(Boolean).slice(0, 8);
+    if (!words.length) return res.json([]);
+    const mine = new Set(q('SELECT id FROM sites WHERE owner_id = ? UNION SELECT site_id FROM site_editors WHERE user_id = ?').all(req.user.id, req.user.id).map((x) => x.id));
+    const links = !!q('SELECT allow_links FROM orgs WHERE id = ?').get(req.user.org_id)?.allow_links;
+    const out = [];
+    for (const s of q('SELECT * FROM sites WHERE org_id = ? AND (published IS NOT NULL OR id IN (SELECT id FROM sites WHERE owner_id = ? UNION SELECT site_id FROM site_editors WHERE user_id = ?)) ORDER BY updated_at DESC').all(req.user.org_id, req.user.id, req.user.id)) {
+      const editing = mine.has(s.id);
+      if (!editing && s.audience === 'public' && !links) continue; // (one that doesn't open now the company stopped links)
+      const content = JSON.parse(editing ? s.draft : s.published);
+      for (const p of content.pages) {
+        const text = pageText(p);
+        const hay = fold(`${s.name}\n${text}`);
+        if (!words.every((w) => hay.includes(w))) continue;
+        const word = words.find((w) => fold(text).includes(w)) || words[0];
+        out.push({ id: s.id, name: s.name, page: p.title, home: !p.slug, snippet: snippetOf(text.replace(p.title, ''), word, fold), published: !!s.published, editing,
+          url: s.published && !(editing && !JSON.parse(s.published).pages.some((x) => x.slug === p.slug)) ? `/site/${s.slug}${p.slug ? `/${p.slug}` : ''}` : `/sites/${s.id}` });
+        if (out.length >= 20) return res.json(out);
+      }
+    }
+    res.json(out);
   });
 
   r.get('/:id', (req, res) => res.json(full(editable(req.params.id, req.user), req.user)));
