@@ -267,6 +267,22 @@ export function publicSiteRoutes() {
       pages: content.pages.map((p) => ({ title: p.title, slug: p.slug })), page,
       can_edit: !!user && user.org_id === s.org_id && teamOf(s).includes(user.id) ? s.id : null });
   });
+  // Search one published site's pages: for its readers, so only what's published and only where they may open it.
+  r.get('/:slug/search', (req, res) => {
+    const { content } = openSite(req);
+    const words = fold(String(req.query.q || '')).split(/\s+/).filter(Boolean).slice(0, 8);
+    if (!words.length) return res.json([]);
+    const out = [];
+    for (const p of content.pages) {
+      const text = pageText(p);
+      const hay = fold(text);
+      if (!words.every((w) => hay.includes(w))) continue;
+      const word = words.find((w) => fold(text.replace(p.title, '')).includes(w)) || words[0];
+      out.push({ title: p.title, slug: p.slug, snippet: snippetOf(text.replace(p.title, ''), word, fold) });
+      if (out.length >= 20) break;
+    }
+    res.json(out);
+  });
   r.get('/:slug/pictures/:pic', (req, res) => { const { s, content } = openSite(req); sendPicture(s, content, req.params.pic, res, teamOf(s)); });
   return r;
 }

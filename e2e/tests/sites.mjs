@@ -131,6 +131,27 @@ await step('a colleague finds its pages in search, and opens one', async () => {
   await anon.setViewportSize({ width: 390, height: 800 });
   await anon.goto(`${B}/site/team-handbook`);
 });
+await step('searching inside the site: a matching page opens from the results', async () => {
+  const box = anon.getByRole('searchbox', { name: 'Search this site' });
+  await box.fill('founded');
+  await box.press('Enter');
+  const res = anon.getByRole('region', { name: 'Search results' });
+  await res.getByRole('status').getByText('1 page matches “founded”').waitFor();
+  await res.getByText('Founded in 2020.').waitFor();
+  await anon.screenshot({ path: `${SP}/shots/site-search.png`, fullPage: true });
+  await res.getByRole('link', { name: 'Who we are' }).click();
+  await anon.getByRole('heading', { name: 'About Acme' }).waitFor();
+  if (!anon.url().endsWith('/site/team-handbook/who-we-are')) throw new Error(anon.url());
+  if (await res.count()) throw new Error('results still showing');
+  await box.fill('penguins');
+  await box.press('Enter');
+  await res.getByText('No pages match “penguins”').waitFor();
+  await res.getByRole('button', { name: 'Back to the page' }).click();
+  await anon.getByRole('heading', { name: 'About Acme' }).waitFor();
+  if (await box.inputValue()) throw new Error('search not cleared');
+  if (await anon.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error('wider than a phone');
+  await anon.goto(`${B}/site/team-handbook`);
+});
 await step('an admin makes it the company’s home site: everyone’s Home links to it', async () => {
   await page.getByRole('button', { name: 'Published', exact: true }).click();
   const d = page.getByRole('dialog', { name: 'Published site' });

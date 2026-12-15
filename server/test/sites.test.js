@@ -223,3 +223,29 @@ test('the company’s home site: an admin picks a published one, and everyone’
   const actions = ((await olivia('GET', '/api/audit?limit=100')).body.entries || []).map((e) => e.action);
   assert.ok(actions.includes('site.home') && actions.includes('site.home_off'));
 });
+
+test('searching inside a published site: its readers find its pages, only what’s published', async () => {
+  const olivia = await login('olivia@acme.com');
+  const val = await login('val@acme.com');
+  const s = (await olivia('POST', '/api/sites', { name: 'Field guide' })).body;
+  await olivia('PUT', `/api/sites/${s.id}`, { draft: { pages: [
+    { title: 'Home', blocks: [{ type: 'text', text: 'Start here. Safety comes first.' }] },
+    { title: 'Safety', blocks: [{ type: 'heading', level: 2, text: 'Helmets' }, { type: 'text', text: 'Wear a helmet on every site visit.' }] },
+    { title: 'Contacts', blocks: [{ type: 'button', label: 'Call the office', url: 'mailto:office@acme.com' }] },
+  ] } });
+  const find = async (who, text) => (await who('GET', `/api/public/sites/field-guide/search?q=${encodeURIComponent(text)}`));
+  assert.equal((await find(val, 'helmet')).status, 404, 'not published yet');
+  await olivia('POST', `/api/sites/${s.id}/publish`, { audience: 'org' });
+  assert.equal((await find(anon(), 'helmet')).status, 401, 'company only: signed in');
+  const hit = (await find(val, 'HELMET visit')).body;
+  assert.deepEqual(hit.map((r) => [r.title, r.slug]), [['Safety', 'safety']]);
+  assert.match(hit[0].snippet, /Wear a helmet on every site visit/);
+  assert.deepEqual((await find(val, 'safety')).body.map((r) => r.title), ['Home', 'Safety'], 'titles and text');
+  assert.deepEqual((await find(val, 'office')).body.map((r) => r.title), ['Contacts'], 'button labels');
+  assert.deepEqual((await find(val, '  ')).body, []);
+  // a draft change isn't found until it's published
+  await olivia('PUT', `/api/sites/${s.id}`, { draft: { pages: [{ title: 'Home', blocks: [{ type: 'text', text: 'Goggles too.' }] }] } });
+  assert.deepEqual((await find(val, 'goggles')).body, []);
+  await olivia('POST', `/api/sites/${s.id}/publish`, { audience: 'public' });
+  assert.deepEqual((await find(anon(), 'goggles')).body.map((r) => r.slug), [''], 'for anyone with the link');
+});

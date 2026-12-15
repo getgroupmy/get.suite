@@ -8,13 +8,16 @@ import Icon from '../../components/Icon.jsx';
 
 const FILE_KINDS = { doc: ['doc', 'Document'], sheet: ['sheet', 'Spreadsheet'], slides: ['slides', 'Presentation'], folder: ['folder', 'Folder'], file: ['file', 'File'] };
 
-export function SiteFrame({ site, pages, page, pictureUrl, pageHref, onPage, footer }) {
+export function SiteFrame({ site, pages, page, pictureUrl, pageHref, onPage, footer, search, body }) {
   const colour = SITE_COLOURS[site.theme] || SITE_COLOURS.blue;
   const go = (e, slug) => { if (!onPage) return; e.preventDefault(); onPage(slug); };
   return (
     <div className="site-frame" style={{ '--site-colour': colour }}>
       <header className="site-head">
-        <a className="site-name" href={pageHref('')} onClick={(e) => go(e, '')}>{site.name}</a>
+        <div className="site-head-top">
+          <a className="site-name" href={pageHref('')} onClick={(e) => go(e, '')}>{site.name}</a>
+          {search}
+        </div>
         {pages.length > 1 && (
           <nav className="site-nav" aria-label="Pages">
             {pages.map((p) => (
@@ -24,7 +27,7 @@ export function SiteFrame({ site, pages, page, pictureUrl, pageHref, onPage, foo
         )}
       </header>
       <main className="site-page">
-        {!page ? <p className="site-missing" role="status">There’s no such page on this site.</p> : page.blocks.map((b) => <SiteBlock key={b.id} block={b} pictureUrl={pictureUrl} pageHref={pageHref} go={go} />)}
+        {body || (!page ? <p className="site-missing" role="status">There’s no such page on this site.</p> : page.blocks.map((b) => <SiteBlock key={b.id} block={b} pictureUrl={pictureUrl} pageHref={pageHref} go={go} />))}
       </main>
       {footer && <footer className="site-foot small">{footer}</footer>}
     </div>
@@ -56,6 +59,8 @@ function SiteBlock({ block: b, pictureUrl, pageHref, go }) {
 export default function SiteView({ slug, page: pageSlug, onSignIn }) {
   const [state, setState] = useState({ loading: true });
   const [at, setAt] = useState(pageSlug || '');
+  const [query, setQuery] = useState('');
+  const [found, setFound] = useState(null); // { q, results } while showing what a search found, in place of the page
   useEffect(() => {
     let gone = false;
     get(`/public/sites/${encodeURIComponent(slug)}?page=${encodeURIComponent(at)}`).then((site) => {
@@ -81,12 +86,45 @@ export default function SiteView({ slug, page: pageSlug, onSignIn }) {
     );
   }
   const { site } = state;
+  const goTo = (p) => { window.history.pushState(null, '', href(p)); setAt(p); setFound(null); window.scrollTo(0, 0); };
+  const search = async (e) => {
+    e.preventDefault();
+    const q = query.trim();
+    if (!q) { setFound(null); return; }
+    try { setFound({ q, results: await get(`/public/sites/${encodeURIComponent(slug)}/search?q=${encodeURIComponent(q)}`) }); } catch (err) { setFound({ q, error: err.message }); }
+  };
+  const searchBox = (
+    <form className="site-search" role="search" onSubmit={search}>
+      <Icon name="search" size={18} />
+      <input type="search" aria-label="Search this site" placeholder="Search this site" value={query} maxLength={200}
+        onChange={(e) => { setQuery(e.target.value); if (!e.target.value) setFound(null); }} />
+    </form>
+  );
+  const results = found && (
+    <section className="site-results" aria-label="Search results">
+      <h1>Search results</h1>
+      {found.error ? <p role="alert">{found.error}</p> : (
+        <>
+          <p className="muted" role="status">{found.results.length ? `${found.results.length} ${found.results.length === 1 ? 'page matches' : 'pages match'} “${found.q}”` : `No pages match “${found.q}”`}</p>
+          <ul>
+            {found.results.map((r) => (
+              <li key={r.slug || 'home'}>
+                <a href={href(r.slug)} onClick={(e) => { e.preventDefault(); goTo(r.slug); }}>{r.title}</a>
+                {r.snippet && <p className="small muted">{r.snippet}</p>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <button type="button" className="btn small" onClick={() => { setFound(null); setQuery(''); }}>Back to the page</button>
+    </section>
+  );
   return (
     <div className="site-view">
       {site.can_edit && <a className="btn small site-edit" href={`/sites/${site.can_edit}`}>Edit this site</a>}
       <SiteFrame site={site} pages={site.pages} page={site.page} pageHref={href}
         pictureUrl={(file) => `/api/public/sites/${encodeURIComponent(slug)}/pictures/${encodeURIComponent(file)}`}
-        onPage={(p) => { window.history.pushState(null, '', href(p)); setAt(p); window.scrollTo(0, 0); }}
+        onPage={goTo} search={searchBox} body={results}
         footer={<>{site.org_name} · Made with Workspace</>} />
     </div>
   );
