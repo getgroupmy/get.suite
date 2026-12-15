@@ -249,3 +249,21 @@ test('searching inside a published site: its readers find its pages, only whatâ€
   await olivia('POST', `/api/sites/${s.id}/publish`, { audience: 'public' });
   assert.deepEqual((await find(anon(), 'goggles')).body.map((r) => r.slug), [''], 'for anyone with the link');
 });
+
+test('sub-pages: kept under a top page, shown to readers, left out of Homeâ€™s list', async () => {
+  const olivia = await login('olivia@acme.com');
+  const s = (await olivia('POST', '/api/sites', { name: 'Nested guide' })).body;
+  const r = await olivia('PUT', `/api/sites/${s.id}`, { draft: { pages: [
+    { title: 'Home', sub: true, blocks: [] }, { title: 'First', sub: true, blocks: [] }, { title: 'Policies', blocks: [] },
+    { title: 'Leave', sub: true, blocks: [] }, { title: 'Expenses', sub: 'yes', blocks: [] }, { title: 'Contact', blocks: [] },
+  ] } });
+  assert.deepEqual(r.body.draft.pages.map((p) => [p.title, !!p.sub]), [['Home', false], ['First', false], ['Policies', false], ['Leave', true], ['Expenses', false], ['Contact', false]],
+    'never the home page or a page with only the home page above; only true counts');
+  await olivia('PUT', `/api/sites/${s.id}`, { draft: { pages: [{ title: 'Home', blocks: [] }, { title: 'Policies', blocks: [] }, { title: 'Leave', sub: true, blocks: [] }, { title: 'Expenses', sub: true, blocks: [] }] } });
+  await olivia('POST', `/api/sites/${s.id}/publish`, { audience: 'org' });
+  const seen = (await olivia('GET', '/api/public/sites/nested-guide?page=leave')).body;
+  assert.deepEqual(seen.pages, [{ title: 'Home', slug: '' }, { title: 'Policies', slug: 'policies' }, { title: 'Leave', slug: 'leave', sub: true }, { title: 'Expenses', slug: 'expenses', sub: true }]);
+  assert.equal(seen.page.sub, true);
+  await olivia('PUT', `/api/sites/${s.id}/home`, { on: true });
+  assert.deepEqual((await olivia('GET', '/api/sites/home')).body.pages.map((p) => p.title), ['Home', 'Policies'], 'Home lists the top pages');
+});

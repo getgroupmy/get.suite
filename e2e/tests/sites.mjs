@@ -212,6 +212,47 @@ await step('History: each publish, and an earlier one brought back to the draft'
   await outsider.reload();
   await outsider.getByRole('heading', { name: 'Welcome to Acme', exact: true }).waitFor();
 });
+await step('a sub-page: under Who we are, in a drop-down in the site’s menu', async () => {
+  await page.getByRole('button', { name: 'Page', exact: true }).click();
+  await page.getByLabel('Page title').fill('Our history');
+  await page.getByRole('group', { name: 'Block 1: Heading' }).getByLabel('Heading', { exact: true }).fill('Since 2020');
+  await page.getByRole('button', { name: 'Put Our history under the page above' }).click();
+  await page.getByRole('button', { name: 'Take Our history out to the menu' }).waitFor();
+  await savedSite();
+  const s = (await api(page, 'GET', `/sites/${siteId}`)).body;
+  if (!s.draft.pages[2].sub || s.draft.pages[1].sub) throw new Error(JSON.stringify(s.draft.pages.map((x) => [x.title, x.sub])));
+  await page.getByRole('button', { name: 'Publish changes' }).click();
+  await page.getByRole('dialog', { name: 'Published site' }).getByRole('button', { name: 'Publish changes' }).click();
+  await page.getByRole('button', { name: 'Published', exact: true }).waitFor();
+  const reader = await (await browser.newContext({ viewport: { width: 390, height: 800 } })).newPage();
+  reader.on('pageerror', (e) => errors.push(`reader: ${e.message}`));
+  await reader.goto(`${B}/site/team-handbook`);
+  const nav = reader.getByRole('navigation', { name: 'Pages' });
+  if (await nav.getByRole('link', { name: 'Our history' }).count()) throw new Error('sub-page shown before opening its menu');
+  await nav.getByRole('button', { name: 'Pages under Who we are' }).click();
+  await nav.getByRole('group', { name: 'Under Who we are' }).getByRole('link', { name: 'Our history' }).waitFor();
+  if (await reader.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)) throw new Error('wider than a phone');
+  await reader.screenshot({ path: `${SP}/shots/site-subnav.png` });
+  await nav.getByRole('link', { name: 'Our history' }).click();
+  await reader.getByRole('heading', { name: 'Since 2020' }).waitFor();
+  if (!reader.url().endsWith('/site/team-handbook/our-history')) throw new Error(reader.url());
+  if (await nav.getByRole('group', { name: 'Under Who we are' }).count()) throw new Error('drop-down still open');
+  const crumbs = reader.getByRole('navigation', { name: 'Breadcrumb' });
+  await crumbs.getByText('Our history').waitFor();
+  await crumbs.getByRole('link', { name: 'Who we are' }).click();
+  await reader.getByText('Founded in 2020.').waitFor();
+  // taken out again: a page of its own in the menu once published
+  await page.getByRole('navigation', { name: 'Pages of the site' }).getByRole('button', { name: 'Our history', exact: true }).click();
+  await page.getByRole('button', { name: 'Take Our history out to the menu' }).click();
+  await page.getByRole('button', { name: 'Put Our history under the page above' }).waitFor();
+  await savedSite();
+  await page.getByRole('button', { name: 'Publish changes' }).click();
+  await page.getByRole('dialog', { name: 'Published site' }).getByRole('button', { name: 'Publish changes' }).click();
+  await page.getByRole('button', { name: 'Published', exact: true }).waitFor();
+  await reader.reload();
+  await nav.getByRole('link', { name: 'Our history' }).waitFor();
+  if (await nav.getByRole('button', { name: 'Pages under Who we are' }).count()) throw new Error('still a drop-down');
+});
 await step('the list, then unpublished and deleted', async () => {
   await page.getByRole('button', { name: 'All sites' }).click();
   await page.getByText('Published for anyone with the link').waitFor();

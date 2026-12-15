@@ -43,7 +43,11 @@ export function cleanSiteContent(content) {
     id: id(p?.id),
     title: line(p?.title, 100) || (i === 0 ? 'Home' : `Page ${i + 1}`),
     blocks: (Array.isArray(p?.blocks) ? p.blocks : []).slice(0, MAX_BLOCKS).map(cleanBlock).filter(Boolean),
+    ...(p?.sub === true && { sub: true }),
   }));
+  // A sub-page sits under the nearest page above it that isn't one: never under the home page, one level deep.
+  let parent = false;
+  pages.forEach((p, i) => { if (p.sub && (i === 0 || !parent)) delete p.sub; if (i > 0 && !p.sub) parent = true; });
   if (!pages.length) pages.push({ id: id(), title: 'Home', blocks: [] });
   const taken = new Set();
   pages.forEach((p, i) => {

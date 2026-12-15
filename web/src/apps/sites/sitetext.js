@@ -39,3 +39,27 @@ export function moved(list, i, d) {
   [next[i], next[j]] = [next[j], next[i]];
   return next;
 }
+
+/** Pages with `sub` kept only where it can be: a sub-page sits under the nearest page above it that isn't one,
+ *  never under the home page (the first), one level deep. The server keeps the same rule. */
+export function nestPages(pages) {
+  let parent = false;
+  return pages.map((p, i) => {
+    const sub = i > 0 && !!p.sub && parent;
+    if (i > 0 && !sub) parent = true;
+    return p.sub === sub || (!p.sub && !sub) ? p : { ...p, sub };
+  });
+}
+
+/** The site's menu: its top pages, each with the sub-pages under it. */
+export function siteMenu(pages) {
+  const out = [];
+  for (const p of nestPages(pages)) {
+    if (p.sub && out.length > 1) out[out.length - 1].children.push(p);
+    else out.push({ page: p, children: [] });
+  }
+  return out;
+}
+
+/** The page a sub-page sits under (null for a top page). */
+export const parentOf = (pages, page) => siteMenu(pages).find((m) => m.children.includes(page) || m.children.some((c) => c.slug === page?.slug && c.title === page?.title))?.page || null;

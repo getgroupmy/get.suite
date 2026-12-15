@@ -10,7 +10,7 @@ import { Modal, ConfirmModal, Empty, useToast } from '../../components/ui.jsx';
 import Icon from '../../components/Icon.jsx';
 import { SiteFrame } from './SiteView.jsx';
 import DrivePicker from '../../components/DrivePicker.jsx';
-import { SITE_COLOURS, SITE_COLOUR_NAMES, newBlock, moved } from './sitetext.js';
+import { SITE_COLOURS, SITE_COLOUR_NAMES, newBlock, moved, nestPages } from './sitetext.js';
 
 export default function Sites() {
   const { id } = useParams();
@@ -86,7 +86,7 @@ function SiteEditor({ id }) {
     clearTimeout(timer.current);
     timer.current = setTimeout(flush, 600);
   };
-  const changeDraft = (pages) => { const next = { pages }; setDraft(next); save({ draft: next }); };
+  const changeDraft = (pages) => { const next = { pages: nestPages(pages) }; setDraft(next); save({ draft: next }); };
 
   if (!site || !draft) return <div className="page"><p className="muted">Loading…</p></div>;
   const page = draft.pages[Math.min(at, draft.pages.length - 1)];
@@ -138,12 +138,14 @@ function SiteEditor({ id }) {
         <nav className="site-pages" aria-label="Pages of the site">
           <ol>
             {draft.pages.map((p, i) => (
-              <li key={p.id} className={i === pi ? 'on' : ''}>
+              <li key={p.id} className={`${i === pi ? 'on' : ''}${p.sub ? ' sub' : ''}`}>
                 <button type="button" className="site-page-pick" aria-current={i === pi ? 'page' : undefined} onClick={() => setAt(i)}>{i === 0 ? <Icon name="home" size={16} /> : null} {p.title}</button>
                 {i === pi && draft.pages.length > 1 && (
                   <span className="site-page-tools">
                     {i > 1 && <button type="button" className="icon-btn" aria-label={`Move ${p.title} up`} onClick={() => { changeDraft(moved(draft.pages, i, -1)); setAt(i - 1); }}>↑</button>}
                     {i > 0 && i < draft.pages.length - 1 && <button type="button" className="icon-btn" aria-label={`Move ${p.title} down`} onClick={() => { changeDraft(moved(draft.pages, i, 1)); setAt(i + 1); }}>↓</button>}
+                    {i > 1 && !p.sub && <button type="button" className="icon-btn" aria-label={`Put ${p.title} under the page above`} title="Make it a sub-page" onClick={() => setPage({ sub: true })}>→</button>}
+                    {p.sub && <button type="button" className="icon-btn" aria-label={`Take ${p.title} out to the menu`} title="Make it a top page" onClick={() => setPage({ sub: false })}>←</button>}
                     {i > 0 && <button type="button" className="icon-btn" aria-label={`Delete page ${p.title}`} onClick={() => { changeDraft(draft.pages.filter((_, j) => j !== i)); setAt(i - 1); }}><Icon name="trash" size={16} /></button>}
                   </span>
                 )}
@@ -151,7 +153,7 @@ function SiteEditor({ id }) {
             ))}
           </ol>
           <button type="button" className="btn small" onClick={addPage}><Icon name="plus" size={16} /> Page</button>
-          <p className="small muted">The first page is the site’s home page.</p>
+          <p className="small muted">The first page is the site’s home page. → puts a page under the one above it, in a drop-down in the site’s menu.</p>
         </nav>
         {preview ? (
           <div className="site-preview" role="region" aria-label="Preview">

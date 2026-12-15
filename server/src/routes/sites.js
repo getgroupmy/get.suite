@@ -117,7 +117,7 @@ export default function siteRoutes() {
   r.get('/home', (req, res) => {
     const id = homeSiteOf(req.user.org_id);
     const s = id && q('SELECT * FROM sites WHERE id = ? AND org_id = ? AND published IS NOT NULL').get(id, req.user.org_id);
-    res.json(s ? { id: s.id, name: s.name, theme: s.theme, url: `/site/${s.slug}`, pages: JSON.parse(s.published).pages.map((p) => ({ title: p.title, url: `/site/${s.slug}${p.slug ? `/${p.slug}` : ''}` })).slice(0, 6) } : null);
+    res.json(s ? { id: s.id, name: s.name, theme: s.theme, url: `/site/${s.slug}`, pages: JSON.parse(s.published).pages.filter((p) => !p.sub).map((p) => ({ title: p.title, url: `/site/${s.slug}${p.slug ? `/${p.slug}` : ''}` })).slice(0, 6) } : null);
   });
 
   // An admin makes a site the company's home site (or stops it being one). It must be published to be one.
@@ -264,7 +264,7 @@ export function publicSiteRoutes() {
     const found = content.pages.find((p) => p.slug === String(req.query.page || ''));
     const page = found ? withFiles({ pages: [found] }, user).pages[0] : null;
     res.json({ name: s.name, slug: s.slug, theme: s.theme, org_name: s.org_name, published_at: s.published_at,
-      pages: content.pages.map((p) => ({ title: p.title, slug: p.slug })), page,
+      pages: content.pages.map((p) => ({ title: p.title, slug: p.slug, ...(p.sub && { sub: true }) })), page,
       can_edit: !!user && user.org_id === s.org_id && teamOf(s).includes(user.id) ? s.id : null });
   });
   // Search one published site's pages: for its readers, so only what's published and only where they may open it.

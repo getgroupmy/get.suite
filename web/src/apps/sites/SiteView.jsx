@@ -2,7 +2,7 @@
 // SiteFrame draws it (the editor's preview uses it too); SiteView loads a published one at /site/<slug>/<page>.
 import { useEffect, useState } from 'react';
 import { get } from '../../api.js';
-import { SITE_COLOURS, textParts } from './sitetext.js';
+import { SITE_COLOURS, textParts, siteMenu, parentOf } from './sitetext.js';
 import { openUrl } from '../../components/DrivePicker.jsx';
 import Icon from '../../components/Icon.jsx';
 
@@ -10,7 +10,11 @@ const FILE_KINDS = { doc: ['doc', 'Document'], sheet: ['sheet', 'Spreadsheet'], 
 
 export function SiteFrame({ site, pages, page, pictureUrl, pageHref, onPage, footer, search, body }) {
   const colour = SITE_COLOURS[site.theme] || SITE_COLOURS.blue;
-  const go = (e, slug) => { if (!onPage) return; e.preventDefault(); onPage(slug); };
+  const [open, setOpen] = useState(null); // the menu page whose sub-pages are showing
+  const go = (e, slug) => { setOpen(null); if (!onPage) return; e.preventDefault(); onPage(slug); };
+  const menu = siteMenu(pages);
+  const here = (p) => (page && p.slug === page.slug ? 'page' : undefined);
+  const parent = page?.sub ? parentOf(pages, page) : null;
   return (
     <div className="site-frame" style={{ '--site-colour': colour }}>
       <header className="site-head">
@@ -20,13 +24,25 @@ export function SiteFrame({ site, pages, page, pictureUrl, pageHref, onPage, foo
         </div>
         {pages.length > 1 && (
           <nav className="site-nav" aria-label="Pages">
-            {pages.map((p) => (
-              <a key={p.slug || 'home'} href={pageHref(p.slug)} onClick={(e) => go(e, p.slug)} aria-current={page && p.slug === page.slug ? 'page' : undefined}>{p.title}</a>
-            ))}
+            {menu.map(({ page: p, children }) => (!children.length
+              ? <a key={p.slug || 'home'} href={pageHref(p.slug)} onClick={(e) => go(e, p.slug)} aria-current={here(p)}>{p.title}</a>
+              : (
+                <span key={p.slug} className={`site-nav-group${children.some((c) => here(c)) ? ' in' : ''}`} onKeyDown={(e) => { if (e.key === 'Escape') setOpen(null); }}
+                  onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(null); }}>
+                  <a href={pageHref(p.slug)} onClick={(e) => go(e, p.slug)} aria-current={here(p)}>{p.title}</a>
+                  <button type="button" className="site-nav-more" aria-expanded={open === p.slug} aria-label={`Pages under ${p.title}`} onClick={() => setOpen(open === p.slug ? null : p.slug)}>▾</button>
+                  {open === p.slug && (
+                    <span className="site-subnav" role="group" aria-label={`Under ${p.title}`}>
+                      {children.map((c) => <a key={c.slug || c.title} href={pageHref(c.slug)} onClick={(e) => go(e, c.slug)} aria-current={here(c)}>{c.title}</a>)}
+                    </span>
+                  )}
+                </span>
+              )))}
           </nav>
         )}
       </header>
       <main className="site-page">
+        {!body && parent && <nav className="site-crumbs small" aria-label="Breadcrumb"><a href={pageHref(parent.slug)} onClick={(e) => go(e, parent.slug)}>{parent.title}</a> › <span aria-current="page">{page.title}</span></nav>}
         {body || (!page ? <p className="site-missing" role="status">There’s no such page on this site.</p> : page.blocks.map((b) => <SiteBlock key={b.id} block={b} pictureUrl={pictureUrl} pageHref={pageHref} go={go} />))}
       </main>
       {footer && <footer className="site-foot small">{footer}</footer>}
