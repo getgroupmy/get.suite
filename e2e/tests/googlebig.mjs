@@ -400,6 +400,12 @@ await step('the README’s step-by-step for a whole company names only things th
   }
   if (missing.length) throw new Error(`named in the README but not on the card: ${missing.join(' | ')}`);
 });
+await step('the seven steps at the top of the card, ticked from what has been done', async () => {
+  const strip = card.getByRole('list', { name: 'The move, step by step' });
+  for (const done of ['1. Connect: done', '2. Check: done', '3. Move: done', '4. Keep it fresh: done', '5. Pick the day: done', '6. On the day: done']) await strip.getByRole('listitem', { name: done }).waitFor({ timeout: 10000 });
+  await strip.getByRole('listitem', { name: '7. Two days after: not yet' }).waitFor();
+  await page.screenshot({ path: `${SP}/shots/big-steps.png` });
+});
 await step('Admin → Activity, “Moving from Google”: just what was done for the move', async () => {
   // (from Moving here → Ready to switch?: What was done (activity) opens it filtered)
   await page.goto(`${B}/admin`);

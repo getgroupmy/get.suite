@@ -137,6 +137,11 @@ function GoogleWorkspace({ onActivity }) {
   return (
     <section className="card stack gws-card" aria-labelledby="gws-h">
       <h2 id="gws-h">Everyone from Google Workspace</h2>
+      {g.steps && (
+        <ol className="row wrap small" aria-label="The move, step by step" style={{ gap: 6, listStyle: 'none', padding: 0, margin: 0 }}>
+          {g.steps.map((s, i) => <li key={s.key} className={s.done ? 'pill' : 'pill muted'} aria-label={`${i + 1}. ${s.label}: ${s.done ? 'done' : 'not yet'}`}>{s.done ? '✓' : `${i + 1}.`} {s.label}</li>)}
+        </ol>
+      )}
       {!g.configured ? (
         <>
           <p className="muted small" style={{ margin: 0 }}>Connect your company’s Google Workspace once and an account is made here for everyone in it, without a spreadsheet. In Google Cloud, make a <strong>service account</strong>, turn on the <strong>Admin SDK API</strong> for its project and download a key (.json). Then in Google Admin → Security → API controls → <strong>Domain-wide delegation</strong>, add the service account’s Client ID with these scopes: <code>{scopes}</code>. The first reads the list of people; the others read each person’s calendars, contacts and Drive when you bring those over. Nothing at Google is changed.</p>

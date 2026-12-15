@@ -1463,6 +1463,10 @@ test('Ready to switch?: what is left before the company stops using Google, in t
   assert.throws(() => setSwitchDay(orgId, '2027-02-28', { now: at('2027-03-01') }), /today or a day to come/);
   assert.throws(() => setSwitchDay(orgId, 'soon', { now: at('2027-03-01') }), /Choose a day/);
   assert.equal(setSwitchDay(orgId, '2027-03-10', { now: at('2027-03-01') }), '2027-03-10');
+  // The seven steps at the top of the card, each from the real state.
+  const stepsNow = Object.fromEntries(googleDomainOf(orgId).steps.map((x) => [x.key, x.done]));
+  assert.deepEqual(Object.keys(stepsNow), ['connect', 'check', 'move', 'fresh', 'day', 'told', 'after']);
+  assert.deepEqual([stepsNow.connect, stepsNow.move, stepsNow.day, stepsNow.told, stepsNow.after], [true, googleDomainOf(orgId).run?.status === 'done', true, false, false]);
   assert.match(await switchDayPlan(orgId, { steps: later, mail: true }), /\nThe day: Wednesday, 10 March 2027\.\n/);
   const reminders = () => q("SELECT n.title FROM notifications n JOIN users u ON u.id = n.user_id WHERE u.username = 'ana@acme.com' AND n.title LIKE '%witch-over day%' ORDER BY n.rowid").all().map((n) => n.title);
   const had = reminders().length;

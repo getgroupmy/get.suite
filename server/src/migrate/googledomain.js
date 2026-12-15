@@ -81,13 +81,31 @@ export function cleanServiceAccount(text) {
   return { email: String(j.client_email).toLowerCase(), key: String(j.private_key), clientId: String(j.client_id || '').slice(0, 64) || null };
 }
 
+/**
+ * The README's seven steps for a whole company, each done or not from the real state: connected, checked, moved
+ * (a run finished), kept fresh (nightly on, or a run in the last day), the switch-over day picked, told on the day
+ * (the announcement up, the day come) and, two days after, verified. → [{ key, label, done }]
+ */
+function moveSteps(orgId, o, checked, now = Date.now()) {
+  const run = JSON.parse(JSON.stringify(latestRun(orgId) || null)), v = lastVerified(orgId), day = o.g_switch_day; // (a run going on is read as it would be kept)
+  const told = !!q("SELECT 1 FROM announcements WHERE org_id = ? AND text LIKE 'We’ve moved from Google%' AND COALESCE(starts_at, created_at) <= ?").get(orgId, now);
+  return [
+    { key: 'connect', label: 'Connect', done: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin) },
+    { key: 'check', label: 'Check', done: !!checked },
+    { key: 'move', label: 'Move', done: !!run?.finished_at && run.status === 'done' },
+    { key: 'fresh', label: 'Keep it fresh', done: !!o.g_nightly || run?.finished_at > now - 864e5 },
+    { key: 'day', label: 'Pick the day', done: !!day },
+    { key: 'told', label: 'On the day', done: !!day && dayOf(now) >= day && told },
+    { key: 'after', label: 'Two days after', done: !!day && !!v && v.at >= Date.parse(`${dayOf(Date.parse(`${day}T12:00:00`), 2)}T00:00:00`) },
+  ];
+}
 /** What the company has saved, without the key: { configured, client_email, client_id, admin, scope }. */
 export function googleDomainOf(orgId) {
   const o = q('SELECT g_sa_email, g_sa_key, g_sa_client_id, g_sa_admin, g_nightly, g_nightly_at, g_switch_day FROM orgs WHERE id = ?').get(orgId) || {};
   const c = lastChecked(orgId), failing = c ? c.checks.filter((x) => !x.ok && !x.skipped) : [];
   const look = runs.get(orgId)?.status === 'running' ? null : stillToLook(orgId);
   if (look) for (const k of Object.keys(look)) delete look[k].emails; // (the names are enough here: a big company's list isn't sent each time)
-  return { ...(look && { to_look: look }), ...(countingNow(orgId) && { counting: countingNow(orgId) }), ...(c && { checked: { at: c.at, failing: failing.length, labels: failing.slice(0, 4).map((x) => x.label) } }), nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, switch_day: o.g_switch_day || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, other_contacts_scope: OTHER_CONTACTS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
+  return { steps: moveSteps(orgId, o, c), ...(look && { to_look: look }), ...(countingNow(orgId) && { counting: countingNow(orgId) }), ...(c && { checked: { at: c.at, failing: failing.length, labels: failing.slice(0, 4).map((x) => x.label) } }), nightly: !!o.g_nightly, nightly_at: o.g_nightly_at || null, switch_day: o.g_switch_day || null, configured: !!(o.g_sa_email && o.g_sa_key && o.g_sa_admin), client_email: o.g_sa_email || null, client_id: o.g_sa_client_id || null, admin: o.g_sa_admin || null, scope: DIRECTORY_SCOPE, data_scopes: DATA_SCOPES, mail: mailEnabled(), mail_scope: MAIL_SCOPE, chat_scopes: CHAT_SCOPES, forms_scopes: FORMS_SCOPES.slice(1), groups_scope: GROUPS_SCOPE, tasks_scope: TASKS_SCOPE, keep_scope: KEEP_SCOPE, rooms_scope: ROOMS_SCOPE, mail_settings_scope: MAIL_SETTINGS_SCOPE, other_contacts_scope: OTHER_CONTACTS_SCOPE, cal_sharing_scope: CAL_SHARING_SCOPE, run: latestRun(orgId) };
 }
 /**
  * The people whose calendars, contacts and Drive came from Google, but whose Google Forms, Tasks or Keep notes were
